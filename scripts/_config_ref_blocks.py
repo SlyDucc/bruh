@@ -12,15 +12,14 @@ import inspect
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from matter_physics import chemistry
-from matter_physics.cells import Config
-from matter_physics.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
-
 from evolutionary_neural_networks.brains import plasticity
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.matter.agents import actions, senses
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.world import WorldConfig
+from sim import chemistry
+from sim.cells import Config
+from sim.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 
 Notes = dict[str, str]
 Renderer = Callable[[Notes], str]

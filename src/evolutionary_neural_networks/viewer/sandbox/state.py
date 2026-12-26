@@ -7,10 +7,6 @@ from typing import Any, NamedTuple
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, FluidCells, initial_cells
-from matter_physics.chemistry import Chemistry, compile_catalog
-from matter_physics.fluids.flow import enable_flow
-from matter_physics.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, compute_grounded
 from evolutionary_neural_networks.matter.sandbox import PASS_NAMES, Scene, apply_edit, empty_bodies
@@ -24,6 +20,10 @@ from evolutionary_neural_networks.viewer.sandbox.settings import (
     SandboxSimConfig,
 )
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
+from sim.cells import Cells, Config, FluidCells, initial_cells
+from sim.chemistry import Chemistry, compile_catalog
+from sim.fluids.flow import enable_flow
+from sim.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 
 class SlotBrain(NamedTuple):

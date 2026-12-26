@@ -8,7 +8,6 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
@@ -25,6 +24,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks import comm
+from sim.cells import Config
 
 MAX_WORLDS = 256
 

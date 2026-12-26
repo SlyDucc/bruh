@@ -53,8 +53,8 @@ Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md
 
 ### `matter/` layers (ADR 0012, ADR 0030)
 
-Layers 1 to 4 live in [Sim](https://github.com/SlyDucc/sim/tree/main/src/matter_physics).
-The package name for imports is `matter_physics`. This repository owns layers 5 to 7 in `matter/`.
+[Sim](https://github.com/SlyDucc/sim/tree/main/src) runs the environment in C++ and CUDA.
+The `sim` bindings and material catalog live in `src/sim/`. The brain adapters and tasks live in `matter/`.
 Existing imports under `evolutionary_neural_networks.matter` still resolve to the same physics modules.
 
 A module imports only its own layer or earlier layers. See `tests/python/matter/test_import_layers.py`.
@@ -62,7 +62,7 @@ A module imports only its own layer or earlier layers. See `tests/python/matter/
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
 | 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
-| 2 | `cells.py`, `cuda.py`, `native.py` | `Cells`, `FluidCells`, `Config`, and native CPU and CUDA calls |
+| 2 | `cells.py`, `cuda.py`, `native.py`, `environment.py` | `Cells`, `FluidCells`, `Config`, and native calls |
 | 3 | `physics/` (`charge`, `heat`, `moisture`, `move/`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
 | 3 | `chemistry/` (`react`, `fire`) | Passes for contact reactions and burning |
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
@@ -70,7 +70,7 @@ A module imports only its own layer or earlier layers. See `tests/python/matter/
 | 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
 | 4 | `step.py` | Pass scheduler (`run_tick`) |
 | 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
-| 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
+| 6 | `world/` (`state`, `environment`, `brain_io`, `step`, `rollout`) | World state, steps, and rollouts |
 | 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
 
 ## Documentation
@@ -126,11 +126,10 @@ Each language keeps its tooling in its own section. Delete a section when you de
 ### Python
 
 - Package: `src/evolutionary_neural_networks/`. Tests: `tests/python/` (pytest).
-- Install Git, CMake 3.24 or later, and C17 and C++20 compilers for Sim.
+- Install Git, CMake 3.24 or later, and a C++20 compiler for Sim.
 - Environment:
   ```bash
-  uv sync --locked --python 3.12 --extra dev               # CPU
-  uv sync --locked --python 3.12 --extra dev --extra cuda  # NVIDIA GPU instead (Linux)
+  uv sync --locked --python 3.12 --extra dev  # CPU
   ```
 
   For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
@@ -144,8 +143,10 @@ Each language keeps its tooling in its own section. Delete a section when you de
 
 ### CUDA physics
 
-- Sim builds its CPU library during installation. Its Python package includes the sources for the CUDA build.
-- Trace a new function inside `with matter_physics.native.reference():` to compare Sim with the JAX schedule.
+- CMake fetches the Sim revision in `pyproject.toml` and builds the bindings in `bindings/sim/`.
+- For GPU runs, build Sim with `SIM_ENABLE_CUDA=ON` and `nvcc`.
+- For comparisons outside pytest, [set `SIM_REFERENCE`](README.md#compare-with-jax).
+  Trace a new function inside `with sim.native.reference():` to compare Sim with the JAX schedule.
 - See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests against JAX, and benchmarks (ADR 0019).
 
 ### JavaScript

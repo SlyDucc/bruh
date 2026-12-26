@@ -2,7 +2,6 @@
 
 import jax
 import jax.numpy as jnp
-from matter_physics.cells import Config
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.senses import sense_all
@@ -10,6 +9,7 @@ from evolutionary_neural_networks.matter.scripted import ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.matter.world.brain_io import observations
 from evolutionary_neural_networks.scenarios.environments import build_environment_cells, safe_spawn_cells, spread_spawns
+from sim.cells import Config
 
 PROBE_SEED = 61_000  # apart from the training, validation and holdout world seeds
 PROBE_AGENTS = 4

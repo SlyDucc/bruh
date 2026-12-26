@@ -15,9 +15,10 @@ from typing import BinaryIO
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, FluidCells
-from matter_physics.chemistry import Chemistry
-from matter_physics.step import DEFAULT_PASSES, run_ticks
+
+from sim.cells import Cells, FluidCells
+from sim.chemistry import Chemistry
+from sim.step import DEFAULT_PASSES, run_ticks
 
 from ..agents.bodies import Bodies, BodyConfig
 from ..flow import enable_flow

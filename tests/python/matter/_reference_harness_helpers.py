@@ -5,11 +5,11 @@ import dataclasses
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics import native
 
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, Pass, run_tick
+from sim import native
 
 
 def _bits(array: jax.Array) -> np.ndarray:

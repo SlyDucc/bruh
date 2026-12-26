@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
 
 __all__ = ["Canvas", "smooth_heights"]
 

@@ -19,10 +19,11 @@ from dataclasses import dataclass, field
 
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.biology.life import stagger_ages
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.physics.moisture import hydrate_cells
+
+from sim.biology.life import stagger_ages
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
+from sim.physics.moisture import hydrate_cells
 
 __all__ = ["build_ecosystem_cells", "material_id"]
 

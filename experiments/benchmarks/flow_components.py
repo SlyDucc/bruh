@@ -10,11 +10,11 @@ from unittest.mock import patch
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
-from matter_physics.fluids import flow
 
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+from sim.cells import Config
+from sim.chemistry import compile_catalog
+from sim.fluids import flow
 
 
 def _unchanged(cells, *args, **kwargs):

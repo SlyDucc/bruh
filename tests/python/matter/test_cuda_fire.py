@@ -13,6 +13,7 @@ from evolutionary_neural_networks.matter.chemistry.fire import (
     cuda_fire_pass,
     fire_pass,
 )
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -36,9 +37,10 @@ def test_fire_ignition_and_burnout(cuda_library, chem):
     )
     key = jax.random.PRNGKey(1)
     run = jax.jit(lambda c: cuda_fire_pass(c, chem, key, 0))
-    assert "enn_fire" in run.lower(cells).as_text()
+    assert run.lower(cells).as_text().count("stablehlo.custom_call @sim_ticks(") == 1
     result = run(cells)
-    reference = jax.jit(lambda c: fire_pass(c, chem, key, 0))(cells)
+    with native.reference():
+        reference = jax.jit(lambda c: fire_pass(c, chem, key, 0))(cells)
     assert first_difference(result, reference) is None
     assert int(result.material[0, 0, 0]) == smoke
     assert int(result.material[2, 0, 0]) == air

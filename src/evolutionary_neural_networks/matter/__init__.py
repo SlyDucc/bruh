@@ -21,6 +21,7 @@ _PHYSICS_MODULES = (
     "chemistry.react",
     "chemistry.tables",
     "cuda",
+    "environment",
     "fluids",
     "fluids.column",
     "fluids.diffusion",
@@ -48,7 +49,7 @@ _PHYSICS_MODULES = (
 )
 
 for _path in _PHYSICS_MODULES:
-    _module = import_module(f"matter_physics.{_path}")
+    _module = import_module(f"sim.{_path}")
     sys.modules[f"{__name__}.{_path}"] = _module
     if "." not in _path:
         globals()[_path] = _module

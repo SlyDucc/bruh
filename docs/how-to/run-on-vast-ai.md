@@ -52,8 +52,8 @@ The setup script fetches [Sim](https://github.com/SlyDucc/sim) from GitHub at th
    scripts/remote/setup.sh
    ```
 
-6. Check that the last line shows a `CudaDevice` and `physics: Sim`.
-   The setup script builds Sim with CUDA when it finds `nvcc` and runs one tick.
+6. Check that the last line shows `Verified` and a `CudaDevice`.
+   The setup script builds Sim with CUDA and tests ticks, reset, sensor readings, and a two-agent step.
 7. Start the run in `tmux`, so that it continues when the SSH connection stops:
 
    ```bash

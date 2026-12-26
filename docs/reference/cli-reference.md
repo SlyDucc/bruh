@@ -63,7 +63,7 @@ options:
 
 ## Python scripts
 
-This section lists 9 scripts.
+This section lists 12 scripts.
 
 ### `scripts/adr_context.py`
 
@@ -131,8 +131,8 @@ usage: bench_step_speed.py [-h] [--worlds WORLDS] [--agents AGENTS] [--grid X Y 
 
 In-loop before/after benchmark for the exact step-speed changes. Reports, at Gate-5 size by
 default (64 worlds x 16 agents, 32x16x32, k=4 physics ticks), all timed inside one jit with a
-`fori_loop` over at least 40 calls and a median over reps: - `support_pass` ms/tick, bit-packed
-path vs `_support_pass_reference`. - 4-tick physics ms/step, static schedule vs a runtime-cond
+`fori_loop` over at least 40 calls and a median over reps: - `support_pass` ms/tick, with the JAX
+baseline when `SIM_REFERENCE` is set. - 4-tick physics ms/step, static schedule vs a runtime-cond
 reference (the reference passes a traced schedule to `run_tick`). - Full Gate-5 `run_steps`
 ms/step over `--steps` steps in one jit, static schedule vs the runtime-cond reference
 `step_world` scan, measured in the same process. - Compile seconds (`lower().compile()`) for the
@@ -185,6 +185,33 @@ options:
   --root ROOT           repository root to scan (default: current directory)
 ```
 
+### `scripts/check_sim_install.py`
+
+Command: `.venv/bin/python scripts/check_sim_install.py --help`.
+
+```text
+usage: check_sim_install.py [-h]
+
+Exercise an installed Sim binding on the selected JAX backend without the reference checkout.
+
+options:
+  -h, --help  show this help message and exit
+```
+
+### `scripts/check_sim_interface.py`
+
+Command: `.venv/bin/python scripts/check_sim_interface.py --help`.
+
+```text
+usage: check_sim_interface.py [-h] [--against AGAINST]
+
+Record the installed sim API or compare it with an earlier snapshot.
+
+options:
+  -h, --help         show this help message and exit
+  --against AGAINST  JSON from the reference package
+```
+
 ### `scripts/check_tracked_files.py`
 
 Command: `.venv/bin/python scripts/check_tracked_files.py --help`.
@@ -200,6 +227,21 @@ positional arguments:
 
 options:
   -h, --help  show this help message and exit
+```
+
+### `scripts/export_sim_catalog.py`
+
+Command: `.venv/bin/python scripts/export_sim_catalog.py --help`.
+
+```text
+usage: export_sim_catalog.py [-h] --sim-root SIM_ROOT [--check]
+
+Generate the C++ default catalog from the agent material definitions.
+
+options:
+  -h, --help           show this help message and exit
+  --sim-root SIM_ROOT  Path to a Sim checkout
+  --check
 ```
 
 ### `scripts/gen_config_reference.py`

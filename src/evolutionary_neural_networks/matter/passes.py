@@ -3,12 +3,12 @@
 import sys
 from types import ModuleType
 
-from matter_physics import fluids
-from matter_physics.biology import life
-from matter_physics.chemistry import fire, react
-from matter_physics.fluids import pressure
-from matter_physics.physics import charge, heat, moisture, move, support
-from matter_physics.signals import fields
+from sim import fluids
+from sim.biology import life
+from sim.chemistry import fire, react
+from sim.fluids import pressure
+from sim.physics import charge, heat, moisture, move, support
+from sim.signals import fields
 
 
 def _public_names(name: str, package: ModuleType) -> ModuleType:

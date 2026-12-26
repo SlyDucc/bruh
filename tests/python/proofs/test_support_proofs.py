@@ -1,4 +1,4 @@
-"""Prove that the bit-packed support pass follows its reference for the heights below (ADR 0012).
+"""Prove that the JAX bit-packed support pass follows its reference for the heights below (ADR 0012).
 
 A column has no horizontal reads in the flood or the fall, so one column covers every world width and depth.
 One step reads only the four side neighbors and the cell above, so a 3 by 3 plan covers every width and depth too.
@@ -16,8 +16,10 @@ from _jaxpr_z3 import symbols, translate
 from _prover import counterexample, equal, permutation
 
 from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.physics import support
 from evolutionary_neural_networks.matter.schema.base import SOLID
+from sim import native
+
+support = native.reference_module("physics.support")
 
 # Height 16 is the Stage 1 world. Its longer proofs run in the weekly suite.
 IDS = ("charge", "burn", "age", "moisture")

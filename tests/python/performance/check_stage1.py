@@ -8,7 +8,6 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics import native
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
@@ -19,6 +18,7 @@ from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tic
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from sim import native
 
 HERE = Path(__file__).resolve().parent
 BUDGET = tomllib.loads((HERE / "budgets.toml").read_text())

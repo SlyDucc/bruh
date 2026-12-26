@@ -12,15 +12,12 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.fluids.flow import refresh_flow
 
 from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS
 from evolutionary_neural_networks.matter.agents.bodies import compute_grounded
-from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, resolve_step
-from evolutionary_neural_networks.matter.world.brain_io import brain_step, observations
+from evolutionary_neural_networks.matter.world.brain_io import brain_step
+from evolutionary_neural_networks.matter.world.step import observe_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     cells_from_material,
@@ -29,6 +26,9 @@ from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     rotate_mask,
     validate_square_side,
 )
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
+from sim.fluids.flow import refresh_flow
 
 __all__ = ["build_comm_cells", "comm_chem", "food_side_draw", "make_comm_rollout", "signal_mutual_info_bits"]
 EVAL_SEED_BASE, VAL_SEED_BASE, TRAIN_SEED_MOD = 50000, 51000, 10000
@@ -215,7 +215,7 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     """Advance one comm tick with scout/listener brains; return food and alive."""
     chem, cfg = ctx.chem, ctx.cfg
     alive = st.bodies.alive
-    obs = observations(sense_all(st.cells, st.bodies, chem, cfg.body), st.last_reward_delta)
+    obs = observe_world(st, chem, cfg)
     scout = brain_step(ctx.brain_scout, cfg.body)
     listener = brain_step(ctx.brain_listener, cfg.body)
     act_s, next_s = scout(genome_s, c_s, jax.tree.map(lambda x: x[0], obs))
@@ -227,7 +227,9 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     logits = jnp.where(alive[:, None], jnp.stack([scout_logits, act_l.logits]), 0.0)
     next_s = jax.tree.map(lambda n_, o: jnp.where(alive[0], n_, o), next_s, c_s)
     next_l = jax.tree.map(lambda n_, o: jnp.where(alive[1], n_, o), next_l, c_l)
-    nxt, food, _ = resolve_step(st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks)
+    nxt, food, _ = resolve_step(
+        st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks, snapshot=False
+    )
     return nxt, next_s, next_l, food, nxt.bodies.alive
 
 

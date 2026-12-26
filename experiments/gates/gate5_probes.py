@@ -15,12 +15,12 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics import native
-from matter_physics.fluids.flow import flow_pass
-from matter_physics.physics.move import idle_move_blocks
-from matter_physics.step import DEFAULT_PASS_RATES, rate_cycle_period
 
 from evolutionary_neural_networks.matter.world import run_steps
+from sim import native
+from sim.fluids.flow import flow_pass
+from sim.physics.move import idle_move_blocks
+from sim.step import DEFAULT_PASS_RATES, rate_cycle_period
 
 
 def world_genomes(genomes, groups: int, seeds: int, agents: int):

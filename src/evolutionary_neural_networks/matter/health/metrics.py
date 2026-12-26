@@ -3,11 +3,12 @@
 import flax.struct
 import jax
 import jax.numpy as jnp
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.physics.move import move_pass
-from matter_physics.schema.base import GAS, LIQUID, SELF
-from matter_physics.step import run_ticks
+
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+from sim.physics.move import move_pass
+from sim.schema.base import GAS, LIQUID, SELF
+from sim.step import run_ticks
 
 from ..flow import refresh_flow
 

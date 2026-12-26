@@ -1,0 +1,45 @@
+# Fire, smoke, and ash. Fire and smoke sit at density 1.0, under air (1.2), so both rise.
+# Hot smoke is near-neutral in real air; 1.0 keeps it just buoyant.
+
+[[material]]
+name = "fire"
+color = [255, 120, 0]
+tags = ["hot"]
+state = "gas"
+density = 1.0
+mass = 0.02
+start_temp = 800.0
+conductivity = 0.05
+heat_capacity = 1000.0
+transparency = 0.5
+burn_ticks = 20
+burn_into = "smoke"
+burn_heat = 400.0
+odor = 0.3
+damage = 5.0
+
+[[material]]
+name = "smoke"
+color = [120, 120, 120]
+tags = []
+state = "gas"
+density = 1.0
+mass = 0.02
+start_temp = 50.0
+conductivity = 0.026
+heat_capacity = 1000.0
+transparency = 0.3
+odor = 0.5
+toxicity = 0.1
+
+[[material]]
+name = "ash"
+color = [180, 175, 170]
+tags = ["ground"]
+state = "powder"
+density = 800.0
+mass = 12.5
+start_temp = 30.0
+conductivity = 0.5
+heat_capacity = 800.0
+transparency = 0.0

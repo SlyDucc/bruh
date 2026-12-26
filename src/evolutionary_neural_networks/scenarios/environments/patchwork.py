@@ -6,8 +6,9 @@ from typing import NamedTuple
 
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import Chemistry
+
+from sim.cells import Cells, Config
+from sim.chemistry import Chemistry
 
 from .biomes import BIOMES
 from .canvas import Canvas

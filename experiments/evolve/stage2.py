@@ -6,8 +6,6 @@ import argparse
 import math
 from pathlib import Path
 
-from matter_physics.chemistry import compile_catalog
-
 from evolutionary_neural_networks.scenarios.evaluation import stage2 as stage2_eval
 from evolutionary_neural_networks.scenarios.evaluation.lifetime import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.evaluation.lifetime import evaluate_best as _evaluate_best
@@ -27,6 +25,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     StageSpec,
 )
 from evolutionary_neural_networks.scenarios.stages import CLASSIC_STEPS, STAGES
+from sim.chemistry import compile_catalog
 
 DEFINITION = STAGES["stage2"]
 

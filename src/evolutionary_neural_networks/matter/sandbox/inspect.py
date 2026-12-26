@@ -8,8 +8,9 @@ agent vision mask helper, and the action logits decoder.
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
+
+from sim.cells import Cells
+from sim.chemistry import Chemistry
 
 from ..agents import los, senses
 from ..agents.actions import FWD

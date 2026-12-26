@@ -221,7 +221,7 @@ def test_cross_package_dependency_direction() -> None:
         allowed = PACKAGE_ALLOWED_IMPORTS[src_pkg]
         for raw in _imports_of(path):
             if src_pkg == "brains":
-                assert raw.split(".")[0] != "matter_physics", f"{src_mod} imports physics via {raw}"
+                assert raw.split(".")[0] != "sim", f"{src_mod} imports physics via {raw}"
             dst_mod = _resolve_internal(raw, known)
             if dst_mod is None or dst_mod == ROOT_PKG:
                 continue

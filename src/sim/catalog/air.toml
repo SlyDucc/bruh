@@ -1,0 +1,27 @@
+# Air and the world boundary. This file sorts first, so air gets id 0.
+
+[[material]]
+name = "air"
+color = [170, 200, 235]
+tags = ["empty"]
+state = "gas"
+density = 1.2
+mass = 0.02
+start_temp = 20.0
+conductivity = 0.026
+heat_capacity = 1000.0
+transparency = 1.0
+
+[[material]]
+name = "bedrock"
+color = [60, 60, 65]
+tags = ["ground"]
+state = "solid"
+density = 5000.0
+mass = 78.0
+hardness = 100.0
+span = 100
+start_temp = 20.0
+conductivity = 1.0
+heat_capacity = 800.0
+transparency = 0.0

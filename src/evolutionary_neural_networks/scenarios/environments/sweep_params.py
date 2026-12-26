@@ -12,7 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import jax.numpy as jnp
-from matter_physics.chemistry import Chemistry, rate_to_chance
+
+from sim.chemistry import Chemistry, rate_to_chance
 
 from .ecosystem import material_id
 

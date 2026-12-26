@@ -11,12 +11,12 @@ import jax
 import jax.numpy as jnp
 import pytest
 from _schedule_helpers import _assert_same_tree, _count_primitives
-from matter_physics import native
 
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("world")
 

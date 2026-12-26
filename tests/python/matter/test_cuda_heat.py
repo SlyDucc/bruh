@@ -8,6 +8,7 @@ from _reference_harness_helpers import assert_pass_matches_reference, first_diff
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.physics.heat import cuda_heat_pass, heat_pass
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -28,9 +29,10 @@ def test_heat_insulated_thresholds_and_boundaries(cuda_library, chem):
     )
     key = jax.random.PRNGKey(3)
     run = jax.jit(lambda c: cuda_heat_pass(c, chem, key, 0))
-    assert "enn_heat" in run.lower(cells).as_text()
+    assert run.lower(cells).as_text().count("stablehlo.custom_call @sim_ticks(") == 1
     result = run(cells)
-    reference = jax.jit(lambda c: heat_pass(c, chem, key, 0))(cells)
+    with native.reference():
+        reference = jax.jit(lambda c: heat_pass(c, chem, key, 0))(cells)
     assert first_difference(result, reference) is None
     np.testing.assert_array_equal(result.material[:, 0, :], steam)
     np.testing.assert_array_equal(result.material[:, -1, :], ice)

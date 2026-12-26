@@ -17,19 +17,21 @@ import ast
 import importlib
 from pathlib import Path
 
-import matter_physics
 import pytest
+
+import sim
 
 ROOT = Path(__file__).resolve().parents[3]
 MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"
-PHYSICS = Path(matter_physics.__path__[0])
+PHYSICS = Path(sim.__file__).resolve().parent
 LAYER_BY_STEM = {
     "catalog": 1,
     "schema": 1,
     "chemistry": 1,
     "cells": 2,
     "cuda": 2,
+    "environment": 2,
     "native": 2,
     "physics": 3,
     "chemistry.react": 3,
@@ -103,10 +105,10 @@ def pass_of(module: str) -> str | None:
 
 def _layer_name(name: str) -> str:
     """Resolve imports from either package against the original layer map."""
-    if name == "matter_physics":
+    if name == "sim":
         return PACKAGE
-    if name.startswith("matter_physics."):
-        return PACKAGE + name.removeprefix("matter_physics")
+    if name.startswith("sim."):
+        return PACKAGE + name.removeprefix("sim")
     return name
 
 
@@ -183,7 +185,7 @@ def test_no_module_imports_a_later_layer() -> None:
     ("file", "source"),
     [
         ("cells.py", "from .chemistry import react"),
-        ("cells.py", "from matter_physics.chemistry import react"),
+        ("cells.py", "from sim.chemistry import react"),
         ("chemistry/__init__.py", "from . import fire"),
         ("chemistry/tables.py", "from ..cells import Cells"),
         ("physics/heat.py", "from .move import move_pass"),
@@ -237,14 +239,14 @@ def test_old_pass_paths_stop_at_the_pass(path: str) -> None:
 
 def test_physics_imports_share_one_module() -> None:
     """Every previous import resolves to the installed module, including nested passes and CUDA registration."""
-    assert importlib.import_module(f"{PACKAGE}.catalog") is importlib.import_module("matter_physics.catalog")
+    assert importlib.import_module(f"{PACKAGE}.catalog") is importlib.import_module("sim.catalog")
     for path in PHYSICS.rglob("*.py"):
         parts = list(path.relative_to(PHYSICS).with_suffix("").parts)
         if parts[-1] == "__init__":
             parts.pop()
         if parts:
             name = ".".join(parts)
-            assert importlib.import_module(f"{PACKAGE}.{name}") is importlib.import_module(f"matter_physics.{name}")
+            assert importlib.import_module(f"{PACKAGE}.{name}") is importlib.import_module(f"sim.{name}")
             assert not (MATTER_DIR / path.relative_to(PHYSICS)).exists()
 
 

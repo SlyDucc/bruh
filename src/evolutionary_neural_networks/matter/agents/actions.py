@@ -8,9 +8,10 @@ from functools import cache
 
 import jax
 import jax.numpy as jnp
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.schema.base import LIQUID
+
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+from sim.schema.base import LIQUID
 
 from ..flow import refresh_flow
 from .bodies import Bodies, BodyConfig, is_passable, signal_array

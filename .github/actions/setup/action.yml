@@ -3,12 +3,21 @@ description: Install the locked development dependencies and record CPU details.
 runs:
   using: composite
   steps:
+    - name: Check out the independent JAX reference for comparisons
+      uses: actions/checkout@v7
+      with:
+        repository: SlyDucc/bruh
+        ref: 004bdd89464abc8d7075b94648782acbbae68279
+        persist-credentials: false
+        path: build/jax
+        sparse-checkout: src/evolutionary_neural_networks/matter
     - uses: astral-sh/setup-uv@v7
       with:
         enable-cache: true
         cache-dependency-glob: uv.lock
     - shell: bash
       run: |
+        echo "SIM_REFERENCE=$GITHUB_WORKSPACE/build/jax/src/evolutionary_neural_networks/matter" >> "$GITHUB_ENV"
         uv sync --locked --extra dev
         lscpu
         .venv/bin/python -VV

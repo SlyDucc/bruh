@@ -12,7 +12,6 @@ from collections.abc import Callable, Iterable, Mapping
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
@@ -20,6 +19,7 @@ from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig, Brain
 from evolutionary_neural_networks.brains.registry import network_size
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from sim.cells import Config
 
 __all__ = [
     "build_batched_states",

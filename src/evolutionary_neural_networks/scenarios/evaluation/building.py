@@ -10,7 +10,6 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
@@ -38,6 +37,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
+from sim.cells import Config
 
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 MAX_WORLDS = 256

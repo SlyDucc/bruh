@@ -16,9 +16,6 @@ import time
 
 import jax
 import jax.numpy as jnp
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
-from matter_physics.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -30,6 +27,9 @@ from evolutionary_neural_networks.matter.world.brain_io import brain_step, obser
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from sim.cells import Config
+from sim.chemistry import compile_catalog
+from sim.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 
 
 def parse_args(argv=None):

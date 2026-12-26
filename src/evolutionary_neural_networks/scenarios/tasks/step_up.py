@@ -10,9 +10,6 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.schema.base import SOLID
 
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
@@ -23,6 +20,9 @@ from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     rotate_mask,
     validate_square_side,
 )
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
+from sim.schema.base import SOLID
 
 __all__ = ["build_step_up_cells", "make_step_up_rollout", "step_up_chem"]
 

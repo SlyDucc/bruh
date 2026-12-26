@@ -3,8 +3,6 @@
 import threading
 import time
 
-from matter_physics.chemistry import Chemistry
-
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.brain_runner import SandboxBrainRunner
 from evolutionary_neural_networks.viewer.sandbox.compile_tracker import CompileTracker
@@ -25,6 +23,7 @@ from evolutionary_neural_networks.viewer.sandbox.settings import (
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 from evolutionary_neural_networks.viewer.sandbox.step_gate import StepGate
 from evolutionary_neural_networks.viewer.sandbox.view import SandboxView
+from sim.chemistry import Chemistry
 
 __all__ = [
     "MAX_PHYSICS_TICKS",

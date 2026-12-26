@@ -19,8 +19,6 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -33,6 +31,8 @@ from evolutionary_neural_networks.scenarios.environments.spawn import safe_spawn
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
+from sim.cells import Cells, Config
+from sim.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_AGENTS = 4

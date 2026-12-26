@@ -11,13 +11,14 @@ from functools import cache
 from pathlib import Path
 from unittest import mock
 
-import matter_physics
 import pytest
+
+import sim
 
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE_NAME = "evolutionary_neural_networks"
 PACKAGE = ROOT / "src" / PACKAGE_NAME
-PHYSICS = Path(matter_physics.__path__[0])
+PHYSICS = Path(sim.__file__).resolve().parent
 
 SANDBOX_PAGE = "docs/how-to/use-the-physics-sandbox.md"
 STAGES_PAGE = "docs/how-to/run-matter-evolution-stages.md"
@@ -69,8 +70,8 @@ def _tracked_py() -> frozenset[str]:
 
 def _files_for(ref: str) -> list[Path]:
     """Resolve a path in the installed physics package or a tracked path in this repository."""
-    if ref.startswith("matter_physics/"):
-        path = PHYSICS / ref.removeprefix("matter_physics/")
+    if ref.startswith("sim/"):
+        path = PHYSICS / ref.removeprefix("sim/")
         return [path] if path.is_file() else []
     return [ROOT / p for p in sorted(_tracked_py()) if p == ref or p.endswith("/" + ref)]
 

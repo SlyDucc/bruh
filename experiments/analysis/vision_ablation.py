@@ -11,8 +11,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import jax.numpy as jnp
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
 
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
@@ -28,6 +26,8 @@ from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     run_vision_ablation,
 )
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome
+from sim.cells import Config
+from sim.chemistry import compile_catalog
 
 # Used when neither a flag nor the checkpoint gives the setting.
 _WORLD_DEFAULTS = {

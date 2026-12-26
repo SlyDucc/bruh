@@ -26,10 +26,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from gate5_probes import compare_generations, emit_report, flow_cost, movement_activity, timed, world_genomes
-from matter_physics import native
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
-from matter_physics.step import CUDA_PASSES
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -40,6 +36,10 @@ from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_popul
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+from sim import native
+from sim.cells import Config
+from sim.chemistry import compile_catalog
+from sim.step import CUDA_PASSES
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gate5.json"
 
@@ -145,7 +145,7 @@ def _initial_states(world_cfg, chem, brain, n_worlds: int, agents: int):
 
 def _setup_run(args):
     if args.cuda is not None:
-        from matter_physics.cuda import register_cuda
+        from sim.cuda import register_cuda
 
         register_cuda(args.cuda)
     groups = args.pop // args.agents_per_world

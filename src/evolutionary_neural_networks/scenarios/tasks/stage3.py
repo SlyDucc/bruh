@@ -11,8 +11,6 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
@@ -23,6 +21,8 @@ from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     rotate_mask,
     validate_square_side,
 )
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
 
 __all__ = ["build_stage3_cells", "make_stage3_rollout", "stage3_flags"]
 

@@ -30,9 +30,6 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import Chemistry, compile_catalog
-from matter_physics.fluids.flow import enable_flow
 
 from evolutionary_neural_networks.matter.health import (
     check_move_conservation,
@@ -41,6 +38,9 @@ from evolutionary_neural_networks.matter.health import (
     measure_recovery,
 )
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
+from sim.cells import Config
+from sim.chemistry import Chemistry, compile_catalog
+from sim.fluids.flow import enable_flow
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gates.json"
 CYCLE_EVENT_FIELDS = (

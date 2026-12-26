@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import Chemistry
+
+from sim.cells import Cells, Config
+from sim.chemistry import Chemistry
 
 __all__ = ["cells_from_material", "rot_point", "rotate_grid", "rotate_mask", "validate_square_side"]
 

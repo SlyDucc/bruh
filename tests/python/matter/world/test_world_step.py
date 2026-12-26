@@ -11,7 +11,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _schedule_helpers import _count_primitives
-from matter_physics import native
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
@@ -20,6 +19,7 @@ from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cy
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
 from evolutionary_neural_networks.matter.world.rollout import _run_steps_static_int
 from evolutionary_neural_networks.matter.world.step import alive_means, food_energy_gain
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("worldstep")  # own group: no fixtures shared with "world"
 

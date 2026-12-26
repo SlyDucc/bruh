@@ -9,8 +9,6 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells
-from matter_physics.step import DEFAULT_PASSES, run_ticks
 
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.world import act_step, alive_means, settle_step
@@ -20,6 +18,8 @@ from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 from evolutionary_neural_networks.viewer.sandbox.step_gate import StepGate
+from sim.cells import Cells
+from sim.step import DEFAULT_PASSES, run_ticks
 
 logger = logging.getLogger(__name__)
 
