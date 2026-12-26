@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -407,7 +408,8 @@ def _non_race_fitness(ctx, args, genomes, food, alive):
         return food_per, alive_per, food_per + args.survival_weight * alive_per
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
     scores = stage1_score_matrix(food, alive, np.asarray(hidden, dtype=np.float64), args).mean(axis=0)
-    return food_per, alive_per, scores
+    # Rank checkpoint candidates at the same precision as the saved population and the elite sort.
+    return food_per, alive_per, scores.astype(np.float32)
 
 
 def train_step(ctx, gen: int, genomes):
@@ -506,17 +508,16 @@ def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, pre
     return {f"{prefix}_food_plastic": plastic}, timings
 
 
-def evaluate_best(ctx, gen: int, best_single, genomes):
-    """Score the generation's best genome on validation seeds, with optional knockout and per-eval holdout."""
+def evaluate_best(ctx, gen: int, best_single, genomes, candidate_idx=None):
+    """Use the selected slot in shared worlds because identical genomes can start at different spawns."""
     args = ctx.args
-    foods, timings = _score_worlds(ctx, gen, best_single, genomes, ctx.eval_pairs, phase="validation", prefix="eval")
+    score = partial(_score_worlds, ctx, gen, best_single, genomes, candidate_idx=candidate_idx)
+    foods, timings = score(ctx.eval_pairs, phase="validation", prefix="eval")
     eval_plastic = foods["eval_food_plastic"]
     eval_knockout = foods.get("eval_food_knockout")
     payload: tuple = (eval_plastic, eval_knockout)
     if ctx.holdout_pairs and args.holdout_every_eval:
-        holdout, holdout_timings = _score_worlds(
-            ctx, gen, best_single, genomes, ctx.holdout_pairs, phase="holdout", prefix="holdout"
-        )
+        holdout, holdout_timings = score(ctx.holdout_pairs, phase="holdout", prefix="holdout")
         foods.update(holdout)
         timings.update(holdout_timings)
         payload = (eval_plastic, eval_knockout, holdout["holdout_food_plastic"], holdout.get("holdout_food_knockout"))
