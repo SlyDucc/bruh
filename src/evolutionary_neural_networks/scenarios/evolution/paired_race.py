@@ -130,8 +130,9 @@ class PairedRace:
         updated, means, ses, ts = self._collect_deltas(arr)
         new_elites, swapped, report_rel = self._choose_elites(idx, updated, means, ses, ts, arr.shape[0])
         fitness = np.zeros(int(pop), dtype=np.float32)
-        for rank_i, genome_idx in enumerate(new_elites):
-            fitness[genome_idx] = np.float32(100.0 - rank_i)
+        # Keep the historical champion score when every selected challenger still scores above zero.
+        champion_score = max(100, self._elites)
+        fitness[new_elites] = champion_score - np.arange(self._elites, dtype=np.float32)
         metrics = {
             "champ_age": int(self.champ_age),
             "champ_swapped": int(swapped),
