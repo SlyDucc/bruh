@@ -26,9 +26,15 @@ def stagger_ages(cells: Cells, chem: Chemistry, seed: int, max_fraction: float =
     Prevents starting cohorts placed at `age = 0` from aging and rotting in synchronized waves.
     Non-aging materials (`max_age == 0`) keep `age = 0`.
     """
-    cap = jnp.floor(chem.max_age[cells.material].astype(jnp.float32) * jnp.float32(max_fraction)).astype(jnp.int32)
-    key = jax.random.fold_in(jax.random.PRNGKey(int(seed)), 0x5A17)
+    key = jax.random.PRNGKey(int(seed))
+    return cells.replace(age=_initial_ages(cells.material, chem.max_age, key, max_fraction))
+
+
+@jax.jit
+def _initial_ages(material: jax.Array, max_age: jax.Array, key: jax.Array, max_fraction: float) -> jax.Array:
+    """Draw the initial ages in one dispatch, with a new key for each world."""
+    cap = jnp.floor(max_age[material].astype(jnp.float32) * jnp.float32(max_fraction)).astype(jnp.int32)
+    key = jax.random.fold_in(key, 0x5A17)
     # Draw in [0, 1) and scale per cell so every material uses its own `max_age` cap in one vector op.
-    scaled = jnp.floor(jax.random.uniform(key, cells.material.shape, dtype=jnp.float32) * cap.astype(jnp.float32))
-    age = jnp.where(cap > 1, scaled, jnp.float32(0.0)).astype(jnp.uint8)
-    return cells.replace(age=age)
+    scaled = jnp.floor(jax.random.uniform(key, material.shape, dtype=jnp.float32) * cap.astype(jnp.float32))
+    return jnp.where(cap > 1, scaled, jnp.float32(0.0)).astype(jnp.uint8)

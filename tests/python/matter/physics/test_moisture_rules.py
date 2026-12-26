@@ -90,3 +90,13 @@ def test_hydrate_seeds_only_powder_up_to_the_requested_saturation(chem: Chemistr
     for name, expected in (("soil", 89), ("clay", 108), ("sand", 45), ("wood", 40), ("rock", 40)):
         cells_of_kind = np.asarray(cells.material) == chem.names.index(name)
         np.testing.assert_array_equal(out[cells_of_kind], expected)
+
+
+def test_hydrate_uses_the_current_capacity_and_saturation(chem: Chemistry) -> None:
+    soil = chem.names.index("soil")
+    cells = initial_cells(Config(4, 4, 4), chem)
+    cells = cells.replace(material=cells.material.at[1, 1, 1].set(soil))
+    for capacity, saturation, expected in ((1.0, 1.0, 255), (0.4, 1.0, 102), (0.4, 0.5, 51)):
+        catalog = chem.replace(water_capacity=chem.water_capacity.at[soil].set(capacity))
+        wet = hydrate_cells(cells, catalog, steps=0, ground_saturation=saturation)
+        assert int(wet.moisture[1, 1, 1]) == expected

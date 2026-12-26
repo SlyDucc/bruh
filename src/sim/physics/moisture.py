@@ -30,5 +30,13 @@ def hydrate_cells(
     if not native.enabled(cells, chem, key):
         hydrate = native.reference_function("physics.moisture", "hydrate_cells")
         return hydrate(cells, chem, steps=steps, ground_saturation=ground_saturation, seed=seed)
-    state = native.direct(native.Operation.HYDRATE, cells, chem, key, 0, iterations=max(0, n_steps), saturation=sat)
-    return cells.replace(moisture=state.moisture)
+    # The native descriptor needs static material names. Keep the numeric tables as runtime inputs.
+    water = _hydrate(cells, chem.replace(names=()), chem.names, key, max(0, n_steps), sat)
+    return cells.replace(moisture=water)
+
+
+@jax.jit(static_argnames=("names", "steps"))
+def _hydrate(cells: Cells, tables: Chemistry, names: tuple[str, ...], key: jax.Array, steps: int, saturation: float):
+    chem = tables.replace(names=names)
+    state = native.direct(native.Operation.HYDRATE, cells, chem, key, 0, iterations=steps, saturation=saturation)
+    return state.moisture

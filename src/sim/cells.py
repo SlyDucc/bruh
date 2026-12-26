@@ -181,7 +181,14 @@ def initial_cells(config: Config, chem: Chemistry) -> Cells:
     """
     shell_id = chem.names.index("bedrock")
     air_id = chem.names.index("air")
-    size_x, size_y, size_z = config.size_x, config.size_y, config.size_z
+    shape = (config.size_x, config.size_y, config.size_z)
+    return _initial_cells(shape, shell_id, air_id, chem.start_temp)
+
+
+@jax.jit(static_argnames=("shape", "shell_id", "air_id"))
+def _initial_cells(shape: tuple[int, int, int], shell_id: int, air_id: int, start_temp: jax.Array) -> Cells:
+    """Build the shell and allocate the fields in one dispatch for a given layout."""
+    size_x, size_y, size_z = shape
     index_x = jnp.arange(size_x)[:, None, None]
     index_y = jnp.arange(size_y)[None, :, None]
     index_z = jnp.arange(size_z)[None, None, :]
@@ -194,17 +201,17 @@ def initial_cells(config: Config, chem: Chemistry) -> Cells:
         | (index_z == size_z - 1)
     )
     material = jnp.where(is_shell, shell_id, air_id).astype(jnp.uint8)
-    temp = chem.start_temp[material].astype(jnp.bfloat16)
+    temp = start_temp[material].astype(jnp.bfloat16)
     half_shape = (size_x // 2, size_y // 2, size_z // 2)
     return Cells(
         material=material,
         dig_progress=jnp.zeros_like(material),
         moisture=jnp.zeros_like(material),
         temp=temp,
-        charge=jnp.zeros((size_x, size_y, size_z), dtype=jnp.int8),
-        burn=jnp.zeros((size_x, size_y, size_z), dtype=jnp.uint8),
-        age=jnp.zeros((size_x, size_y, size_z), dtype=jnp.uint8),
-        light=jnp.zeros((size_x, size_y, size_z), dtype=jnp.bfloat16),
+        charge=jnp.zeros(shape, dtype=jnp.int8),
+        burn=jnp.zeros(shape, dtype=jnp.uint8),
+        age=jnp.zeros(shape, dtype=jnp.uint8),
+        light=jnp.zeros(shape, dtype=jnp.bfloat16),
         odor=jnp.zeros(half_shape, dtype=jnp.bfloat16),
         sound=jnp.zeros(half_shape, dtype=jnp.bfloat16),
     )
