@@ -59,7 +59,8 @@ def test_hearing(chem) -> None:
     heard = _ear_scalars(one_channel, cfg)[0]
     assert heard.shape == (4,)
     np.testing.assert_allclose(heard[:2], [np.tanh(0.3 * near), 0], rtol=1e-5)
-    np.testing.assert_array_equal(_ear_scalars(bodies, BodyConfig(signal_channels=2, allow_hear=False)), 0)
+    silent = np.asarray(_ear_scalars(bodies, BodyConfig(signal_channels=2, allow_hear=False)))
+    assert silent.tobytes() == bytes(silent.nbytes)  # A negative zero reveals a sign to a deaf listener.
 
 
 def test_rays_turn_with_the_body(chem) -> None:

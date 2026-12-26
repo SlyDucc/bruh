@@ -38,8 +38,8 @@ def test_vocal_cost_matches_replay():
     np.testing.assert_array_equal(feedback, expected_feedback)
 
 
-def _hear(chem, calls, capacity):
-    body = BodyConfig(signal_channels=2, hearing_radius=12.0)
+def _hear(chem, calls, capacity, *, allow_hear=True):
+    body = BodyConfig(signal_channels=2, hearing_radius=12.0, allow_hear=allow_hear)
     cfg = WorldConfig(Config(8, 6, 28), body=body, max_agents=capacity)
     live = len(calls)
     positions = [(3, 1, 3), (3, 1, 24), (2, 1, 3), (3, 1, 21)][:live]
@@ -71,3 +71,8 @@ def test_solitary_listener_hears_the_same_silence_with_an_empty_slot():
     alone = _hear(chem, calls, 1)
     np.testing.assert_array_equal(alone, 0)
     assert alone.tobytes() == _hear(chem, calls, 2).tobytes()
+
+
+def test_deaf_listeners_cannot_read_signal_or_direction_sign_bits():
+    ears = _hear(compile_catalog(), [(0.5, -0.5), (-0.5, 0.5)], 2, allow_hear=False)
+    assert ears.tobytes() == bytes(ears.nbytes)
