@@ -117,11 +117,15 @@ SIM_HD inline float direction_component(float value, float total) {
 
 SIM_HD inline void hear(const ReadScene& scene, int agent, float* out) {
   const int channels = scene.env.body.signal_channels;
+  // Multiplying by zero would preserve the signs of the call and its direction.
+  if (!scene.perception.allow_hear) {
+    for (int c = 0; c < channels + 2; ++c) out[c] = 0.f;
+    return;
+  }
   const auto& bodies = scene.bodies;
   const Frame frame(bodies, agent);
   const float radius = fmaxf(scene.perception.hearing_radius, 1e-6f);
-  const bool tf32 = uses_tf32(scene.env.agents, channels);
-  for (int c = 0; c < channels; ++c) out[c] = scene.env.agents == 1 ? 0.f * bodies.signal[c] : 0.f;
+  for (int c = 0; c < channels; ++c) out[c] = 0.f;
   float total = 0.f, mean_x = 0.f, mean_z = 0.f;
   for (int i = 0; i < scene.env.agents; ++i) {
     if (i == agent || !bodies.alive[i]) continue;
@@ -132,14 +136,10 @@ SIM_HD inline void hear(const ReadScene& scene, int agent, float* out) {
     const float distance = signal_root(dx * dx + dy * dy + dz * dz);
     if (distance > 2.f * radius) continue;
     const float attenuation = divide(1.f, scene.env.chem.multiply_add(distance, 1.f / radius, 1.f));
-    const float gain = signal_operand(attenuation, tf32);
     float energy = 0.f;
     const auto* signal = bodies.signal + static_cast<size_t>(i) * channels;
     for (int c = 0; c < channels; ++c) {
-      // Small CPU matrix products switch to a separate multiply at these widths.
-      const float value = signal_operand(signal[c], tf32);
-      out[c] = scene.env.agents >= 9 && scene.env.agents <= 12 ? out[c] + gain * value
-                                                               : scene.env.chem.multiply_add(gain, value, out[c]);
+      out[c] = scene.env.chem.multiply_add(attenuation, signal[c], out[c]);
       // The first pair rounds the second square before adding the first.
       const int j = channels > 1 && c < 2 ? 1 - c : c;
       energy = scene.env.chem.multiply_add(signal[j], signal[j], energy);
@@ -153,12 +153,9 @@ SIM_HD inline void hear(const ReadScene& scene, int agent, float* out) {
       mean_z = scene.env.chem.multiply_add(weight, divide(dz, horizontal), mean_z);
     }
   }
-  for (int c = 0; c < channels; ++c) out[c] = tf32 ? tanhf(out[c]) : activation(out[c]);
+  for (int c = 0; c < channels; ++c) out[c] = activation(out[c]);
   out[channels] = direction_component(mean_x * frame.fx + mean_z * frame.fz, total);
   out[channels + 1] = direction_component(mean_x * (-frame.fz) + mean_z * frame.fx, total);
-  if (!scene.perception.allow_hear) {
-    for (int c = 0; c < channels + 2; ++c) out[c] *= 0.f;
-  }
 }
 
 // One tile owns one row of the near patch and one pooled cell or ray. The
