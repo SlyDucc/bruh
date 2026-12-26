@@ -121,6 +121,7 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     `before` and `after` are the `Cells` on both sides of one world step.
 
     Flooding can follow the dig in the same step, but placement needs water in the previous carry.
+    Placement comes before physics, so the seed can already be a plant at the end of that step.
 
     Follow the placed seed when matter moves it, while it is the only loose seed in the world. Every new plant grows
     from a seed, so the plant that replaces it is its sprout. Forget a seed that goes without a new plant, or that
@@ -134,14 +135,17 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     earth = (original == material_id(chem, "clay")) | (original == material_id(chem, "soil"))
     dug = dug | jnp.any(dig & earth & (y == 3) & berm_mask[x, z])
     flooded = _flooded(before, after, chem, berm_mask, terrace_mask)
-    qualified = wet & place & (deposited == seed) & (y == 3) & terrace_mask[x, z]
+    planted = place & (deposited == seed)
+    qualified = wet & jnp.any(planted & (y == 3) & terrace_mask[x, z])
     was_seed, is_seed = before.material == seed, after.material == seed
-    loose, left = jnp.sum(was_seed), jnp.sum(is_seed)
+    sole_seed = jnp.sum(was_seed) + jnp.sum(planted) == 1
+    tracked = (pending | qualified) & sole_seed
+    left = jnp.sum(is_seed)
     grew = jnp.sum(after.material == plant) > jnp.sum(before.material == plant)
     same = jnp.max(after.age * is_seed) >= jnp.max(before.age * was_seed)
-    sprouted = sprouted | (pending & (loose == 1) & (left == 0) & grew)
-    pending = (pending | (jnp.any(qualified) & (loose == 0))) & (left == 1) & same
-    return dug, wet | (dug & flooded), placed | jnp.any(qualified), sprouted, pending
+    sprouted = sprouted | (tracked & (left == 0) & grew)
+    pending = tracked & (left == 1) & same
+    return dug, wet | (dug & flooded), placed | qualified, sprouted, pending
 
 
 def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
