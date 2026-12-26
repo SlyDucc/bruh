@@ -13,6 +13,7 @@ from evolutionary_neural_networks.scenarios.evolution.selection import top_genom
 from evolutionary_neural_networks.scenarios.stage_common import grouped
 
 __all__ = [
+    "FINALIST_PLACEMENT_OFFSET",
     "apply_mutation_overrides",
     "placed_subset",
     "run_stage1_paired",
@@ -21,6 +22,7 @@ __all__ = [
     "survival_stats",
 ]
 
+FINALIST_PLACEMENT_OFFSET = 101
 _MUTATION_FIELDS = ("mut_add_conn", "mut_del_conn", "mut_add_neuron", "mut_del_neuron")
 
 
@@ -63,8 +65,9 @@ def placed_subset(ctx, gen: int, genomes, indices: np.ndarray, pairs):
     args = ctx.args
     n = len(indices)
     subset = jax.tree.map(lambda x: x[indices], genomes)
-    order = population_order(args.seed + 101, gen, n)
-    slots = [slot_order(args.seed + 101, gen, seed, args.agents_per_world) for seed, _key in pairs]
+    placement_seed = args.seed + FINALIST_PLACEMENT_OFFSET
+    order = population_order(placement_seed, gen, n)
+    slots = [slot_order(placement_seed, gen, seed, args.agents_per_world) for seed, _key in pairs]
     placed = jax.tree.map(lambda x: x[order], subset)
     food, alive = ctx.evaluator.episode(
         ctx.brain, grouped(placed, n // args.agents_per_world, args.agents_per_world), pairs, slot_orders=slots
