@@ -20,6 +20,7 @@ from evolutionary_neural_networks.scenarios.evaluation.comm import CommEvaluator
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage2 import Stage2Evaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evaluator
+from evolutionary_neural_networks.scenarios.evolution.placement import slot_order
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
 from evolutionary_neural_networks.viewer import replay, runs
@@ -67,6 +68,28 @@ def test_stage1_replay_starts_like_training(chem):
     evaluator = ForagingEvaluator(chem, sim._world_cfg, sim.limit, worlds, options["spawn"])
     states = evaluator._seed_worlds(list(zip(*_training_schedule(), strict=True)), sim._brain, groups=2)
     _assert_same(sim.initial, states, INDEX * 2)
+
+
+@pytest.mark.parametrize(
+    "mode, placement_seed, groups",
+    [
+        ({"selection": "memory"}, SEED, 2),
+        ({"paired_gate": True}, SEED, 2),
+        ({"finalists": 4, "finalist_seeds": 1}, SEED, 2),
+        ({"finalists": 4, "finalist_seeds": 2}, SEED + 101, 1),
+    ],
+    ids=["memory", "paired", "screening", "finalists"],
+)
+def test_stage1_replay_preserves_shuffled_spawns(chem, mode, placement_seed, groups):
+    extra = mode.get("finalist_seeds", 0)
+    options = dict(OPTIONS["stage1"], seed=SEED, seeds=SEEDS - extra, **mode)
+    sim = _replay("stage1", options)
+    worlds = EnvironmentMix.from_options("patchwork", options["region_side"], "")
+    evaluator = ForagingEvaluator(chem, sim._world_cfg, sim.limit, worlds, options["spawn"])
+    seed, key = stage_common.train_worlds(SEED, GEN, options["seeds"], extra, 10_000)[INDEX]
+    order = slot_order(placement_seed, GEN, seed, options["agents_per_world"])
+    states = evaluator._seed_worlds([(seed, key)], sim._brain, groups, slot_orders=[order])
+    _assert_same(sim.initial, states, 0)
 
 
 def test_stage3_replay_starts_like_training(chem):
