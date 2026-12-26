@@ -2,14 +2,19 @@
 
 import runpy
 import tomllib
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import jax
 import pytest
 
+from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.evaluation import foraging as foraging_eval
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
+from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 
 HERE = Path(__file__).resolve().parent
@@ -45,11 +50,8 @@ def test_scheduled_ticks_count_conditions_and_final_holdout():
     assert ticks(args)[-1] == 4 * train + 6 * (validation + holdout)
 
 
-def test_viewer_reuses_step():
-    sim = MatterSimulation(MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2, physics_ticks=1))
-    sim.step_once()
-    step = sim._step_fn
-    assert hasattr(step, "_cache_size"), "The viewer must keep its jitted step between frames (issue 278)"
+@contextmanager
+def _backend_compiles():
     events = []
 
     def record(name, duration, **kwargs):
@@ -58,10 +60,28 @@ def test_viewer_reuses_step():
 
     jax.monitoring.register_event_duration_secs_listener(record)
     try:
-        sim.step_once()
-        sim.step_once()
+        yield events
     finally:
         jax.monitoring.unregister_event_duration_listener(record)
+
+
+@pytest.mark.parametrize("architecture", ["growing", "gru"])
+def test_fresh_brains_with_equal_config_reuse_the_population_initializer(architecture):
+    config = replace(matter_brain_config(hidden_max=2), architecture=architecture)
+    jax.block_until_ready(random_population(make_brain(config), 2, 7))
+    with _backend_compiles() as events:
+        jax.block_until_ready(random_population(make_brain(config), 2, 8))
+    assert not events
+
+
+def test_viewer_reuses_step():
+    sim = MatterSimulation(MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2, physics_ticks=1))
+    sim.step_once()
+    step = sim._step_fn
+    assert hasattr(step, "_cache_size"), "The viewer must keep its jitted step between frames (issue 278)"
+    with _backend_compiles() as events:
+        sim.step_once()
+        sim.step_once()
     assert sim._step_fn is step
     assert step._cache_size() == BUDGET["compilations_per_shape"]
     assert not events
