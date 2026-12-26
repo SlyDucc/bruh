@@ -197,7 +197,8 @@ def test_upgrade_genome_io_grows_hidden_max_preserving_rollout() -> None:
         upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
 
 
-def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain() -> None:
+@pytest.mark.parametrize("packed", [False, True], ids=["raw", "packed"])
+def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain(packed: bool) -> None:
     old_cfg = matter_brain_config(
         GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=32, GROW_LIFETIME_RIGL=False
     )
@@ -211,12 +212,16 @@ def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain() -> None:
     genome["conn_mask"] = genome["conn_mask"].at[0, 0].set(1.0).at[4, old_brain.n_in].set(1.0)
     genome["w0"] = genome["w0"].at[0, 0].set(0.5).at[4, old_brain.n_in].set(-0.5)
     genome["log_noise"] = jnp.asarray(-jnp.inf, jnp.float32)
-    prepared = old_brain.prepare(genome)
-    upgraded = upgrade_genome_io(prepared, old_cfg, new_cfg, jax.random.PRNGKey(5))
+    if packed:
+        genome = old_brain.prepare(genome)
+    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(5))
 
     obs = _obs().replace(spatial=jnp.ones((54, 10), jnp.float32) * 0.25)
-    act_old, _ = old_brain.apply(prepared, old_brain.initialize_carry(jax.random.PRNGKey(1), None), obs)
+    act_old, _ = old_brain.apply(genome, old_brain.initialize_carry(jax.random.PRNGKey(1), None), obs)
     act_new, _ = new_brain.apply(upgraded, new_brain.initialize_carry(jax.random.PRNGKey(1), None), obs)
-    assert upgraded["syn"]["src"].shape == (64,)
-    assert upgraded["syn"]["dst"].shape == (64,)
+    assert np.any(act_old.logits)
     np.testing.assert_allclose(np.asarray(act_new.logits), np.asarray(act_old.logits), atol=1e-5)
+    assert upgraded.keys() == genome.keys()
+    if packed:
+        assert upgraded["syn"]["src"].shape == (64,)
+        assert upgraded["syn"]["dst"].shape == (64,)
