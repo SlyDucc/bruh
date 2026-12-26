@@ -236,7 +236,9 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
     rows, columns, per-node vectors, hormone matrices, and synapse-list
     indices. New input columns and new output entries are zero-filled, and
     every output slot is active in `node_mask`, so the upgraded genome
-    hand-wires nothing new. Raises `ValueError` when the new config shrinks
+    hand-wires nothing new. Unpacked genomes stay unpacked.
+
+    Raises `ValueError` when the new config shrinks
     `n_in`, `h_max`, or `n_out`, when it changes the sight inputs (they come
     before the scalar inputs, so every later index would move), or when a
     leaf cannot be embedded without dropping entries.
@@ -248,7 +250,9 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
     _check_layout(old_brain, new_brain)
-    template = new_brain.prepare(new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg)))
+    template = new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg))
+    if "syn" in genome:
+        template = new_brain.prepare(template)
     old_h, new_h = int(old_brain.h_max), int(new_brain.h_max)
     old_out, old_n_in, new_n_in = int(old_brain.n_out), int(old_brain.n_in), int(new_brain.n_in)
 
