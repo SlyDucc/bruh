@@ -87,6 +87,12 @@ JAX_PLATFORMS=cuda .venv/bin/python experiments/benchmarks/sim_physics.py \
   --scope generation --steps 4000 --reps 7 --out experiments/results/sim/generation.json
 ```
 
+Use `--architecture` with `--scope generation` or with `experiments/gates/gate5_speed.py`.
+Choose `growing` (the default), `gru`, `gru_memory`, `lstm`, or `transformer`.
+The native benchmark repeats one generation on the same worlds and genomes.
+It reports the bytes per genome, the bytes of brain state per agent, and the rates at the median generation time.
+Gate 5 passes the new population to the next generation.
+
 ### Compare with JAX
 
 Use the historical implementation to investigate changes. The physical rules take priority when an old result is wrong.

@@ -19,9 +19,8 @@ import jax.numpy as jnp
 import jaxlib
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population
@@ -66,9 +65,9 @@ def physics(args, chem, grid):
 
 def generation(args, chem, grid):
     config = WorldConfig(grid=grid, physics_ticks=args.ticks, max_agents=args.agents, fluid_flow=args.fluid)
-    brain_cfg = matter_brain_config()
-    brain = GrowingBrain(brain_cfg)
-    mutate = growing_mutator(brain_cfg)
+    brain_cfg = matter_brain_config(architecture=args.architecture)
+    brain = make_brain(brain_cfg)
+    mutate = make_mutator(brain_cfg)
     states = []
     for w in range(args.worlds):
         seed = FIRST_SEED + w
@@ -205,6 +204,13 @@ def run(args, report):
     workload = generation if args.scope == "generation" else physics
     inputs, build = workload(args, chem, Config(*args.grid))
     jax.block_until_ready(inputs)
+    if args.scope == "generation":
+        states, genomes, _ = inputs
+        bodies = args.worlds * args.agents
+        population = bodies // args.seeds
+        report["population"] = population
+        report["genome_bytes"] = sum(x.nbytes for x in jax.tree.leaves(genomes)) // population
+        report["carry_bytes"] = sum(x.nbytes for x in jax.tree.leaves(states.brain_carry)) // bodies
     report["inputs"] = save_inputs(inputs, args.out.with_suffix(".inputs.npz"))
     names = ["jax", "native"] if args.compare_jax else ["native"]
     executables = {}
@@ -275,12 +281,16 @@ def measure(args, report, names, executables, inputs, reference):
         samples = report[name]["samples_ms"]
         q1, median, q3 = statistics.quantiles(samples, method="inclusive")
         report[name].update(median_ms=median, iqr_ms=q3 - q1, range_ms=[min(samples), max(samples)])
+        if args.scope == "generation":
+            report[name]["generations_per_sec"] = 1000 / median
+            report[name]["world_steps_per_sec"] = args.worlds * args.steps * 1000 / median
         print(f"{name} median {median:.3f} ms, IQR {q3 - q1:.3f} ms, range {min(samples):.3f}..{max(samples):.3f} ms")
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scope", choices=["generation", "physics"], default="physics")
+    parser.add_argument("--architecture", choices=ARCHITECTURES, help="brain for --scope generation (default: growing)")
     parser.add_argument("--grid", type=int, nargs=3, default=[32, 16, 32])
     parser.add_argument("--worlds", type=int, default=64)
     parser.add_argument("--agents", type=int, default=4)
@@ -294,15 +304,22 @@ def main():
     parser.add_argument("--compare-jax", action="store_true", help="Time the historical code only if its outputs match")
     parser.add_argument("--profile")
     parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if min(args.worlds, args.agents, args.seeds, args.ticks, args.steps, args.warmup) < 1 or args.reps < 5:
         parser.error("positive sizes and at least five repetitions required")
-    if args.scope == "generation" and (
-        args.worlds % args.seeds or not 0 < args.elites < args.worlds * args.agents // args.seeds
-    ):
-        parser.error("require whole seed groups and a population larger than the elite count")
+    if args.scope == "generation":
+        args.architecture = args.architecture or "growing"
+        if args.worlds % args.seeds or not 0 < args.elites < args.worlds * args.agents // args.seeds:
+            parser.error("require whole seed groups and a population larger than the elite count")
+    elif args.architecture is not None:
+        parser.error("--architecture requires --scope generation")
+    return args
+
+
+def main():
+    args = parse_args()
     if native._library is None:
-        parser.error("Build the Sim bindings before benchmarking")
+        raise SystemExit("Build the Sim bindings before benchmarking")
     start = time.monotonic()
     args.out.parent.mkdir(parents=True, exist_ok=True)
     report = {

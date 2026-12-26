@@ -8,8 +8,7 @@ Use --parallel-actions to measure the rounds from ADR 0025.
 
 The retired training loop drove the bench arena and cannot run matter worlds.
 This script calls run_steps, reduces fitness over seeds and calls scenarios.evolution.evolve.evolve_population
-for elite selection and mutation. It uses the growing-aware mutator from brains.mutate because
-plain Gaussian noise would corrupt the binary masks in a GrowingBrain genome.
+for elite selection and mutation. The brain registry supplies the selected architecture and its mutator.
 
 Episode fitness sums the stacked reward deltas and adds final energy.
 The static step count lets run_steps return the full stack without another scan.
@@ -27,9 +26,8 @@ import jax.numpy as jnp
 import numpy as np
 from gate5_probes import compare_generations, emit_report, flow_cost, movement_activity, timed, world_genomes
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
 from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population
@@ -47,6 +45,7 @@ DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_
 def parse_args(argv=None):
     """Parse the Gate 5 measurement arguments, with `--smoke` overrides."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=ARCHITECTURES, default="growing", help="brain to evolve")
     parser.add_argument("--pop", type=int, default=sizes.POP, help="population size; must divide by --agents-per-world")
     parser.add_argument("--agents-per-world", type=int, default=sizes.AGENTS_PER_WORLD, help="agents sharing one world")
     parser.add_argument("--seeds", type=int, default=sizes.SEEDS, help="evaluation seeds per generation")
@@ -82,6 +81,8 @@ def parse_args(argv=None):
         parser.error("--compare-move requires a positive capacity")
     if args.out is None:
         args.out = _report_path(args)
+        if args.architecture != "growing":
+            args.out = args.out.with_stem(f"{args.out.stem}_{args.architecture}")
     if args.smoke:
         args.pop = 16
         args.agents_per_world = 4
@@ -151,8 +152,8 @@ def _setup_run(args):
     groups = args.pop // args.agents_per_world
     worlds = groups * args.seeds
     chem = compile_catalog()
-    brain_cfg = matter_brain_config()
-    brain = GrowingBrain(brain_cfg)
+    brain_cfg = matter_brain_config(architecture=args.architecture)
+    brain = make_brain(brain_cfg)
     world_cfg = WorldConfig(
         grid=Config(*args.grid),
         body=BodyConfig(parallel_actions=args.parallel_actions),
@@ -161,7 +162,7 @@ def _setup_run(args):
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
     )
-    mutate_fn = growing_mutator(brain_cfg)
+    mutate_fn = make_mutator(brain_cfg)
     states = _initial_states(world_cfg, chem, brain, worlds, args.agents_per_world)
     genomes = random_population(brain, args.pop, 0)
 
@@ -257,7 +258,7 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
         "bar_minutes": args.bar_minutes,
         "meets_bar_on_this_device": bool(projected_minutes <= args.bar_minutes),
         "smoke": bool(args.smoke),
-        "note": "measures matter.world.run_steps + elite selection + growing mutation; plasticity on",
+        "note": "Measures run_steps, elite selection and mutation with the selected brain's usual learning settings.",
     }
     print(f"device: {report['device']}")
     print(f"worlds: {worlds}  world_steps_per_gen: {world_steps_per_gen}")
