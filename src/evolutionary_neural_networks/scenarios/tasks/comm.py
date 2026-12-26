@@ -258,7 +258,7 @@ def _scan_update(carry, offset, ctx, genome_s, genome_l, rng_key, west, east, el
     seq = seq.at[nclip].set(jnp.where(take, drawn, seq[nclip]))
     side_next = jnp.where(take, drawn, side)
     reset = lambda st: _trial_reset(st, side_next, ctx, start, elig, west, east)  # noqa: E731
-    nxt = jax.lax.cond(end, reset, lambda st: st, nxt)
+    nxt = jax.lax.cond(take, reset, lambda st: st, nxt)
     zero_b = jnp.zeros((), jnp.bool_)
     tidx2, sit2 = jnp.where(end, nidx, tidx), jnp.where(end, jnp.int32(0), sit + 1)
     acc2, ch2, co2 = (
@@ -268,7 +268,8 @@ def _scan_update(carry, offset, ctx, genome_s, genome_l, rng_key, west, east, el
     )
     al2 = alive_sum + alive_now.astype(jnp.float32)
     sig_sum, sig_n = sig_sum.at[tidx].add(sig.astype(jnp.float32), mode="drop"), sig_n.at[tidx].add(1.0, mode="drop")
-    return (nxt, c_s, c_l, tidx2, sit2, side_next, acc2, ch2, co2, tf, tc, tch, seq, al2, sig_sum, sig_n), None
+    updated = (nxt, c_s, c_l, tidx2, sit2, side_next, acc2, ch2, co2, tf, tc, tch, seq, al2, sig_sum, sig_n)
+    return updated, end & ~take
 
 
 def _finalize_metrics(final):
@@ -278,7 +279,7 @@ def _finalize_metrics(final):
 
 
 def prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
-    """Share the initial carry and trial transition between evaluation and playback."""
+    """Return the initial carry, a transition that flags the last trial's end, and the step limit."""
     if int(state.bodies.pos.shape[0]) != 2:
         raise ValueError("comm rollout needs exactly 2 agents (scout, listener)")
     carry_s = ctx.brain_scout.initialize_carry(jax.random.split(state.key, 2)[1], None)
@@ -316,8 +317,13 @@ def prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ct
 
 
 def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
-    init, scan_body, total = prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ctx)
-    final, _ = jax.lax.scan(scan_body, init, jnp.arange(total, dtype=jnp.int32), unroll=1)
+    init, transition, _ = prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ctx)
+
+    def advance(pair):
+        carry, _ = pair
+        return transition(carry, carry[0].step - state.step)
+
+    final, _ = jax.lax.while_loop(lambda pair: ~pair[1], advance, (init, jnp.bool_(False)))
     return _finalize_metrics(final)
 
 
@@ -349,8 +355,8 @@ def make_comm_rollout(
     `scout_sig_mean` has shape `(W, trials, K)`, because the food side changes from trial to trial.
     Scout brain drives agent 0 and can only signal, listener agent 1 (listener carry from `state.brain_carry[1]`;
     scout carry inits from `state.key`). Choice seals at first chamber entry. The first meal,
-    a wrong choice or timeout ends a trial. Bodies reset, fruit refills for the redrawn side
-    (`food_side_draw(rng_keys[w], t)`), carries persist."""
+    a wrong choice or timeout ends a trial. Between trials, bodies reset, fruit refills for the redrawn side
+    (`food_side_draw(rng_keys[w], t)`) and carries persist. Survival and memory stop at the final trial's end."""
     steps_per_trial, trials = int(steps_per_trial), int(trials)
     if steps_per_trial < 1 or trials < 1:
         raise ValueError("steps_per_trial and trials must be 1 or more")
