@@ -34,8 +34,10 @@ def test_replacement_first_observation_and_neighbor_reward(sim, monkeypatch):
     slots = {id(entry[1]): slot for slot, entry in sim._state._brains.items()}
 
     def capture(agent):
-        def apply(params, carry, obs):
-            observed[slots[id(params)]] = float(obs.reward_delta)
+        def apply(params, carry, obs, index):
+            slot = slots[id(params)]
+            assert index == slot
+            observed[slot] = float(obs.reward_delta[index])
             return BrainAction(logits=jnp.zeros(13)), carry
 
         return apply
