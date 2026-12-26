@@ -109,6 +109,10 @@ jobs:
           ctest --test-dir build/sensors --output-on-failure
       - name: Check native schedules, world independence, and agent outputs
         run: .venv/bin/python -m pytest tests/sim
+      - name: Check heat and charge rounding with AVX2
+        env:
+          XLA_FLAGS: --xla_cpu_max_isa=AVX2
+        run: .venv/bin/python -m pytest tests/sim/test_native.py::test_heat_and_charge_rounding
       - name: Check irrigation and dam flow with and without evaporation, without a JAX archive
         run: >-
           env -u SIM_REFERENCE .venv/bin/python -m pytest --runslow

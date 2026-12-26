@@ -35,7 +35,7 @@ def _maybe_upgrade(genome: dict, loaded_cfg: BrainConfig, key):
     if new_cfg == loaded_cfg:
         return genome, loaded_cfg
     upgraded = upgrade_genome_io(genome, loaded_cfg, new_cfg, key)
-    # The upgrade template also holds packed synapses, which the brain builds itself from the saved leaves.
+    # Older checkpoints can omit genes whose defaults differ from a zero-filled template.
     return {name: leaf for name, leaf in upgraded.items() if name in genome}, new_cfg
 
 

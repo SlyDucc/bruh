@@ -207,12 +207,12 @@ def test_compaction_rejects_non_positive_bucket_sizes(chem):
         ChunkedRollout(chem, cfg, 16, chunk_steps=8, compact_sizes=(0, 4))
 
 
-def test_rollout_credits_only_retained_fruit_energy(chem, canonical_logit_brain):
+def _fruit_inputs(chem, brain):
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
     state = init_world(
         cfg,
         chem,
-        canonical_logit_brain,
+        brain,
         jax.random.PRNGKey(0),
         spawn_pos=np.array([[1, 2, 2], [1, 2, 4]], dtype=np.int32),
     )
@@ -224,10 +224,46 @@ def test_rollout_credits_only_retained_fruit_energy(chem, canonical_logit_brain)
     )
     states = jax.tree.map(lambda x: x[None], state)
     eat = jnp.zeros((1, AGENTS, 13), jnp.float32).at[:, :, 8].set(1.0)
+    return cfg, states, eat
+
+
+def test_rollout_credits_only_retained_fruit_energy(chem, canonical_logit_brain):
+    cfg, states, eat = _fruit_inputs(chem, canonical_logit_brain)
     rollout = ChunkedRollout(chem, cfg, steps=1)
     food, alive = rollout.food_alive(canonical_logit_brain, states, eat)
     np.testing.assert_array_equal(food, [[0.0, 10.0]])
     np.testing.assert_array_equal(alive, [[1, 1]])
+
+
+def test_rollout_distinguishes_same_shape_genomes_with_different_keys(chem):
+    class OptionalAction(_RandomBrain):
+        def apply(self, params, carry, obs):
+            logits = params.get("eat", jnp.zeros((13,), jnp.float32))
+            return BrainAction(logits=logits), carry
+
+    brain = OptionalAction()
+    cfg, states, eat = _fruit_inputs(chem, brain)
+    rollout = ChunkedRollout(chem, cfg, steps=1)
+    for key, gain in (("eat", 10.0), ("idle", 0.0), ("eat", 10.0)):
+        food, _ = rollout.food_alive(brain, states, {key: eat})
+        np.testing.assert_array_equal(food, [[0.0, gain]])
+
+
+def test_rollout_distinguishes_weak_and_strong_parameters(chem):
+    class ThresholdBrain(_RandomBrain):
+        def apply(self, params, carry, obs):
+            # A weak float rounds to the float16 threshold. A strong float stays above it.
+            delta = params - jnp.float16(1.0)
+            logits = jnp.zeros((13,), jnp.float32).at[8].set((delta > 0).astype(jnp.float32))
+            return BrainAction(logits=logits), carry
+
+    brain = ThresholdBrain()
+    cfg, states, _ = _fruit_inputs(chem, brain)
+    rollout = ChunkedRollout(chem, cfg, steps=1)
+    weak = jnp.full((1, AGENTS), 1.0002)
+    for params, gain in ((weak, 0.0), (weak.astype(weak.dtype), 10.0), (weak, 0.0)):
+        food, _ = rollout.food_alive(brain, states, params)
+        np.testing.assert_array_equal(food, [[0.0, gain]])
 
 
 def test_repeated_compaction_keeps_bucket_shapes_and_drops_padding():

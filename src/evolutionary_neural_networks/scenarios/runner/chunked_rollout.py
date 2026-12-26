@@ -169,15 +169,17 @@ class ChunkedRollout:
         return chunk
 
     def _executable(self, brain, length: int, start_step: int, states, genomes):
-        """Return the compiled chunk for this brain, length, schedule residue and input shapes.
+        """Return the compiled chunk for this brain, length, schedule residue and input tree.
 
         The cache keeps each brain beside its executable, so the brain stays alive and its `id` cannot pass to
         another brain that would then run this brain's compiled rollout.
         """
         # CPU branches are cheap. Trace one tick instead of unrolling the whole rate period.
         residue = _schedule_residue(self._cfg, start_step)
-        shapes = tuple((leaf.shape, str(leaf.dtype)) for leaf in jax.tree.leaves((states, genomes)))
-        key = (id(brain), length, residue, shapes)
+        leaves, tree = jax.tree.flatten((states, genomes))
+        # Dictionary keys can select different actions. Weak types change mixed-precision promotion.
+        inputs = tuple((leaf.shape, leaf.dtype, getattr(leaf, "weak_type", False)) for leaf in leaves)
+        key = (id(brain), length, residue, inputs, tree)
         if key not in self._compiled:
             chunk = self._program(brain, length, residue)
             started = time.perf_counter()

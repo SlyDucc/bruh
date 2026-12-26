@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from _charge_oracle import charge_expectations
 from _sim_replay import SPLIT_PASSES
 
 from sim.cells import Config, initial_cells
@@ -305,7 +306,13 @@ def test_heat_and_charge_rounding(chem):
 
             args = cells, keys, ticks
             candidate, reference = paired(jax.vmap(simulate), *args)
-            compare(candidate(*args), reference(*args), f"seed=47 index={index} passes={len(passes)}")
+            context = f"seed=47 index={index} passes={len(passes)}"
+            if passes[-1] is DEFAULT_PASSES[5]:
+                expected, archived = charge_expectations(chem, passes, reference, *args)
+                compare(reference(*args), archived, f"archive {context}")
+                compare(candidate(*args), expected, f"native {context}")
+            else:
+                compare(candidate(*args), reference(*args), context)
 
 
 def test_fallback_for_nonstandard_fields(chem):
