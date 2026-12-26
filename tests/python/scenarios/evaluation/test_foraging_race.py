@@ -20,6 +20,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
     stage1_score_matrix,
     survival_stats,
 )
+from evolutionary_neural_networks.scenarios.evolution.selection import GenerationSelection
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
 from evolutionary_neural_networks.scenarios.stage_common import sensing_body, train_worlds
 
@@ -41,6 +42,22 @@ def test_stage1_score_matrix_default_and_survival_cost_modes():
     surv_args = Namespace(pop=2, steps=4000, food_weight=0.0, survival_weight=1.0, neuron_cost=0.0005)
     expected = alive / 4000.0 - 0.0005 * hidden[None, :]
     np.testing.assert_allclose(stage1_score_matrix(food, alive, hidden, surv_args), expected)
+
+
+def test_neuron_cost_tie_keeps_the_same_checkpoint_and_elite():
+    args = Namespace(pop=2, steps=4000, food_weight=0.0, survival_weight=1.0, neuron_cost=0.0005)
+    config = matter_brain_config(hidden_max=1)
+    nodes = config.n_outputs + 1
+    genomes = {
+        "node_mask": jnp.ones((2, nodes)).at[0, 0].set(0),
+        "conn_mask": jnp.zeros((2, nodes, nodes + 1)).at[:, -1, 0].set(1),
+    }
+    # The second genome survives two more steps and pays exactly two steps for its hidden neuron.
+    alive = np.array([[[27.0], [29.0]]], dtype=np.float32)
+    ctx = SimpleNamespace(brain_cfg=config)
+    _, _, scores = foraging._non_race_fitness(ctx, args, genomes, np.zeros_like(alive), alive)
+    assert GenerationSelection().candidate(scores)[0] == 0
+    np.testing.assert_array_equal(scores, np.full(2, 27 / 4000, np.float32), strict=True)
 
 
 def test_apply_mutation_overrides_and_survival_stats():
