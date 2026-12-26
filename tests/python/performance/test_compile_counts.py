@@ -65,9 +65,11 @@ def _backend_compiles():
         jax.monitoring.unregister_event_duration_listener(record)
 
 
-@pytest.mark.parametrize("architecture", ["growing", "gru"])
-def test_fresh_brains_with_equal_config_reuse_the_population_initializer(architecture):
-    config = replace(matter_brain_config(hidden_max=2), architecture=architecture)
+@pytest.mark.parametrize(
+    "settings", [{}, {"architecture": "gru"}, {"synapse_levels": 7, "synapse_slots": 32}], ids=["growing", "gru", "list"]
+)
+def test_fresh_brains_with_equal_config_reuse_the_population_initializer(settings):
+    config = replace(matter_brain_config(hidden_max=2), **settings)
     jax.block_until_ready(random_population(make_brain(config), 2, 7))
     with _backend_compiles() as events:
         jax.block_until_ready(random_population(make_brain(config), 2, 8))
