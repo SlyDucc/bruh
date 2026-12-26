@@ -56,6 +56,7 @@ class _Terrain:
     top: np.ndarray
     pond_mask: np.ndarray
     pond_top: np.ndarray
+    pond_distance: np.ndarray = field(init=False)
     occupied: set = field(default_factory=set)
 
     def interior(self, x: int, y: int, z: int) -> bool:
@@ -67,17 +68,11 @@ class _Terrain:
     def land_columns(self) -> list[tuple[int, int]]:
         return [(x, z) for x in range(1, self.size_x - 1) for z in range(1, self.size_z - 1)]
 
-    def pond_distance(self, x: int, z: int) -> int:
-        if not self.pond_mask.any():
-            return 99
-        pond_xs, pond_zs = np.nonzero(self.pond_mask)
-        return int(np.max(np.maximum(np.abs(pond_xs - x), np.abs(pond_zs - z)).min(), 0))
-
     def bank_columns(self, max_dist: int) -> list[tuple[int, int]]:
         return [
             (x, z)
             for x, z in self.land_columns()
-            if not self.pond_mask[x, z] and (x, z) not in self.occupied and self.pond_distance(x, z) <= max_dist
+            if not self.pond_mask[x, z] and (x, z) not in self.occupied and self.pond_distance[x, z] <= max_dist
         ]
 
     def interior_cols(self) -> int:
@@ -120,11 +115,11 @@ def _clamp_slopes(top: np.ndarray, lo: int, hi: int) -> None:
     top[1:-1, 1:-1] = inner
 
 
-def _shore_distances(pond_mask: np.ndarray) -> np.ndarray:
-    """Return Chebyshev distance inside `pond_mask` to the nearest non-pond column."""
-    dist = np.where(pond_mask, 99, 0).astype(np.int64)
+def _column_distances(targets: np.ndarray) -> np.ndarray:
+    """Return each column's Chebyshev distance to the nearest marked column."""
+    dist = np.where(targets, 0, max(targets.shape))
     while True:
-        nxt = np.where(pond_mask, np.minimum(dist, _min_neighbor8(dist, constant_values=0) + 1), 0)
+        nxt = np.minimum(dist, _min_neighbor8(dist, mode="edge") + 1)
         if np.array_equal(nxt, dist):
             return dist
         dist = nxt
@@ -183,13 +178,14 @@ def _carve_pond(t: _Terrain, rng: np.random.Generator, top_lo: int, top_hi: int)
         if ((x - center_x) / radius_x) ** 2 + ((z - center_z) / radius_z) ** 2 <= 1.0:
             t.pond_mask[x, z] = True
     water_top = top_lo
+    t.pond_distance = _column_distances(t.pond_mask)
     for x, z in t.land_columns():
-        if t.pond_mask[x, z] or t.pond_distance(x, z) == 1:
+        if t.pond_distance[x, z] <= 1:
             t.top[x, z] = water_top
     _clamp_slopes(t.top, water_top, top_hi)
     for x, z in t.land_columns():
         t.material[x, 1 : int(t.top[x, z]) + 1, z] = t.ids["soil"]
-    shore_dist = _shore_distances(t.pond_mask)
+    shore_dist = _column_distances(~t.pond_mask)
     for x, z in t.land_columns():
         if not t.pond_mask[x, z]:
             continue
@@ -205,7 +201,7 @@ def _carve_pond(t: _Terrain, rng: np.random.Generator, top_lo: int, top_hi: int)
 def _place_clay_rock(t: _Terrain, rng: np.random.Generator) -> list[tuple[int, int]]:
     """Place clay bank pockets and rock outcrops; return the outcrop spots."""
     for x, z in t.land_columns():
-        if t.pond_mask[x, z] or t.pond_distance(x, z) != 1:
+        if t.pond_distance[x, z] != 1:
             continue
         if rng.random() < 0.5:
             t.material[x, int(t.top[x, z]), z] = t.ids["clay"]
@@ -220,7 +216,7 @@ def _place_clay_rock(t: _Terrain, rng: np.random.Generator) -> list[tuple[int, i
 
 
 def _place_sand_dune(t: _Terrain, rng: np.random.Generator, outcrop_spots: list[tuple[int, int]]) -> None:
-    dune_spots = [(x, z) for x, z in outcrop_spots if t.pond_distance(x, z) >= 2]
+    dune_spots = [(x, z) for x, z in outcrop_spots if t.pond_distance[x, z] >= 2]
     for x, z in _pick(rng, dune_spots, 1):
         t.occupied.add((x, z))
         for dx, dz in ((0, 0), (1, 0), (0, 1)):
@@ -263,7 +259,7 @@ def _fire_spots(t: _Terrain, wood_set: set[tuple[int, int]]) -> list[tuple[int, 
     for x, z in t.land_columns():
         if t.pond_mask[x, z] or (x, z) in t.occupied:
             continue
-        if _near_any(x, z, wood_set) and 2 <= t.pond_distance(x, z) <= 3 and t.interior(x, t.surface_y(x, z), z):
+        if _near_any(x, z, wood_set) and 2 <= t.pond_distance[x, z] <= 3 and t.interior(x, t.surface_y(x, z), z):
             spots.append((x, z))
     if not spots:
         spots = [
@@ -344,7 +340,7 @@ def _scatter_spots(t: _Terrain) -> list[tuple[int, int]]:
         for x, z in t.land_columns()
         if not t.pond_mask[x, z]
         and (x, z) not in t.occupied
-        and t.pond_distance(x, z) <= 5
+        and t.pond_distance[x, z] <= 5
         and t.interior(x, t.surface_y(x, z), z)
     ]
 
