@@ -158,3 +158,33 @@ def test_reset_matches_original_world_and_preserves_custom_cells():
         _same(reset, expected)
         _same(reset.cells, state.cells)
         assert int(reset.tick) == 512 and int(reset.step) == 0
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_eager_world_reset_rejects_a_blocked_floor(persistent):
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(8, 6, 8), max_agents=2, persist_world=persistent)
+    brain = make_brain(matter_brain_config())
+    key = jax.random.key(3)
+    state = init_world(cfg, chem, brain, key)
+    blocked = state.cells.replace(material=state.cells.material.at[:, 1, :].set(chem.names.index("rock")))
+    with pytest.raises(AssertionError, match="floor row holds 0 passable cells, need 2"):
+        if persistent:
+            reset_bodies(state.replace(cells=blocked), cfg, chem, brain, key)
+        else:
+            init_world(cfg, chem, brain, key, cells=blocked)
+
+
+def test_compiled_reset_reports_placement_failure_per_world():
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(8, 6, 8), max_agents=2)
+    cells = initial_cells(cfg.grid, chem)
+    blocked = cells.material.at[:, 1, :].set(chem.names.index("rock"))
+
+    def reset(material):
+        return environment.reset(cfg, chem, jax.random.key(3), cells=cells.replace(material=material))
+
+    frame, failed = jax.jit(jax.vmap(reset))(jnp.stack((blocked, cells.material)))
+    np.testing.assert_array_equal(failed, [True, False])
+    np.testing.assert_array_equal(frame.bodies.alive, [[False, False], [True, True]])
+    np.testing.assert_array_equal(frame.bodies.pos[0], 1)
