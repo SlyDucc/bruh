@@ -8,6 +8,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _charge_oracle import charge_expectations
+from _column_oracle import column_motion
+from _heat_oracle import heat_result
 from _sim_replay import SPLIT_PASSES
 
 from sim.cells import Config, initial_cells
@@ -309,10 +311,14 @@ def test_heat_and_charge_rounding(chem):
             context = f"seed=47 index={index} passes={len(passes)}"
             if passes[-1] is DEFAULT_PASSES[5]:
                 expected, archived = charge_expectations(chem, passes, reference, *args)
-                compare(reference(*args), archived, f"archive {context}")
-                compare(candidate(*args), expected, f"native {context}")
-            else:
+            elif jax.default_backend() == "cpu":
                 compare(candidate(*args), reference(*args), context)
+                continue
+            else:
+                expected = heat_result(chem, passes, *args)
+                archived = heat_result(chem, passes, *args, archived=True)
+            compare(reference(*args), archived, f"archive {context}")
+            compare(candidate(*args), expected, f"native {context}")
 
 
 def test_fallback_for_nonstandard_fields(chem):
@@ -384,7 +390,8 @@ def test_column_history(chem):
 
     candidate, reference = paired(step, inputs, motion)
     for t in range(8):
-        expected, previous = reference(inputs, motion)
+        expected, archived = reference(inputs, motion)
+        previous = column_motion(inputs, chem, motion, archived)
         inputs, motion = candidate(inputs, motion)
         compare(inputs, expected, f"seed=843 column tick={t}")
         compare(motion, previous, f"seed=843 column tick={t}")
@@ -411,11 +418,15 @@ def test_column_pressure_support(chem):
         c = move_pass(c, chem, key, 0, blocked=reserved)
         c = move_pass(c, chem, key, 0, powders_only=True, blocked=reserved)
         c = gas_diffusion_pass(c, chem, key, 1.0, reserved=reserved)
-        return column_flow_pass(c, chem, flow)
+        return column_flow_pass(c, chem, flow), c
 
     candidate, reference = paired(step, cells, motion)
-    actual, expected = candidate(cells, motion), reference(cells, motion)
+    actual, moved = candidate(cells, motion)
+    expected, before = reference(cells, motion)
+    compare(moved, before, f"seed={seed} before column")
     assert expected[1].velocity_m_s.ravel()[46] < 0
+    assert actual[1].velocity_m_s.ravel()[46] < 0
+    expected = expected[0], column_motion(before, chem, motion, expected[1])
     for a, b in zip(actual, expected, strict=True):
         compare(a, b, f"seed={seed} column gas head")
 

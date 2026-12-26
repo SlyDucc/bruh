@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from sim.cells import Config, initial_cells
+from sim.cells import Config, effective_density, initial_cells
 from sim.chemistry import compile_catalog
 from sim.fluids import column_flow_pass, initial_column_flow
 from sim.fluids.flow import enable_flow, refresh_flow
@@ -15,6 +15,19 @@ from sim.fluids.pressure import project_velocity
 @pytest.fixture(scope="module")
 def chem():
     return compile_catalog()
+
+
+def test_air_density_for_finite_bfloat16_temperatures_with_nan_checks(chem):
+    air = chem.names.index("air")
+    temperatures = np.arange(1 << 16, dtype=np.uint16).view(jnp.bfloat16)
+    temp = temperatures[np.isfinite(temperatures)]
+    material = jnp.full(temp.shape, air, jnp.uint8)
+    with jax.debug_nans(True):
+        actual = effective_density(chem, material, jnp.asarray(temp))
+
+    kelvin = np.maximum(temp.astype(np.float32), np.float32(-200.0)) + np.float32(273.15)
+    expected = np.float32(chem.density[air]) * (np.float32(293.15) / kelvin)
+    np.testing.assert_array_equal(actual, expected)
 
 
 def test_edits_and_reload_are_independent(chem):

@@ -380,13 +380,17 @@ def test_consecutive_pushes_update_pressure_only_where_density_changes():
         fresh = enable_flow(state.cells.replace(material=after.material, temp=after.temp), chem)
         return after, split, fresh.pressure_pa
 
-    old, new = jnp.array([[12, 12, -240], [100, 12, -208]], jnp.bfloat16)
+    # Adjacent bfloat16 temperatures give equal air densities at a and b, then a one-ULP change at c.
+    a, b, c = jnp.array([0x38DF, 0x38E0, 0x38E1], jnp.uint16).view(jnp.bfloat16)
+    # Fast CUDA division used to return zero for both of these finite temperatures.
+    hot, hotter = jnp.array([0x7E81, 0x7E82], jnp.uint16).view(jnp.bfloat16)
+    old, new = jnp.array([[12, b, hot, a, 12, -240], [100, c, hotter, b, 12, -208]], jnp.bfloat16)
     after, split, fresh = jax.jit(jax.vmap(run))(old, new)
     _same(after, split)
     np.testing.assert_array_equal(after.material[:, *end], wood)
     np.testing.assert_array_equal(after.temp[:, *middle], new)
-    np.testing.assert_array_equal(after.pressure_pa[0, 3, 1:3, 2], fresh[0, 3, 1:3, 2])
-    np.testing.assert_array_equal(after.pressure_pa[1:, 3, 1:3, 2], [[41, 40], [41, 40]])
+    np.testing.assert_array_equal(after.pressure_pa[:3, 3, 1:3, 2], fresh[:3, 3, 1:3, 2])
+    np.testing.assert_array_equal(after.pressure_pa[3:, 3, 1:3, 2], [[41, 40]] * 3)
     np.testing.assert_array_equal(after.pressure_pa[:, 3, 3, 2], 42)
     np.testing.assert_array_equal(after.velocity_m_s[:, 1, *middle], 3)
     np.testing.assert_array_equal(after.velocity_m_s[:, 2, *middle], 0)

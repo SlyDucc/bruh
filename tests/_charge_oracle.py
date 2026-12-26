@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+from _heat_oracle import heat_result
 
 from sim import native
 from sim.step import run_tick
@@ -61,14 +62,17 @@ def _archive_fuses(reference, cells, keys, ticks, chem):
 
 
 def charge_expectations(chem, passes, reference, cells, keys, ticks):
-    """Check native and historical charge separately, starting from the same heat and fire results."""
-    before = cells
+    """Evaluate charge from each arithmetic mode's heat and fire results."""
+    native_before = archived_before = cells
     if len(passes) > 1:
         with native.reference():
             prefix = jax.vmap(lambda c, k, t: run_tick(c, chem, k, t, passes=passes[:-1]))
-            before = jax.jit(prefix)(cells, keys, ticks)
-    fused = _native_fuses()
-    expected = _charge_result(before, chem, fused=fused)
+            archived_before = jax.jit(prefix)(cells, keys, ticks)
+        if jax.default_backend() == "cpu":
+            native_before = archived_before
+        else:
+            native_before = heat_result(chem, passes[:-1], cells, keys, ticks)
+    expected = _charge_result(native_before, chem, fused=_native_fuses())
     archive_fused = _archive_fuses(reference, cells, keys, ticks, chem)
-    archive = expected if archive_fused == fused else _charge_result(before, chem, fused=archive_fused)
+    archive = _charge_result(archived_before, chem, fused=archive_fused)
     return expected, archive
