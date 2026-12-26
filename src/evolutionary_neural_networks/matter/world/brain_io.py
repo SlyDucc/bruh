@@ -5,6 +5,15 @@ import jax.numpy as jnp
 
 from ...brains.io import BrainAction, BrainConfig, BrainObs
 from ..agents import SPATIAL_CELLS, SPATIAL_CHANNELS, BodyConfig, n_actions_for, scalar_inputs_for
+from .environment import Actions
+
+
+def decode_actions(logits: jax.Array) -> Actions:
+    """Select one interaction from the six scores, with the first choice winning a tie."""
+    bounded = jnp.where(jnp.isfinite(logits), jnp.clip(logits, -1, 1), 0)
+    interaction = jnp.argmax(bounded[..., 7:13], axis=-1).astype(jnp.uint8)
+    signal = jnp.concatenate((bounded[..., 6:7], bounded[..., 13:]), axis=-1)
+    return Actions(bounded[..., :6], interaction, signal)
 
 
 def check_brain_config(config: BrainConfig, body: BodyConfig) -> None:

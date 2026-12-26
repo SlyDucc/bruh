@@ -37,18 +37,18 @@ def check_agents(grid, chem, key):
     cfg = WorldConfig(grid, max_agents=2, physics_ticks=2)
 
     def advance(seed):
-        state, failed = environment.reset(cfg, chem, seed)
+        state = environment.reset(cfg, chem, seed)
         obs = environment.observe(state, chem, cfg.body)
-        actions = jnp.zeros((2, 13), jnp.float32).at[:, 1].set(obs.scalar[:, 0] > 0)
-        result = environment.step(state, actions, chem, cfg)
-        return failed, result.done, result.frame.tick, result.frame.last_reward_delta
+        motion = jnp.zeros((2, 6), jnp.float32).at[:, 1].set(obs.scalar[:, 0] > 0)
+        actions = environment.Actions(motion, jnp.zeros((2,), jnp.uint8), jnp.zeros((2, 1), jnp.float32))
+        return environment.step(state, actions, chem, cfg)
 
     program = jax.jit(advance).lower(key)
-    for operation in ("sim_reset", "sim_observe", "sim_step"):
+    for operation in ("sim_reset", "bruh_observe", "sim_step"):
         assert f"custom_call @{operation}(" in program.as_text()
-    failed, done, tick, rewards = program.compile()(key)
-    assert not failed and not done and tick == 2
-    assert rewards.shape == (2,) and np.isfinite(rewards).all()
+    frame = program.compile()(key)
+    assert frame.bodies.alive.all() and frame.tick == 2
+    assert frame.bodies.energy.shape == (2,) and np.isfinite(frame.bodies.energy).all()
 
 
 def main():

@@ -73,7 +73,7 @@ _tables = ()
 
 
 def _targets(library, platform):
-    for name in ("sim_ticks", "sim_pipe", "sim_reset", "sim_step", "sim_observe"):
+    for name in ("sim_ticks", "sim_pipe", "sim_reset", "sim_step", "bruh_observe"):
         symbol = getattr(library, f"{name}_{platform.lower()}")
         jax.ffi.register_ffi_target(name, jax.ffi.pycapsule(symbol), platform=platform)
     if platform == "CUDA":

@@ -29,13 +29,11 @@ def frame_inputs(cells, bodies, key, tick, step):
 
 
 class Mode(IntFlag):
-    """Optional data in the environment handler's input and output lists."""
+    """Optional inputs for resetting a world."""
 
     DEFAULT = 0
     CUSTOM = 1
     SPAWN = 2
-    EVENTS = 4
-    SNAPSHOT = 8
     PERSISTENT = 16
 
 
@@ -80,7 +78,7 @@ def _options(chem, body, agents, flow, mode, ticks, residue, use_rates):
 def _workspace(operation, grid, worlds, opts):
     flow = bool(opts[4] & native._Flag.FLOW)
     reset = operation == "sim_reset"
-    if operation == "sim_observe" or (reset and (not flow or opts[10] & Mode.CUSTOM)):
+    if operation == "bruh_observe" or (reset and (not flow or opts[10] & Mode.CUSTOM)):
         return 0
     library = native._library
     if library is None:
@@ -110,6 +108,13 @@ def call(
 ):
     """Trace one native operation with caller-owned tensors and shared material tables."""
     options, tables = _options(chem, body, agents, flow, mode, ticks, residue, use_rates)
+    if operation == "bruh_observe":
+        options += (
+            _encode("bool", body.allow_hear),
+            _encode("float", body.hearing_radius),
+            _encode("bool", body.vision_rays),
+            _encode("int", body.vision_range),
+        )
     specs, tree = jax.tree.flatten(outputs)
 
     def execute(values, controls, catalog):

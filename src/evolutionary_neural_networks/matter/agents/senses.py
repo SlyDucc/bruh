@@ -233,7 +233,7 @@ def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
 
 
 def project(cells, bodies, chem, cfg, key, tick, step):
-    """Read the three sensor arrays with Sim. The caller already has the previous reward."""
+    """Project a Sim frame into the three sensor arrays used by bruh."""
     count = bodies.pos.shape[0]
     fields, key_index = environment.frame_inputs(cells, bodies, key, tick, step)
     specs = (
@@ -242,7 +242,7 @@ def project(cells, bodies, chem, cfg, key, tick, step):
         jax.ShapeDtypeStruct((count, SPATIAL_CHANNELS), jnp.float32),
     )
     return environment.call(
-        "sim_observe",
+        "bruh_observe",
         cells.material.shape,
         chem,
         cfg,
