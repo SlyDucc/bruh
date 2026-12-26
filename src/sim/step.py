@@ -257,6 +257,18 @@ def _is_traced(cells: Cells) -> bool:
     return isinstance(cells.material, Tracer)
 
 
+def _static_clock_safe(clock, residue, period, ticks) -> bool:
+    """Check whether the initial residue predicts the schedule across signed int32 wrap."""
+    if (1 << 32) % period == 0:
+        return True
+    if not isinstance(ticks, int):
+        return False
+    # For a traced clock, allow for the latest possible start with this residue.
+    last = (1 << 31) - 1
+    remaining = last - clock if isinstance(clock, int) else (last - residue) % period
+    return ticks - 1 <= remaining
+
+
 def _is_static_ticks(n_ticks, rates, base_mod) -> bool:
     """Return whether traced ticks can use the static unrolled schedule."""
     return (
@@ -338,26 +350,29 @@ def run_ticks(
     keep the original Python loop, unrolled schedule, or JAX scan.
     The `rates` schedule of `run_tick` applies in every path.
     """
+    traced = _is_traced(cells)
+    schedule = start_tick if rate_tick is None else rate_tick
+    base = _static_sched_mod(static_sched_mod, rate_tick, start_tick) if traced else None
+    if base is not None and isinstance(rates, tuple):
+        if not _static_clock_safe(schedule, base, rate_cycle_period(rates), n_ticks):
+            base = None
     if isinstance(n_ticks, int) and n_ticks > 0:
         ops = _native_ops(cells, chem, passes, key)
         if ops:
             if rates is not None:
                 assert len(rates) == len(ops)
                 assert isinstance(rates, jax.Array) or all(rate >= 1 for rate in rates)
-            base = _static_sched_mod(static_sched_mod, rate_tick, start_tick) if _is_traced(cells) else None
-            schedule = start_tick if rate_tick is None else rate_tick
             return native.run(cells, chem, key, start_tick, n_ticks, ops, rates, schedule, base)
     start_arr = jnp.asarray(start_tick, jnp.int32)
-    if not _is_traced(cells):
+    if not traced:
         for step_index in range(int(n_ticks)):
             sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
             cells = run_tick(
                 cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched, select_rates=select_rates
             )
         return cells
-    base_mod = _static_sched_mod(static_sched_mod, rate_tick, start_tick)
-    if _is_static_ticks(n_ticks, rates, base_mod):
-        return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod)
+    if _is_static_ticks(n_ticks, rates, base):
+        return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base)
     if isinstance(n_ticks, Tracer):
         return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)
     return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)

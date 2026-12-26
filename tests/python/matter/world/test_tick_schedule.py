@@ -38,15 +38,19 @@ def _probe(index: int):
 PROBES = tuple(_probe(index) for index in range(len(RATES)))
 
 
+def _int32(value):
+    return (value + (1 << 31)) % (1 << 32) - (1 << 31)
+
+
 def _expected_log(start: int, ticks: int, rate_tick: int | None, rates=RATES):
     """Return `(phases, key bytes)` for each pass from the written schedule."""
     log = []
     for index, rate in enumerate(rates):
         entries = []
         for tick in range(start, start + ticks):
-            schedule = tick if rate_tick is None else rate_tick + tick - start
+            schedule = _int32(tick if rate_tick is None else rate_tick + tick - start)
             if schedule % rate == 0:
-                key = jax.random.fold_in(KEY, tick * 16 + index)
+                key = jax.random.fold_in(KEY, (tick * 16 + index) % (1 << 32))
                 phase = tick % 8 if rate == 1 else schedule // rate % 8
                 entries.append((phase, int(jax.random.bits(key, (), jnp.uint8))))
         log.append(entries)
@@ -79,12 +83,28 @@ def _paths(cells, chem, start: int, ticks: int, rate_tick: int | None):
     yield "traced count", jax.jit(run)(cells, start, ticks, rate_tick, jnp.asarray(RATES))
 
 
-@pytest.mark.parametrize(("start", "ticks", "rate_tick"), [(0, 5, None), (1, 4, None), (7, 15, None), (3, 14, 4)])
+@pytest.mark.parametrize(
+    ("start", "ticks", "rate_tick"),
+    [(0, 5, None), (1, 4, None), (7, 15, None), (3, 14, 4), (2**31 - 1, 3, None), (71, 8, 2**31 - 3)],
+)
 def test_every_path_follows_the_written_schedule(chem, start, ticks, rate_tick) -> None:
     cells = initial_cells(Config(8, 8, 8), chem)
     expected = _expected_log(start, ticks, rate_tick)
     for name, out in _paths(cells, chem, start, ticks, rate_tick):
         assert _log(out) == expected, name
+
+
+def test_same_residue_can_cross_the_signed_clock_limit(chem) -> None:
+    cells = initial_cells(Config(8, 8, 8), chem)
+    cells = cells.replace(odor=jnp.ones_like(cells.odor))
+
+    @jax.jit
+    def advance(state, clock):
+        return run_ticks(state, chem, KEY, 0, 3, (fields_pass,), (3,), rate_tick=clock, static_sched_mod=1)
+
+    # Ticks 1, 2, 3 run the pass once. INT32_MAX, INT32_MIN and INT32_MIN + 1 all skip it.
+    assert jnp.all(advance(cells, 1).odor < cells.odor)
+    np.testing.assert_array_equal(advance(cells, 2**31 - 1).odor, cells.odor)
 
 
 def test_every_pass_runs_on_every_tick_without_rates(chem) -> None:
