@@ -91,7 +91,14 @@ Use `--architecture` with `--scope generation` or with `experiments/gates/gate5_
 Choose `growing` (the default), `gru`, `gru_memory`, `lstm`, or `transformer`.
 The native benchmark repeats one generation on the same worlds and genomes.
 It reports the bytes per genome, the bytes of brain state per agent, and the rates at the median generation time.
+
 Gate 5 passes the new population to the next generation.
+After one warmup generation, it starts the timer before the key split and stops when the new population is ready.
+The rates use the median time for a complete generation. The projection uses the mean.
+
+Gate 5 reports the time to compile the evaluation and evolution functions separately from the warmup.
+`temporary_bytes` gives the compiler estimate for each function. `peak_bytes` is the peak device allocation
+since the start of the process, including setup. This field is null if the device does not report it.
 
 ### Compare with JAX
 
@@ -134,7 +141,10 @@ Use `--cuda` for the full Sim schedule. Add `--cuda-passes react` to run only co
 
 With `--compare`, the profiler checks the output against JAX and alternates the timing order.
 The profiler times each pass separately and measures complete scheduled ticks without agents.
-Gate 5 measures full generations with agents. With `--compare`, it checks fitness before each population update.
+Gate 5 measures full generations with agents. With `--compare`, it checks that the fitness values are finite
+and equal before each population update.
+Each comparison sample adds the same preparation and evolution times to one evaluation time.
+The timer excludes the fitness check.
 
 ```bash
 SIM_BACKEND=jax JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py

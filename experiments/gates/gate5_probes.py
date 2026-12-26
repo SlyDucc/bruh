@@ -43,6 +43,37 @@ def timed(fn, *fn_args):
     return out, time.perf_counter() - start
 
 
+def compile_executable(fn, *inputs):
+    """Time lowering and compilation separately from warmup and device execution."""
+    jax.block_until_ready(inputs)
+    start = time.perf_counter()
+    execute = fn.lower(*inputs).compile()
+    elapsed = time.perf_counter() - start
+    analysis = execute.memory_analysis()
+    return execute, elapsed, analysis.temp_size_in_bytes if analysis else None
+
+
+def generation_stats(args, worlds, samples):
+    """Use the median latency for rates and the mean for the Gate 5 projection."""
+    if not np.isfinite(samples).all() or min(samples) <= 0:
+        raise ValueError("generation times must be finite and positive")
+    q1, median, q3 = map(float, np.percentile(samples, [25, 50, 75]))
+    mean = float(np.mean(samples))
+    projected = mean * args.target_gens / 60
+    world_steps = worlds * args.steps
+    return {
+        "generation_s": samples,
+        "mean_gen_s": mean,
+        "median_gen_s": median,
+        "iqr_gen_s": q3 - q1,
+        "generations_per_sec": 1 / median,
+        "world_steps_per_gen": world_steps,
+        "world_steps_per_sec": world_steps / median,
+        "projected_minutes": projected,
+        "meets_bar_on_this_device": projected <= args.bar_minutes,
+    }
+
+
 def emit_report(args, report):
     report["architecture"] = args.architecture
     text = json.dumps(report, indent=2, allow_nan=False)
@@ -113,31 +144,39 @@ def compare_generations(ctx, args):
     results: dict[str, dict[str, Any]] = {}
     compiled = {}
     for n in range(args.gens + 1):
+        start = time.perf_counter()
         master, key = jax.random.split(master)
         inputs = (ctx.states, world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world))
-        jax.block_until_ready(inputs)
+        jax.block_until_ready((master, key, inputs))
+        prepare_s = time.perf_counter() - start
         scores = {}
         times = {}
         for name in paths if n % 2 else reversed(paths):
             if n == 0:
-                start = time.perf_counter()
                 with native.reference() if name == "jax" else nullcontext():
-                    compiled[name] = paths[name].lower(*inputs).compile()
+                    compiled[name], compile_s, temporary_bytes = compile_executable(paths[name], *inputs)
                 results[name] = {
-                    "compile_s": time.perf_counter() - start,
-                    "temporary_bytes": compiled[name].memory_analysis().temp_size_in_bytes,
+                    "compile_s": compile_s,
+                    "temporary_bytes": temporary_bytes,
                     "generation_s": [],
                 }
             scores[name], times[name] = timed(compiled[name], *inputs)
         np.testing.assert_array_equal(scores[reference], scores[candidate], strict=True)
-        genomes, evolve_s = timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(scores[reference]), key)
+        if not np.isfinite(np.asarray(scores[reference])).all():
+            raise ValueError("both evaluators returned nonfinite fitness")
+        start = time.perf_counter()
+        genomes = jax.block_until_ready(ctx.evolve_gen(genomes, ctx.reduce_fitness(scores[reference]), key))
+        evolve_s = time.perf_counter() - start
         if n:
             for name in paths:
-                results[name]["generation_s"].append(times[name] + evolve_s)
+                results[name]["generation_s"].append(prepare_s + times[name] + evolve_s)
     for path in results.values():
-        path["median_s"] = float(np.median(path["generation_s"]))
-        path["projected_minutes"] = float(np.mean(path["generation_s"])) * args.target_gens / 60
-        path["meets_bar_on_this_device"] = path["projected_minutes"] <= args.bar_minutes
+        path.update(generation_stats(args, ctx.worlds, path["generation_s"]))
+        path["median_s"] = path.pop("median_gen_s")
+    return _comparison_report(ctx, args, results, results[reference]["median_s"] / results[candidate]["median_s"])
+
+
+def _comparison_report(ctx, args, results, speedup):
     report = {
         "device": jax.devices()[0].device_kind,
         "jax_version": jax.__version__,
@@ -148,7 +187,7 @@ def compare_generations(ctx, args):
         "cuda_passes": args.cuda_passes,
         "target_gens": args.target_gens,
         "bar_minutes": args.bar_minutes,
-        "speedup": results[reference]["median_s"] / results[candidate]["median_s"],
+        "speedup": speedup,
         "fitness_exact": True,
         "grid": args.grid,
         "worlds": ctx.worlds,
@@ -157,7 +196,7 @@ def compare_generations(ctx, args):
         "steps": args.steps,
         "physics_ticks": args.physics_ticks,
         "capacity": args.compare_move,
-        "note": "Matched per-world fitness. Both paths include the same evolution time.",
+        "note": "Each sample adds shared preparation and evolution to one evaluation. Fitness checks are untimed.",
         **results,
     }
     return emit_report(args, report)
