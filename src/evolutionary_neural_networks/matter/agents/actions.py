@@ -9,7 +9,7 @@ from functools import cache
 import jax
 import jax.numpy as jnp
 
-from sim.cells import Cells
+from sim.cells import Cells, FluidCells, effective_density
 from sim.chemistry import Chemistry
 from sim.schema.base import LIQUID
 
@@ -264,7 +264,14 @@ def apply_actions_with_food(cells, bodies, logits, chem, cfg, key, *, record_eve
         body_fn = lambda idx, carry: _resolve(order[idx], carry, cfg)  # noqa: E731
         result = jax.lax.fori_loop(0, count, body_fn, init)
     cells, bodies, costs_and_meals, _, _, _, _, events = result
-    cells = refresh_flow(cells, chem, cells.material != init[0].material)
+    if isinstance(cells, FluidCells):
+        previous = init[0]
+        changed = cells.material != previous.material
+        # Consecutive pushes can replace air with warmer air without closing any faces.
+        before = effective_density(chem, previous.material, previous.temp)
+        after = effective_density(chem, cells.material, cells.temp)
+        reload = changed | (before.view(jnp.uint32) != after.view(jnp.uint32))
+        cells = refresh_flow(cells, chem, changed, reload=reload)
     resolved = (cells, bodies, costs_and_meals[:, 0])
     if record_events:
         resolved = (*resolved, events)

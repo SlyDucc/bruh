@@ -25,6 +25,7 @@ from evolutionary_neural_networks.matter.world import (
 from sim import native
 from sim.cells import Config, initial_cells
 from sim.chemistry import compile_catalog
+from sim.fluids.flow import enable_flow
 
 
 def _native_calls(lowered):
@@ -354,3 +355,38 @@ def test_push_exchanges_the_two_parcels_in_native_and_split_steps(fluid):
         assert moved[beyond] == before[target], name
         assert moved[target] == before[beyond], name
     assert after.cells.dig_progress[target] == after.cells.dig_progress[beyond] == 0
+
+
+def test_consecutive_pushes_update_pressure_only_where_density_changes():
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(6, 6, 6), max_agents=2, physics_ticks=0)
+    state = environment.reset(cfg, chem, jax.random.key(1), spawn_pos=[(1, 2, 2), (3, 2, 1)])
+    key = jax.random.key(0)  # Push along +X and then +Z.
+    logits = jnp.zeros((2, 13), jnp.float32).at[:, 12].set(1).at[1, 5].set(1)
+    wood, rock = chem.names.index("wood"), chem.names.index("rock")
+    middle, end = (3, 2, 2), (3, 2, 3)
+    material = state.cells.material.at[1, 1, 2].set(rock).at[3, 1, 1].set(rock).at[2, 2, 2].set(wood)
+
+    def run(old, new):
+        temp = state.cells.temp.at[middle].set(old).at[end].set(new)
+        initial = enable_flow(state.cells.replace(material=material, temp=temp), chem)
+        cells = initial.replace(
+            pressure_pa=initial.pressure_pa.at[3, 1:4, 2].set(jnp.array([41, 40, 42], jnp.float32)),
+            velocity_m_s=initial.velocity_m_s.at[1:, *middle].set(jnp.array([3, 4], jnp.float32)),
+        )
+        start = state._replace(cells=cells, key=key)
+        after = environment.step(start, brain_io.decode_actions(logits), chem, replace(cfg, fluid_flow=True)).cells
+        split = act_step(cells, state.bodies, logits, chem, cfg.body, key).resolved[0]
+        fresh = enable_flow(state.cells.replace(material=after.material, temp=after.temp), chem)
+        return after, split, fresh.pressure_pa
+
+    old, new = jnp.array([[12, 12, -240], [100, 12, -208]], jnp.bfloat16)
+    after, split, fresh = jax.jit(jax.vmap(run))(old, new)
+    _same(after, split)
+    np.testing.assert_array_equal(after.material[:, *end], wood)
+    np.testing.assert_array_equal(after.temp[:, *middle], new)
+    np.testing.assert_array_equal(after.pressure_pa[0, 3, 1:3, 2], fresh[0, 3, 1:3, 2])
+    np.testing.assert_array_equal(after.pressure_pa[1:, 3, 1:3, 2], [[41, 40], [41, 40]])
+    np.testing.assert_array_equal(after.pressure_pa[:, 3, 3, 2], 42)
+    np.testing.assert_array_equal(after.velocity_m_s[:, 1, *middle], 3)
+    np.testing.assert_array_equal(after.velocity_m_s[:, 2, *middle], 0)
