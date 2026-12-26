@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import operator
+
+import jax
 import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS
@@ -186,16 +189,23 @@ def upgrade_genome(params: dict) -> dict:
     return out
 
 
+def _count_masks(node_mask, conn_mask, n_out):
+    h_max = node_mask.shape[-1] - n_out
+    n_in = conn_mask.shape[-1] - node_mask.shape[-1]
+    node = (node_mask > 0.5).astype(jnp.float32)
+    src = jnp.concatenate([jnp.ones((*node.shape[:-1], n_in), jnp.float32), node], axis=-1)
+    eff_conn = (conn_mask > 0.5).astype(jnp.float32) * node[..., :, None] * src[..., None, :]
+    return eff_conn.sum(axis=(-2, -1)), node[..., :h_max].sum(axis=-1)
+
+
+_device_counts = jax.jit(_count_masks, static_argnums=2)
+
+
 def network_size(params: dict, n_out: int = N_ACTIONS) -> tuple[jnp.ndarray, jnp.ndarray]:
     """(active_connections, active_hidden_neurons) for a single genome or a batch (leading axis)."""
-    h_max = params["node_mask"].shape[-1] - n_out
-    n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
-    node = (params["node_mask"] > 0.5).astype(jnp.float32)
-    src = jnp.concatenate([jnp.ones((*node.shape[:-1], n_in), jnp.float32), node], axis=-1)
-    eff_conn = (params["conn_mask"] > 0.5).astype(jnp.float32) * node[..., :, None] * src[..., None, :]
-    conns = eff_conn.sum(axis=(-2, -1))
-    hidden = node[..., :h_max].sum(axis=-1)
-    return conns, hidden
+    node, conn = params["node_mask"], params["conn_mask"]
+    counts = _device_counts if isinstance(node, jax.Array) and isinstance(conn, jax.Array) else _count_masks
+    return counts(node, conn, operator.index(n_out))
 
 
 def enforce_masks(params: dict, n_out: int = N_ACTIONS, n_spatial: int = 54) -> dict:
