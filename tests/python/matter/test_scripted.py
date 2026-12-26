@@ -17,6 +17,7 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     BlindForager,
+    CarefulForager,
     ChainAgent,
     FixedForager,
     RandomAgent,
@@ -358,8 +359,23 @@ def test_adaptive_flips_after_negative_reward_fixed_does_not() -> None:
     assert float(logits[5]) == pytest.approx(0.0, abs=0.01)
 
 
-def test_blind_forager_ignores_every_sense() -> None:
-    agent = BlindForager()
+def test_careful_forager_turns_at_a_gap_and_walks_on_solid_floor() -> None:
+    agent = CarefulForager()
+    floor, food = {19: (SOIL, POWDER)}, {23: (RED, 0.0), 20: (SOIL, POWDER)}
+    for seed in range(20):
+        carry = agent.initialize_carry(jax.random.PRNGKey(seed), None)
+        # Red food ahead and to the right pulls the forager forward.
+        safe, _ = agent.apply({}, carry, _obs({**floor, **food}))
+        gap, _ = agent.apply({}, carry, _obs(food))
+        assert float(safe.logits[1]) > 0.0 and float(safe.logits[0]) == 0.0
+        assert float(gap.logits[1]) == 0.0 and float(gap.logits[0]) != 0.0
+        beside, _ = agent.apply({}, carry, _obs({**floor, 14: (GOLD, POWDER), 13: (SOIL, 0.0)}))
+        assert float(beside.logits[2]) == 0.0
+
+
+@pytest.mark.parametrize("patrol", [False, True])
+def test_blind_forager_ignores_every_sense(patrol) -> None:
+    agent = BlindForager(patrol=patrol)
     carry = agent.initialize_carry(jax.random.PRNGKey(7), None)
     for _step in range(3):
         dark, next_carry = agent.apply({}, carry, _obs())

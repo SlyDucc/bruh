@@ -348,6 +348,7 @@ Preset names come from `PRESET_NAMES` in `viewer/sandbox/presets.py`.
 | `forest` | `build_forest_cells` | Environment type: dense wood trunks with undergrowth and fruit (ADR 0024) |
 | `highlands` | `build_highlands_cells` | Environment type: steep rock terraces with food on high ground (ADR 0024) |
 | `patchwork` | `build_patchwork_cells` | Extended world: one region of a different biome for each 16 cells (ADR 0024) |
+| `sinkholes` | `build_sinkhole_cells` | Environment type and Stage 1 default: level soil, scattered food, and rock sinkholes (ADR 0035) |
 
 `build_preset_scene` uses seed 42 and `max_agents` 8 by default.
 A built scene starts at tick and step zero.

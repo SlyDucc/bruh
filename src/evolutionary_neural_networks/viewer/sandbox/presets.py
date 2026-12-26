@@ -28,7 +28,7 @@ from sim.physics.moisture import hydrate_cells
 from sim.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 # Environment types from ADR 0024 that the sandbox shows as presets; "ecosystem" has its own entry.
-ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork")
+ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork", "sinkholes")
 
 PRESET_NAMES: tuple[str, ...] = (
     "empty",
@@ -46,6 +46,7 @@ PRESET_NAMES: tuple[str, ...] = (
     "forest",
     "highlands",
     "patchwork",
+    "sinkholes",
 )
 
 

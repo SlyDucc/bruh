@@ -338,7 +338,7 @@ Held-out seeds score final genomes.
 Training seeds rotate across generations.
 
 The matter curriculum has six stages.
-Stage 1 tests forage in a seeded ecosystem.
+Stage 1 tests forage on open ground with sinkholes, where an agent must look to eat.
 Stage 2 tests forage under a mid-life change.
 Stage 3 tests tool and terrain use.
 Stage 4 tests building on a step-up ledge.

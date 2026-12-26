@@ -268,11 +268,14 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, groups: int,
     """Run the random, blind and reactive controls before starting evolution.
 
     The blind control uses `groups` copies of each world, like the evolved genome: one copy is too noisy for a pass bar.
+    It is the better of two walks, because neither of them eats the most in every type of world.
     """
     random_grouped = jnp.zeros((1, agents_per_world), jnp.float32)
     random_food = _eval_mean_food(evaluator, RandomAgent(), random_grouped, eval_pairs)
     blind_grouped = jnp.zeros((groups, agents_per_world), jnp.float32)
-    blind_food = _eval_mean_food(evaluator, BlindForager(), blind_grouped, eval_pairs)
+    blind_food = max(
+        _eval_mean_food(evaluator, BlindForager(patrol=patrol), blind_grouped, eval_pairs) for patrol in (False, True)
+    )
     cfg = getattr(evaluator, "_cfg", None)
     reactive = ReactiveForager(vision_rays=bool(getattr(getattr(cfg, "body", None), "vision_rays", False)))
     params = single_grouped(reactive.default_params(), agents_per_world, 1)

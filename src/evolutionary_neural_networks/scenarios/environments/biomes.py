@@ -159,6 +159,48 @@ def build_flat_distractors_cells(grid: Config, chem: Chemistry, seed: int) -> Ce
     return _finish(canvas, chem, seed, steps=0, saturation=0.45)
 
 
+def _sinkholes(canvas: Canvas, rng: np.random.Generator, share: float) -> np.ndarray:
+    """Return an `(X, Z)` mask of 2 by 2 holes on about `share` of the area, three or more cells apart.
+
+    Holes also touch the outer walls. Otherwise the outer columns are a safe lane that an agent can circle blindly.
+    """
+    size, gap = 2, 3
+    holes = np.zeros_like(canvas.wet)
+    end_x, end_z = canvas.grid.size_x - 1, canvas.grid.size_z - 1
+    corners = [(x, z) for x, z in canvas.columns() if x + size <= end_x and z + size <= end_z]
+    left = _count(canvas, share / size**2, 1, canvas.area())
+    for index in rng.permutation(len(corners)):
+        x, z = corners[int(index)]
+        if left == 0:
+            break
+        if not holes[max(0, x - gap) : x + size + gap, max(0, z - gap) : z + size + gap].any():
+            holes[x : x + size, z : z + size] = True
+            left -= 1
+    return holes
+
+
+def build_sinkhole_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
+    """Level soil with scattered food and rock sinkholes that hold an agent that walks in without looking.
+
+    A body climbs one cell and cannot dig rock, so it starves in a hole that is three cells deep.
+    The water at the bottom keeps spawn cells out of the holes.
+    """
+    rng = np.random.default_rng(int(seed))
+    canvas = Canvas.blank(grid, chem)
+    top, depth = min(4, max(1, grid.size_y - 4)), 3
+    canvas.lay_ground(np.full((grid.size_x, grid.size_z), top))
+    if top > depth:
+        holes = _sinkholes(canvas, rng, 0.06)
+        for x, z in canvas.near(canvas.columns(), holes, 1):
+            canvas.material[x, 1 : top + 1, z] = canvas.id("rock")
+            canvas.taken.add((x, z))
+        canvas.material[:, top - depth + 1 : top + 1][holes[:, None].repeat(depth, axis=1)] = canvas.id("air")
+        canvas.material[:, top - depth + 1][holes] = canvas.id("water")
+        canvas.wet |= holes
+    _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), _count(canvas, 0.03, 3, canvas.area()))
+    return _finish(canvas, chem, seed, steps=0, saturation=0.45)
+
+
 BIOMES: dict[str, BiomeBuilder] = {
     "ecosystem": build_ecosystem_cells,
     "wetland": build_wetland_cells,
@@ -170,4 +212,5 @@ BIOMES: dict[str, BiomeBuilder] = {
 CURRICULUM_ENVIRONMENTS: dict[str, BiomeBuilder] = {
     "flat_forage": build_flat_forage_cells,
     "flat_distractors": build_flat_distractors_cells,
+    "sinkholes": build_sinkhole_cells,
 }

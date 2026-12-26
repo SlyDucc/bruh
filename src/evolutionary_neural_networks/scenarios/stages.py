@@ -141,13 +141,14 @@ _DEFINITIONS = (
             "survival_weight": 0.05,
             "grid": list(stage1_defaults.GRID),
             "gens": 60,
-            "environment": DEFAULT_ENVIRONMENT,
+            "environment": "sinkholes",
             "region_side": REGION_SIDE,
             "region_biomes": "",
             "spawn": "spread",
             "food_metric": "food_energy_gain",
         },
-        estimates={"agents_per_world": 8, "steps": 400, "physics_ticks": 4},  # The defaults before ADR 0022.
+        # The first three are the defaults before ADR 0022.
+        estimates={"agents_per_world": 8, "steps": 400, "physics_ticks": 4, "environment": DEFAULT_ENVIRONMENT},
         smoke={**_GROUP_SMOKE, "seeds": 1, "eval_seeds": 1},
         layout=_foraging_layout,
         warm_start=False,
