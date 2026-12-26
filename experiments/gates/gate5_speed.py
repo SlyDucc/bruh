@@ -18,13 +18,22 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import time
 from contextlib import nullcontext
 from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from gate5_probes import compare_generations, emit_report, flow_cost, movement_activity, timed, world_genomes
+from gate5_probes import (
+    compare_generations,
+    compile_executable,
+    emit_report,
+    flow_cost,
+    generation_stats,
+    movement_activity,
+    world_genomes,
+)
 
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
@@ -201,40 +210,48 @@ def _setup_run(args):
 
 
 def _time_generation(ctx, args):
-    master = jax.random.PRNGKey(12345)
-    master, warm_key = jax.random.split(master)
+    master, warm_key = jax.random.split(jax.random.PRNGKey(12345))
     genomes = ctx.genomes
-    fitness_world, compile_eval_s = timed(
-        ctx.eval_gen, ctx.states, world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
-    )
-    genomes, compile_evolve_s = timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), warm_key)
+    batch = world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
+    evaluate, compile_eval_s, eval_bytes = compile_executable(ctx.eval_gen, ctx.states, batch)
+    fitness_world = jax.block_until_ready(evaluate(ctx.states, batch))
+    fitness = ctx.reduce_fitness(fitness_world)
+    evolve, compile_evolve_s, evolve_bytes = compile_executable(ctx.evolve_gen, genomes, fitness, warm_key)
+    genomes = evolve(genomes, fitness, warm_key)
+    jax.block_until_ready((master, genomes))
     eval_times = []
     evolve_times = []
     for _gen in range(args.gens):
+        start = time.perf_counter()
         master, gen_key = jax.random.split(master)
-        fitness_world, eval_s = timed(
-            ctx.eval_gen, ctx.states, world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
-        )
-        genomes, evolve_s = timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), gen_key)
-        eval_times.append(eval_s)
-        evolve_times.append(evolve_s)
-    return compile_eval_s, compile_evolve_s, eval_times, evolve_times
+        batch = world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
+        fitness_world = jax.block_until_ready(evaluate(ctx.states, batch))
+        evaluated = time.perf_counter()
+        genomes = evolve(genomes, ctx.reduce_fitness(fitness_world), gen_key)
+        jax.block_until_ready((master, genomes))
+        finished = time.perf_counter()
+        eval_times.append(evaluated - start)
+        evolve_times.append(finished - evaluated)
+    return compile_eval_s, compile_evolve_s, eval_times, evolve_times, {"eval": eval_bytes, "evolve": evolve_bytes}
 
 
-def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, *, movement) -> dict:
+def _write_report(
+    args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, *, movement, temporary_bytes=None
+) -> dict:
     """Build the Gate 5 report dict, print it, and write the JSON file."""
     mean_eval_s = float(np.mean(eval_times))
     mean_evolve_s = float(np.mean(evolve_times))
-    mean_gen_s = mean_eval_s + mean_evolve_s
-    world_steps_per_gen = worlds * args.steps
-    projected_minutes = mean_gen_s * args.target_gens / 60.0
+    samples = [a + b for a, b in zip(eval_times, evolve_times, strict=True)]
     report = {
         "device": str(jax.devices()[0]),
+        "device_kind": jax.devices()[0].device_kind,
+        "jax_version": jax.__version__,
         "fluid_flow": args.fluid_flow,
         "movement_backend": movement,
         "cuda_passes": args.cuda_passes,
         "movement_s_base_pressure_full": costs,
         "peak_bytes": args.peak_bytes,
+        "temporary_bytes": temporary_bytes,
         "pop": args.pop,
         "agents_per_world": args.agents_per_world,
         "seeds": args.seeds,
@@ -246,26 +263,25 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
         "mut_std": args.mut_std,
         "gens_timed": args.gens,
         "worlds": worlds,
-        "world_steps_per_gen": world_steps_per_gen,
         "compile_eval_s": float(compile_eval_s),
         "compile_evolve_s": float(compile_evolve_s),
+        "eval_s": eval_times,
+        "evolve_s": evolve_times,
         "mean_eval_s": mean_eval_s,
         "mean_evolve_s": mean_evolve_s,
-        "mean_gen_s": mean_gen_s,
-        "world_steps_per_sec": world_steps_per_gen / mean_eval_s if mean_eval_s > 0 else float("inf"),
+        **generation_stats(args, worlds, samples),
         "target_gens": args.target_gens,
-        "projected_minutes": float(projected_minutes),
         "bar_minutes": args.bar_minutes,
-        "meets_bar_on_this_device": bool(projected_minutes <= args.bar_minutes),
         "smoke": bool(args.smoke),
-        "note": "Measures run_steps, elite selection and mutation with the selected brain's usual learning settings.",
+        "note": "After one warmup, time each generation from key split through completion of the new population.",
     }
     print(f"device: {report['device']}")
-    print(f"worlds: {worlds}  world_steps_per_gen: {world_steps_per_gen}")
+    print(f"worlds: {worlds}  world_steps_per_gen: {report['world_steps_per_gen']}")
     print(f"compile_eval_s: {report['compile_eval_s']:.3f}  compile_evolve_s: {report['compile_evolve_s']:.3f}")
-    print(f"mean_eval_s: {mean_eval_s:.3f}  mean_evolve_s: {mean_evolve_s:.3f}  mean_gen_s: {mean_gen_s:.3f}")
+    print(f"mean_eval_s: {mean_eval_s:.3f}  mean_evolve_s: {mean_evolve_s:.3f}  mean_gen_s: {report['mean_gen_s']:.3f}")
     print(f"world_steps_per_sec: {report['world_steps_per_sec']:.1f}")
-    print(f"projected_minutes ({args.target_gens} gens): {projected_minutes:.2f}  bar_minutes: {args.bar_minutes}")
+    projected = report["projected_minutes"]
+    print(f"projected_minutes ({args.target_gens} gens): {projected:.2f}  bar_minutes: {args.bar_minutes}")
     print(f"meets_bar_on_this_device: {report['meets_bar_on_this_device']}")
     return emit_report(args, report)
 
@@ -284,7 +300,7 @@ def _run(args) -> dict:
         return compare_generations(ctx, args)
     if args.move_activity:
         return movement_activity(ctx, args)
-    compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)
+    compile_eval_s, compile_evolve_s, eval_times, evolve_times, temporary_bytes = _time_generation(ctx, args)
     args.peak_bytes = (jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use")
     costs = list(flow_cost(ctx)) if args.fluid_flow else None
     movement = "cuda" if "move" in args.cuda_passes else "jax"
@@ -292,7 +308,15 @@ def _run(args) -> dict:
     if native.enabled(first, ctx.chem, ctx.states.key[0]):
         movement = "cpp" if jax.default_backend() == "cpu" else "cuda"
     return _write_report(
-        args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, movement=movement
+        args,
+        ctx.worlds,
+        compile_eval_s,
+        compile_evolve_s,
+        eval_times,
+        evolve_times,
+        costs,
+        movement=movement,
+        temporary_bytes=temporary_bytes,
     )
 
 
