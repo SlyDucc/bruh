@@ -29,8 +29,11 @@ def _list_masks(node_mask, conn_mask, h_max: int, inputs):
 
 
 @jax.jit(static_argnums=2)
-def fixed_list_size(node_mask, conn_mask, n_out: int):
-    """Count the links the quantized list will pack. A float32 count can miss an extra link above 2**24."""
+def list_size(node_mask, conn_mask, n_out: int):
+    """Count links in integers because a float32 count can miss an extra link above 2**24.
+
+    Quantized lists use all inputs. A floating list may need fewer slots if some retinal channels are dormant.
+    """
     h_max = node_mask.shape[-1] - n_out
     n_in = conn_mask.shape[-1] - node_mask.shape[-1]
     inputs = jnp.ones((*node_mask.shape[:-1], n_in), jnp.bool_)

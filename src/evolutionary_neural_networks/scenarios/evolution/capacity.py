@@ -7,14 +7,14 @@ import jax
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
-from evolutionary_neural_networks.brains.growing.synapses_list import check_list_capacity, fixed_list_size
-from evolutionary_neural_networks.brains.registry import make_brain, network_size
+from evolutionary_neural_networks.brains.growing.synapses_list import check_list_capacity, list_size
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.stage_common import capacity_from_counts
 
 
 def checked_list_metrics(genomes, h_max: int, n_out: int, slots: int) -> dict:
     """Check fixed lists before tracing and reuse the same counts for the generation history."""
-    counts = fixed_list_size(genomes["node_mask"], genomes["conn_mask"], n_out)
+    counts = list_size(genomes["node_mask"], genomes["conn_mask"], n_out)
     metrics = capacity_from_counts(genomes, h_max, *counts)
     check_list_capacity(int(metrics["synapses_max"]), slots)
     return metrics
@@ -51,7 +51,7 @@ class Capacity:
             self.streak = 0
         slots = 0
         if self.args.sparse_synapses:
-            counts, _ = network_size(genomes, self.config.n_outputs)
+            counts, _ = list_size(genomes["node_mask"], genomes["conn_mask"], self.config.n_outputs)
             maximum = int(np.max(np.asarray(counts)))
             # Keep one shape when mutations move the count back and forth across a bucket boundary.
             slots = max(self.slots, self.minimum_slots, 1 << (max(1, maximum) - 1).bit_length())
