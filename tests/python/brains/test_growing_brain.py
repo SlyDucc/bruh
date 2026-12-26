@@ -158,6 +158,20 @@ def test_network_size_counts_only_hidden_slots(n_out: int) -> None:
     assert float(hidden) <= h_max
 
 
+@pytest.mark.parametrize(("array", "dtype"), [(np.asarray, np.float64), (jnp.asarray, np.float32)])
+def test_network_size_counts_only_connections_between_active_nodes(array, dtype) -> None:
+    on = np.nextafter(dtype(0.5), dtype(1.0))
+    nodes = array([[0.5, on, 1], [on, 0.5, 1]], dtype=dtype)
+    connections = np.full((2, 3, 5), on, dtype=dtype)
+    connections[:, 2, 1] = 0.5
+    population = {"node_mask": nodes, "conn_mask": array(connections)}
+
+    for n_out, hidden in [(1, [1, 1]), (array(2), [0, 1])]:
+        counts, neurons = network_size(population, n_out=n_out)
+        np.testing.assert_array_equal(counts, [7, 7])
+        np.testing.assert_array_equal(neurons, hidden)
+
+
 @pytest.mark.parametrize("n_out", [13, 14])
 def test_crosser_preserves_all_outputs(n_out: int) -> None:
     """`growing_crosser` children keep every matter output neuron active."""
