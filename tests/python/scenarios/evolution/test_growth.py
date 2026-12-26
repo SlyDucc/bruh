@@ -8,14 +8,16 @@ from dataclasses import asdict, replace
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
-from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
+from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.mutate.structure import add_connection
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity
+from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity, checked_list_metrics
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
@@ -98,6 +100,84 @@ def test_dip_resets_streak_and_sparse_slots_grow():
     cap.prepare(g)
     assert changes[-1].slots > changes[0].slots
     assert changes[-1].slots >= int(g["conn_mask"].sum(axis=(1, 2)).max())
+
+
+def test_fixed_list_rejects_an_overfull_child_before_scoring(tmp_path):
+    args = RunOptions(pop=2, seed=9, gens=2, elites=1, mut_std=0.05, eval_every=1)
+    config = matter_brain_config(hidden_max=4, init_conns=16, synapse_slots=16, synapse_levels=7)
+    brain = GrowingBrain(config)
+    ctx = stage_context(args, brain, config, None)
+    writer = FileResultWriter(Namespace(**asdict(args), out_dir=tmp_path, no_write=False), "stage1")
+    pack = jax.jit(jax.vmap(brain.prepare))
+    scored = []
+
+    def score(gen, genomes):
+        scored.append(gen)
+        return np.asarray(pack(genomes)["syn"]["on"].sum(axis=1)), {}
+
+    with pytest.raises(ValueError, match=r"active synapses \(17\) exceed GROW_SYNAPSE_SLOTS \(16\)"):
+        run_stage_loop(
+            args=args,
+            brain_cfg=config,
+            genomes=ctx.genomes,
+            writer=writer,
+            started=time.perf_counter(),
+            train_step=score,
+            mutate_fn=lambda key, genome, std: add_connection(key, genome, 1.0),
+            evaluate_best=lambda gen, *_: CheckpointOutcome({}, (gen,), None, {"gen": gen}),
+            format_row=str,
+            h_max=config.hidden_max,
+        )
+    assert scored == [0]
+    assert json.loads((tmp_path / "history.jsonl").read_text())["synapses_max"] == 16
+    assert load_genome(tmp_path / "best_genome.npz")[1] == config
+    assert not (tmp_path / "population.npz").exists()
+
+
+def _masked_output_genome(brain):
+    genome = brain.init(jax.random.PRNGKey(0), None, None)
+    genome["node_mask"] = genome["node_mask"].at[-1].set(0)
+    genome["conn_mask"] = jnp.zeros_like(genome["conn_mask"]).at[-2, :16].set(1).at[-1, 0].set(1)
+    return genome
+
+
+def test_sparse_list_grows_to_fit_a_masked_output():
+    config = matter_brain_config(hidden_max=4)
+    genome = _masked_output_genome(GrowingBrain(config))
+    genomes = jax.tree.map(lambda x: x[None], genome)
+    args = RunOptions(pop=1, seed=9, gens=1, elites=1, mut_std=0.05, eval_every=1, sparse_synapses=True)
+    changes = []
+    Capacity(args, config, changes.append).prepare(genomes)
+    brain = changes[0]
+    assert brain.slots == 32
+    assert int(brain.prepare(genome)["syn"]["on"].sum()) == 17
+    assert int(jax.jit(jax.vmap(brain.prepare))(genomes)["syn"]["on"].sum()) == 17
+
+
+def test_fixed_list_counts_links_to_a_masked_output_in_a_warm_start(tmp_path):
+    config = matter_brain_config(hidden_max=4, synapse_slots=16, synapse_levels=7)
+    brain = GrowingBrain(config)
+    genome = _masked_output_genome(brain)
+    path = save_genome(tmp_path / "initial.npz", genome, config)
+    args = RunOptions(pop=1, seed=9, gens=1, elites=1, mut_std=0.05, eval_every=1, init_genome=path)
+    error = r"active synapses \(17\) exceed GROW_SYNAPSE_SLOTS \(16\)"
+    with pytest.raises(ValueError, match=error):
+        brain.prepare(genome)
+    with pytest.raises(ValueError, match=error):
+        _run(tmp_path / "warm", args)
+
+
+def test_fixed_list_counts_one_connection_beyond_float32_precision():
+    slots = 2**24
+    config = matter_brain_config(hidden_max=4096, synapse_slots=slots, synapse_levels=7)
+    brain = GrowingBrain(config)
+    links = np.zeros((1, brain.m, brain.n_nodes), dtype=bool)
+    links.flat[: slots + 1] = True
+    genomes = {"node_mask": jnp.ones((1, brain.m), bool), "conn_mask": jnp.asarray(links)}
+    with pytest.raises(ValueError, match=r"active synapses \(16777217\) exceed GROW_SYNAPSE_SLOTS \(16777216\)"):
+        checked_list_metrics(genomes, brain.h_max, brain.n_out, slots)
+    metrics = checked_list_metrics(genomes, brain.h_max, brain.n_out, slots + 1)
+    assert metrics["synapses_max"] == slots + 1
 
 
 def test_rollout_runs_after_sparse_slots_grow_at_the_same_width():

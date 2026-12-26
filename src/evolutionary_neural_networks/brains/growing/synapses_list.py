@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import jax
 import jax.numpy as jnp
 from jax.core import Tracer
 
@@ -14,21 +15,46 @@ from evolutionary_neural_networks.brains.growing.config import (
 from evolutionary_neural_networks.brains.plasticity import W_MAX
 
 
+def check_list_capacity(active: int, slots: int) -> None:
+    """A fixed-size `nonzero` silently drops connections that do not fit in the list."""
+    if active > slots:
+        raise ValueError(f"active synapses ({active}) exceed GROW_SYNAPSE_SLOTS ({slots})")
+
+
+def _list_masks(node_mask, conn_mask, h_max: int, inputs):
+    """The brain always activates output nodes, even when a saved genome masks them."""
+    nodes = (jnp.asarray(node_mask) > 0.5).at[..., h_max:].set(True)
+    sources = jnp.concatenate([inputs, nodes], axis=-1)
+    return (conn_mask > 0.5) & nodes[..., :, None] & sources[..., None, :], nodes
+
+
+@jax.jit(static_argnums=2)
+def list_size(node_mask, conn_mask, n_out: int):
+    """Count links in integers because a float32 count can miss an extra link above 2**24.
+
+    Quantized lists use all inputs. A floating list may need fewer slots if some retinal channels are dormant.
+    """
+    h_max = node_mask.shape[-1] - n_out
+    n_in = conn_mask.shape[-1] - node_mask.shape[-1]
+    inputs = jnp.ones((*node_mask.shape[:-1], n_in), jnp.bool_)
+    links, nodes = _list_masks(node_mask, conn_mask, h_max, inputs)
+    return links.sum(axis=(-2, -1)), nodes[..., :h_max].sum(axis=-1)
+
+
 def synapse_list(brain, genome: dict) -> dict:
     """The genome's active connections as a list of `slots` entries, in slot order `dst * n_nodes + src`.
 
     Each entry has endpoints, an active flag and a starting weight or quantized level.
-    The stage sizes traced lists before batching. See tests/python/scenarios/evolution/test_growth.py.
+    The stage checks fixed lists and sizes floating-point lists before a traced rollout.
+    See tests/python/scenarios/evolution/test_growth.py.
     """
-    node_b = (genome["node_mask"] > 0.5).at[brain.h_max :].set(True)
     inputs = _input_source_mask(
         brain.n_in, None if brain.levels else genome.get("ret_mask"), brain.n_spatial, jnp.bool_
     )
-    src_b = jnp.concatenate([inputs, node_b])
-    mask = (genome["conn_mask"] > 0.5) & node_b[:, None] & src_b[None, :]
+    mask, _ = _list_masks(genome["node_mask"], genome["conn_mask"], brain.h_max, inputs)
     active = mask.sum()
-    if not isinstance(active, Tracer) and int(active) > brain.slots:
-        raise ValueError(f"active synapses ({int(active)}) exceed GROW_SYNAPSE_SLOTS ({brain.slots})")
+    if not isinstance(active, Tracer):
+        check_list_capacity(int(active), brain.slots)
     (flat,) = jnp.nonzero(mask.reshape(-1), size=brain.slots, fill_value=-1)
     on = flat >= 0
     flat = jnp.where(on, flat, 0)

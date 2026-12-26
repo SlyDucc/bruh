@@ -164,7 +164,11 @@ def causal_ratio(numerator: float, denominator: float) -> float:
 
 def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
     """Return hidden-neuron and synapse means, maxima, and near-cap fraction."""
-    conns, hidden = network_size(genomes, n_out=n_out)
+    return capacity_from_counts(genomes, h_max, *network_size(genomes, n_out=n_out))
+
+
+def capacity_from_counts(genomes, h_max: int, conns, hidden) -> dict:
+    """Build the generation row from the active counts for the chosen wiring layout."""
     hidden_arr = np.asarray(hidden, dtype=np.float64)
     conns_arr = np.asarray(conns, dtype=np.float64)
     metrics = {
