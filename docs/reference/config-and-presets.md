@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-15T01:32:53Z"
+  at: "2026-12-26T22:13:11Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -290,12 +290,21 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 <!-- generated:end pass-table -->
 
-A rate greater than 1 runs the pass only on ticks that are multiples of the rate.
-A pass with rate 1 gets the block phase `tick % 8`.
-A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
-Eager `run_ticks` calls loop in Python over ticks.
-Traced calls with a known schedule unroll over one rate period.
-Other traced calls use a scan with `unroll` 1, or a `fori_loop` for a traced count.
+A pass with rate 1 runs on every tick and gets the block phase `tick % 8`.
+A slower pass runs when the schedule clock is a multiple of its rate.
+Its phase is `(schedule // rate) % 8`.
+The schedule follows the world tick unless you supply `rate_tick` to `run_ticks` or `rate_start_tick` to `run_steps`.
+The world tick still controls random draws.
+
+The signed 32-bit schedule clock advances once per physics tick, from `2147483647` to `-2147483648` at wrap.
+The rate period is the least common multiple of the pass rates.
+For a traced start, `rate_start_mod` gives the initial clock modulo the rate period.
+Two clocks with the same remainder can wrap on different steps.
+If this can change the schedule, each pass checks the actual clock.
+
+With a fixed positive tick count, `run_ticks` uses one native call for supported passes.
+The JAX fallback can unroll one period when the schedule stays predictable.
+Otherwise it uses a Python loop, a scan, or a `fori_loop` for a traced count.
 
 ### Senses and actions
 

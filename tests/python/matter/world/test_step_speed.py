@@ -178,6 +178,32 @@ def test_run_steps_k4_still_takes_static(chem, brain, init_state, monkeypatch) -
     assert mock.call_count == 1 and mock.call_args.args[7] == 2
 
 
+@pytest.mark.parametrize("traced_count", [False, True])
+@pytest.mark.parametrize(("clock", "expected"), [(2**31 - 3, 2), (2**31 - 1, 1)])
+def test_run_steps_wraps_the_signed_rate_clock(chem, brain, init_state, traced_count, clock, expected) -> None:
+    """Life runs at 2147483646 and -2147483646 when those multiples of six fall within the rollout."""
+    genomes = jnp.zeros((AGENTS,), jnp.float32)
+    residue = clock % 6
+
+    @jax.jit
+    def age(state, start, count):
+        after, _ = run_steps(
+            state,
+            genomes,
+            chem,
+            brain,
+            _cfg(3),
+            count if traced_count else 2,
+            rate_start_tick=start,
+            rate_start_mod=residue,
+        )
+        return after.cells.age[0, 0, 0]
+
+    # Reuse the same compiled rollout with a negative start that has the same residue.
+    assert age(init_state, residue - 6, 2) == 1
+    assert age(init_state, clock, 2) == expected
+
+
 def test_run_steps_zero_steps_returns_init_state(chem, brain, init_state) -> None:
     """n_steps=0: both dispatch paths return the initial state unchanged, with zero-length metrics."""
     genomes = jnp.zeros((AGENTS,), jnp.float32)

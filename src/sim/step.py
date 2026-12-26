@@ -220,6 +220,7 @@ def run_tick(
         if isinstance(cells, FluidCells) and _is_move_pass(pass_fn):
             pass_fn = cast(Pass, flow_pass)
         rate = 1 if rates is None else rates[idx]
+        run_now = None
         if not traced_rates and rate == 1:
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
             cells = pass_fn(cells, chem, key_i, phase)
@@ -233,12 +234,13 @@ def run_tick(
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
             # Traced rates can hold 1, and a pass with rate 1 follows the tick, not the schedule.
             pass_phase = jnp.where(rate == 1, phase, (sched_arr // rate) % 8)
-            cells = _gated_pass(cells, chem, pass_fn, key_i, pass_phase, (sched_arr % rate) == 0, select_rates)
+            run_now = (sched_arr % rate) == 0
+            cells = _gated_pass(cells, chem, pass_fn, key_i, pass_phase, run_now, select_rates)
         # Store each pass result once, because XLA CPU otherwise recomputes one pass inside every reader
         # in the next pass. Batched coarse fields then also round as an eager tick does.
         cells = jax.lax.optimization_barrier(cells)
         if pass_fn is flow_pass:
-            previous = cells.material
+            previous = cells.material if run_now is None else jnp.where(run_now, cells.material, previous)
     return refresh_flow(cells.clear_changed_sites(original), chem, cells.material != previous)
 
 
@@ -253,6 +255,18 @@ def _gated_pass(cells, chem, pass_fn, key_i, pass_phase, run_now, select_rates: 
 def _is_traced(cells: Cells) -> bool:
     """Return whether the cells hold tracers, as under `jax.jit` or `vmap`."""
     return isinstance(cells.material, Tracer)
+
+
+def _static_clock_safe(clock, residue, period, ticks) -> bool:
+    """Check whether the initial residue predicts the schedule across signed int32 wrap."""
+    if (1 << 32) % period == 0:
+        return True
+    if not isinstance(ticks, int):
+        return False
+    # For a traced clock, allow for the latest possible start with this residue.
+    last = (1 << 31) - 1
+    remaining = last - clock if isinstance(clock, int) else (last - residue) % period
+    return ticks - 1 <= remaining
 
 
 def _is_static_ticks(n_ticks, rates, base_mod) -> bool:
@@ -336,26 +350,29 @@ def run_ticks(
     keep the original Python loop, unrolled schedule, or JAX scan.
     The `rates` schedule of `run_tick` applies in every path.
     """
+    traced = _is_traced(cells)
+    schedule = start_tick if rate_tick is None else rate_tick
+    base = _static_sched_mod(static_sched_mod, rate_tick, start_tick) if traced else None
+    if base is not None and isinstance(rates, tuple):
+        if not _static_clock_safe(schedule, base, rate_cycle_period(rates), n_ticks):
+            base = None
     if isinstance(n_ticks, int) and n_ticks > 0:
         ops = _native_ops(cells, chem, passes, key)
         if ops:
             if rates is not None:
                 assert len(rates) == len(ops)
                 assert isinstance(rates, jax.Array) or all(rate >= 1 for rate in rates)
-            base = _static_sched_mod(static_sched_mod, rate_tick, start_tick) if _is_traced(cells) else None
-            schedule = start_tick if rate_tick is None else rate_tick
             return native.run(cells, chem, key, start_tick, n_ticks, ops, rates, schedule, base)
     start_arr = jnp.asarray(start_tick, jnp.int32)
-    if not _is_traced(cells):
+    if not traced:
         for step_index in range(int(n_ticks)):
             sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
             cells = run_tick(
                 cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched, select_rates=select_rates
             )
         return cells
-    base_mod = _static_sched_mod(static_sched_mod, rate_tick, start_tick)
-    if _is_static_ticks(n_ticks, rates, base_mod):
-        return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod)
+    if _is_static_ticks(n_ticks, rates, base):
+        return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base)
     if isinstance(n_ticks, Tracer):
         return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)
     return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)
