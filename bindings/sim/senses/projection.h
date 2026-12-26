@@ -123,6 +123,11 @@ SIM_HD inline float direction_component(float value, float total) {
 
 SIM_HD inline void hear(const ReadScene& scene, int agent, float* out) {
   const int channels = scene.env.body.signal_channels;
+  // Multiplying by zero would preserve the signs of the call and its direction.
+  if (!scene.perception.allow_hear) {
+    for (int c = 0; c < channels + 2; ++c) out[c] = 0.f;
+    return;
+  }
   const auto& bodies = scene.bodies;
   const Frame frame(bodies, agent);
   const float radius = fmaxf(scene.perception.hearing_radius, 1e-6f);
@@ -157,9 +162,6 @@ SIM_HD inline void hear(const ReadScene& scene, int agent, float* out) {
   for (int c = 0; c < channels; ++c) out[c] = activation(out[c]);
   out[channels] = direction_component(mean_x * frame.fx + mean_z * frame.fz, total);
   out[channels + 1] = direction_component(mean_x * (-frame.fz) + mean_z * frame.fx, total);
-  if (!scene.perception.allow_hear) {
-    for (int c = 0; c < channels + 2; ++c) out[c] *= 0.f;
-  }
 }
 
 // One tile owns one row of the near patch and one pooled cell or ray. The

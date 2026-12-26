@@ -227,8 +227,7 @@ def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
     dir_fwd = jnp.clip(dir_fwd, jnp.float32(-1.0), jnp.float32(1.0))
     dir_right = jnp.clip(dir_right, jnp.float32(-1.0), jnp.float32(1.0))
     ears = jnp.concatenate([heard, dir_fwd[:, None], dir_right[:, None]], axis=1)
-    ears = ears * jnp.float32(cfg.allow_hear)
-    ears = jnp.where(bodies.alive[:, None], ears, jnp.float32(0.0))
+    ears = jnp.where(bodies.alive[:, None] & cfg.allow_hear, ears, jnp.float32(0.0))
     return ears.astype(jnp.float32)
 
 
