@@ -327,3 +327,30 @@ def test_compiled_reset_leaves_only_the_blocked_world_empty():
     frame = jax.jit(jax.vmap(reset))(jnp.stack((blocked, cells.material)))
     np.testing.assert_array_equal(frame.bodies.alive, [[False, False], [True, True]])
     np.testing.assert_array_equal(frame.bodies.pos[0], 1)
+
+
+@pytest.mark.parametrize("fluid", [False, True])
+def test_push_exchanges_the_two_parcels_in_native_and_split_steps(fluid):
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(6, 6, 6), max_agents=1, physics_ticks=0, fluid_flow=fluid)
+    state = environment.reset(cfg, chem, jax.random.key(7), spawn_pos=[(1, 1, 1)])
+    target, beyond = (2, 1, 1), (3, 1, 1)
+    cells = state.cells
+    cells = cells.replace(
+        material=cells.material.at[target].set(chem.names.index("wood")),
+        temp=cells.temp.at[target].set(360).at[beyond].set(12),
+        charge=cells.charge.at[target].set(5).at[beyond].set(-3),
+        age=cells.age.at[target].set(21).at[beyond].set(47),
+        burn=cells.burn.at[target].set(7),
+        moisture=cells.moisture.at[target].set(19),
+        dig_progress=cells.dig_progress.at[target].set(2).at[beyond].set(1),
+    )
+    logits = jnp.zeros((1, 13), jnp.float32).at[0, 12].set(1)
+    after = environment.step(state._replace(cells=cells), brain_io.decode_actions(logits), chem, cfg)
+    split = act_step(cells, state.bodies, logits, chem, cfg.body, state.key)
+    _same(after.cells, split.resolved[0])
+    for name in ("material", "temp", "charge", "age", "burn", "moisture"):
+        before, moved = getattr(cells, name), getattr(after.cells, name)
+        assert moved[beyond] == before[target], name
+        assert moved[target] == before[beyond], name
+    assert after.cells.dig_progress[target] == after.cells.dig_progress[beyond] == 0

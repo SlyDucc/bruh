@@ -80,7 +80,7 @@ def test_each_interaction_moves_every_field_of_the_cell(chem, canonical_pass_jit
     air, sand, fruit = (_mid(chem, name) for name in ("air", "sand", "fruit"))
     empty, untouched = [air, 40, 0, 0, 0], [air, 50, 0, 0, 1]
     for choice, target, held, want, want_beyond in (
-        (PUSH, "sand", None, empty, [sand, 40, 2, 3, 1]),
+        (PUSH, "sand", None, [air, 50, 0, 0, 0], [sand, 40, 2, 3, 0]),
         (PICK_UP, "sand", None, empty, untouched),
         (EAT, "fruit", None, empty, untouched),
         (DIG, "sand", None, empty, untouched),
