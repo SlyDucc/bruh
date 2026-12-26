@@ -249,7 +249,8 @@ def step_world(
             metrics["action_events"] = resolved[-1]
         return new_state, metrics
 
-    if record_events or config.move_capacity is not None or not _native(state, chem):
+    # On CPU the branch changes float fusion in live steps and shifts feedback (test_growing_brain_event_replay).
+    if jax.default_backend() != "gpu" or record_events or config.move_capacity is not None or not _native(state, chem):
         return active()
     return jax.lax.cond(
         _any_alive(state.bodies.alive), active, lambda: _idle_step(state, chem, config, rate_tick, static_rate_mod)
