@@ -247,7 +247,7 @@ def _scan_update(carry, offset, ctx, genome_s, genome_l, rng_key, west, east, el
     first_entry = entered & ~chosen
     chosen, correct = chosen | entered, correct | (first_entry & entered_correct)
     # A wrong first entry ends the trial: a listener that could climb back out would need no signal.
-    end = ((acc >= 1.0) | (chosen & ~correct) | (sit >= ctx.steps_per_trial - 1)) & (tidx < ctx.trials)
+    end = ((acc > 0) | (chosen & ~correct) | (sit >= ctx.steps_per_trial - 1)) & (tidx < ctx.trials)
     idx, nidx = jnp.clip(tidx, 0, ctx.trials - 1), tidx + 1
     tf = tf.at[idx].set(jnp.where(end, acc, tf[idx]))
     tc = tc.at[idx].set(jnp.where(end, correct, tc[idx]))
@@ -348,9 +348,8 @@ def make_comm_rollout(
     chose_correct, chose_any, trial_correct, trial_food, food_side_seq, final_listener_carry)`.
     `scout_sig_mean` has shape `(W, trials, K)`, because the food side changes from trial to trial.
     Scout brain drives agent 0 and can only signal, listener agent 1 (listener carry from `state.brain_carry[1]`;
-    scout carry inits from `state.key`). Choice seals at first chamber entry; the first eat
-    (`trial_food >= 1`: one fruit nets 60, while a non-eating step's food is a ~1e-6 residual),
-    a wrong choice or timeout ends a trial: bodies reset, fruit refills for the redrawn side
+    scout carry inits from `state.key`). Choice seals at first chamber entry. The first meal,
+    a wrong choice or timeout ends a trial. Bodies reset, fruit refills for the redrawn side
     (`food_side_draw(rng_keys[w], t)`), carries persist."""
     steps_per_trial, trials = int(steps_per_trial), int(trials)
     if steps_per_trial < 1 or trials < 1:

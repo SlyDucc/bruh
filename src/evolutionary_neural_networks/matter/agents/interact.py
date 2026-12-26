@@ -184,5 +184,5 @@ def _apply_interact(
     bodies, cost = _interact_finish(
         bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, tmoist, slot_first, slot_last
     )
-    # Preserve actual success and material at resolution time, before the physics passes.
-    return cells, bodies, cost, (dig_cond, place_cond, tcx, tcy, tcz, tmat, new_tmat)
+    meal = jnp.where(eat_active & (tox <= 0) & (gain > 0), gain, jnp.float32(0.0))
+    return cells, bodies, cost, meal, (dig_cond, place_cond, tcx, tcy, tcz, tmat, new_tmat)

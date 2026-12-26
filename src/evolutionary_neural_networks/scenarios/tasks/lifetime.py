@@ -136,11 +136,10 @@ def transition(sites, state, genomes, brain, cfg, pair, plan, rate_tick=None, st
         can_act=state.rest == 0 if meal_rest else None,
     )
     poisoned = resolved[1].health < state.bodies.health
-    # Movement cost cancellation leaves small rounding errors even with no meal.
-    choice = jnp.where(poisoned, -1, jnp.where(food > 0.01, 1, 0))
+    choice = jnp.where(poisoned, -1, jnp.where(food > 0, 1, 0))
     held = state.bodies
     bodies = nxt.bodies.replace(health=held.health, energy=held.energy, alive=held.alive)
-    reward = jnp.where(poisoned, resolved[1].health - state.bodies.health, jnp.where(choice > 0, food, 0.0))
+    reward = jnp.where(poisoned, resolved[1].health - state.bodies.health, food)
     nxt = nxt.replace(bodies=bodies, last_reward_delta=reward)
     if meal_rest:
         ate = choice != 0
