@@ -44,6 +44,7 @@ def timed(fn, *fn_args):
 
 
 def emit_report(args, report):
+    report["architecture"] = args.architecture
     text = json.dumps(report, indent=2, allow_nan=False)
     print(text)
     if not args.no_write:
