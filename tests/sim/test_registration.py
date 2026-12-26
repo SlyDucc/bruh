@@ -1,5 +1,6 @@
 """Check CUDA layout and symbol compatibility before any FFI target reaches JAX."""
 
+import ctypes
 from types import SimpleNamespace
 
 import jax
@@ -44,6 +45,24 @@ def test_missing_handler_does_not_register_other_targets(supplement, field):
         native.register_cuda_backend(candidate)
     assert not installed
     assert native._cuda_library is None
+
+
+def test_incomplete_combined_build_leaves_cpu_unregistered(supplement, monkeypatch):
+    candidate, installed = supplement
+    host = native._library
+    for name in _HANDLERS:
+        setattr(candidate, f"{name}_cpu", getattr(host, f"{name}_cpu"))
+    candidate.sim_workspace = host.sim_workspace
+    candidate.sim_agent_workspace = host.sim_agent_workspace
+    del candidate.bruh_observe_cuda
+    monkeypatch.setattr(ctypes, "CDLL", lambda path: candidate)
+    monkeypatch.setattr(native, "_library", None)
+    monkeypatch.setattr(native, "_tables", ())
+    with pytest.raises(AttributeError, match="bruh_observe_cuda"):
+        native.register(host._name)
+    assert not installed
+    assert native._tables == ()
+    assert native._library is native._cuda_library is None
 
 
 def test_accepts_matching_layout_once(supplement):
