@@ -1,5 +1,7 @@
 """Check that chunked rollouts with an early stop match one full `run_steps` rollout bit for bit."""
 
+from unittest.mock import Mock
+
 import flax.struct
 import jax
 import jax.numpy as jnp
@@ -10,6 +12,7 @@ from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.matter.world import step as world_step
 from evolutionary_neural_networks.scenarios.runner import chunked_rollout
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import (
     ChunkedRollout,
@@ -89,6 +92,36 @@ def test_chunked_rollout_matches_full_rollout(chem, brain, physics_ticks, chunk,
     assert (stats["steps_run"] < stats["steps_planned"]) is stops_early
     assert stats["compile_s"] > 0.0
     assert rollout.take_stats() == {"compile_s": 0.0, "steps_run": 0, "steps_planned": 0}
+
+
+def test_dead_chunk_advances_like_idle_physics_without_an_inner_alive_check(chem, brain, monkeypatch):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1)
+    states, genomes = _batch(chem, brain, cfg, [[100.0, 100.0], [100.0, 100.0]])
+    states = states.replace(
+        bodies=states.bodies.replace(alive=jnp.zeros_like(states.bodies.alive)),
+        last_reward_delta=jnp.ones_like(states.last_reward_delta),
+    )
+    tick = jnp.asarray(5, jnp.int32)
+    idle = jax.jit(jax.vmap(lambda state: world_step._idle_step(state, chem, cfg, tick, 1)))
+    expected, _ = idle(states)
+
+    # Exercise the accelerator policy on CPU without changing the backend for native calls.
+    backend = Mock(wraps=jax)
+    backend.default_backend.return_value = "gpu"
+    monkeypatch.setattr(world_step, "jax", backend)
+    monkeypatch.setattr(world_step, "_any_alive", Mock(side_effect=AssertionError("per-step check")))
+    run = ChunkedRollout(chem, cfg, 1)._program(brain, 1, 1)
+    actual, metrics = jax.jit(run)(states, genomes, tick)
+    assert jax.tree.structure(actual) == jax.tree.structure(expected)
+    for new, old in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
+        np.testing.assert_array_equal(new, old, strict=True)
+    for value in metrics.values():
+        np.testing.assert_array_equal(value, jnp.zeros_like(value))
+
+    long = chunked_rollout.CHUNK_STEPS + 1
+    run = ChunkedRollout(chem, cfg, long, chunk_steps=long)._program(brain, long, 1)
+    with pytest.raises(AssertionError, match="per-step check"):
+        jax.make_jaxpr(run)(states, genomes, tick)
 
 
 def test_chunks_reuse_one_compiled_rollout(chem, brain):
@@ -309,7 +342,7 @@ def test_chunk_starts_and_step_counts_with_dying_worlds(chem, monkeypatch):
         food = jnp.zeros((length, 1), jnp.float32).at[0].set(rate_start_tick)
         return States(BodiesLeft(left)), {"food_energy_gain": food, "alive": jnp.ones((length, 1), jnp.float32)}
 
-    monkeypatch.setattr(chunked_rollout, "run_steps", run)
+    monkeypatch.setattr(chunked_rollout, "_run_chunk", run)
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1, physics_ticks=4)
     rollout = ChunkedRollout(chem, cfg, 15, chunk_steps=5, compact_sizes=(1,))
     food, _alive = rollout.food_alive(object(), States(BodiesLeft(jnp.array([[1], [9]]))), jnp.zeros((2, 1)))
@@ -325,7 +358,7 @@ def test_chunk_sums_keep_the_full_episode_reduction_order(chem, monkeypatch):
         food = jax.lax.dynamic_slice_in_dim(genome, rate_start_tick, length)
         return state, {"food_energy_gain": food, "alive": jnp.ones_like(food, dtype=bool)}
 
-    monkeypatch.setattr(chunked_rollout, "run_steps", run)
+    monkeypatch.setattr(chunked_rollout, "_run_chunk", run)
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=4, physics_ticks=1)
     rollout = ChunkedRollout(chem, cfg, 40, chunk_steps=4)
     rng = np.random.default_rng(44592)

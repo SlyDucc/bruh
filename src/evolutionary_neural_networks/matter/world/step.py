@@ -227,6 +227,17 @@ def _idle_step(state, chem, config, rate_tick, static_rate_mod):
     return state.replace(last_reward_delta=metrics["reward_delta"], **frame._asdict()), metrics
 
 
+def _active_step(state, genomes, chem, brain, config, rate_tick=None, static_rate_mod=None, *, record_events=False):
+    """Sense and act with the normal masks, including frozen memory for dead bodies."""
+    new_state, food_eaten, _logits, resolved = advance_world(
+        state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events, snapshot=False
+    )
+    metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
+    if record_events:
+        metrics["action_events"] = resolved[-1]
+    return new_state, metrics
+
+
 def step_world(
     state: WorldState,
     genomes,
@@ -241,13 +252,9 @@ def step_world(
     """Run one agent step and return its metrics. Only event-aware callers receive action arrays."""
 
     def active():
-        new_state, food_eaten, _logits, resolved = advance_world(
-            state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events, snapshot=False
+        return _active_step(
+            state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events
         )
-        metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
-        if record_events:
-            metrics["action_events"] = resolved[-1]
-        return new_state, metrics
 
     # On CPU the branch changes float fusion in live steps and shifts feedback (test_growing_brain_event_replay).
     if jax.default_backend() != "gpu" or record_events or config.move_capacity is not None or not _native(state, chem):

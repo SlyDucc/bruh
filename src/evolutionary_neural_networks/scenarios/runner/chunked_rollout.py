@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
+from evolutionary_neural_networks.matter.world.rollout import _run_chunk
 from sim.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
 
 # About 20 host checks for a 4,000-step episode; each check waits for the chunk to finish.
@@ -167,10 +168,11 @@ class ChunkedRollout:
     def _program(self, brain, length: int, residue: int | None):
         """Return the uncompiled chunk `(states, genomes, start_tick) -> (states, metrics)` for a batch of worlds."""
         chem, cfg = self._chem, self._cfg
+        run = _run_chunk if length <= CHUNK_STEPS else run_steps
 
         def chunk(states, genomes, start_tick):
             def one(state, genome):
-                final, stacked = run_steps(
+                final, stacked = run(
                     state, genome, chem, brain, cfg, length, rate_start_tick=start_tick, rate_start_mod=residue
                 )
                 return final, {"food_energy_gain": stacked["food_energy_gain"], "alive": stacked["alive"]}
