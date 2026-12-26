@@ -29,9 +29,9 @@ def test_vocal_cost_matches_replay():
         return jax.jit(lambda s, x: jax.lax.scan(advance, s, x))(state, scores)[1]
 
     with native.reference():
-        expected = replay()
+        _, expected_food, expected_feedback, _, expected_costs, _ = replay()
     bodies, food, feedback, acted, costs, _ = replay()
     np.testing.assert_array_equal(acted.energy, bodies.energy)
-    np.testing.assert_array_equal(costs, expected[4])
-    np.testing.assert_array_equal(food, expected[1])
-    np.testing.assert_array_equal(feedback, expected[2])
+    np.testing.assert_array_equal(costs, expected_costs)
+    np.testing.assert_array_equal(food, expected_food)
+    np.testing.assert_array_equal(feedback, expected_feedback)
