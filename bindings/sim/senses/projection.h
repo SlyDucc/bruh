@@ -91,10 +91,15 @@ inline void pool(const ReadScene& scene, const Frame& frame, int tile, float* ou
 SIM_HD inline void cast_ray(const ReadScene& scene, const Frame& frame, int tile, float* out) {
   const auto ray = direction(tile);
   const auto& cells = scene.cells;
-  for (int step = 1; step <= scene.perception.vision_range; ++step) {
+  RayAxis forward(ray.forward), up(ray.up), right(ray.right);
+  while (true) {
+    auto& first = forward.before(up) ? forward : up;
+    auto& axis = first.before(right) ? first : right;
+    const int64_t face = axis.next_face();
+    if (face > int64_t{axis.speed} * scene.perception.vision_range) break;
+    ++axis.cells;
     const auto target =
-        frame.at(static_cast<int>(nearbyintf(step * ray.forward)), static_cast<int>(nearbyintf(step * ray.up)),
-                 static_cast<int>(nearbyintf(step * ray.right)));
+        frame.at(forward.cells, ray.up < 0 ? -up.cells : up.cells, ray.right < 0 ? -right.cells : right.cells);
     if (!target.inside(scene.env.grid)) break;
     const int site = scene.env.grid.index(target.x, target.y, target.z);
     const int material = scene.env.chem.id(cells.material[site]);
@@ -103,6 +108,8 @@ SIM_HD inline void cast_ray(const ReadScene& scene, const Frame& frame, int tile
     material_features(scene, material, cells.moisture ? cells.moisture[site] : 0, out);
     out[5] = temperature(cells.temp[site]);
     out[6] = from_bf16(cells.light[site]);
+    // Keep the original integer distance buckets for proximity.
+    const int step = static_cast<int>((face + axis.speed - 1) / axis.speed);
     out[7] = 1.f / (1.f + step);
     out[8] = 0.f;
     out[9] = present;

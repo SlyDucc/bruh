@@ -67,13 +67,14 @@ def test_foveated_ray_spots_distant_fruit_and_occludes_behind_rock():
     np.testing.assert_allclose(hit_occ[7], 1.0 / (1.0 + 5.0), atol=1e-5)
 
 
-def test_rays_hit_the_first_face_of_a_sealed_corner():
-    chem = compile_catalog()
+def test_rays_hit_the_first_face_of_a_sealed_corner(chem):
     cells = _empty_world(chem)
     bodies = _bodies([(4, 4, 4)], [0])
     rock, soil, fruit = map(chem.names.index, ("rock", "soil", "fruit"))
-    mat = cells.material.at[5, 4, 4].set(rock).at[4, 4, 5].set(soil).at[5, 4, 5].set(fruit)
-    rays = cast_rays_all(cells.replace(material=mat), bodies, chem, _mat_table(chem), vision_range=1)
+    mat = np.array(cells.material)
+    mat[5, 4, 4], mat[4, 4, 5], mat[5, 4, 5] = rock, soil, fruit
+    cast = jax.jit(lambda c, b: cast_rays_all(c, b, chem, _mat_table(chem), vision_range=1))
+    rays = cast(cells.replace(material=jnp.asarray(mat)), bodies)
     # At 32 degrees the ray exits the eye voxel through the front. At 50 it exits through the right side.
     for index, expected in ((_CENTER_RAY + 3, rock), (_CENTER_RAY + 4, soil)):
         hit = np.asarray(rays[0, index])
@@ -81,14 +82,18 @@ def test_rays_hit_the_first_face_of_a_sealed_corner():
         assert hit[7] == 0.5
 
 
-def test_shallow_ray_hits_a_body_between_integer_distances():
-    chem = compile_catalog()
+def test_shallow_ray_hits_a_body_between_integer_distances(chem):
     cells = _empty_world(chem)
     cells = cells.replace(material=cells.material.at[8, 4, 5].set(chem.names.index("fruit")))
     bodies = _bodies([(4, 4, 4), (8, 4, 4)], [0, 2])
+
     # The 8-degree ray enters the body's cell at distance 3.53 and leaves it at 3.59.
-    short = cast_rays_all(cells, bodies, chem, _mat_table(chem), vision_range=3)
-    long = cast_rays_all(cells, bodies, chem, _mat_table(chem), vision_range=4)
+    @jax.jit
+    def cast(c, b):
+        table = _mat_table(chem)
+        return cast_rays_all(c, b, chem, table, 3), cast_rays_all(c, b, chem, table, 4)
+
+    short, long = cast(cells, bodies)
     np.testing.assert_array_equal(short[0, _CENTER_RAY + 1], 0.0)
     hit = np.asarray(long[0, _CENTER_RAY + 1])
     assert hit[9] == 1.0 and hit[7] == np.float32(0.2)

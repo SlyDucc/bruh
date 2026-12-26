@@ -105,8 +105,7 @@ struct Ray {
 };
 
 // The three pitch rows are -6, 0 and 6 degrees. Each row spans the signed
-// yaw angles 0, 8, 18, 32 and 50 degrees. Round the direction to float32
-// once, before scaling by the step number and rounding to the nearest cell.
+// yaw angles 0, 8, 18, 32 and 50 degrees. Match the float32 directions in rays.py.
 SIM_HD inline Ray direction(int tile) {
   constexpr Ray kDirections[2][5] = {{{1.f, 0.f, 0.f},
                                       {0.990268052f, 0.f, 0.139173105f},
@@ -125,5 +124,22 @@ SIM_HD inline Ray direction(int tile) {
   if (pitch < 0) ray.up = -ray.up;
   return ray;
 }
+
+// Sampling at integer distances can skip a whole voxel (diagonal_rays in senses_test.cpp).
+// Each nonzero float32 direction above is larger than 1/16 in magnitude, so scaling
+// by 2^27 is exact. From the center of the eye voxel the next face is cells + 1/2 away.
+struct RayAxis {
+  static constexpr int kScale = 1U << 27U;
+  int speed;
+  int cells = 0;
+
+  SIM_HD explicit RayAxis(float component) : speed(static_cast<int>(fabsf(component) * kScale)) {}
+
+  SIM_HD bool before(const RayAxis& other) const {
+    return int64_t{2 * cells + 1} * other.speed <= int64_t{2 * other.cells + 1} * speed;
+  }
+
+  SIM_HD int64_t next_face() const { return int64_t{2 * cells + 1} * (kScale / 2); }
+};
 
 }  // namespace bruh::senses
