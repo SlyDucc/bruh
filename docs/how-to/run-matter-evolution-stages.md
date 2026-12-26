@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-15T19:19:00Z"
+  at: "2026-12-26T21:18:30Z"
 stale_after: "2027-06-15"
 ---
 
@@ -188,6 +188,12 @@ Run `--help` on the stage file for the full list.
 By default, one lucky generation can replace the best genome.
 With `--paired-gate` or `--finalists`, the champion keeps its place until a challenger beats it on the same worlds over many generations.
 Both options need `--selection generation` and refuse `--resume-population`, because the saved population does not hold the evidence.
+
+With `--elites 1`, only the champion stays for the next generation.
+A challenger needs enough worlds to win in one generation.
+Use at least 16 worlds, or the value of `--min-swap-worlds` if it is smaller.
+Set `--seeds` for `--paired-gate` and `--finalist-seeds` for `--finalists`.
+To let a challenger collect evidence over several generations, keep at least two elites.
 
 ### Keep inherited weights
 

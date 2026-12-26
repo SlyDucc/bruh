@@ -45,9 +45,35 @@ def test_standalone_sensors_use_the_same_native_projection():
     actual = program.compile()(state.cells, state.bodies)
     obs = environment.observe(state, chem, cfg.body)
     _same(actual, (obs.spatial, obs.scalar, obs.aim_features))
+    # The JAX reference pools cells in a different order for a single world. Use the training batch order.
+    cells, bodies = jax.tree.map(lambda x: jnp.stack((x, x)), (state.cells, state.bodies))
     with native.reference():
-        expected = jax.jit(lambda c, b: sense_all(c, b, chem, cfg.body))(state.cells, state.bodies)
-    _same(actual, expected)
+        expected = jax.jit(jax.vmap(lambda c, b: sense_all(c, b, chem, cfg.body)))(cells, bodies)
+    _same(actual, jax.tree.map(lambda x: x[0], expected))
+
+
+@pytest.mark.parametrize("rays", [False, True])
+def test_observations_survive_batch_reordering_and_compaction(rays):
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(8, 6, 8), max_agents=1, body=BodyConfig(vision_rays=rays))
+    state = environment.reset(cfg, chem, jax.random.key(1), spawn_pos=[[3, 2, 3]])
+    ahead = (4, 2, 3)
+    soil = state.cells.replace(material=state.cells.material.at[ahead].set(chem.names.index("soil")))
+    dry = state._replace(cells=soil)
+    wet = state._replace(cells=soil.replace(moisture=soil.moisture.at[ahead].set(19)))
+
+    def observe(frame):
+        return environment.observe(frame, chem, cfg.body)
+
+    def pair(a, b):
+        return jax.tree.map(lambda x, y: jnp.stack((x, y)), a, b)
+
+    single = jax.jit(observe)
+    batch = jax.jit(jax.vmap(observe))
+    lighter, darker = single(dry), single(wet)
+    assert (lighter.aim_features[0, :3] > darker.aim_features[0, :3]).all()
+    _same(batch(pair(dry, wet)), pair(lighter, darker))
+    _same(batch(pair(wet, dry)), pair(darker, lighter))
 
 
 def test_action_snapshot_is_optional_and_split_actions_are_safe():

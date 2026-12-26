@@ -11,7 +11,7 @@ from sim.environment import supported
 from sim.step import configured_passes, pass_rates_for_ticks, run_ticks
 
 from ..agents import Bodies, apply_body_effects, resolve_burial
-from ..agents.actions import apply_actions
+from ..agents.actions import apply_actions_with_food
 from ..agents.bodies import learning_signal
 from ..agents.senses import sense_all
 from . import environment
@@ -79,10 +79,9 @@ def act_step(cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, *, r
     if not native.using_reference():
         # A viewer edit can split the step before physics. Apply Sim's input bounds once at that boundary.
         logits = jnp.where(jnp.isfinite(logits), jnp.clip(logits, -1, 1), 0)
-    resolved = apply_actions(cells, bodies, logits, chem, body_cfg, act_key, record_events=record_events)
-    _, acted, expected_cost = resolved[:3]
-    raw_eat = jnp.maximum(acted.energy - bodies.energy + expected_cost, jnp.float32(0.0))
-    food_eaten = jnp.where(acted.health < bodies.health, jnp.float32(0.0), raw_eat)
+    resolved, food_eaten = apply_actions_with_food(
+        cells, bodies, logits, chem, body_cfg, act_key, record_events=record_events
+    )
     return ActedStep(resolved, food_eaten, bodies.energy, bodies.health, physics_key, next_key)
 
 

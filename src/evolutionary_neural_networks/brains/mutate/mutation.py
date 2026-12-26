@@ -78,6 +78,9 @@ def mutate_growing(
     out = del_neuron(k_del_n, out, p_del_neuron, n_out=n_out)
     # Keep inactive weights at 0 so newly activated connections always start fresh.
     out = {**out, "w0": out["w0"] * out["conn_mask"]}
+    if jax.config.x64_enabled:
+        # Keep the noise draws in full precision, then restore each field's checkpoint dtype.
+        out = jax.tree.map(lambda parent, child: child.astype(parent.dtype), params, out)
     return out
 
 
