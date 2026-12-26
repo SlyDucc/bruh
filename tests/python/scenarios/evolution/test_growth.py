@@ -8,10 +8,12 @@ from dataclasses import asdict, replace
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.mutate.structure import add_connection
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig
@@ -98,6 +100,38 @@ def test_dip_resets_streak_and_sparse_slots_grow():
     cap.prepare(g)
     assert changes[-1].slots > changes[0].slots
     assert changes[-1].slots >= int(g["conn_mask"].sum(axis=(1, 2)).max())
+
+
+def test_fixed_list_rejects_an_overfull_child_before_scoring(tmp_path):
+    args = RunOptions(pop=2, seed=9, gens=2, elites=1, mut_std=0.05, eval_every=1)
+    config = matter_brain_config(hidden_max=4, init_conns=16, synapse_slots=16, synapse_levels=7)
+    brain = GrowingBrain(config)
+    ctx = stage_context(args, brain, config, None)
+    writer = FileResultWriter(Namespace(**asdict(args), out_dir=tmp_path, no_write=False), "stage1")
+    pack = jax.jit(jax.vmap(brain.prepare))
+    scored = []
+
+    def score(gen, genomes):
+        scored.append(gen)
+        return np.asarray(pack(genomes)["syn"]["on"].sum(axis=1)), {}
+
+    with pytest.raises(ValueError, match=r"active synapses \(17\) exceed GROW_SYNAPSE_SLOTS \(16\)"):
+        run_stage_loop(
+            args=args,
+            brain_cfg=config,
+            genomes=ctx.genomes,
+            writer=writer,
+            started=time.perf_counter(),
+            train_step=score,
+            mutate_fn=lambda key, genome, std: add_connection(key, genome, 1.0),
+            evaluate_best=lambda gen, *_: CheckpointOutcome({}, (gen,), None, {"gen": gen}),
+            format_row=str,
+            h_max=config.hidden_max,
+        )
+    assert scored == [0]
+    assert json.loads((tmp_path / "history.jsonl").read_text())["synapses_max"] == 16
+    assert load_genome(tmp_path / "best_genome.npz")[1] == config
+    assert not (tmp_path / "population.npz").exists()
 
 
 def test_rollout_runs_after_sparse_slots_grow_at_the_same_width():
