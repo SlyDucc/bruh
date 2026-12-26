@@ -91,6 +91,24 @@ jobs:
       - name: Check all brain architectures with 64-bit math
         run: .venv/bin/python -m pytest -q -W error::FutureWarning tests/python/matter/world/test_brain_io.py
 
+  sim:
+    name: Sim replay
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Compare native physics and agent outputs with JAX
+        run: .venv/bin/python -m pytest tests/sim
+      - name: Check replay without fused multiply-add
+        env:
+          XLA_FLAGS: --xla_cpu_max_isa=SSE4_2
+        run: >-
+          .venv/bin/python -m pytest tests/sim/test_native.py
+          -k "tick_replay or scheduled_batch or charge_rounding or pipe_motion"
+
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -138,7 +156,7 @@ jobs:
 
   summary:
     name: CI summary
-    needs: [changes, lint, docs, cost, agent-io, test, package-smoke]
+    needs: [changes, lint, docs, cost, agent-io, sim, test, package-smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -154,7 +172,8 @@ jobs:
           jobs = json.loads(os.environ["RESULTS"])
           scope = jobs["changes"]["outputs"]
           expected = {"changes": "success", "lint": "success"}
-          selected = {"docs": "docs", "cost": "test", "agent-io": "test", "test": "test", "package-smoke": "package"}
+          selected = {"docs": "docs", "cost": "test", "agent-io": "test",
+                      "sim": "test", "test": "test", "package-smoke": "package"}
           for job, key in selected.items():
               expected[job] = {"true": "success", "false": "skipped"}[scope[key]]
           for job, result in expected.items():
