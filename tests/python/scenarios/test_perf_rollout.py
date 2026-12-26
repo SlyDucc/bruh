@@ -176,3 +176,24 @@ def test_builder_preserves_an_instance_carry_override(chem, seed_inputs, monkeyp
     changed.initialize_carry = lambda key, obs: {"marker": jnp.int32(17)}
     out = build_batched_states(cfg, chem, changed, cells, spawn, keys, 1)
     np.testing.assert_array_equal(out.brain_carry["marker"], [[17], [17]])
+
+
+@pytest.mark.parametrize("architecture,slots,rules", [("gru", 0, False), ("growing", 32, False), ("growing", 0, True)])
+def test_builder_releases_built_in_brains(chem, seed_inputs, monkeypatch, architecture, slots, rules):
+    from weakref import ref
+
+    from evolutionary_neural_networks.brains.io import matter_brain_config
+    from evolutionary_neural_networks.brains.registry import make_brain
+
+    cache = {}
+    monkeypatch.setattr(stage_common, "_BATCH_BUILDERS", cache)
+    keys, _, _, cells, spawn = seed_inputs
+    cfg = WorldConfig(grid=GRID, max_agents=1)
+    config = replace(matter_brain_config(architecture=architecture), input_rules=rules)
+    for _ in range(2):
+        brain = make_brain(config, float_slots=slots)
+        previous = ref(brain)
+        jax.block_until_ready(build_batched_states(cfg, chem, brain, cells, spawn, keys, 1))
+        del brain
+        assert previous() is None
+    assert len(cache) == 1
