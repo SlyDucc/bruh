@@ -166,7 +166,7 @@ def _aim_dir(logits_i: jax.Array, facing_new: jax.Array) -> tuple[jax.Array, jax
 
 def _resolve(i, carry, cfg, *, active=None):
     """Resolve one body when active is None, or use the mask to select bodies for this round."""
-    cells, bodies, expected, logits, order, empty_id, chem, events = carry
+    cells, bodies, costs_and_meals, logits, order, empty_id, chem, events = carry
     logits_i = logits[i]
     alive_i = bodies.alive[i]
     if active is not None:
@@ -178,7 +178,7 @@ def _resolve(i, carry, cfg, *, active=None):
     tx, ty, tz = nx + ax, ny + ay, nz + az
     valid = _inside(tx, ty, tz, cells.material.shape)
     choice = jnp.argmax(logits_i[..., 7:13], axis=-1)
-    cells, bodies, action_cost, result = _apply_interact(
+    cells, bodies, action_cost, meal, result = _apply_interact(
         cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, active=active
     )
     prior_cost = jnp.float32(cfg.life_cost) + move_cost + action_cost
@@ -193,10 +193,11 @@ def _resolve(i, carry, cfg, *, active=None):
         grounded=bodies.grounded.at[i].set(grounded_now),
     )
     if active is not None:
-        i = jnp.where(active, i, expected.shape[0])
+        i = jnp.where(active, i, costs_and_meals.shape[0])
     if events is not None:
         events = tuple(a.at[i].set(v, mode="drop") for a, v in zip(events, result, strict=True))
-    return cells, bodies, expected.at[i].set(step_cost, mode="drop"), logits, order, empty_id, chem, events
+    costs_and_meals = costs_and_meals.at[i].set(jnp.stack((step_cost, meal), axis=-1), mode="drop")
+    return cells, bodies, costs_and_meals, logits, order, empty_id, chem, events
 
 
 def _earlier_conflicts(positions, order):
@@ -234,6 +235,12 @@ def apply_actions(
     record_events=False,
 ):
     """Resolve actions sequentially or in parallel rounds, preserving drawn order for conflicting bodies."""
+    resolved, _ = apply_actions_with_food(cells, bodies, logits, chem, cfg, key, record_events=record_events)
+    return resolved
+
+
+def apply_actions_with_food(cells, bodies, logits, chem, cfg, key, *, record_events=False):
+    """Return the action results and gross safe meal energy before costs or clipping."""
     count = int(bodies.pos.shape[0])
     expected_shape = (count, n_actions_for(cfg))
     if logits.shape != expected_shape or logits.dtype != jnp.float32:
@@ -248,13 +255,17 @@ def apply_actions(
     if record_events:
         types = (jnp.bool_, jnp.bool_, jnp.int32, jnp.int32, jnp.int32, cells.material.dtype, cells.material.dtype)
         events = tuple(jnp.zeros(count, dtype) for dtype in types)
-    init = (cells, bodies, jnp.zeros((count,), dtype=jnp.float32), logits, order, empty_id, chem_arrays, events)
+    init = (cells, bodies, jnp.zeros((count, 2), dtype=jnp.float32), logits, order, empty_id, chem_arrays, events)
     if count == 1:
-        cells, bodies, expected, _, _, _, _, events = _resolve(order[0], init, cfg)
+        result = _resolve(order[0], init, cfg)
     elif cfg.parallel_actions:
-        cells, bodies, expected, _, _, _, _, events = _rounds(init, cfg)
+        result = _rounds(init, cfg)
     else:
         body_fn = lambda idx, carry: _resolve(order[idx], carry, cfg)  # noqa: E731
-        cells, bodies, expected, _, _, _, _, events = jax.lax.fori_loop(0, count, body_fn, init)
+        result = jax.lax.fori_loop(0, count, body_fn, init)
+    cells, bodies, costs_and_meals, _, _, _, _, events = result
     cells = refresh_flow(cells, chem, cells.material != init[0].material)
-    return (cells, bodies, expected, events) if record_events else (cells, bodies, expected)
+    resolved = (cells, bodies, costs_and_meals[:, 0])
+    if record_events:
+        resolved = (*resolved, events)
+    return resolved, costs_and_meals[:, 1]
