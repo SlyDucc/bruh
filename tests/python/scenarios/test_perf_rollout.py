@@ -160,3 +160,19 @@ def test_builder_sharing_requires_config_defined_carry(chem, seed_inputs, monkey
     for brain in (_StubBrain(), _StubBrain()):
         build_batched_states(cfg, chem, brain, cells, spawn, keys, 1)
     assert len(cache) == 3
+
+
+@pytest.mark.parametrize("architecture", ["growing", "gru"])
+def test_builder_preserves_an_instance_carry_override(chem, seed_inputs, monkeypatch, architecture):
+    from evolutionary_neural_networks.brains.io import matter_brain_config
+    from evolutionary_neural_networks.brains.registry import make_brain
+
+    monkeypatch.setattr(stage_common, "_BATCH_BUILDERS", {})
+    keys, _, _, cells, spawn = seed_inputs
+    cfg = WorldConfig(grid=GRID, max_agents=1)
+    config = matter_brain_config(architecture=architecture)
+    build_batched_states(cfg, chem, make_brain(config), cells, spawn, keys, 1)
+    changed = make_brain(config)
+    changed.initialize_carry = lambda key, obs: {"marker": jnp.int32(17)}
+    out = build_batched_states(cfg, chem, changed, cells, spawn, keys, 1)
+    np.testing.assert_array_equal(out.brain_carry["marker"], [[17], [17]])

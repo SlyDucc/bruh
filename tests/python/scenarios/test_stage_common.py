@@ -10,6 +10,7 @@ import pytest
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -96,6 +97,16 @@ def test_state_builder_reuses_catalog_layout_without_holding_old_tables(monkeypa
     del chem
     assert len(cache) == 2
     assert all(item() is None for item in previous)
+
+
+def test_population_initializers_keep_instance_overrides():
+    growing = GrowingBrain(matter_brain_config(hidden_max=2, init_conns=16))
+    growing.init_conns = 1
+    genomes = stage_common.random_population(growing, 2, 7)
+    np.testing.assert_array_equal(genomes["conn_mask"].sum(axis=(1, 2)), [1, 1])
+    sequence = make_brain(matter_brain_config(architecture="gru"))
+    sequence.init = lambda rng, carry, obs: {"marker": jnp.int32(17)}
+    np.testing.assert_array_equal(stage_common.random_population(sequence, 2, 7)["marker"], [17, 17])
 
 
 def test_warm_start_mutates_by_the_given_size_and_run_seed():
