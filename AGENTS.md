@@ -53,7 +53,7 @@ Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md
 
 ### `matter/` layers (ADR 0012, ADR 0030)
 
-Layers 1 to 4 live in [matter-physics](https://github.com/SlyDucc/matter-physics/tree/main/src/matter_physics).
+Layers 1 to 4 live in [Sim](https://github.com/SlyDucc/sim/tree/main/src/matter_physics).
 The package name for imports is `matter_physics`. This repository owns layers 5 to 7 in `matter/`.
 Existing imports under `evolutionary_neural_networks.matter` still resolve to the same physics modules.
 
@@ -62,7 +62,7 @@ A module imports only its own layer or earlier layers. See `tests/python/matter/
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
 | 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
-| 2 | `cells.py`, `cuda.py` | `Cells`, `FluidCells`, and `Config` state and optional CUDA registration |
+| 2 | `cells.py`, `cuda.py`, `native.py` | `Cells`, `FluidCells`, `Config`, and native CPU and CUDA calls |
 | 3 | `physics/` (`charge`, `heat`, `moisture`, `move/`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
 | 3 | `chemistry/` (`react`, `fire`) | Passes for contact reactions and burning |
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
@@ -126,16 +126,15 @@ Each language keeps its tooling in its own section. Delete a section when you de
 ### Python
 
 - Package: `src/evolutionary_neural_networks/`. Tests: `tests/python/` (pytest).
+- Install Git, CMake 3.24 or later, and C17 and C++20 compilers for Sim.
 - Environment:
   ```bash
-  uv venv .venv --python 3.12
-  uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-  uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+  uv sync --locked --python 3.12 --extra dev               # CPU
+  uv sync --locked --python 3.12 --extra dev --extra cuda  # NVIDIA GPU instead (Linux)
   ```
 
-  Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+  For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
   The commands assume Linux or WSL and the `.venv/bin/` folder.
-  macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 - Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
 - Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
 - Types: `ty check` covers `src/`, `scripts/`, and `experiments/`. Settings are in `pyproject.toml`.
@@ -145,7 +144,8 @@ Each language keeps its tooling in its own section. Delete a section when you de
 
 ### CUDA physics
 
-- The `matter_physics` package includes the optional C++20 and CUDA sources next to each pass.
+- Sim builds its CPU library during installation. Its Python package includes the sources for the CUDA build.
+- Trace a new function inside `with matter_physics.native.reference():` to compare Sim with the JAX schedule.
 - See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests against JAX, and benchmarks (ADR 0019).
 
 ### JavaScript

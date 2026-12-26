@@ -26,6 +26,7 @@ Read [How to use the physics sandbox](use-the-physics-sandbox.md) to inspect a w
 - Set up the venv as the `README.md` file shows.
 - Start each command from the repository root.
 - Keep `JAX_PLATFORMS=cpu` for smoke runs and tests.
+- For native GPU physics, [build the Sim library](../../README.md#cuda-physics) and set `SIM_LIBRARY`.
 - Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
 
 ## Check the gates before training
@@ -547,7 +548,7 @@ Both scripts exit with 1 when a gate fails.
 Pass `--full-adr` to `experiments/gates/ecosystem_gates.py` for 32 seeds and 10000 ticks.
 
 Gate 3 deletes every edible cell before it measures recovery.
-With the [life catalog](https://github.com/SlyDucc/matter-physics/blob/main/src/matter_physics/catalog/life.toml),
+With the [life catalog](https://github.com/SlyDucc/sim/blob/main/src/matter_physics/catalog/life.toml),
 this deletes all seed, plant, fruit, and rot cells.
 Only seeds produce plants, only plants produce fruit, and only fruit produces seeds.
 With this catalog, no food source remains after deletion.

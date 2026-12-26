@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from gate5_probes import compare_generations, emit_report, flow_cost, movement_activity, timed, world_genomes
+from matter_physics import native
 from matter_physics.cells import Config
 from matter_physics.chemistry import compile_catalog
 from matter_physics.step import CUDA_PASSES
@@ -218,7 +220,7 @@ def _time_generation(ctx, args):
     return compile_eval_s, compile_evolve_s, eval_times, evolve_times
 
 
-def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs) -> dict:
+def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, *, movement) -> dict:
     """Build the Gate 5 report dict, print it, and write the JSON file."""
     mean_eval_s = float(np.mean(eval_times))
     mean_evolve_s = float(np.mean(evolve_times))
@@ -228,7 +230,7 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
     report = {
         "device": str(jax.devices()[0]),
         "fluid_flow": args.fluid_flow,
-        "movement_backend": "cuda" if "move" in args.cuda_passes else "jax",
+        "movement_backend": movement,
         "cuda_passes": args.cuda_passes,
         "movement_s_base_pressure_full": costs,
         "peak_bytes": args.peak_bytes,
@@ -270,6 +272,12 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
 def main(argv=None) -> dict:
     """Run the selected benchmark and print its JSON report."""
     args = parse_args(argv)
+    partial = args.cuda and set(args.cuda_passes) != set(CUDA_PASSES)
+    with native.reference() if partial else nullcontext():
+        return _run(args)
+
+
+def _run(args) -> dict:
     ctx = _setup_run(args)
     if args.compare or args.compare_move is not None:
         return compare_generations(ctx, args)
@@ -278,7 +286,13 @@ def main(argv=None) -> dict:
     compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)
     args.peak_bytes = (jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use")
     costs = list(flow_cost(ctx)) if args.fluid_flow else None
-    return _write_report(args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs)
+    movement = "cuda" if "move" in args.cuda_passes else "jax"
+    first = jax.tree.map(lambda x: x[0], ctx.states.cells)
+    if native.enabled(first, ctx.chem, ctx.states.key[0]):
+        movement = "cpp" if jax.default_backend() == "cpu" else "cuda"
+    return _write_report(
+        args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, movement=movement
+    )
 
 
 if __name__ == "__main__":

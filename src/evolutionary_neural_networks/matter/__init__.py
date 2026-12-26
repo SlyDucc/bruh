@@ -28,6 +28,7 @@ _PHYSICS_MODULES = (
     "fluids.parcels",
     "fluids.pipe",
     "fluids.pressure",
+    "native",
     "physics",
     "physics.charge",
     "physics.heat",

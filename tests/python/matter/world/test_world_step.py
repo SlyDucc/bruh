@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _schedule_helpers import _count_primitives
+from matter_physics import native
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
@@ -340,6 +341,7 @@ def test_vmapped_run_steps_matches_single_world(chem, canonical_brain, canonical
                 np.testing.assert_array_equal(a_arr, b_arr)
 
 
+@native.reference()
 def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup=None):
     """Return vmapped primitive counts: with-rate, fallback (no rate_start), all-passes."""
     key = (cfg.physics_ticks, cfg.use_pass_rates, steps, rate_start)

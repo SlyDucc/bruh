@@ -24,7 +24,8 @@ Read the files that the smoke check writes.
 ## Prerequisites
 
 - Git, Python 3.12, and `uv` on your machine.
-  Git fetches the [physics package](https://github.com/SlyDucc/matter-physics) during installation.
+- CMake 3.24 or later and C17 and C++20 compilers.
+  The installer uses Git to fetch [Sim](https://github.com/SlyDucc/sim) and builds its CPU library.
 - Install [Vale](https://vale.sh/docs/install) only if you plan to edit documentation.
 
 ## Steps
@@ -32,17 +33,15 @@ Read the files that the smoke check writes.
 ### 1. Create the environment and install the project
 
 Clone the repository and open the repository root.
-Then create the Python environment and install the project in editable mode:
+Choose the CPU command for this tutorial. The GPU command also installs the NVIDIA dependencies.
 
 ```bash
-uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+uv sync --locked --python 3.12 --extra dev               # CPU
+uv sync --locked --python 3.12 --extra dev --extra cuda  # NVIDIA GPU instead (Linux)
 ```
 
-Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
 The commands assume Linux or WSL and the `.venv/bin/` folder.
-macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 
 ### 2. Launch the physics sandbox
 

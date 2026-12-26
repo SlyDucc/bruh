@@ -30,6 +30,7 @@ LAYER_BY_STEM = {
     "chemistry": 1,
     "cells": 2,
     "cuda": 2,
+    "native": 2,
     "physics": 3,
     "chemistry.react": 3,
     "chemistry.fire": 3,

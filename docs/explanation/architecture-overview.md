@@ -13,13 +13,15 @@ stale_after: "2027-06-12"
 
 # Architecture overview
 
-The [matter-physics repository](https://github.com/SlyDucc/matter-physics) contains the physics engine.
+The [Sim repository](https://github.com/SlyDucc/sim) contains the physics engine.
 The dependency in `pyproject.toml` pins the engine and its catalog to one commit.
 Python imports the engine as `matter_physics`.
 Older physics imports under `evolutionary_neural_networks.matter` still work.
 
 Each world step resolves agent actions, calls `run_ticks` with the updated cells, then applies body effects.
 The engine reads the chemistry tables, random key, tick number, and pass schedule.
+Sim runs the default passes in C++ on the CPU or in CUDA when you load the GPU library.
+It also includes a JAX implementation for comparison.
 It returns the new cells as JAX arrays.
 
 ```text

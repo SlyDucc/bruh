@@ -197,7 +197,8 @@ def test_the_speed_gate_projects_the_target_run(monkeypatch):
     monkeypatch.setattr(gate, "emit_report", lambda args, report: report)
     args = gate.parse_args(["--gens", "2", "--target-gens", "600", "--bar-minutes", "20"])
     args.peak_bytes = None
-    report = gate._write_report(args, 64, 9.0, 9.0, [1.0, 2.0], [0.5, 0.5], None)
+    report = gate._write_report(args, 64, 9.0, 9.0, [1.0, 2.0], [0.5, 0.5], None, movement="cpp")
+    assert report["movement_backend"] == "cpp"
     assert report["projected_minutes"] == 20.0 and report["meets_bar_on_this_device"]
 
 

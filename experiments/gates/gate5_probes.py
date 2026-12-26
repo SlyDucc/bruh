@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 import math
 import time
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics import native
 from matter_physics.fluids.flow import flow_pass
 from matter_physics.physics.move import idle_move_blocks
 from matter_physics.step import DEFAULT_PASS_RATES, rate_cycle_period
@@ -118,7 +120,8 @@ def compare_generations(ctx, args):
         for name in paths if n % 2 else reversed(paths):
             if n == 0:
                 start = time.perf_counter()
-                compiled[name] = paths[name].lower(*inputs).compile()
+                with native.reference() if name == "jax" else nullcontext():
+                    compiled[name] = paths[name].lower(*inputs).compile()
                 results[name] = {
                     "compile_s": time.perf_counter() - start,
                     "temporary_bytes": compiled[name].memory_analysis().temp_size_in_bytes,

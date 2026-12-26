@@ -15,7 +15,7 @@ stale_after: "2027-06-12"
 
 # Material world physics
 
-The [physics engine](https://github.com/SlyDucc/matter-physics) runs under the Python package name `matter_physics`.
+The [physics engine](https://github.com/SlyDucc/sim) runs under the Python package name `matter_physics`.
 This page explains how its grid of cells produces falling sand, fire, growth, and standing structures.
 Materials carry numbers, passes exchange cells, and no pass names a material.
 
