@@ -1,4 +1,4 @@
-"""Compare complete seeded physics rollouts or generations through evolution's public API."""
+"""Time native rollouts or generations and optionally compare them with the historical JAX implementation."""
 
 import argparse
 import contextlib
@@ -102,7 +102,9 @@ def generation(args, chem, grid):
     return (stack(states), genomes, jax.random.PRNGKey(12345)), build
 
 
-def check(left, right, name):
+def difference(left, right, name):
+    """Validate the contract and return the first change in values, if any."""
+    first = None
     if jax.tree.structure(left) != jax.tree.structure(right):
         raise ValueError(f"{name} changed the output structure")
     for (path, x), y in zip(jax.tree.leaves_with_path(left), jax.tree.leaves(right), strict=True):
@@ -110,11 +112,12 @@ def check(left, right, name):
         field = jax.tree_util.keystr(path)
         if a.shape != b.shape or a.dtype != b.dtype or not np.isfinite(a).all() or not np.isfinite(b).all():
             raise ValueError(f"{name} unexpected shape, dtype or nonfinite value in {field}")
-        if a.tobytes() != b.tobytes():
+        if first is None and a.tobytes() != b.tobytes():
             raw = np.dtype(f"u{a.itemsize}")
             diff = a.view(raw) != b.view(raw)
             i = tuple(map(int, np.argwhere(diff)[0]))
-            raise ValueError(f"{name} {field}{i}: {a[i]} vs JAX {b[i]}, {diff.sum()} differences")
+            first = f"{name} {field}{i}: {a[i]} vs {b[i]}, {diff.sum()} differences"
+    return first
 
 
 def gpu_status():
@@ -175,13 +178,35 @@ def trace_counts(directory, names):
     return counts
 
 
+def check_replay(result, previous, name):
+    if change := difference(result, previous, name):
+        raise ValueError(f"Replay changed for {change}")
+
+
+def check_outputs(args, outputs, initial, report):
+    for name, result in outputs.items():
+        if args.scope == "generation":
+            np.testing.assert_array_equal(result[1], args.steps * args.ticks)
+            report[name]["end_ticks"] = np.asarray(result[1]).tolist()
+        elif np.array_equal(result.material, initial.material):
+            raise ValueError(f"No material changes in {name} physics")
+    if args.compare_jax:
+        change = difference(outputs["jax"], outputs["native"], "JAX vs Sim")
+        report["parity"] = change is None
+        if change:
+            report["first_difference"] = change
+            print(f"Historical result differs. Timing Sim alone. {change}", flush=True)
+            return ["native"]
+    return list(outputs)
+
+
 def run(args, report):
     chem = compile_catalog()
     workload = generation if args.scope == "generation" else physics
     inputs, build = workload(args, chem, Config(*args.grid))
     jax.block_until_ready(inputs)
     report["inputs"] = save_inputs(inputs, args.out.with_suffix(".inputs.npz"))
-    names = ["jax", "native"]
+    names = ["jax", "native"] if args.compare_jax else ["native"]
     executables = {}
     outputs = {}
     for name in names:
@@ -205,16 +230,10 @@ def run(args, report):
             "samples_ms": [],
             "allocations": [],
         }
+        outputs[name] = jax.block_until_ready(execute(*inputs))
         for _ in range(args.warmup):
-            outputs[name] = jax.block_until_ready(execute(*inputs))
-        check(outputs[name], outputs["jax"], name)
-        if args.scope == "generation":
-            np.testing.assert_array_equal(outputs[name][1], args.steps * args.ticks)
-            report[name]["end_ticks"] = np.asarray(outputs[name][1]).tolist()
-        elif np.array_equal(outputs[name].material, inputs[0].material):
-            raise ValueError("no material changes in the benchmark")
-        print(f"{name} parity passed", flush=True)
-    report["parity"] = True
+            check_replay(jax.block_until_ready(execute(*inputs)), outputs[name], name)
+    names = check_outputs(args, outputs, inputs[0], report)
     if args.profile:
         with jax.profiler.trace(args.profile):
             for name in names:
@@ -223,7 +242,7 @@ def run(args, report):
         if jax.default_backend() == "gpu":
             report["trace"] = trace_counts(args.profile, names)
         return
-    measure(args, report, names, executables, inputs, outputs["jax"])
+    measure(args, report, names, executables, inputs, outputs)
 
 
 def measure(args, report, names, executables, inputs, reference):
@@ -247,7 +266,7 @@ def measure(args, report, names, executables, inputs, reference):
                 after = device.memory_stats()
                 report[name]["allocations"].append(after["num_allocs"] - before["num_allocs"])
             report[name]["samples_ms"].append(elapsed)
-            check(result, reference, name)
+            check_replay(result, reference[name], name)
         if args.scope == "generation":
             report.setdefault("gpu_after_round", []).append(gpu_status())
     report["end_gpu"] = gpu_status()
@@ -272,6 +291,7 @@ def main():
     parser.add_argument("--reps", type=int, default=9)
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--fluid", action="store_true")
+    parser.add_argument("--compare-jax", action="store_true", help="Time the historical code only if its outputs match")
     parser.add_argument("--profile")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -289,7 +309,7 @@ def main():
         "workload": vars(args),
         "first_seed": FIRST_SEED,
         "rates": pass_rates_for_ticks(args.ticks),
-        "reference": reference_info(),
+        "reference": reference_info() if args.compare_jax else None,
         "backend": jax.default_backend(),
         "device": jax.devices()[0].device_kind,
         "jax_version": jax.__version__,
@@ -301,8 +321,8 @@ def main():
         "load": os.getloadavg(),
         "cores": os.cpu_count(),
         "order": [],
-        "parity": False,
-        "sample": "host wall ms including final wait, excludes setup, compilation, parity and warmup",
+        "parity": None,
+        "sample": "host wall ms including final wait, excludes setup, compilation, replay checks and warmup",
         "quartiles": "inclusive",
         "errors": [],
         "binary": build_info(Path(native._library._name)),
