@@ -8,6 +8,8 @@ network capacity metrics. Nothing here imports `experiments/`.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -16,10 +18,12 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig, BrainObs
-from evolutionary_neural_networks.brains.registry import network_size
+from evolutionary_neural_networks.brains.registry import make_brain, network_size
+from evolutionary_neural_networks.brains.sequence import SequenceBrain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from sim.cells import Config
+from sim.chemistry import Chemistry
 
 __all__ = [
     "build_batched_states",
@@ -56,9 +60,36 @@ def _init_genomes(brain, keys: jax.Array):
 _compiled_init_genomes = jax.jit(_init_genomes, static_argnums=0)
 
 
+def _initializer_layout(brain) -> tuple[BrainConfig, int] | None:
+    """Share built-in initializers only when the constructor reproduces their settings."""
+    if type(brain) is GrowingBrain and brain.config.architecture == "growing":
+        # Neither initializer uses the input-group array. Avoid building or reading a device array to compare it.
+        config = replace(brain.config, input_rules=False) if brain.config.input_rules else brain.config
+        slots = 0 if brain.slots == config.synapse_slots else brain.slots
+        default = GrowingBrain(config, float_slots=slots)
+        if vars(brain) == {**vars(default), "config": brain.config, "input_group": brain.input_group}:
+            return brain.config, slots
+    elif type(brain) is SequenceBrain:
+        default = SequenceBrain(brain.config)
+        if type(default.core) is not type(brain.core) or vars(default.core) != vars(brain.core):
+            return None
+        if vars(brain) == {**vars(default), "core": brain.core}:
+            return brain.config, 0
+    return None
+
+
+@jax.jit(static_argnums=(0, 1))
+def _configured_genomes(config: BrainConfig, slots: int, keys: jax.Array):
+    """Trace one initializer per built-in brain layout, even when the next run creates a new brain."""
+    return _init_genomes(make_brain(config, float_slots=slots), keys)
+
+
 def random_population(brain, count: int, seed: int):
     """Return `count` fresh random genomes for `brain` from `seed`."""
     keys = jax.random.split(jax.random.PRNGKey(seed), count)
+    layout = _initializer_layout(brain)
+    if layout is not None:
+        return _configured_genomes(*layout, keys)
     try:
         hash(brain)
     except TypeError:
@@ -185,7 +216,7 @@ def capacity_from_counts(genomes, h_max: int, conns, hidden) -> dict:
     return metrics
 
 
-_BATCH_BUILDERS: dict[tuple[object, WorldConfig, int, int], Callable] = {}
+_BATCH_BUILDERS: dict[tuple[object, WorldConfig, object, int], Callable] = {}
 
 
 def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups: int):
@@ -196,14 +227,21 @@ def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, group
     Batched states are bit-identical to sequential per-seed builds.
     """
     groups = int(groups)
-    brain_key = (type(brain), brain.config, brain.slots) if type(brain) is GrowingBrain else id(brain)
-    cache_key = (brain_key, cfg, id(chem), groups)
+    layout = _initializer_layout(brain)
+    brain_key = layout if layout is not None else id(brain)
+    # Keep only the ordered material names in the compiled closure. Pass each run's numeric tables to JAX.
+    names = chem.names if isinstance(chem, Chemistry) else None
+    tables = chem.replace(names=()) if names is not None else None
+    cache_key = (brain_key, cfg, names if names is not None else id(chem), groups)
     build = _BATCH_BUILDERS.get(cache_key)
     if build is None:
         agents = int(cfg.max_agents)
+        injected = chem if names is None else None
+        if layout is not None:
+            brain = make_brain(layout[0], float_slots=layout[1])
 
-        def one_seed(cells_s, spawn_s, key_s):
-            base = init_world(cfg, chem, brain, key_s, spawn_pos=spawn_s, cells=cells_s)
+        def one_seed(catalog, cells_s, spawn_s, key_s):
+            base = init_world(cfg, catalog, brain, key_s, spawn_pos=spawn_s, cells=cells_s)
             if groups == 1:
                 return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
             key_a, key_b = jax.random.split(key_s)
@@ -213,10 +251,11 @@ def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, group
             return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
 
         @jax.jit
-        def build(cells_b, spawn_b, keys_b):
-            stacked = jax.vmap(one_seed)(cells_b, spawn_b, keys_b)
+        def build(cells_b, spawn_b, keys_b, values):
+            catalog = injected if values is None else values.replace(names=names)
+            stacked = jax.vmap(partial(one_seed, catalog))(cells_b, spawn_b, keys_b)
             seeds = int(cells_b.material.shape[0])
             return jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), stacked)
 
         _BATCH_BUILDERS[cache_key] = build
-    return build(cells_batch, spawn_batch, keys)
+    return build(cells_batch, spawn_batch, keys, tables)
