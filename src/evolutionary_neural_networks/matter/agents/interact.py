@@ -85,7 +85,7 @@ def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, *, active=
         tcx = jnp.where(active & ~same, tcx, cells.material.shape[0])
         bcx = jnp.where(active, bcx, cells.material.shape[0])
     site = jnp.stack([tcx, bcx]), jnp.stack([tcy, bcy]), jnp.stack([tcz, bcz])
-    names = ("material", "temp", "burn", "age", "charge", "moisture")
+    names = ("material", "temp", "burn", "age", "charge", "moisture", "dig_progress")
     pairs = {
         name: jnp.stack([jnp.where(same, beyond, target), beyond])
         for name, target, beyond in zip(names, tvals[3:], bvals[3:], strict=True)
@@ -151,34 +151,32 @@ def _apply_interact(
     push_cond = _interact_push(
         alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, bz, bmat, is_empty, tmat, target_free
     )
-    site = tcx, tcy, tcz
-    work = cells.dig_progress[site] + digging.astype(jnp.uint8)
+    twork, bwork = cells.dig_progress[both]
+    work = twork + digging.astype(jnp.uint8)
     dig_cond = digging & (work >= chem.dig_steps[tmat])
     dig_cost = jnp.where(digging, chem.dig_cost[tmat], 0.0)
     eat_cost = jnp.where(alive_i & (choice == _CHOICE_EAT), jnp.float32(cfg.eat_cost), jnp.float32(0.0))
-    zeroed = dig_cond | eat_clear | pickup_cond | push_cond
-    work = jnp.where(zeroed | place_cond, jnp.uint8(0), work)
-    if active is not None:
-        site = jnp.where(active, tcx, cells.material.shape[0]), tcy, tcz
-    cells = cells.replace(dig_progress=cells.dig_progress.at[site].set(work, mode="drop"))
-    new_tmat = jnp.where(eat_clear | pickup_cond | push_cond, empty_u8, tmat)
-    new_tmat = jnp.where(place_cond, bodies.inv_mat[i, slot_last], new_tmat)
-    new_tmat = jnp.where(dig_cond, broken.astype(jnp.uint8), new_tmat)
+    zeroed = dig_cond | eat_clear | pickup_cond
+    work = jnp.where(zeroed | place_cond | push_cond, jnp.uint8(0), work)
+    bwork = jnp.where(push_cond, jnp.uint8(0), bwork)
+    material = jnp.where(eat_clear | pickup_cond, empty_u8, tmat)
+    material = jnp.where(place_cond, bodies.inv_mat[i, slot_last], material)
+    material = jnp.where(dig_cond, broken.astype(jnp.uint8), material)
     new_tage = jnp.where(place_cond, bodies.inv_age[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tage))
     new_tburn = jnp.where(place_cond, bodies.inv_burn[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tburn))
     new_ttemp = jnp.where(place_cond, bodies.inv_temp[i, slot_last], ttemp)
-    new_bmat = jnp.where(push_cond, tmat, bmat)
-    new_btemp = jnp.where(push_cond, ttemp, btemp)
     new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
-    new_bcharge = jnp.where(push_cond, tcharge, bcharge)
     # Bodies built by hand can leave the carried moisture out.
     carried_moist = jnp.uint8(0) if bodies.inv_moisture is None else bodies.inv_moisture[i, slot_last]
     new_tmoist = jnp.where(place_cond, carried_moist, jnp.where(zeroed, jnp.uint8(0), tmoist))
-    new_bmoist = jnp.where(push_cond, tmoist, bmoist)
-    new_bburn = jnp.where(push_cond, tburn, bburn)
-    new_bage = jnp.where(push_cond, tage, bage)
-    tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge, new_tmoist)
-    bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge, new_bmoist)
+    target = (material, new_ttemp, new_tburn, new_tage, new_tcharge, new_tmoist)
+    beyond = (bmat, btemp, bburn, bage, bcharge, bmoist)
+    parcels = tuple(zip(target, beyond, strict=True))
+    target = tuple(jnp.where(push_cond, b, t) for t, b in parcels)
+    beyond = tuple(jnp.where(push_cond, t, b) for t, b in parcels)
+    new_tmat = target[0]
+    tvals = (tcx, tcy, tcz, *target, work)
+    bvals = (bcx, bcy, bcz, *beyond, bwork)
     cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals, active=active)
     conds = (pickup_cond, place_cond, dig_cost, eat_cost, push_cond, eat_active, eat_inv)
     bodies, cost = _interact_finish(
