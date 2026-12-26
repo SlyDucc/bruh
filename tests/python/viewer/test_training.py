@@ -239,9 +239,13 @@ def test_comm_replay_pauses_at_the_last_choice(monkeypatch):
     sim.step_once()
     sim.step_once()
     assert sim.status()["step"] == sim.status()["episode_steps"] == 1
+    assert sim._carry[0].bodies.energy[1] < sim.initial.bodies.energy[1]
     sim.unlimited = True
     sim.step_once()
     assert sim.status()["step"] == 2
+    sim.unlimited = False
+    sim.reset_state()
+    assert sim.status()["episode_steps"] == 5
 
 
 def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):

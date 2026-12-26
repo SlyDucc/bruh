@@ -136,6 +136,7 @@ class Replay(MatterSimulation):
             ctx,
         )
         self._transition = jax.jit(transition)
+        self._trial_limit = self.limit
 
     def control(self, cmd):
         if cmd.get("action") == "resume" and self._episode_ended():
@@ -152,6 +153,8 @@ class Replay(MatterSimulation):
         with self._lock:
             self._state = self.initial
             self._carry = self._trial
+            if self._trial is not None:
+                self.limit = self._trial_limit
             self._history.clear()
             self._epoch += 1
         self._publish(self.initial, None)
@@ -162,9 +165,12 @@ class Replay(MatterSimulation):
                 super().step_once()
             else:
                 started = time.perf_counter()
-                self._carry, _ = self._transition(self._carry, jnp.int32(self._step))
+                self._carry, finished = self._transition(self._carry, jnp.int32(self._step))
                 world = self._carry[0]
-                self._publish(world, jax.device_get(_living_metrics(world.bodies)))
+                metrics, finished = jax.device_get((_living_metrics(world.bodies), finished))
+                if finished:
+                    self.limit = int(world.step)
+                self._publish(world, metrics)
                 self._record_speed(started)
         if self._episode_ended():
             self.control({"action": "pause"})

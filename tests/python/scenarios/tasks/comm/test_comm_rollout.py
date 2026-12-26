@@ -448,7 +448,8 @@ def test_a_wrong_first_entry_ends_the_trial(chem_c: Chemistry) -> None:
         x, z = next((x, z) for x, z in np.argwhere(np.asarray(mask)) if material[x, 1, z] == _mid(chem_c, "air"))
         bodies = init[0].bodies
         inside = init[0].replace(bodies=bodies.replace(pos=bodies.pos.at[1].set(jnp.asarray([x, 1, z]))))
-        after, _none = step((inside, *init[1:]), jnp.int32(0))
+        after, finished = step((inside, *init[1:]), jnp.int32(0))
+        assert not bool(finished)
         trial, correct = int(after[3]), bool(after[8])
         assert (trial, correct) == ((1, False) if ended else (0, True))
         np.testing.assert_array_equal(np.asarray(after[0].bodies.pos[1] == spawn[1]).all(), ended)
