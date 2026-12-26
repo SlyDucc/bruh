@@ -100,6 +100,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - name: Check the native sensor projection and its index bounds
+        run: |
+          z3=$(.venv/bin/python -c 'import pathlib, z3; print(pathlib.Path(z3.__file__).parent)')
+          cmake -S . -B build/sensors -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_BUILD_TYPE=Release \
+            -DSIM_VERIFY_CONTRACTS=ON -DCMAKE_PREFIX_PATH="$z3"
+          cmake --build build/sensors --parallel 2 --target senses_test senses_proofs
+          ctest --test-dir build/sensors --output-on-failure
       - name: Compare native physics and agent outputs with JAX
         run: .venv/bin/python -m pytest tests/sim
       - name: Check replay without fused multiply-add

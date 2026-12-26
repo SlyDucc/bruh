@@ -29,6 +29,8 @@ Tick counts and step counts stay out of graph size.
 `sim/step.py:run_ticks` uses one native call for a static count and supported passes.
 Traced counts use a `fori_loop` in one compiled call.
 With agents, the native step includes actions, all the physics ticks, and body effects.
+The [sensors](../../bindings/sim/observe.h) read the current frame in a separate call.
+The training code converts brain outputs to commands and computes the learning signal on the same device.
 
 `matter/world/rollout.py:run_steps` follows the same rule.
 Compile time flat in step count protects long rollouts.
