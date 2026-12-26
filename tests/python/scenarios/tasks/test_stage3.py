@@ -9,9 +9,12 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.scripted import ChainAgent
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evaluator
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
+    eval_keys,
     grouped,
     random_population,
     single_grouped,
@@ -257,8 +260,15 @@ def test_placement_order_material_and_cell_identity(chem):
     assert flood[1] and not flood[2]
     assert not advance(flood, wet, seeded, clay)[2]
     assert not advance(flood, wet, seeded, height=4)[2]
+    sprout = wet.at[2, 3, 2].set(plant)
+    assert advance(flood, wet, sprout)[3]
+    assert not advance(flood, wet, sprout, place=False)[3]
+    assert not advance(flood, wet, sprout, material=clay)[3]
+    assert not advance(flood, wet.at[1, 3, 2].set(seed), sprout)[3]
+    assert not advance(flood, seeded, sprout, place=False)[3]
     placed = advance(flood, wet, seeded)
     assert placed[2] and not placed[3]
+    assert not advance(placed, wet.at[1, 3, 2].set(seed), sprout)[3]
     assert not advance(placed, seeded, seeded.at[1, 3, 2].set(plant), place=False)[3]
     removed = advance(placed, seeded, wet, place=False)
     assert not advance(removed, seeded, seeded.at[2, 3, 2].set(plant), place=False)[3]
@@ -293,6 +303,18 @@ def test_checker_follows_a_placed_seed_that_moves(chem):
     assert not run([wet, placed, moved, other, sprout], ages=(0, 4, 8, 3, 0))
     old_plant = moved.at[3, 3, 3].set(plant)
     assert not run([wet, placed, old_plant, wet.at[3, 3, 2].set(plant)])
+
+
+@pytest.mark.slow
+def test_chain_agent_sprouts_on_the_placement_step(chem):
+    """On evaluation world 30007 the seed becomes a plant in the four ticks of step 159."""
+    cfg = WorldConfig(grid=Config(16, 10, 16), max_agents=1, physics_ticks=4)
+    brain = ChainAgent()
+    evaluator = Stage3Evaluator(chem, cfg, steps=159)
+    result = evaluator.episode_worlds(
+        brain, single_grouped(brain.default_params(), 1, 1), [(30007, 3, eval_keys(0, 8)[7])]
+    )
+    assert result["seed_placed"] == result["plant_sprouted"] == result["chain_verified"] == 1.0
 
 
 def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
