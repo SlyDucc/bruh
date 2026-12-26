@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from _brains_io_helpers import _init_genome, _matter_cfg, _obs, _run_steps
 
+from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, retina_off
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import crossover_growing, mutate_growing
@@ -116,6 +117,17 @@ def test_matter_learning_off_freezes_w_and_ret_w_but_retina_off_only_ret_w() -> 
     np.testing.assert_allclose(np.asarray(c_ret["ret_w"]), np.asarray(genome["ret_w0"]), rtol=0, atol=0)
     w_start = np.clip(np.asarray(genome["w0"]), -4.0, 4.0) * np.asarray(genome["conn_mask"])
     assert not np.allclose(np.asarray(c_ret["w"]), w_start)
+
+
+def test_crossover_repeats_after_a_genome_round_trip(tmp_path: Path) -> None:
+    brain = GrowingBrain(matter_brain_config())
+    parent = brain.init(jax.random.PRNGKey(728), None, None)
+    other = {name: value + 1 if value.ndim == 0 else value for name, value in parent.items()}
+    path = save_genome(tmp_path / "parent.npz", parent, brain.config)
+    loaded, _, _ = load_genome(path)
+    key = jax.random.PRNGKey(0)
+    expected = crossover_growing(key, parent, other)
+    jax.tree.map(np.testing.assert_array_equal, crossover_growing(key, loaded, other), expected)
 
 
 @pytest.mark.slow

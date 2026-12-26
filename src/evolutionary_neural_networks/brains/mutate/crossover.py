@@ -51,7 +51,8 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
     sc_keys = jax.random.split(k_sc, max(len(scalar_keys), 1))
     child = {}
     sc_idx = 0
-    for k in p1_clean:
+    # Use archive order so a round trip preserves each scalar's inheritance coin.
+    for k in sorted(p1_clean):
         v1, v2 = p1_clean[k], p2_clean[k]
         if k in ("conn_mask", "w0"):
             child[k] = jnp.where(take_edge, v2, v1)
