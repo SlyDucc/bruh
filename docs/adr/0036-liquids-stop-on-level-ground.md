@@ -2,7 +2,7 @@
 type: ADR
 title: "0036: liquids stop on level ground"
 description: "Lets a liquid in block movement go sideways only toward a drop that is near, so that puddles and pools come to rest."
-status: proposed
+status: accepted
 tags:
   - environment
   - matter
@@ -19,7 +19,7 @@ sources:
 
 # ADR 0036: Liquids stop on level ground
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Implementation:** [Sim](https://github.com/SlyDucc/sim/blob/main/src/movement/movement.h) applies the rules.
   [Liquid tests](../../tests/python/matter/physics/test_liquids_settle.py) check them.
 - **Date:** 2026-12-25

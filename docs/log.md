@@ -383,6 +383,7 @@ Entries before 2026-12-15 record changes one at a time.
 
 - Accepted [ADR 0033](adr/0033-comparison-brains.md): a stage can evolve a GRU, an LSTM, or a transformer as a comparison. It amends rules 1 and 3 of [ADR 0013](adr/0013-matter-evolution-curriculum.md) for these runs. `GrowingBrain` stays the default, and the curriculum goes on from it.
 - Tightened the dam check of Stage 4: solid material must fill the whole breach for the last half of the life, and a quarter of the water must stay out of the pit. The dam task now evaluates 32 worlds by default instead of 8. Earlier dam scores do not compare with new ones.
+- Accepted [ADR 0036](adr/0036-liquids-stop-on-level-ground.md): in block movement, a liquid goes sideways only toward a drop at most 8 cells away, and moves before warm air rises. It revises section 3 of [ADR 0012](adr/0012-material-world.md). Simulation results change.
 
 ## 2026-12-26
 
