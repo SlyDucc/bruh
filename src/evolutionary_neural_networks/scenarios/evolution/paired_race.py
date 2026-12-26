@@ -8,10 +8,12 @@ import numpy as np
 
 DEFAULT_MIN_SWAP_WORLDS = 96
 DEFAULT_CHAMP_SE_GATE = 2.5
+FAST_SWAP_WORLDS = 16
 
 __all__ = [
     "DEFAULT_CHAMP_SE_GATE",
     "DEFAULT_MIN_SWAP_WORLDS",
+    "FAST_SWAP_WORLDS",
     "PairedRace",
     "update_paired_stats",
 ]
@@ -91,7 +93,7 @@ class PairedRace:
         counts = np.asarray([s[0] for s in updated])
         ts_arr = np.asarray(ts)
         # Allow a regular swap at `min_swap_worlds`, or a fast-track swap only on overwhelming evidence.
-        fast_min = min(self._min_swap_worlds, max(16, int(batch_worlds)))
+        fast_min = min(self._min_swap_worlds, max(FAST_SWAP_WORLDS, int(batch_worlds)))
         eligible = np.where(
             ((counts >= self._min_swap_worlds) & (ts_arr > self._champ_se_gate))
             | ((counts >= fast_min) & (ts_arr > max(4.5, self._champ_se_gate + 2.0)))

@@ -30,6 +30,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import train_ste
 from evolutionary_neural_networks.scenarios.evolution.paired_race import (
     DEFAULT_CHAMP_SE_GATE,
     DEFAULT_MIN_SWAP_WORLDS,
+    FAST_SWAP_WORLDS,
 )
 from evolutionary_neural_networks.scenarios.evolution.selection import (
     DEFAULT_LCB_WEIGHT,
@@ -148,8 +149,8 @@ def _add_race_args(p: argparse.ArgumentParser) -> None:
         "--min-swap-worlds",
         type=int,
         default=DEFAULT_MIN_SWAP_WORLDS,
-        help="paired worlds a challenger needs to replace slot 0; it needs only 16, or one generation of worlds "
-        "if that is more, when its t is above both 4.5 and --champ-se-gate + 2 (default: %(default)s)",
+        help=f"paired worlds a challenger needs to replace slot 0; it needs only {FAST_SWAP_WORLDS}, or one generation "
+        "of worlds if that is more, when its t is above both 4.5 and --champ-se-gate + 2 (default: %(default)s)",
     )
     p.add_argument(
         "--checkpoint-metric",
@@ -288,6 +289,10 @@ def _validate_race_args(p: argparse.ArgumentParser, args: argparse.Namespace) ->
             p.error("--finalists must be greater than --elites and at most --pop")
         if args.finalists % args.agents_per_world:
             p.error("--finalists must be a multiple of --agents-per-world")
+    worlds, flag = (args.seeds, "--seeds") if args.paired_gate else (args.finalist_seeds, "--finalist-seeds")
+    minimum = min(args.min_swap_worlds, FAST_SWAP_WORLDS)
+    if args.elites == 1 and 0 < worlds < minimum:
+        p.error(f"with --elites 1 a challenger has only one generation to win. Use {flag} {minimum} or more")
     _validate_eval_args(p, args)
 
 
