@@ -134,12 +134,30 @@ def test_fixed_list_rejects_an_overfull_child_before_scoring(tmp_path):
     assert not (tmp_path / "population.npz").exists()
 
 
-def test_fixed_list_counts_links_to_a_masked_output_in_a_warm_start(tmp_path):
-    config = matter_brain_config(hidden_max=4, synapse_slots=16, synapse_levels=7)
-    brain = GrowingBrain(config)
+def _masked_output_genome(brain):
     genome = brain.init(jax.random.PRNGKey(0), None, None)
     genome["node_mask"] = genome["node_mask"].at[-1].set(0)
     genome["conn_mask"] = jnp.zeros_like(genome["conn_mask"]).at[-2, :16].set(1).at[-1, 0].set(1)
+    return genome
+
+
+def test_sparse_list_grows_to_fit_a_masked_output():
+    config = matter_brain_config(hidden_max=4)
+    genome = _masked_output_genome(GrowingBrain(config))
+    genomes = jax.tree.map(lambda x: x[None], genome)
+    args = RunOptions(pop=1, seed=9, gens=1, elites=1, mut_std=0.05, eval_every=1, sparse_synapses=True)
+    changes = []
+    Capacity(args, config, changes.append).prepare(genomes)
+    brain = changes[0]
+    assert brain.slots == 32
+    assert int(brain.prepare(genome)["syn"]["on"].sum()) == 17
+    assert int(jax.jit(jax.vmap(brain.prepare))(genomes)["syn"]["on"].sum()) == 17
+
+
+def test_fixed_list_counts_links_to_a_masked_output_in_a_warm_start(tmp_path):
+    config = matter_brain_config(hidden_max=4, synapse_slots=16, synapse_levels=7)
+    brain = GrowingBrain(config)
+    genome = _masked_output_genome(brain)
     path = save_genome(tmp_path / "initial.npz", genome, config)
     args = RunOptions(pop=1, seed=9, gens=1, elites=1, mut_std=0.05, eval_every=1, init_genome=path)
     error = r"active synapses \(17\) exceed GROW_SYNAPSE_SLOTS \(16\)"
