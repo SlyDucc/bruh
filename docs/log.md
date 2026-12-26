@@ -387,5 +387,6 @@ Entries before 2026-12-15 record changes one at a time.
 ## 2026-12-26
 
 - Updated the [Sim checks](../README.md#compare-with-jax) for sealed corners and independent worlds.
-  The [benchmark](../README.md#measure-sim) runs with the installed library.
-- Corrected the dam and irrigation layouts. The water tests check each gate with and without evaporation.
+  The [benchmark](../README.md#measure-native-performance) and the native flow tests run without the old Git commit.
+- Corrected the dam and irrigation layouts. The tests check each gate with and without evaporation.
+  The irrigation check tracks changes in liquid water and vapor on both sides of the berm.

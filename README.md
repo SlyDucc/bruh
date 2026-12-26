@@ -91,8 +91,14 @@ JAX_PLATFORMS=cuda .venv/bin/python experiments/benchmarks/sim_physics.py \
 
 Use the historical implementation to investigate changes. The physical rules take priority when an old result is wrong.
 For example, the old movement rule let parcels cross a solid corner.
-The [movement tests](tests/python/matter/physics/test_cells_move_fields.py) check for an open route and track every parcel.
+The [movement tests](tests/python/matter/physics/test_cells_move_fields.py) track each parcel along an open route.
 The [pressure tests](tests/sim/test_flow.py) check that batching does not change a solve.
+
+Run these native checks from a source archive or a shallow clone without the old commit.
+
+```bash
+.venv/bin/python -m pytest tests/sim/test_flow.py tests/sim/test_shared_flow.py tests/sim/test_agent_io.py
+```
 
 The tests for unchanged operations and the cost checks read the original JAX physics from a fixed Git commit.
 For a shallow clone, fetch that commit first. To run a comparison outside pytest, extract the same package.

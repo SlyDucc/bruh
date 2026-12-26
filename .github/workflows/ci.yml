@@ -109,9 +109,9 @@ jobs:
           ctest --test-dir build/sensors --output-on-failure
       - name: Check native schedules, world independence, and agent outputs
         run: .venv/bin/python -m pytest tests/sim
-      - name: Check irrigation and dam flow with and without evaporation
+      - name: Check irrigation and dam flow with and without evaporation, without a JAX archive
         run: >-
-          .venv/bin/python -m pytest --runslow
+          env -u SIM_REFERENCE .venv/bin/python -m pytest --runslow
           tests/python/matter/test_scripted.py::test_chain_agent_digs_and_floods_stage3_worlds_slow
           tests/python/scenarios/tasks/test_building.py::test_single_breach_plug_keeps_water_out_of_pit
       - name: Check replay without fused multiply-add

@@ -20,7 +20,7 @@ sources:
 # ADR 0036: Liquids stop on level ground
 
 - **Status:** Proposed
-- **Implementation:** [Sim movement](https://github.com/SlyDucc/sim/blob/main/src/movement/movement.h) applies the rules.
+- **Implementation:** [Sim](https://github.com/SlyDucc/sim/blob/main/src/movement/movement.h) applies the rules.
   [Liquid tests](../../tests/python/matter/physics/test_liquids_settle.py) check them.
 - **Date:** 2026-12-25
 - **Changes:** Revises the sideways rule for liquids in section 3 of [ADR 0012](0012-material-world.md). The face solver of [ADR 0020](0020-fluid-flow.md) does not change.
@@ -71,7 +71,7 @@ The spread chance of the liquid still sets its speed.
 - A thin layer of water on a floor does not drain fully through an opening. Only water within 8 cells of the drop flows out.
 - Block movement does not level water through a pipe. Use the face solver for pressure.
   A diagonal slide in Sim needs an open route through cell faces.
-  The [parcel tests](../../tests/python/matter/physics/test_cells_move_fields.py) check that touching walls block the slide.
+  The [parcel tests](../../tests/python/matter/physics/test_cells_move_fields.py) check for leaks at corners.
 - The search adds work to each tick. In the Stage 1 cost checks, a training step has 3.1% more GPU launches and 39% more CPU arithmetic. With 4 ticks in each step, which Stages 2 to 4 use, it has 10.0% more GPU launches. GPU time is not measured.
 - Results change for the same seed, and fewer plants live away from the water. Stray water used to wet the land, and settled water does not.
   The table gives the plant cells after 4,000 ticks, as the sum of 16 worlds of 32 by 16 by 32 cells for each type.
