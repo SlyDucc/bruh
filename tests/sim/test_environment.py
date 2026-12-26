@@ -187,7 +187,8 @@ def test_idle_and_mixed_worlds_match_full_step(batch, x64):
         def lower(events):
             def step(s):
                 after, metrics = step_world(s, {}, chem, brain, cfg, jnp.int32(7), 3, record_events=events)
-                metrics.pop("action_events", None)
+                if events:
+                    del metrics["action_events"]
                 return after, metrics
 
             for _ in batch:
@@ -195,7 +196,7 @@ def test_idle_and_mixed_worlds_match_full_step(batch, x64):
             return jax.jit(step).lower(state)
 
         program = lower(False)
-        assert "stablehlo.case" in program.as_text()
+        assert ("stablehlo.case" in program.as_text()) == (jax.default_backend() == "gpu")
         run = program.compile()
         # Event recording always evaluates the full action sequence.
         full = lower(True).compile()
@@ -211,6 +212,42 @@ def test_idle_and_mixed_worlds_match_full_step(batch, x64):
                 _same(after.brain_carry, before.brain_carry)
                 for value in metrics.values():
                     np.testing.assert_array_equal(value, 0)
+
+
+def test_growing_brain_event_replay():
+    """Event recording must preserve the commands, feedback and state of a long rollout."""
+    from evolutionary_neural_networks.matter.world.step import observe_world
+    from evolutionary_neural_networks.scenarios.stage_common import random_population
+    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(16, 12, 16), max_agents=4, physics_ticks=1)
+    brain = make_brain(matter_brain_config())
+    genomes = random_population(brain, cfg.max_agents, 0)
+    states = []
+    for seed in (1000, 1001):
+        cells, spots = build_demo_cells(cfg.grid, chem, seed)
+        spawn = spots[np.linspace(0, len(spots) - 1, cfg.max_agents).round().astype(int)]
+        states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn, cells))
+    batch = jax.tree.map(lambda *xs: jnp.stack(xs), *states)
+
+    def run(events):
+        def rollout(state, genes):
+            def step(s, t):
+                after, metrics = step_world(s, genes, chem, brain, cfg, rate_tick=t, record_events=events)
+                if events:
+                    del metrics["action_events"]
+                obs = observe_world(s, chem, cfg)
+                logits, _ = brain_io.brain_actions(brain, cfg.body, genes, s.brain_carry, obs, s.bodies.alive)
+                return after, (metrics, after.bodies, obs, brain_io.decode_actions(logits))
+
+            return jax.lax.scan(step, state, jnp.arange(240, dtype=jnp.int32))
+
+        program = jax.jit(jax.vmap(rollout, (0, None))).lower(batch, genomes)
+        options = {"xla_gpu_autotune_level": 0} if jax.default_backend() == "gpu" else None
+        return program.compile(compiler_options=options)(batch, genomes)
+
+    _same(run(False), run(True))
 
 
 def test_reset_matches_original_world_and_preserves_custom_cells():
