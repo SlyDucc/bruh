@@ -1,7 +1,7 @@
 """Foveated forward raycaster for long-range agent vision (ADR 0012, layer 5).
 
 Casts 27 forward rays (9 foveated yaw angles by 3 terrain-hugging pitch angles) up to `vision_range` voxels using a
-static precomputed integer step table per cardinal facing. Each ray stops at the first non-empty material or living
+precomputed table of voxel face crossings per cardinal facing. Each ray stops at the first non-empty material or living
 body and returns 10 un-blurred channels aligned with the near-patch layout: RGB, state, log density, temperature,
 light, proximity (slot 7), zero (slot 8, no constant hit-flag DC bias), and other-agent presence. Never names a
 material.
@@ -30,10 +30,15 @@ _FWD_BASIS = ((1, 0), (0, 1), (-1, 0), (0, -1))
 _RIGHT_BASIS = ((0, 1), (-1, 0), (0, -1), (1, 0))
 
 
+def _ray_proximity(entry: np.ndarray, vision_range: int) -> np.ndarray:
+    # Test the original face distance. Native cast_ray rounds the bucket to float32 before adding one.
+    step = np.ceil(entry).astype(np.float32)
+    return np.where(entry <= vision_range, np.float32(1) / (np.float32(1) + step), np.float32(0))
+
+
 @cache
 def _ray_offsets_np(vision_range: int) -> tuple[np.ndarray, np.ndarray]:
-    """Return `(offsets, proximity)` tables of shapes `(4, 27, R, 3)` and `(R,)`."""
-    steps = np.arange(1, vision_range + 1, dtype=np.float32)
+    """Return offsets and proximity per crossing, padded to the longest ray with zero proximity."""
     dirs_local = []
     for pitch_deg in PITCH_ANGLES_DEG:
         p = math.radians(pitch_deg)
@@ -42,17 +47,26 @@ def _ray_offsets_np(vision_range: int) -> tuple[np.ndarray, np.ndarray]:
             y = math.radians(yaw_deg)
             dirs_local.append((cp * math.cos(y), sp, cp * math.sin(y)))
     dirs_arr = np.asarray(dirs_local, dtype=np.float32)  # (27, 3) in (fwd, up, right)
-    offsets = np.zeros((4, N_RAYS, vision_range, 3), dtype=np.int32)
+
+    # An oblique ray can cross several faces between two integer distances (test_rays.py).
+    # From the center of the eye voxel the faces along each axis are half a cell away, then one cell apart.
+    with np.errstate(divide="ignore"):  # A ray parallel to a face never crosses it.
+        distances = (np.arange(vision_range) + 0.5) / np.abs(dirs_arr[:, :, None])
+    distances = distances.reshape(N_RAYS, -1)
+    width = int((distances <= vision_range).sum(axis=1).max())
+    order = np.argsort(distances, kind="stable")[:, :width]
+    entry = np.take_along_axis(distances, order, axis=1)
+    proximity = _ray_proximity(entry, vision_range)
+    moves = np.eye(3, dtype=np.int32)[order // vision_range]
+    counts = np.cumsum(moves, axis=1, dtype=np.int32)
+    forward, up, right = np.moveaxis(counts * np.sign(dirs_arr).astype(np.int32)[:, None, :], -1, 0)
+    offsets = np.empty((4, N_RAYS, width, 3), dtype=np.int32)
     for facing in range(4):
         fx, fz = _FWD_BASIS[facing]
         rx, rz = _RIGHT_BASIS[facing]
-        dx = dirs_arr[:, 0:1] * fx + dirs_arr[:, 2:3] * rx
-        dy = dirs_arr[:, 1:2]
-        dz = dirs_arr[:, 0:1] * fz + dirs_arr[:, 2:3] * rz
-        offsets[facing, :, :, 0] = np.rint(dx * steps[None, :]).astype(np.int32)
-        offsets[facing, :, :, 1] = np.rint(dy * steps[None, :]).astype(np.int32)
-        offsets[facing, :, :, 2] = np.rint(dz * steps[None, :]).astype(np.int32)
-    proximity = (1.0 / (1.0 + steps)).astype(np.float32)
+        offsets[facing, :, :, 0] = forward * fx + right * rx
+        offsets[facing, :, :, 1] = up
+        offsets[facing, :, :, 2] = forward * fz + right * rz
     return offsets, proximity
 
 
@@ -81,7 +95,7 @@ def _cast_one(
     cz = jnp.clip(rz, 0, sz - 1)
     rmat = mat[cx, cy, cz]
     rpres = present[cx, cy, cz] & ~((rx == pos[0]) & (ry == pos[1]) & (rz == pos[2]))
-    hit_step = inside & (~empty[rmat] | rpres)
+    hit_step = inside & (proximity_table > 0) & (~empty[rmat] | rpres)
     has_hit = jnp.any(hit_step, axis=-1)  # (27,)
     first_idx = jnp.argmax(hit_step, axis=-1)  # (27,)
     ray_ids = jnp.arange(N_RAYS)
@@ -95,7 +109,7 @@ def _cast_one(
         hfeat = hfeat.at[:, :3].set(hfeat[:, :3] * (1.0 - jnp.float32(0.35) * hmoist[:, None]))
     htemp = jnp.tanh((temp[hx, hy, hz].astype(jnp.float32) - 20.0) * jnp.float32(0.01))[:, None]
     hlight = light[hx, hy, hz].astype(jnp.float32)[:, None]
-    hprox = proximity_table[first_idx][:, None]
+    hprox = proximity_table[ray_ids, first_idx][:, None]
     # Keep slot 8 at zero (sound in near/aim) so rays do not inject a constant DC offset into the shared retina.
     hzero = jnp.zeros((N_RAYS, 1), dtype=jnp.float32)
     hpres = rpres[ray_ids, first_idx].astype(jnp.float32)[:, None]

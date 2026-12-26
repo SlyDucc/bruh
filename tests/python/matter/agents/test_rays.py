@@ -8,7 +8,13 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
-from evolutionary_neural_networks.matter.agents.rays import N_RAYS, PITCH_ANGLES_DEG, YAW_ANGLES_DEG, cast_rays_all
+from evolutionary_neural_networks.matter.agents.rays import (
+    N_RAYS,
+    PITCH_ANGLES_DEG,
+    YAW_ANGLES_DEG,
+    _ray_proximity,
+    cast_rays_all,
+)
 from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -43,6 +49,17 @@ def _bodies(positions, facings, alive=None):
     )
 
 
+def test_ray_proximity_rounds_the_bucket_like_native_float32():
+    # A straight ray enters each voxel half a cell before its center. Avoid building a 2**24-cell table.
+    limit = 1 << 24
+    entry = np.array([limit - 1.5, limit - 0.5, limit + 0.5, limit + 1.5])
+    proximity = _ray_proximity(entry, limit + 1)
+    expected = np.float32(2.0**-24)
+    assert proximity.dtype == np.float32
+    np.testing.assert_array_equal(proximity, [expected, expected, expected, 0])
+    np.testing.assert_array_equal(_ray_proximity(entry, limit), [expected, expected, 0, 0])
+
+
 def test_foveated_ray_spots_distant_fruit_and_occludes_behind_rock():
     chem = compile_catalog()
     fruit = chem.names.index("fruit")
@@ -65,6 +82,38 @@ def test_foveated_ray_spots_distant_fruit_and_occludes_behind_rock():
     rock_rgb = np.asarray(chem.color[rock], dtype=np.float32) / 255.0
     np.testing.assert_allclose(hit_occ[:3], rock_rgb, atol=1e-5)
     np.testing.assert_allclose(hit_occ[7], 1.0 / (1.0 + 5.0), atol=1e-5)
+
+
+def test_rays_hit_the_first_face_of_a_sealed_corner(chem):
+    cells = _empty_world(chem)
+    bodies = _bodies([(4, 4, 4)], [0])
+    rock, soil, fruit = map(chem.names.index, ("rock", "soil", "fruit"))
+    mat = np.array(cells.material)
+    mat[5, 4, 4], mat[4, 4, 5], mat[5, 4, 5] = rock, soil, fruit
+    cast = jax.jit(lambda c, b: cast_rays_all(c, b, chem, _mat_table(chem), vision_range=1))
+    rays = cast(cells.replace(material=jnp.asarray(mat)), bodies)
+    # At 32 degrees the ray exits the eye voxel through the front. At 50 it exits through the right side.
+    for index, expected in ((_CENTER_RAY + 3, rock), (_CENTER_RAY + 4, soil)):
+        hit = np.asarray(rays[0, index])
+        np.testing.assert_allclose(hit[:3], np.asarray(chem.color[expected]) / 255.0, atol=1e-6)
+        assert hit[7] == 0.5
+
+
+def test_shallow_ray_hits_a_body_between_integer_distances(chem):
+    cells = _empty_world(chem)
+    cells = cells.replace(material=cells.material.at[8, 4, 5].set(chem.names.index("fruit")))
+    bodies = _bodies([(4, 4, 4), (8, 4, 4)], [0, 2])
+
+    # The 8-degree ray enters the body's cell at distance 3.53 and leaves it at 3.59.
+    @jax.jit
+    def cast(c, b):
+        table = _mat_table(chem)
+        return cast_rays_all(c, b, chem, table, 3), cast_rays_all(c, b, chem, table, 4)
+
+    short, long = cast(cells, bodies)
+    np.testing.assert_array_equal(short[0, _CENTER_RAY + 1], 0.0)
+    hit = np.asarray(long[0, _CENTER_RAY + 1])
+    assert hit[9] == 1.0 and hit[7] == np.float32(0.2)
 
 
 def test_foveated_ray_spots_distant_agent_and_integrates_with_sense_all():
