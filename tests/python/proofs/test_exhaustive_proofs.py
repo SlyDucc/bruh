@@ -8,10 +8,14 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import block_offset, from_corners, to_corners
-from evolutionary_neural_networks.matter.chemistry.react import _merge_pairs, _select_pairs
-from evolutionary_neural_networks.matter.fluids.flow import _cycles
 from evolutionary_neural_networks.scenarios.evolution.placement import restore_order
 from evolutionary_neural_networks.scenarios.tasks.grid_ops import rot_point, rotate_grid
+from sim import native
+
+_cycles = native.reference_function("fluids.flow", "_cycles")
+
+_merge_pairs = native.reference_function("chemistry.react", "_merge_pairs")
+_select_pairs = native.reference_function("chemistry.react", "_select_pairs")
 
 
 def _parcels_after_cycles(targets: np.ndarray) -> np.ndarray:

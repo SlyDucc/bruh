@@ -7,11 +7,15 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
+from jax.core import Tracer
+
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
+from sim.environment import supported
 
 from ..agents import Bodies, BodyConfig, compute_grounded, is_passable, signal_width
 from ..flow import enable_flow
+from . import environment
 
 
 @dataclass(frozen=True)
@@ -83,27 +87,39 @@ def _initial_bodies(cells: Cells, chem: Chemistry, cfg: WorldConfig, spawn_pos) 
     return bodies.replace(grounded=compute_grounded(bodies, cells, chem))
 
 
-def init_world(
-    config: WorldConfig, chem: Chemistry, brain, key: jax.Array, spawn_pos=None, cells: Cells | None = None
-) -> WorldState:
-    """Use the supplied grid and spawn points or place bodies on passable floor cells."""
-    grid_cells = cells if cells is not None else initial_cells(config.grid, chem)
-    if config.fluid_flow:
-        grid_cells = enable_flow(grid_cells, chem)
-    bodies = _initial_bodies(grid_cells, chem, config, spawn_pos)
+def _reset(config, chem, brain, key, spawn_pos, cells, tick):
     count = int(config.max_agents)
     carry_key, state_key = jax.random.split(key, 2)
     carry_keys = jax.random.split(carry_key, count)
     brain_carry = jax.vmap(lambda k: brain.initialize_carry(k, None))(carry_keys)
+    if cells is not None and config.fluid_flow and tick is None:
+        cells = enable_flow(cells, chem)
+    if supported(cells, chem, key):
+        frame, failed = environment.reset(config, chem, key, spawn_pos, cells, tick)
+        if spawn_pos is None and not isinstance(failed, Tracer) and failed:
+            # Recover the original floor capacity error only for failed eager placements.
+            _default_positions(frame.cells, chem, count)
+        return WorldState(brain_carry=brain_carry, **frame._asdict())
+    if cells is None:
+        cells = initial_cells(config.grid, chem)
+        if config.fluid_flow:
+            cells = enable_flow(cells, chem)
     return WorldState(
-        cells=grid_cells,
-        bodies=bodies,
+        cells=cells,
+        bodies=_initial_bodies(cells, chem, config, spawn_pos),
         brain_carry=brain_carry,
         last_reward_delta=jnp.zeros((count,), jnp.float32),
-        tick=jnp.zeros((), jnp.int32),
+        tick=jnp.zeros((), jnp.int32) if tick is None else tick,
         step=jnp.zeros((), jnp.int32),
         key=state_key,
     )
+
+
+def init_world(
+    config: WorldConfig, chem: Chemistry, brain, key: jax.Array, spawn_pos=None, cells: Cells | None = None
+) -> WorldState:
+    """Use the supplied grid and spawn points or place bodies on passable floor cells."""
+    return _reset(config, chem, brain, key, spawn_pos, cells, None)
 
 
 def reset_bodies(
@@ -114,23 +130,5 @@ def reset_bodies(
     key: jax.Array,
     spawn_pos=None,
 ) -> WorldState:
-    """Return the same cells and tick with fresh bodies and brain carries.
-
-    Placed matter and the tick counter persist across lives; body
-    energy, health, inventory, position, and carry reset. With
-    `spawn_pos` given the result is pure under `jax.jit`.
-    """
-    bodies = _initial_bodies(state.cells, chem, config, spawn_pos)
-    count = int(config.max_agents)
-    carry_key, state_key = jax.random.split(key, 2)
-    carry_keys = jax.random.split(carry_key, count)
-    brain_carry = jax.vmap(lambda k: brain.initialize_carry(k, None))(carry_keys)
-    return WorldState(
-        cells=state.cells,
-        bodies=bodies,
-        brain_carry=brain_carry,
-        last_reward_delta=jnp.zeros((count,), jnp.float32),
-        tick=state.tick,
-        step=jnp.zeros((), jnp.int32),
-        key=state_key,
-    )
+    """Keep the cells and tick while resetting the bodies, feedback and brain carries."""
+    return _reset(config, chem, brain, key, spawn_pos, state.cells, state.tick)

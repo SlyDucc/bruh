@@ -21,15 +21,21 @@ class SandboxBrainRunner:
     def __init__(self, state: SandboxState, compiles: CompileTracker):
         self._state = state
         self._compiles = compiles
+        self._indices = jax.device_put(tuple(range(state.capacity)))
         self._fns: dict = {}
         self._vmap_fns: dict = {}
         self._vmap_bad: set = set()
 
     def _brain_apply(self, slot: SlotBrain):
-        """Return a jitted `brain.apply`, shared by every brain of the same kind; eager apply is slow."""
+        """Select the observation row inside the shared jit so each slot uses one device call."""
         key = (slot.kind, type(slot.brain))
         if key not in self._fns:
-            self._fns[key] = self._compiles.jit(brain_step(slot.brain, self._state.body_cfg), f"brain:{slot.kind}")
+            step = brain_step(slot.brain, self._state.body_cfg)
+
+            def apply(params, carry, obs, index):
+                return step(params, carry, jax.tree.map(lambda x: x[index], obs))
+
+            self._fns[key] = self._compiles.jit(apply, f"brain:{slot.kind}")
         return self._fns[key]
 
     def _brain_vmap_apply(self, slot: SlotBrain):
@@ -60,15 +66,18 @@ class SandboxBrainRunner:
         logits = self._logits_vmap(largest, alive, obs) if len(largest) >= 2 else None
         if logits is None:
             largest = {}
-            logits = jnp.zeros((self._state.capacity, n_actions_for(self._state.body_cfg)), jnp.float32)
+            rows = [jnp.zeros(n_actions_for(self._state.body_cfg), jnp.float32)] * self._state.capacity
+        elif len(largest) == len(slots):
+            return logits
+        else:
+            rows = list(jnp.unstack(logits))
         for index, slot in slots.items():
             if index in largest:
                 continue
-            slot_obs = jax.tree.map(lambda x, i=index: x[i], obs)
-            action, carry = self._brain_apply(slot)(slot.params, slot.carry, slot_obs)
-            logits = logits.at[index].set(action.logits)
+            action, carry = self._brain_apply(slot)(slot.params, slot.carry, obs, self._indices[index])
+            rows[index] = action.logits
             self._state.update_carry(index, carry)
-        return logits
+        return jnp.stack(rows)
 
     def _logits_vmap(self, group: dict[int, SlotBrain], alive, obs):
         """One vmapped brain pass over fixed capacity for the homogeneous group; None means use per-slot."""

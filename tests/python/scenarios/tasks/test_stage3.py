@@ -147,7 +147,7 @@ class _Script:
 @pytest.fixture(scope="module")
 def scripted_flags(chem):
     """Use the real action resolver with deterministic flood and sprout times."""
-    from evolutionary_neural_networks.matter.world import step as world_step
+    from evolutionary_neural_networks.scenarios.tasks import stage3
 
     grid = Config(6, 6, 6)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
@@ -177,14 +177,19 @@ def scripted_flags(chem):
     terrace[:, 2, 3] = True
     terrace[3, 2, 3] = False
 
-    def physics(cells, chem, key, tick, *args, **kwargs):
+    advance = stage3.step_world
+
+    def scripted_step(state, *args, **kwargs):
+        after, metrics = advance(state, *args, **kwargs)
+        cells, tick = after.cells, state.tick
         # Collapse both berms, add water, then grow a plant even in the idle world.
         row = cells.material.at[1, 3, 2].set(air).at[3, 3, 2].set(air).at[3, 3, 3].set(water)
         row = row.at[2, 3, 3].set(jnp.where(tick == 4, plant, row[2, 3, 3]))
-        return cells.replace(material=jnp.where(tick >= 2, row, cells.material))
+        changed = cells.replace(material=jnp.where(tick >= 2, row, cells.material))
+        return after.replace(cells=changed), metrics
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(world_step, "run_ticks", physics)
+        patch.setattr(stage3, "step_world", scripted_step)
         out = make_stage3_rollout(chem, brain, cfg, 5)(states, scripts, berm, terrace)
         return np.asarray(out[2:]).T
 

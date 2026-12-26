@@ -13,32 +13,30 @@ stale_after: "2027-06-12"
 
 # Architecture overview
 
-The [Sim repository](https://github.com/SlyDucc/sim) contains the physics engine.
-The dependency in `pyproject.toml` pins the engine and its catalog to one commit.
-Python imports the engine as `matter_physics`.
+The [Sim repository](https://github.com/SlyDucc/sim) contains the C++ and CUDA environment.
+The build fetches the commit in `pyproject.toml` and links the JAX bindings to Sim.
+Python imports these bindings as `sim`.
 Older physics imports under `evolutionary_neural_networks.matter` still work.
 
-Each world step resolves agent actions, calls `run_ticks` with the updated cells, then applies body effects.
-The engine reads the chemistry tables, random key, tick number, and pass schedule.
-Sim runs the default passes in C++ on the CPU or in CUDA when you load the GPU library.
-It also includes a JAX implementation for comparison.
-It returns the new cells as JAX arrays.
+Sim resets worlds, places agents, and projects the scene into sensor arrays.
+Each brain reads the sensors and the previous reward, updates its own memory, and returns an action array.
+Sim bounds the actions, resolves conflicts, runs the physics ticks, and applies body effects.
+The next frame, rewards, and terminal flags stay on the device.
+The [replay tests](../../tests/sim/test_agent_io.py) load the JAX reference from a separate checkout.
 
 ```text
-catalog TOML -> Chemistry -> cells -> passes -> senses -> brain
-     ^                                                    |
-     |                                                    v
-evolution <- fitness <- bodies <- actions <- logits <- growing brain
-     |
-     +--> viewer pages in web/
+catalog TOML -> Chemistry -> reset -> frame -> observe -> brain
+                                        ^                   |
+                                        |                   v
+evolution <- fitness <- rewards <----- step <----------- actions
 ```
 
 ## System map
 
 | Part | Folder | Responsibility |
 | :--- | :--- | :--- |
-| Physics engine | `matter_physics/` | Catalog, chemistry, cells, physics passes, CUDA kernels, and tick schedule |
-| Material world | `src/evolutionary_neural_networks/matter/` | Bodies, senses, actions, and world steps |
+| Sim bindings | `bindings/sim/`, `src/sim/` | Catalog, array layouts, pass scheduling, and native calls |
+| Material world | `src/evolutionary_neural_networks/matter/` | Body settings, sensors, actions, and rollouts |
 | Brains | `src/evolutionary_neural_networks/brains/` | The brains, plasticity, and mutation |
 | Scenarios | `src/evolutionary_neural_networks/scenarios/` | Worlds in `environments/`, goals in `tasks/`, selection in `evolution/`, stage runs in `runner/`, stage scores in `evaluation/`, and the definition of each stage in `stages.py` |
 | Matter viewer | `src/evolutionary_neural_networks/viewer/` | Material world and sandbox HTTP servers |

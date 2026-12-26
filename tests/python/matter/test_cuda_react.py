@@ -8,6 +8,7 @@ from _reference_harness_helpers import assert_pass_matches_reference, first_diff
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry.react import cuda_react_pass, react_pass
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -35,9 +36,10 @@ def test_ordered_products_and_counters(cuda_library, chem):
     )
     key = jax.random.PRNGKey(73)
     run = jax.jit(lambda c: cuda_react_pass(c, chem, key, 0))
-    assert "enn_react" in run.lower(cells).as_text()
+    assert run.lower(cells).as_text().count("stablehlo.custom_call @sim_ticks(") == 1
     result = run(cells)
-    expected = jax.jit(lambda c: react_pass(c, chem, key, 0))(cells)
+    with native.reference():
+        expected = jax.jit(lambda c: react_pass(c, chem, key, 0))(cells)
     assert first_difference(result, expected) is None
     np.testing.assert_array_equal(result.material[:4, 0, 0], [2, 4, 0, 3])
     for field, keep in ((result.age, 15), (result.moisture, 9), (result.burn, 4)):
@@ -73,5 +75,7 @@ def test_reaction_draws_and_wrap_edges(cuda_library, chem, x64):
         return jax.jit(jax.vmap(lambda key, phase: fn(cells, chem, key, phase)))(keys, phases)
 
     with jax.enable_x64(x64):
-        assert first_difference(run(cuda_react_pass), run(react_pass)) is None
+        with native.reference():
+            expected = run(react_pass)
+        assert first_difference(run(cuda_react_pass), expected) is None
         assert_pass_matches_reference(cuda_react_pass, react_pass, cells, chem, keys[0], scene="open")

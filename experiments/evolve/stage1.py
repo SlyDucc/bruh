@@ -16,8 +16,6 @@ import argparse
 import math
 from pathlib import Path
 
-from matter_physics.chemistry import compile_catalog
-
 from evolutionary_neural_networks.scenarios.environments import (
     ENVIRONMENTS,
     SPAWN_LAYOUTS,
@@ -50,6 +48,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     StageSpec,
 )
 from evolutionary_neural_networks.scenarios.stages import STAGES
+from sim.chemistry import compile_catalog
 
 DEFINITION = STAGES["stage1"]
 

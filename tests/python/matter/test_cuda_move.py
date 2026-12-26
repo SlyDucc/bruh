@@ -9,8 +9,11 @@ from _reference_harness_helpers import assert_pass_matches_reference, assert_tic
 from _reference_scenes_helpers import SCENES, build_dense
 
 from evolutionary_neural_networks.matter.cells import Config, block_offset, initial_cells
-from evolutionary_neural_networks.matter.physics.move import DROP_REACH, _downhill, move_pass
+from evolutionary_neural_networks.matter.physics.move import DROP_REACH, move_pass
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, configured_passes
+from sim import native
+
+_downhill = native.reference_function("physics.move", "_downhill")
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -74,7 +77,7 @@ def test_downhill_at_reach_and_beyond(cuda, chem):
 
 
 @pytest.mark.parametrize("grid", [Config(32, 16, 32), Config(34, 8, 32)])
-def test_mapped_phases_and_large_plane_fallback(cuda, chem, grid):
+def test_mapped_phases_and_large_planes(cuda, chem, grid):
     """Different world phases exercise shifted blocks and per-world downhill directions."""
     cells = _random_payload(build_dense(grid, chem, 7))
     phases = jnp.arange(8, dtype=jnp.int32)
@@ -85,9 +88,10 @@ def test_mapped_phases_and_large_plane_fallback(cuda, chem, grid):
 
     candidate = batched(cuda.cuda_move_pass)
     hlo = candidate.lower(cells, keys, phases).as_text()
-    assert "enn_move" in hlo
-    assert ("enn_downhill" in hlo) == (grid.size_x * grid.size_z <= 1024)
-    expected = batched(move_pass)(cells, keys, phases)
+    assert hlo.count("stablehlo.custom_call @sim_ticks(") == 1
+    assert "enn_downhill" not in hlo
+    with native.reference():
+        expected = batched(move_pass)(cells, keys, phases)
     assert first_difference(candidate(cells, keys, phases), expected) is None
 
 

@@ -8,7 +8,9 @@ import z3
 from _jaxpr_z3 import constants, symbols, translate
 
 from evolutionary_neural_networks.matter.fluids import parcels
-from evolutionary_neural_networks.matter.physics import support
+from sim import native
+
+support = native.reference_module("physics.support")
 
 
 def _value(term) -> int:

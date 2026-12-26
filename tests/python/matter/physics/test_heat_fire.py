@@ -22,7 +22,10 @@ from _heat_fire_helpers import _cells as _cells_at_size
 from _heat_fire_helpers import _expected_diffusion, _id, _interior_energy
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.physics.heat import _store_temp, heat_pass
+from evolutionary_neural_networks.matter.physics.heat import heat_pass
+from sim import native
+
+_store_temp = native.reference_function("physics.heat", "_store_temp")
 
 pytestmark = pytest.mark.xdist_group("passes")
 

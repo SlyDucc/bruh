@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-import matter_physics
+import sim
 
 REPO = Path(__file__).resolve().parents[3]
 LIVING_DIRS = ("tutorials", "how-to", "reference", "explanation")
@@ -14,7 +14,7 @@ GENERATED_ROOTS = ("runs", ".venv", ".cache", ".git")
 # Ignored output folders inside tracked folders.
 GENERATED_DIRS = ("experiments/results/",)
 PACKAGE = REPO / "src" / "evolutionary_neural_networks"
-PHYSICS = Path(matter_physics.__path__[0])
+PHYSICS = Path(sim.__file__).resolve().parent
 
 
 def _living_docs() -> list[Path]:
@@ -40,8 +40,8 @@ def _missing(path: Path) -> list[str]:
     found = []
     for token in TICK_RE.findall(path.read_text(encoding="utf-8")):
         token = token.rstrip(".,;")
-        if token.startswith("matter_physics/"):
-            missing = not (PHYSICS / token.removeprefix("matter_physics/").split(":")[0]).exists()
+        if token.startswith("sim/"):
+            missing = not (PHYSICS / token.removeprefix("sim/").split(":")[0]).exists()
         else:
             missing = _is_repo_path(token) and not (REPO / token).exists() and not (PACKAGE / token).exists()
         if missing:

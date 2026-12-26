@@ -78,7 +78,7 @@ Argmax picks the interact choice for a step.
 ## Cell
 
 A cell is one position in the material grid.
-The `Cells` record in `matter_physics/cells.py` holds cell fields.
+The `Cells` record in `sim/cells.py` holds cell fields.
 Each cell holds one material id and field values.
 
 Fields cover temperature, charge, burn, age, moisture, and dig progress.
@@ -146,7 +146,7 @@ The Margolus phase is the shared block phase for one tick.
 Passes pair cells inside 2 by 2 by 2 blocks.
 The block offset rotates through eight phases.
 
-`run_tick` in `matter_physics/step.py` computes `tick % 8`.
+`run_tick` in `sim/step.py` computes `tick % 8`.
 A pass that runs every tick uses this phase.
 A pass with a lower rate uses its own phase, so it also visits each offset over eight of its runs.
 No two cells move into the same cell in one tick.
@@ -219,7 +219,7 @@ Each stage has a pass bar and a knockout control.
 ## Step and tick
 
 A tick is one run of all physics passes.
-`run_tick` in `matter_physics/step.py` runs one tick.
+`run_tick` in `sim/step.py` runs one tick.
 A step is one full agent cycle in the matter world.
 
 One step senses and applies brains.

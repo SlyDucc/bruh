@@ -1,23 +1,17 @@
-"""Tests that the life emit plan skips only work that cannot write.
-
-`life_pass` skips emit slots, direction batches, and need scans that
-the emit tables of the call rule out. Each case compares that planned
-path with the full loop bit for bit: once with the plan forced to the
-full plan, and once with the tables passed as traced `jit` arguments,
-which is the case where the pass must fall back by itself.
-"""
+"""Check the native life pass against all slots of the independent JAX emit loop."""
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.matter.biology.life import emit, life_pass
+from evolutionary_neural_networks.matter.biology.life import life_pass
 from evolutionary_neural_networks.matter.biology.life.aging import advance_age
 from evolutionary_neural_networks.matter.biology.life.plan import emit_plan, full_plan
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, E_MAX, SELF, UP
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -128,6 +122,7 @@ def test_emit_plan_is_full_for_traced_tables(chem: Chemistry) -> None:
 
 
 def test_planned_emits_match_full_loop_bit_for_bit(chem: Chemistry, monkeypatch: pytest.MonkeyPatch) -> None:
+    emit = native.reference_module("biology.life.emit")
     traced = jax.jit(lambda cells, tables, key: life_pass(cells, chem.replace(**tables), key, 0))
     changed = 0
     for name, variant in _variants(chem).items():
@@ -135,7 +130,7 @@ def test_planned_emits_match_full_loop_bit_for_bit(chem: Chemistry, monkeypatch:
         for seed in _KEYS:
             cells, key = _random_cells(chem, seed), jax.random.key(seed)
             planned = life_pass(cells, variant, key, 0)
-            with monkeypatch.context() as patch:
+            with native.reference(), monkeypatch.context() as patch:
                 patch.setattr(emit, "emit_plan", lambda _chem: full_plan())
                 full = life_pass(cells, variant, key, 0)
             _assert_same(planned, full, f"{name} key {seed} forced full loop")

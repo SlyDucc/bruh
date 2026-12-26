@@ -547,7 +547,6 @@ source = { editable = "." }
 dependencies = [
     { name = "flax" },
     { name = "jax" },
-    { name = "matter-physics" },
     { name = "ml-dtypes" },
     { name = "numpy" },
 ]
@@ -573,10 +572,9 @@ gpu-count = [
 requires-dist = [
     { name = "filelock", marker = "extra == 'dev'" },
     { name = "flax", specifier = ">=0.12" },
-    { name = "jax", specifier = ">=0.12" },
-    { name = "jax", extras = ["cuda12"], marker = "extra == 'cuda'", specifier = ">=0.12" },
+    { name = "jax", specifier = ">=0.12.1" },
+    { name = "jax", extras = ["cuda12"], marker = "extra == 'cuda'", specifier = ">=0.12.1" },
     { name = "jax-cuda12-plugin", marker = "extra == 'gpu-count'", specifier = ">=0.12" },
-    { name = "matter-physics", git = "https://github.com/SlyDucc/sim.git?rev=fd4405a633b8ac477b1e6582c3f103845da3cba2" },
     { name = "ml-dtypes", specifier = ">=0.5" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "nvidia-cuda-nvcc-cu12", marker = "extra == 'gpu-count'" },
@@ -1117,17 +1115,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/16/fc/cee2c45553c9a9bf77d8b0c391560c556d7ed756b1f0bb35eb5d48db09ea/markdown_it_py-4.3.0.tar.gz", hash = "sha256:91a58fa5b72c71a40cf7177250fd767480d7a2bb3ac426ccfb76fb90305fdaaa", size = 242701, upload-time = "2026-11-10T16:18:30.467Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c9/31/5f0ac2f1a1c67423c995c731a11cd4ad05d081a2be969d74f868bdb9cc70/markdown_it_py-4.3.0-py3-none-any.whl", hash = "sha256:7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa", size = 96951, upload-time = "2026-11-10T16:18:28.975Z" },
-]
-
-[[package]]
-name = "matter-physics"
-version = "0.2.0"
-source = { git = "https://github.com/SlyDucc/sim.git?rev=fd4405a633b8ac477b1e6582c3f103845da3cba2#fd4405a633b8ac477b1e6582c3f103845da3cba2" }
-dependencies = [
-    { name = "flax" },
-    { name = "jax" },
-    { name = "ml-dtypes" },
-    { name = "numpy" },
 ]
 
 [[package]]

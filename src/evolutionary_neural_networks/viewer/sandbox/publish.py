@@ -9,11 +9,11 @@ from typing import NamedTuple
 
 import jax
 import numpy as np
-from matter_physics.cells import Cells
 
 from evolutionary_neural_networks.matter import render
 from evolutionary_neural_networks.matter.agents.bodies import Bodies
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
+from sim.cells import Cells
 
 
 class Capture(NamedTuple):

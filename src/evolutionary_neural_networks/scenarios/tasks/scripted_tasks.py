@@ -13,11 +13,11 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.matter.world import WorldConfig, advance_world, init_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
 
 __all__ = [
     "batched_params",
@@ -212,7 +212,7 @@ def make_trace_fn(
                 energy=jnp.where(use_first, chem.energy, chem2.energy),
                 toxicity=jnp.where(use_first, chem.toxicity, chem2.toxicity),
             )
-        next_state, food, logits, _ = advance_world(state, genomes, active, agent, cfg)
+        next_state, food, logits, _ = advance_world(state, genomes, active, agent, cfg, snapshot=False)
         hist = {
             "food": food,
             "inv_has": next_state.bodies.inv_has[:, 0],

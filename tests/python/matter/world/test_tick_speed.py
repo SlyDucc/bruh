@@ -8,10 +8,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _schedule_helpers import _assert_same_tree, _count_primitives
-from matter_physics import native
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("world")
 

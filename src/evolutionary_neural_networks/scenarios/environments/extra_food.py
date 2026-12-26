@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from matter_physics.schema.base import POWDER, SOLID
+
+from sim.schema.base import POWDER, SOLID
 
 EXTRA_FOODS = ("plant", "fruit", "seed")
 FOOD_SEED_SALT = 7919

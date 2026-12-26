@@ -8,6 +8,7 @@ from _reference_harness_helpers import assert_pass_matches_reference, first_diff
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.physics.charge import charge_pass, cuda_charge_pass
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -27,9 +28,10 @@ def test_charge_rounds_before_transform(cuda_library, chem):
     cells = cells.replace(material=jnp.asarray(material), charge=jnp.asarray(charge))
     key = jax.random.PRNGKey(1)
     run = jax.jit(lambda c: cuda_charge_pass(c, chem, key, 0))
-    assert "enn_charge" in run.lower(cells).as_text()
+    assert run.lower(cells).as_text().count("stablehlo.custom_call @sim_ticks(") == 1
     result = run(cells)
-    reference = jax.jit(lambda c: charge_pass(c, chem, key, 0))(cells)
+    with native.reference():
+        reference = jax.jit(lambda c: charge_pass(c, chem, key, 0))(cells)
     assert first_difference(result, reference) is None
     np.testing.assert_array_equal(result.charge[0, 0, ::2], [0, 2, 2, 0, -2, -2])
     np.testing.assert_array_equal(result.material[5, 0, ::2], [metal, product, product, metal, product, product])

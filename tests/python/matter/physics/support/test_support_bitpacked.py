@@ -1,25 +1,17 @@
-"""Contract tests for the bit-packed support pass.
-
-The int16 associative-scan implementation is kept as `_support_pass_reference`. The bit-packed `support_pass` (for
-grids with `size_y <= 32`) must match it bit for bit on every `Cells` field, ground the top row only through real
-support (side walls and powder included), handle bit 31 at `Y = 32` without overflow, fall back to the reference at `Y
-= 34`, and trace without any scan or while primitive at `Y <= 32`.
-
-Y spans 8..34, so no canonical shape fits: module-scoped jits compile once per grid shape. The default tier keeps the
-20-grid random subset and the Y=34 fallback check; the full sweep, the edges and the `disable_jit` parity guards are
-slow.
-"""
+"""Check native support against the historical JAX scan on random grids and boundary cases."""
 
 import jax
 import jax.numpy as jnp
 import ml_dtypes
 import numpy as np
 import pytest
-from matter_physics import native
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.physics.support import _support_pass_reference, support_pass
+from evolutionary_neural_networks.matter.physics.support import support_pass
+from sim import native
+
+_support_pass_reference = native.reference_function("physics.support", "_support_pass_reference")
 
 FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 
@@ -30,13 +22,6 @@ def support_runners(chem: Chemistry):
     new = jax.jit(lambda c, k, ph: support_pass(c, chem, k, ph))
     ref = jax.jit(lambda c, k, ph: _support_pass_reference(c, chem, k, ph))
     return new, ref
-
-
-def _reference():
-    """Return the preserved reference support pass from the support module."""
-    from evolutionary_neural_networks.matter.physics.support import _support_pass_reference
-
-    return _support_pass_reference
 
 
 def _raw(arr) -> np.ndarray:
@@ -140,7 +125,7 @@ def _run_both(chem: Chemistry, cells: Cells, passes: int, label: str, runners=No
 
         def ref_run(c, k, ph):
             """Run the reference support pass directly (slow parity guard)."""
-            return _reference()(c, chem, k, ph)
+            return _support_pass_reference(c, chem, k, ph)
     else:
         new_run, ref_run = runners
     key = jax.random.PRNGKey(0)
@@ -159,7 +144,7 @@ _DEFAULT_SEEDS = {8: (0, 1, 2), 16: (0, 1, 2, 3, 4), 24: (0, 1, 2, 3, 4), 32: (0
 
 def _check_random_grids(chem: Chemistry, seeds_by_y: dict, runners=None) -> None:
     """Check seeded random grids at each Y in `seeds_by_y` against the reference for 3 passes each."""
-    reference = _reference()
+    reference = _support_pass_reference
     new_run = runners[0] if runners is not None else None
     ref_run = runners[1] if runners is not None else None
     assert {0, 1, 2, 3, 100} <= {int(v) for v in np.asarray(chem.span)}, "catalog spans changed; update this test"
@@ -221,7 +206,6 @@ def test_bitpacked_y34_fallback_matches_reference(chem: Chemistry, support_runne
 
 
 def _check_edge_cases(chem: Chemistry) -> None:
-    _reference()
 
     # Top row: the reference exempts every border cell (its unsupported
     # check runs on the [1:-1, 1:-1, 1:-1] interior only), so top-row

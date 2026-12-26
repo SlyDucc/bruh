@@ -8,8 +8,8 @@ tags:
   - getting-started
 generated:
   by: human+agent
-  at: "2026-11-30T00:00:00Z"
-stale_after: "2027-05-30"
+  at: "2026-12-26T04:20:00Z"
+stale_after: "2027-06-26"
 ---
 
 # Getting started
@@ -33,11 +33,10 @@ Read the files that the smoke check writes.
 ### 1. Create the environment and install the project
 
 Clone the repository and open the repository root.
-Choose the CPU command for this tutorial. The GPU command also installs the NVIDIA dependencies.
+Use the CPU for this tutorial. For an NVIDIA GPU, see [CUDA physics](../../README.md#cuda-physics).
 
 ```bash
-uv sync --locked --python 3.12 --extra dev               # CPU
-uv sync --locked --python 3.12 --extra dev --extra cuda  # NVIDIA GPU instead (Linux)
+uv sync --locked --python 3.12 --extra dev
 ```
 
 For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.

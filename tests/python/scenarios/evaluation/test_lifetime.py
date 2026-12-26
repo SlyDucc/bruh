@@ -6,7 +6,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from matter_physics import native
 
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
@@ -16,6 +15,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.evaluation import lifetime as evaluator
 from evolutionary_neural_networks.scenarios.tasks import lifetime
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
+from sim import native
 
 
 def test_schedule_redraws_both_colors_within_one_life():

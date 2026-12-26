@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import numpy as np
-from matter_physics.biology.life import stagger_ages
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import Chemistry
-from matter_physics.physics.moisture import hydrate_cells
 
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
+from sim.biology.life import stagger_ages
+from sim.cells import Cells, Config
+from sim.chemistry import Chemistry
+from sim.physics.moisture import hydrate_cells
 
 from .canvas import Canvas, smooth_heights
 

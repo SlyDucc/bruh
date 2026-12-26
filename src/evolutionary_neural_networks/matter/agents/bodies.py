@@ -13,9 +13,10 @@ from dataclasses import dataclass
 import flax.struct
 import jax
 import jax.numpy as jnp
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.schema.base import GAS, LIQUID
+
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+from sim.schema.base import GAS, LIQUID
 
 
 @dataclass(frozen=True)

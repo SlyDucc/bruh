@@ -7,7 +7,6 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
@@ -21,6 +20,7 @@ from evolutionary_neural_networks.matter.world import (
 from evolutionary_neural_networks.matter.world.brain_io import brain_actions, observations
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE, spawn_pos
+from sim.chemistry import Chemistry
 
 __all__ = [
     "ABLATION_MODES",
@@ -113,7 +113,7 @@ def _ablation_step(
     obs = observations(senses, state.last_reward_delta)
     alive = state.bodies.alive
     logits, carry = brain_actions(brain, config.body, genomes, state.brain_carry, obs, alive)
-    next_state, food_eaten, _ = resolve_step(state, logits, carry, chem, config, rate_tick=state.tick)
+    next_state, food_eaten, _ = resolve_step(state, logits, carry, chem, config, rate_tick=state.tick, snapshot=False)
     eat_choice = ((jnp.argmax(logits[:, 7:13], axis=-1) == _INTERACT_EAT) & alive).astype(jnp.float32)
     gain = food_energy_gain(state.bodies, next_state.bodies, food_eaten)
     return next_state, (gain, next_state.bodies.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)

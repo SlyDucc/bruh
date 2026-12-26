@@ -16,16 +16,16 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.physics.moisture import hydrate_cells
-from matter_physics.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import AGENT_KINDS as AGENT_KINDS
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent as make_sandbox_agent
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
+from sim.physics.moisture import hydrate_cells
+from sim.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 # Environment types from ADR 0024 that the sandbox shows as presets; "ecosystem" has its own entry.
 ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork")

@@ -25,9 +25,10 @@ JAX compiles a graph once per shape and config.
 Execution then reuses the compiled kernels.
 A scan with `unroll=1` keeps graph size flat.
 Tick counts and step counts stay out of graph size.
-`matter_physics/step.py:run_ticks` uses a scan for static counts.
 
+`sim/step.py:run_ticks` uses one native call for a static count and supported passes.
 Traced counts use a `fori_loop` in one compiled call.
+With agents, the native step includes actions, all the physics ticks, and body effects.
 
 `matter/world/rollout.py:run_steps` follows the same rule.
 Compile time flat in step count protects long rollouts.
@@ -41,6 +42,9 @@ Execute cost repeats per generation.
 ## CPU checks in CI
 
 Run the optimized cost check separately from the test suite.
+The compiler cannot count floating-point operations inside a native call.
+The cost checks use the [JAX reference](../../README.md#compare-with-jax) for these estimates.
+Use [paired timings](../../experiments/benchmarks/sim_physics.py) to compare actual execution times.
 
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python tests/python/performance/check_stage1.py

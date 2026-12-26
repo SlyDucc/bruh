@@ -26,13 +26,13 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.scripted import DamBuilder, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
+from sim.cells import Config
+from sim.chemistry import compile_catalog
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_building_gate.json"
 FULL_GRID = Config(16, 10, 16)

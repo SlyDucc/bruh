@@ -10,15 +10,17 @@ from evolutionary_neural_networks.matter.cells import interior_mask
 from evolutionary_neural_networks.matter.fluids import parcels
 from evolutionary_neural_networks.matter.fluids.diffusion import gas_diffusion_pass
 from evolutionary_neural_networks.matter.fluids.flow import (
-    _counterflow,
-    _interface_head,
-    _predict,
-    _spill,
-    _transport,
     enable_flow,
     flow_pass,
 )
 from evolutionary_neural_networks.matter.fluids.pressure import project_velocity
+from sim import native
+
+_counterflow = native.reference_function("fluids.flow", "_counterflow")
+_interface_head = native.reference_function("fluids.flow", "_interface_head")
+_predict = native.reference_function("fluids.flow", "_predict")
+_spill = native.reference_function("fluids.flow", "_spill")
+_transport = native.reference_function("fluids.flow", "_transport")
 
 pytestmark = pytest.mark.xdist_group("passes")
 

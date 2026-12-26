@@ -6,7 +6,6 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.chemistry import compile_catalog
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
@@ -31,6 +30,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 )
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
+from sim.chemistry import compile_catalog
 
 # Both reward rules of a default generation (64 genomes, 4 agents per world, 4 seeds) fit in one launch.
 # Fewer launches repeat less fixed cost per step. Lower this if a large brain does not fit in device memory.

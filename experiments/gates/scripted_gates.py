@@ -26,8 +26,6 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import compile_catalog
 
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.scripted import (
@@ -55,6 +53,8 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     phase_chems,
     post_shift_food,
 )
+from sim.cells import Cells, Config
+from sim.chemistry import compile_catalog
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_scripted_gates.json"
 REACH_GRID = Config(12, 10, 12)

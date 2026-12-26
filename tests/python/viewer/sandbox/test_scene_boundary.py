@@ -38,6 +38,30 @@ def _wait_for(condition) -> None:
         time.sleep(0.001)
 
 
+def test_reset_reuses_only_the_latest_pristine_preset(chem) -> None:
+    sim = SandboxSimulation(SandboxSimConfig(8, 8, 8, preset="water_cycle", physics_ticks=1), chem=chem)
+    state = sim._state
+    original = state.cells
+    saved = sim.export_scene_bytes()
+    assert sim.step_once()
+    edit = {"op": "paint", "x": 2, "y": 5, "z": 2, "material": chem.names.index("rock")}
+    sim.control({"action": "edit", "edit": edit})
+    sim.import_scene_bytes(sim.export_scene_bytes())
+    sim.reset_state()
+    assert state.cells is original
+    assert sim.export_scene_bytes() == saved
+
+    sim.reset_state(seed=7)
+    assert state.seed == 7
+    sim.reset_state(seed=42)
+    assert state.cells is not original
+    assert sim.export_scene_bytes() == saved
+    state.load_preset("empty", state.grid, 42)
+    assert not np.array_equal(state.cells.material, original.material)
+    state.load_preset("empty", Config(12, 8, 8), 42)
+    assert state.shape == (12, 8, 8)
+
+
 @pytest.mark.parametrize("save", ["export", "snapshot"])
 def test_save_during_a_step_waits_for_the_whole_step(sim, chem, monkeypatch, save) -> None:
     """The save starts after the agents act, and an edit makes the step release its lock before physics."""
@@ -155,16 +179,25 @@ def test_new_physics_ticks_wait_for_the_whole_step(sim, chem, monkeypatch) -> No
 
 
 def test_each_step_without_agents_draws_new_random_numbers(sim) -> None:
-    sim.control({"action": "clear_agents"})
-    keys = [np.asarray(sim._state._rng_key)]
+    """The first empty step and standalone ticks reuse the populated step's physics without tracing."""
+    sim.reset_state(42)
+    state = sim._state
+    assert not np.asarray(state.bodies.alive).any()
+    keys = [np.asarray(state.rng_key)]
     for _ in range(2):
-        sim.step_once()
-        keys.append(np.asarray(sim._state._rng_key))
+        with jax.no_tracing():
+            assert sim.step_once()
+        keys.append(np.asarray(state.rng_key))
     assert len({tuple(key) for key in keys}) == 3
-    tick = sim.status()["tick"]
-    sim._runner.run_ticks_once(3)
-    assert sim.status()["tick"] == tick + 3
-    assert tuple(np.asarray(sim._state._rng_key)) not in {tuple(key) for key in keys}
+    cells, tick, key = state.cells, state.tick, state.rng_key
+    with jax.no_tracing():
+        sim._runner.run_ticks_once(3)
+    status = sim.status()
+    assert (status["step"], status["tick"]) == (2, tick + 3)
+    assert tuple(np.asarray(state.rng_key)) not in {tuple(key) for key in keys}
+    next_key, physics_key = jax.random.split(key, 2)
+    expected = run_ticks(cells, state.chem, physics_key, tick, 3, rates=state.pass_rates)
+    _assert_same((state.cells, state.rng_key), (expected, next_key))
 
 
 def test_agent_spawned_during_a_step_gets_no_reward_from_the_body_before_it(sim, monkeypatch) -> None:
@@ -175,8 +208,10 @@ def test_agent_spawned_during_a_step_gets_no_reward_from_the_body_before_it(sim,
     sim.control({"action": "spawn_agent", "kind": "random", "slot": 0, "x": 2, "y": 5, "z": 2})
 
     spawn = {"kind": "random", "slot": slot, "x": 5, "y": 5, "z": 5}
+    next_key = jax.random.split(state.rng_key, 3)[0]
     _edit_during_step(sim, monkeypatch, lambda: sim._controls._apply_spawn(spawn))
     assert sim.step_once()
+    _assert_same(state.rng_key, next_key)
     assert bool(state._bodies.alive[slot]) and float(state._bodies.energy[slot]) > 5.0
     assert float(state._last_reward[slot]) == 0.0 and float(state._last_reward[0]) != 0.0
     sim.step_once()

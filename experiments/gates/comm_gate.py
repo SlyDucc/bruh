@@ -18,8 +18,6 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
@@ -32,6 +30,8 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     make_comm_rollout,
     signal_mutual_info_bits,
 )
+from sim.cells import Config
+from sim.chemistry import compile_catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_comm_gate.json"

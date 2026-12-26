@@ -6,12 +6,12 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.step import pass_rates_for_ticks, rate_cycle_period
 
 from evolutionary_neural_networks.matter.agents import is_passable
 from evolutionary_neural_networks.matter.world import WorldState, advance_world
 from evolutionary_neural_networks.matter.world.rollout import MAX_STATIC_SUPER_STEPS
 from evolutionary_neural_networks.scenarios.tasks.stage2 import stage2_chems
+from sim.step import pass_rates_for_ticks, rate_cycle_period
 
 
 class RestingState(WorldState):

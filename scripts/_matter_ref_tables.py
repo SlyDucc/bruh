@@ -6,8 +6,8 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-from matter_physics.chemistry import Chemistry
-from matter_physics.schema.base import (
+from sim.chemistry import Chemistry
+from sim.schema.base import (
     DIRECTION_BY_NAME,
     STATE_BY_NAME,
     UNSUPPORTED_BY_NAME,

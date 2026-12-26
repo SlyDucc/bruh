@@ -12,8 +12,9 @@ import math
 
 import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
+
+from sim.cells import Cells, FluidCells
+from sim.chemistry import Chemistry
 
 from ..flow import refresh_flow
 
@@ -290,4 +291,6 @@ def apply_edit(cells: Cells, edit: dict, chem: Chemistry) -> Cells:
     work = _EditWorkspace(cells, chem)
     _apply_edit_inner(work, edit, nested=False)
     result = _finish_cells(cells, work.arrays)
+    if not isinstance(result, FluidCells):
+        return result
     return refresh_flow(result, chem, (result.material != cells.material) | (result.temp != cells.temp))

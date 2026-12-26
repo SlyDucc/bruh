@@ -8,9 +8,9 @@ import jax.numpy as jnp
 from check_stage1 import BUDGET, check, inputs, require_cpu, stage1_world
 from jax.experimental import topologies
 from jax.sharding import make_single_device_sharding
-from matter_physics import native
 
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import ChunkedRollout, _schedule_residue
+from sim import native
 
 HERE = Path(__file__).resolve().parent
 # These instructions only name or view memory. Every other instruction starts work on the GPU.

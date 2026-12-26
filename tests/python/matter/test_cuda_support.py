@@ -8,6 +8,7 @@ from _reference_harness_helpers import assert_pass_matches_reference, first_diff
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.physics.support import cuda_support_pass, support_pass
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -15,15 +16,16 @@ pytestmark = pytest.mark.xdist_group("passes")
 def _checked_step(cells, chem):
     key = jax.random.PRNGKey(0)
     candidate = jax.jit(lambda c: cuda_support_pass(c, chem, key, 0))
-    assert ("enn_support" in candidate.lower(cells).as_text()) == (cells.material.shape[1] <= 32)
+    assert candidate.lower(cells).as_text().count("stablehlo.custom_call @sim_ticks(") == 1
     result = candidate(cells)
-    expected = jax.jit(lambda c: support_pass(c, chem, key, 0))(cells)
+    with native.reference():
+        expected = jax.jit(lambda c: support_pass(c, chem, key, 0))(cells)
     assert first_difference(result, expected) is None
     return result
 
 
-def test_tall_support_uses_reference_without_cuda(chem):
-    """The first even height above a word uses the original support pass."""
+def test_native_support_above_one_word(chem):
+    """The native support pass handles the first even height above a word."""
     cells = initial_cells(Config(8, 34, 8), chem)
     material = cells.material.at[4, 32, 4].set(chem.names.index("rock"))
     result = _checked_step(cells.replace(material=material), chem)
