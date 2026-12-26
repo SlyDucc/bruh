@@ -33,6 +33,16 @@ def test_cues_never_age_or_emit(chem):
         assert not np.any(active.max_age[ids]) and not np.any(active.emit_chance[ids])
 
 
+def test_cues_have_the_same_thermal_properties_under_both_rules(chem):
+    fruit, seed = lifetime.cue_ids(chem)
+    for active in lifetime.chemistry(chem):
+        for field in ("heat_capacity", "conductivity", "diffusivity", "burn_heat", "burn_ticks"):
+            values = getattr(active, field)
+            np.testing.assert_array_equal(values[fruit], values[seed], err_msg=field)
+        assert active.energy[fruit] != active.energy[seed]
+        assert active.toxicity[fruit] != active.toxicity[seed]
+
+
 def test_the_two_colors_of_a_period_are_easy_to_tell_apart():
     colors = np.concatenate([lifetime.schedule(seed, 8, 4000)[2] for seed in range(20)]).astype(int)
     apart = (colors[:, 1] - colors[:, 0]) % 256

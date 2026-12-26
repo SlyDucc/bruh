@@ -40,6 +40,7 @@ def chemistry(chem):
     """Give the two cues matching physical and sensory properties except for color."""
     fruit, seed = cue_ids(chem)
     fields = ("state", "density", "mass", "hardness", "carryable", "odor", "transparency", "dig_steps", "dig_cost")
+    fields += ("heat_capacity", "conductivity", "diffusivity", "burn_heat", "burn_ticks")
     shared = {k: getattr(chem, k).at[seed].set(getattr(chem, k)[fruit]) for k in fields}
     ids = cue_ids(chem)
     return stage2_chems(
