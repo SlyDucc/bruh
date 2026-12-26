@@ -383,3 +383,10 @@ Entries before 2026-12-15 record changes one at a time.
 
 - Accepted [ADR 0033](adr/0033-comparison-brains.md): a stage can evolve a GRU, an LSTM, or a transformer as a comparison. It amends rules 1 and 3 of [ADR 0013](adr/0013-matter-evolution-curriculum.md) for these runs. `GrowingBrain` stays the default, and the curriculum goes on from it.
 - Tightened the dam check of Stage 4: solid material must fill the whole breach for the last half of the life, and a quarter of the water must stay out of the pit. The dam task now evaluates 32 worlds by default instead of 8. Earlier dam scores do not compare with new ones.
+
+## 2026-12-26
+
+- Updated the [Sim checks](../README.md#compare-with-jax) for sealed corners and independent worlds.
+  The [benchmark](../README.md#measure-native-performance) and the native flow tests run without the old Git commit.
+- Corrected the dam and irrigation layouts. The tests check each gate with and without evaporation.
+  The irrigation check tracks changes in liquid water and vapor on both sides of the berm.

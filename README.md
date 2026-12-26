@@ -42,7 +42,9 @@ See [Sim's native interface](https://github.com/SlyDucc/sim/blob/main/docs/refer
 for shapes, action indices and a link to the C++ and CUDA headers.
 
 For an NVIDIA GPU, follow [CUDA physics](#cuda-physics).
-The [reference setup](#compare-with-jax) lets you compare results with the original implementation.
+The [replay tests](tests/sim) check the state, the actions, and the sensors.
+They compare a full native step with separate action, physics, and body updates.
+Run the same world alone and in a batch to check that other worlds cannot change its state.
 
 To use a local Sim checkout, add these options to the install command.
 Replace `/path/to/sim` with the full path to the checkout.
@@ -75,9 +77,30 @@ export ENN_CUDA_LIBRARY=$(.venv/bin/python -c "$lookup")
 .venv/bin/python -m pytest tests/sim
 ```
 
+### Measure native performance
+
+Run a native benchmark with the installed library. Each sample starts from the same inputs.
+The benchmark checks the complete outputs against a warmup run and records the timing samples.
+
+```bash
+JAX_PLATFORMS=cuda .venv/bin/python experiments/benchmarks/sim_physics.py \
+  --scope generation --steps 4000 --reps 7 --out experiments/results/sim/generation.json
+```
+
 ### Compare with JAX
 
-The tests read the original JAX physics from a fixed commit in the local Git history.
+Use the historical implementation to investigate changes. The physical rules take priority when an old result is wrong.
+For example, the old movement rule let parcels cross a solid corner.
+The [movement tests](tests/python/matter/physics/test_cells_move_fields.py) track each parcel along an open route.
+The [pressure tests](tests/sim/test_flow.py) check that batching does not change a solve.
+
+Run these native checks from a source archive or a shallow clone without the old commit.
+
+```bash
+.venv/bin/python -m pytest tests/sim/test_flow.py tests/sim/test_shared_flow.py tests/sim/test_agent_io.py
+```
+
+The tests for unchanged operations and the cost checks read the original JAX physics from a fixed Git commit.
 For a shallow clone, fetch that commit first. To run a comparison outside pytest, extract the same package.
 
 ```bash
@@ -92,13 +115,9 @@ Set `SIM_BACKEND=jax` before starting Python to run the reference.
 The channel projection experiment uses this checkout to prepare the input velocities.
 The step speed benchmark uses it for the optional JAX support timing.
 
-For a paired, device-resident generation benchmark, run this command after you set `SIM_REFERENCE`.
-It compares fitness, ticks, and offspring on identical inputs and records each timing sample.
-
-```bash
-JAX_PLATFORMS=cuda .venv/bin/python experiments/benchmarks/sim_physics.py \
-  --scope generation --steps 4000 --reps 7 --out experiments/results/sim/generation.json
-```
+For a historical comparison, add `--compare-jax` to the [benchmark command](#measure-native-performance).
+The benchmark times both versions only when the results match.
+When they differ, the report records the first difference and gives native timings alone.
 
 The [agent replay](tests/sim/test_agent_io.py) fixes GPU autotuning on both sides of its byte comparison.
 With timing-based autotuning, the compiler can choose different kernels for the same brain calculation.

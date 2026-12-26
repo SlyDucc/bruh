@@ -9,7 +9,7 @@ tags:
   - xla
 generated:
   by: human+agent
-  at: "2026-12-26T08:54:00Z"
+  at: "2026-12-26T18:10:00Z"
 stale_after: "2027-06-26"
 ---
 
@@ -52,7 +52,8 @@ Execute cost repeats per generation.
 Run the optimized cost check separately from the test suite.
 The compiler cannot count floating-point operations inside a native call.
 The cost checks use the [JAX reference](../../README.md#compare-with-jax) for these estimates.
-Use [paired timings](../../experiments/benchmarks/sim_physics.py) to compare actual execution times.
+Use the [native benchmark](../../experiments/benchmarks/sim_physics.py) for actual execution times.
+With `--compare-jax`, it reports paired timings only for matching results.
 
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python tests/python/performance/check_stage1.py

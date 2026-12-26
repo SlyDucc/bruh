@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import pytest
 from _reference_harness_helpers import assert_ticks_match_reference, first_difference
 from _reference_scenes_helpers import SCENES
+from _sim_replay import SPLIT_PASSES
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry.react import cuda_react_pass
@@ -15,7 +16,6 @@ from evolutionary_neural_networks.matter.step import (
     pass_rates_for_ticks,
     run_ticks,
 )
-from sim import native
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -42,6 +42,5 @@ def test_mixed_schedule(cuda_library, chem):
         return jax.jit(jax.vmap(run))(cells, keys)
 
     result = replay(passes)
-    with native.reference():
-        expected = replay(DEFAULT_PASSES)
+    expected = replay(SPLIT_PASSES)
     assert first_difference(result, expected) is None

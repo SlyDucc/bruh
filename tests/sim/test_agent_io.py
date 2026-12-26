@@ -1,21 +1,21 @@
-"""Compare native and reference physics with the real agent loop."""
+"""Replay the same agents with a native step and with actions, physics and body effects run separately."""
+
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from sim import native
 from sim.cells import Config
 from sim.chemistry import compile_catalog
 
 
-def replay(lower, *inputs):
-    with native.reference():
-        baseline = lower()
-    candidate = lower()
-    for operation in ("sim_step", "bruh_observe"):
-        assert operation in candidate.as_text() and operation not in baseline.as_text()
+def replay(lower, cfg, *inputs):
+    baseline = lower(replace(cfg, move_capacity=32))
+    candidate = lower(cfg)
+    assert "@sim_ticks" in baseline.as_text() and "@sim_step" not in baseline.as_text()
+    assert "@sim_step" in candidate.as_text() and "@bruh_observe" in candidate.as_text()
     assert "xla_python" not in candidate.as_text()
     # Timing-based GPU autotuning can select different arithmetic for the same brain update.
     # Fix the compiler choice on both sides of this byte comparison. Training keeps its usual settings.
@@ -50,20 +50,21 @@ def test_agent_replay(ticks, fluid):
         states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn, cells))
     batch = jax.tree.map(lambda *a: jnp.stack(a), *states)
 
-    def rollout(state, genes):
+    def rollout(state, genes, config):
         def step(s, t):
-            obs = observe_world(s, chem, cfg)
+            obs = observe_world(s, chem, config)
             after, food, logits, actions = advance_world(
-                s, genes, chem, brain, cfg, rate_tick=t * ticks, record_events=True
+                s, genes, chem, brain, config, rate_tick=t * ticks, record_events=True
             )
             return after, (obs, food, logits, actions, after.last_reward_delta)
 
         return jax.lax.scan(step, state, jnp.arange(16, dtype=jnp.int32))
 
-    def lower():
-        return jax.jit(jax.vmap(rollout, (0, None))).lower(batch, genomes)
+    def lower(config):
+        run = jax.vmap(lambda s, g: rollout(s, g, config), (0, None))
+        return jax.jit(run).lower(batch, genomes)
 
-    result = replay(lower, batch, genomes)
+    result = replay(lower, cfg, batch, genomes)
     np.testing.assert_array_equal(result[0].tick, [16 * ticks, 16 * ticks])
 
 
@@ -85,7 +86,8 @@ def test_scripted_irrigation():
     genes = jax.tree.map(lambda a: jnp.broadcast_to(a, (4, 1, *a.shape)), agent.default_params())
     inputs = states, genes, berms, terraces
 
-    def lower():
-        return make_stage3_rollout(chem, agent, cfg, 200).lower(*inputs)
+    def lower(config):
+        return make_stage3_rollout(chem, agent, config, 200).lower(*inputs)
 
-    replay(lower, *inputs)
+    _, _, dug, wet, *_ = replay(lower, cfg, *inputs)
+    assert dug.all() and wet.all()

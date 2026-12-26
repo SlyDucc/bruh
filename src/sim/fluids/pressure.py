@@ -30,7 +30,9 @@ def _incoming(faces):
 
 def _correct(predicted, response, pressure, interface):
     drop = jnp.stack([pressure - jnp.roll(pressure, -1, axis) for axis in range(3)])
-    velocity = predicted + response * drop
+    # Round both velocity changes before applying them, independent of batching (test_shared_flow.py).
+    change, interface = jax.lax.optimization_barrier((response * drop, interface))
+    velocity = predicted + change
     if interface is not None:
         # A whole parcel crosses the interface with its own density. The half-cell
         # average alone would exchange the higher side of an odd-volume pipe forever.
@@ -60,7 +62,6 @@ def project_velocity(
         return native.reference_function("fluids.pressure", "project_velocity")(
             cells, chem, predicted_m_s, pressure_pa, iterations, interface_pa=interface_pa
         )
-    # XLA folds fixed layouts into the diagonal and may fuse the final face correction differently under vmap.
     mobility = _face_mobility(cells, chem)
     predicted = jnp.where(mobility > 0, predicted_m_s, 0.0)
     response = mobility * chem.tick_s
@@ -71,11 +72,8 @@ def project_velocity(
     weight = (2.0 / 3.0) / jnp.where(diagonal > 0, diagonal, jnp.inf)
 
     def solve(op, state, count):
-        # Keep shared faces computed once before vmap broadcasts them. Recomputing them inside the
-        # final correction changes CPU multiply-add rounding on the z faces.
-        faces, threshold = jax.lax.optimization_barrier((predicted, interface))
-        system = state, response, faces, weight
-        return native.direct(op, cells, chem, key, 0, iterations=count, projection=system, interface=threshold)
+        system = state, response, predicted, weight
+        return native.direct(op, cells, chem, key, 0, iterations=count, projection=system, interface=interface)
 
     if not isinstance(iterations, int):
         # A traced count can differ per world. Carry both arrays through the device loop.
@@ -83,16 +81,6 @@ def project_velocity(
             return solve(native.Operation.PROJECT, state, 1)
 
         pressure, _ = jax.lax.fori_loop(0, iterations, sweep, (pressure, jnp.zeros_like(pressure)))
-    elif iterations > 1:
+    elif iterations > 0:
         pressure = solve(native.Operation.RELAX, pressure, iterations)
-    elif iterations == 1:
-        # A single sweep fuses into the face calculations. Keep the two loop outputs for eager vmap rounding.
-        def single(_, state):
-            current, rounding = state
-            velocity = _correct(predicted, response, current, interface)
-            imbalance = jnp.sum(_incoming(velocity) - velocity, axis=0)
-            increment = weight * imbalance - rounding
-            return current + increment, increment
-
-        pressure, _ = jax.lax.fori_loop(0, 1, single, (pressure, jnp.zeros_like(pressure)))
     return _correct(predicted, response, pressure, interface), pressure

@@ -30,7 +30,6 @@ enum Flag : uint16_t {
   kX64Draws = 1U << 11U,
   kChanged = 1U << 12U,
   kReload = 1U << 13U,
-  kPressureBatches = 1U << 14U,
 };
 
 using Dims = std::initializer_list<int64_t>;

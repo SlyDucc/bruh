@@ -34,8 +34,8 @@ def build_stage3_cells(
 
     Canonical layout has the basin west (`side = 0`): rock floor
     under basin and berm, two-deep water, rock walls and a rock cap
-    over the one-high clay berm, dry soil terrace east with one dry
-    seed. The berm column jitters by one cell from `seed`. Returns
+    over the one-high clay berm, dry soil terrace east with one seed
+    and a shallow drain. The berm column jitters by one cell from `seed`. Returns
     `(cells, spawn_pos, meta)` with `y = 3` berm and terrace masks.
     """
     validate_square_side(grid, "stage3", 12, 6)
@@ -68,6 +68,10 @@ def build_stage3_cells(
         raise ValueError("no terrace column left for the dry seed on this grid")
     seed_x, seed_z = cols[int(rng.permutation(len(cols))[0])]
     material[seed_x, 3, seed_z] = material_id(chem, "seed")
+    drain_x, drain_z = berm_x + 2, grid.size_z // 2
+    if (drain_x, drain_z) == (seed_x, seed_z):
+        drain_x += 1
+    material[drain_x, 2, drain_z] = material_id(chem, "air")
     berm_mask = np.zeros((grid.size_x, grid.size_z), dtype=bool)
     berm_mask[berm_x, zb0 : zb1 + 1] = True
     terrace_mask = np.zeros_like(berm_mask)
@@ -88,13 +92,35 @@ def build_stage3_cells(
     return cells, spawn, meta
 
 
+def _flooded(before, after, chem, berm_mask, terrace_mask):
+    """Check transfer across an open berm even when water moves several cells between samples.
+
+    Liquid alone can disappear by evaporation and appear as rain.
+    The combined count can change when vapor drifts over the berm. Check both.
+    """
+    water, vapor = material_id(chem, "water"), material_id(chem, "vapor")
+
+    def crossed(start, end):
+        change = jnp.sum(end, axis=1, dtype=jnp.int32) - jnp.sum(start, axis=1, dtype=jnp.int32)
+        released = jnp.sum(jnp.where(terrace_mask, 0, change)) < 0
+        received = jnp.sum(jnp.where(terrace_mask, change, 0)) > 0
+        return released & received
+
+    start, end = before.material == water, after.material == water
+    liquid = crossed(start, end)
+    total = crossed(start | (before.material == vapor), end | (after.material == vapor))
+    row = after.material[:, 3, :]
+    opened = jnp.any(berm_mask & ((row == water) | (row == material_id(chem, "air"))))
+    arrived = jnp.any(terrace_mask & ~start[:, 3, :] & end[:, 3, :])
+    return opened & liquid & total & arrived
+
+
 def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress):
-    """Credit a berm dig, new terrace water, a later seed placement and its subsequent sprout.
+    """Credit a berm dig, water transfer to the terrace, a later seed placement and its subsequent sprout.
 
     `before` and `after` are the `Cells` on both sides of one world step.
 
-    Actions precede physics. Flooding can follow the dig in the same step, but
-    placement needs water in the previous carry.
+    Flooding can follow the dig in the same step, but placement needs water in the previous carry.
 
     Follow the placed seed when matter moves it, while it is the only loose seed in the world. Every new plant grows
     from a seed, so the plant that replaces it is its sprout. Forget a seed that goes without a new plant, or that
@@ -103,13 +129,11 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     """
     dug, wet, placed, sprouted, pending = progress
     dig, place, x, y, z, original, deposited = events
-    prior, row = before.material[:, 3, :], after.material[:, 3, :]
-    water = material_id(chem, "water")
     seed = material_id(chem, "seed")
     plant = material_id(chem, "plant")
     earth = (original == material_id(chem, "clay")) | (original == material_id(chem, "soil"))
     dug = dug | jnp.any(dig & earth & (y == 3) & berm_mask[x, z])
-    flooded = jnp.any(terrace_mask & (prior != water) & (row == water))
+    flooded = _flooded(before, after, chem, berm_mask, terrace_mask)
     qualified = wet & place & (deposited == seed) & (y == 3) & terrace_mask[x, z]
     was_seed, is_seed = before.material == seed, after.material == seed
     loose, left = jnp.sum(was_seed), jnp.sum(is_seed)

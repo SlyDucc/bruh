@@ -147,9 +147,11 @@ Each language keeps its tooling in its own section. Delete a section when you de
 
 - CMake fetches the Sim revision in `pyproject.toml` and builds the bindings in `bindings/sim/`.
 - For GPU runs, build Sim with `SIM_ENABLE_CUDA=ON` and `nvcc`.
-- For comparisons outside pytest, [set `SIM_REFERENCE`](README.md#compare-with-jax).
+- Check Sim against the physical rules and the [replay tests](tests/sim) for state and actions.
+  Use historical comparisons to investigate changed behavior. Keep a regression case when the old code has a bug.
+- For historical comparisons outside pytest, [set `SIM_REFERENCE`](README.md#compare-with-jax).
   Trace a new function inside `with sim.native.reference():` to compare Sim with the JAX schedule.
-- See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests against JAX, and benchmarks (ADR 0019).
+- See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests, and benchmarks (ADR 0019).
 
 ### JavaScript
 

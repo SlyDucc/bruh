@@ -1,7 +1,6 @@
-"""Tests for move-pass field conservation, golden parity, and wrap edges."""
+"""Tests for move-pass parcel conservation, solid barriers, and wrap edges."""
 
 import time
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -18,6 +17,7 @@ from _cells_move_helpers import (
     _random_field_cells,
     _run_move,
 )
+from scipy import ndimage
 
 from evolutionary_neural_networks.matter.cells import (
     Config,
@@ -29,6 +29,7 @@ from evolutionary_neural_networks.matter.cells import (
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.physics.move import move_pass
 from evolutionary_neural_networks.matter.step import run_tick
+from sim.schema.base import SOLID
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -166,7 +167,22 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry, canonical_pass
         np.testing.assert_array_equal(after, before)
 
 
-def _run_golden_ticks(chem: Chemistry, canonical_pass_jits, n_ticks: int) -> None:
+def _check_swaps(solid, sources):
+    """Every pair of swapped cells must connect through open faces within its bounding box."""
+    indices = np.arange(solid.size)
+    np.testing.assert_array_equal(sources[sources], indices)
+    changed = indices[indices < sources]
+    for src in changed:
+        a = np.unravel_index(src, solid.shape)
+        b = np.unravel_index(sources[src], solid.shape)
+        region = tuple(slice(min(i, j), max(i, j) + 1) for i, j in zip(a, b, strict=True))
+        labels, _ = ndimage.label(~solid[region])
+        start = tuple(i - s.start for i, s in zip(a, region, strict=True))
+        end = tuple(i - s.start for i, s in zip(b, region, strict=True))
+        assert labels[start] != 0 and labels[start] == labels[end], (a, b)
+
+
+def _track_swaps(chem: Chemistry, canonical_pass_jits, n_ticks: int) -> None:
     rng = np.random.default_rng(42)
     cells = initial_cells(Config(8, 8, 8), chem)
     pick = [
@@ -183,33 +199,38 @@ def _run_golden_ticks(chem: Chemistry, canonical_pass_jits, n_ticks: int) -> Non
         burn=jnp.asarray(rng.integers(0, 4, (8, 8, 8)), jnp.uint8),
         age=jnp.asarray(rng.integers(0, 9, (8, 8, 8)), jnp.uint8),
     )
-    golden = np.load(Path(__file__).parent / "golden_perf3_move.npz")
     run = canonical_pass_jits["move"]
     keys = jax.random.split(jax.random.PRNGKey(123), 16)
-    for t in range(n_ticks):
-        cells = run(cells, keys[t], jnp.asarray(t, jnp.int32))
-        jax.block_until_ready(cells.material)
-        for field in ("material", "temp", "charge", "burn", "age"):
-            want = golden[field][t]
-            got = np.asarray(getattr(cells, field))
-            if want.dtype.kind == "V":
-                got, want = got.view(np.uint16), want.view(np.uint16)
-            np.testing.assert_array_equal(got, want)
+    index = np.arange(material.size).reshape(material.shape)
+    coords = np.indices(material.shape).reshape(3, -1)
+    solid = np.asarray(chem.state) == SOLID
+    moved = False
+    for tick in range(n_ticks):
+        phase = jnp.asarray(tick % 8, jnp.int32)
+        tagged = cells.replace(age=jnp.asarray(index % 256, jnp.uint8), burn=jnp.asarray(index // 256, jnp.uint8))
+        tags = run(tagged, keys[tick], phase)
+        sources = (np.asarray(tags.age) + 256 * np.asarray(tags.burn, np.int32)).ravel()
+        blocks = (coords - np.asarray(block_offset(phase))[:, None]) // 2
+        np.testing.assert_array_equal(blocks, blocks[:, sources])
+        _check_swaps(solid[np.asarray(cells.material)], sources)
+        moved |= np.any(sources != index.ravel())
+        after = run(cells, keys[tick], phase)
+        for field in ("material", "temp", "charge", "burn", "age", "moisture"):
+            expected = np.asarray(getattr(cells, field)).ravel()[sources]
+            np.testing.assert_array_equal(np.asarray(getattr(after, field)).ravel(), expected)
+        cells = after
+    assert moved
 
 
-def test_move_pass_matches_perf3_golden(chem: Chemistry, canonical_pass_jits) -> None:
-    """Packed-payload move matches the pinned snapshot for ticks 0..7 (every phase once).
-
-    Eight ticks cover phases 0..7, because the tick index is the phase. Slow sibling:
-    test_move_pass_matches_perf3_golden_full_slow (full 16 ticks).
-    """
-    _run_golden_ticks(chem, canonical_pass_jits, 8)
+def test_move_keeps_parcels_on_open_paths(chem: Chemistry, canonical_pass_jits) -> None:
+    """Exercise every block phase once with tagged parcels."""
+    _track_swaps(chem, canonical_pass_jits, 8)
 
 
 @pytest.mark.slow
-def test_move_pass_matches_perf3_golden_full_slow(chem: Chemistry, canonical_pass_jits) -> None:
-    """The full 16-tick golden sweep. Fast sibling: test_move_pass_matches_perf3_golden (default, ticks 0..7)."""
-    _run_golden_ticks(chem, canonical_pass_jits, 16)
+def test_move_keeps_parcels_on_open_paths_slow(chem: Chemistry, canonical_pass_jits) -> None:
+    """Repeat the eight phases of test_move_keeps_parcels_on_open_paths on the evolving world."""
+    _track_swaps(chem, canonical_pass_jits, 16)
 
 
 def _toroidal_placements8() -> dict[tuple[int, int, int], str]:

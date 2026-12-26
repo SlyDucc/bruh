@@ -56,11 +56,12 @@ def _soil_water_adjacency(material: np.ndarray, chem: Chemistry) -> int:
     return total
 
 
-def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry) -> None:
+@pytest.mark.parametrize("seed", [11, 14, 25, 26])
+def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry, seed: int) -> None:
     counts = []
     for side in range(4):
-        cells, spawn, meta = build_stage3_cells(GRID, chem, seed=11, side=side)
-        again, again_spawn, again_meta = build_stage3_cells(GRID, chem, seed=11, side=side)
+        cells, spawn, meta = build_stage3_cells(GRID, chem, seed=seed, side=side)
+        again, again_spawn, again_meta = build_stage3_cells(GRID, chem, seed=seed, side=side)
         material = np.asarray(cells.material)
         np.testing.assert_array_equal(material, np.asarray(again.material))
         np.testing.assert_array_equal(spawn, again_spawn)
@@ -76,6 +77,8 @@ def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry) 
         assert int((material == chem.names.index("seed")).sum()) == 1
         air = chem.names.index("air")
         assert all(int(material[tuple(pos)]) == air for pos in spawn)
+        for x, _, z in [*spawn, *np.argwhere(material == chem.names.index("seed"))]:
+            assert material[x, 2, z] == chem.names.index("soil")
         assert all(bool(meta["terrace_mask"][pos[0], pos[2]]) for pos in spawn)
         water = np.argwhere(material == chem.names.index("water"))
         if side == 0:
@@ -156,7 +159,7 @@ def scripted_flags(chem):
     rock, clay, water, seed, plant, air = (
         chem.names.index(n) for n in ("rock", "clay", "water", "seed", "plant", "air")
     )
-    mat = cells.material.at[:, 2, :].set(rock).at[3, 3, 2].set(clay).at[1, 3, 2].set(clay)
+    mat = cells.material.at[:, 2, :].set(rock).at[3, 3, 2].set(clay).at[1, 3, 2].set(clay).at[4, 3, 2].set(water)
     state = init_world(
         cfg, chem, brain, jax.random.PRNGKey(12), spawn_pos=np.array([[2, 3, 2]]), cells=cells.replace(material=mat)
     )
@@ -182,8 +185,8 @@ def scripted_flags(chem):
     def scripted_step(state, *args, **kwargs):
         after, metrics = advance(state, *args, **kwargs)
         cells, tick = after.cells, state.tick
-        # Collapse both berms, add water, then grow a plant even in the idle world.
-        row = cells.material.at[1, 3, 2].set(air).at[3, 3, 2].set(air).at[3, 3, 3].set(water)
+        row = cells.material.at[1, 3, 2].set(air).at[3, 3, 2].set(air)
+        row = row.at[4, 3, 2].set(air).at[3, 3, 3].set(water)
         row = row.at[2, 3, 3].set(jnp.where(tick == 4, plant, row[2, 3, 3]))
         changed = cells.replace(material=jnp.where(tick >= 2, row, cells.material))
         return after.replace(cells=changed), metrics
@@ -213,19 +216,44 @@ def _cells(chem, material, age=0):
     return base.replace(material=material, age=jnp.full_like(base.age, age))
 
 
+def test_flood_requires_water_to_cross_the_open_berm(chem):
+    cells, _, meta = build_stage3_cells(GRID, chem, seed=11, side=0)
+    x, _, z = meta["berm"][2]
+    before = cells.replace(material=cells.material.at[x, 3, z].set(chem.names.index("water")))
+    events = tuple(jnp.array([v]) for v in (False, False, 0, 0, 0, 0, 0))
+    progress = (True, False, False, False, False)
+
+    def flooded(material, start=before):
+        after = before.replace(material=material)
+        return stage3_flags(start, after, chem, meta["berm_mask"], meta["terrace_mask"], events, progress)[1]
+
+    water, air, clay, vapor = (chem.names.index(name) for name in ("water", "air", "clay", "vapor"))
+    nearby = before.material.at[x + 1, 3, z].set(water)
+    downstream = before.material.at[x + 2, 3, z].set(water)
+    overhead = before.replace(material=before.material.at[x - 1, 5, z].set(vapor))
+    assert not flooded(nearby)
+    assert not flooded(nearby, overhead)
+    assert not flooded(downstream)
+    assert not flooded(nearby.at[x, 3, z].set(clay))
+    assert not flooded(nearby.at[x, 3, z].set(air).at[x - 1, 5, z].set(vapor))
+    assert flooded(nearby.at[x, 3, z].set(air))
+    assert flooded(downstream.at[x, 3, z].set(air))
+
+
 def test_placement_order_material_and_cell_identity(chem):
     seed, plant, water, clay = (chem.names.index(n) for n in ("seed", "plant", "water", "clay"))
-    mask = jnp.ones((4, 4), bool)
-    empty = jnp.zeros((4, 6, 4), jnp.uint8)
+    berm = jnp.zeros((4, 4), bool).at[1, 2].set(True)
+    empty = jnp.full((4, 6, 4), chem.names.index("air"), jnp.uint8)
+    upstream = empty.at[1, 3, 2].set(water)
     wet = empty.at[1, 3, 1].set(water)
     seeded = wet.at[2, 3, 2].set(seed)
     initial = (True, False, False, False, False)
 
     def advance(progress, before, after, material=seed, place=True, height=3):
         events = tuple(jnp.array([v]) for v in (False, place, 2, height, 2, 0, material))
-        return stage3_flags(_cells(chem, before), _cells(chem, after), chem, mask, mask, events, progress)
+        return stage3_flags(_cells(chem, before), _cells(chem, after), chem, berm, ~berm, events, progress)
 
-    flood = advance(initial, empty, wet)
+    flood = advance(initial, upstream, wet)
     assert flood[1] and not flood[2]
     assert not advance(flood, wet, seeded, clay)[2]
     assert not advance(flood, wet, seeded, height=4)[2]

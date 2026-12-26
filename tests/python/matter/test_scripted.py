@@ -238,21 +238,26 @@ def test_chain_agent_sees_and_digs_a_berm_that_hides_the_water() -> None:
 
 
 @pytest.mark.slow
-def test_chain_agent_digs_and_floods_stage3_worlds_slow() -> None:
+@pytest.mark.parametrize("evaporation", [True, False])
+def test_chain_agent_digs_and_floods_stage3_worlds_slow(evaporation: bool) -> None:
     """Every side of the Stage 3 room gets a dug berm and a flooded terrace.
 
     Fast sibling: `test_chain_agent_sees_and_digs_a_berm_that_hides_the_water`.
     """
     chem = compile_catalog()
+    if not evaporation:
+        water, air = chem.names.index("water"), chem.names.index("air")
+        chem = chem.replace(chance=chem.chance.at[water, air].set(0.0))
     cfg = WorldConfig(grid=Config(16, 10, 16), max_agents=1, physics_ticks=4)
     agent = ChainAgent()
     states, berms, terraces = [], [], []
-    for side in range(4):
-        cells, spawn, meta = build_stage3_cells(cfg.grid, chem, seed=50000 + side, side=side)
+    for world in (0, 1, 2, 3, 22, 26, 27, 35):
+        side = world % 4
+        cells, spawn, meta = build_stage3_cells(cfg.grid, chem, seed=50000 + world, side=side)
         states.append(init_world(cfg, chem, agent, jax.random.PRNGKey(side), spawn_pos=spawn, cells=cells))
         berms.append(meta["berm_mask"])
         terraces.append(meta["terrace_mask"])
-    genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (4, 1) + x.shape), agent.default_params())
+    genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (len(states), 1) + x.shape), agent.default_params())
     rollout = make_stage3_rollout(chem, agent, cfg, 200)
     out = rollout(jax.tree.map(lambda *xs: jnp.stack(xs), *states), genomes, jnp.stack(berms), jnp.stack(terraces))
     assert np.asarray(out[2]).all(), "berm dug"
