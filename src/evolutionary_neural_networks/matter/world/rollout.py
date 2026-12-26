@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 
 from sim.chemistry import Chemistry
-from sim.step import pass_rates_for_ticks, rate_cycle_period
+from sim.step import _static_clock_safe, pass_rates_for_ticks, rate_cycle_period
 
 from .state import WorldConfig, WorldState
 from .step import _zero_metrics, step_world
@@ -27,7 +27,7 @@ def _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, pe
             brain,
             config,
             rate_tick=sched,
-            static_rate_mod=(rate_start + position_in_super * ticks_per_step) % period,
+            static_rate_mod=None if rate_start is None else (rate_start + position_in_super * ticks_per_step) % period,
         )
 
         # Per-step barrier, as in the scan reference: without it the compiler
@@ -56,7 +56,7 @@ def _run_steps_static_int(
 ):
     """Run a static step count on the static schedule, scanning whole super-steps.
 
-    `rate_start` fixes the static residues and `rate_start_arr` gives the schedule ticks; they agree modulo `period`.
+    `rate_start_arr` supplies the signed clock. A known `rate_start` also fixes the pass schedule.
     """
     rate_start_arr = jnp.asarray(rate_start if rate_start_arr is None else rate_start_arr, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
@@ -176,15 +176,13 @@ def run_steps(
 ) -> tuple[WorldState, dict]:
     """Run `n_steps` agent steps and return the final state and metrics.
 
-    Static counts stack metrics. Traced counts return the last step. With rates on, integer `rate_start_tick` and
-    super-step size `S = period // gcd(period, k)` at most `MAX_STATIC_SUPER_STEPS`, steps group into
-    super-steps and each main-loop step forwards its residue as `static_rate_mod`, so no main-loop
-    step needs a rate `cond`. The traced tail (at most `S - 1` steps) uses the plain cond path.
-    Larger `S` and all other cases keep the plain scan / `fori_loop` fallback. Results are identical
-    on both paths (proven by the step-speed tests); the gate only bounds compile cost.
+    Static counts stack metrics. Traced counts return the last step. The signed 32-bit `rate_start_tick`
+    advances by `config.physics_ticks` each step. For a traced clock, `rate_start_mod` gives its initial
+    residue modulo the rate period.
 
-    A traced `rate_start_tick` takes the static path when `rate_start_mod` gives its value modulo the rate period,
-    so one compiled rollout serves every start with that residue.
+    With rates on and a known initial residue, group steps when `period // gcd(period, config.physics_ticks)`
+    is at most `MAX_STATIC_SUPER_STEPS`. Keep the same groups when a clock wrap could change the schedule,
+    but let each pass check its actual clock. Other cases use a plain scan or `fori_loop`.
     """
     count = int(state.bodies.pos.shape[0])
     static_start = isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool)
@@ -198,6 +196,8 @@ def run_steps(
         rate_start_arr = jnp.asarray(rate_start_tick, jnp.int32)
         if super_steps <= MAX_STATIC_SUPER_STEPS:
             static_count = isinstance(n_steps, int) and not isinstance(n_steps, bool)
+            ticks = n_steps * ticks_per_step if static_count else None
+            hint = rate_start if _static_clock_safe(rate_start_tick, rate_start, period, ticks) else None
             run = _run_steps_static_int if static_count else _run_steps_static_traced
             return run(
                 state,
@@ -210,7 +210,7 @@ def run_steps(
                 super_steps,
                 period,
                 ticks_per_step,
-                rate_start,
+                hint,
                 rate_start_arr,
             )
     return _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count)
