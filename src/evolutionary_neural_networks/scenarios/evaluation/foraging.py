@@ -299,20 +299,22 @@ def setup(args: RunOptions, chem):
         args.environment, args.region_side, args.region_biomes, extra_food_density=args.extra_food_density
     )
     evaluator = ForagingEvaluator(chem, world_cfg, args.steps, worlds, args.spawn)
-    shared_evaluator = (
-        ForagingEvaluator(
-            chem, shared_world_config(world_cfg, args.pop, args.eval_grid), args.steps, worlds, args.spawn
-        )
-        if args.eval_mode == "shared"
-        else None
-    )
+    controls, shared_evaluator = evaluator, None
+    if args.eval_mode == "shared":
+        shared_cfg = shared_world_config(world_cfg, args.pop, args.eval_grid)
+        shared_evaluator = ForagingEvaluator(chem, shared_cfg, args.steps, worlds, args.spawn)
+        if not args.skip_baselines and shared_cfg.grid != world_cfg.grid:
+            # ADR 0034 keeps normal group sizes for controls even on the shared evaluation grid.
+            control_cfg = replace(world_cfg, grid=shared_cfg.grid)
+            controls = ForagingEvaluator(chem, control_cfg, args.steps, worlds, args.spawn)
     groups = args.pop // args.agents_per_world
     keys = eval_keys(args.seed, args.eval_seeds)
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], keys, strict=True))
     baselines, baseline_timings = (None, "skipped", None, None), {}
     if not args.skip_baselines:
+        copies = groups if shared_evaluator is not None else args.eval_groups or groups
         baselines, baseline_timings = _timed(
-            evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, groups, eval_pairs)
+            controls, "baseline", lambda: _baselines(controls, args.agents_per_world, copies, eval_pairs)
         )
     random_food, random_name, blind_food, reactive_food = baselines
     return stage_context(
