@@ -3,12 +3,12 @@
 import sys
 from types import ModuleType
 
-from . import fluids
-from .biology import life
-from .chemistry import fire, react
-from .fluids import pressure
-from .physics import charge, heat, moisture, move, support
-from .signals import fields
+from sim import fluids
+from sim.biology import life
+from sim.chemistry import fire, react
+from sim.fluids import pressure
+from sim.physics import charge, heat, moisture, move, support
+from sim.signals import fields
 
 
 def _public_names(name: str, package: ModuleType) -> ModuleType:
@@ -30,7 +30,7 @@ _OLD_PATHS = {
     "heat": heat,
     "life": _public_names("life", life),
     "moisture": moisture,
-    "move": move,
+    "move": _public_names("move", move),
     "pressure": pressure,
     "react": react,
     "support": support,

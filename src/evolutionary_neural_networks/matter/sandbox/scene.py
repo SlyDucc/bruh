@@ -16,11 +16,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from sim.cells import Cells, FluidCells
+from sim.chemistry import Chemistry
+from sim.step import DEFAULT_PASSES, run_ticks
+
 from ..agents.bodies import Bodies, BodyConfig
-from ..cells import Cells, FluidCells
-from ..chemistry import Chemistry
 from ..flow import enable_flow
-from ..step import DEFAULT_PASSES, run_ticks
 from .edits import _is_int
 
 # Derived from the pass functions so this file quotes no catalog

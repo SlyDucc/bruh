@@ -6,8 +6,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from sim.cells import Cells
+from sim.chemistry import Chemistry
 
 __all__ = ["SPAWN_LAYOUTS", "cluster_spawns", "safe_spawn_cells", "safe_spawn_spots", "spread_spawns"]
 

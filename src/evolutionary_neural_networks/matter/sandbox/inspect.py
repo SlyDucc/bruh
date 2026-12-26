@@ -9,11 +9,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+
 from ..agents import los, senses
 from ..agents.actions import FWD
 from ..agents.bodies import Bodies, BodyConfig
-from ..cells import Cells
-from ..chemistry import Chemistry
 from .edits import _is_int
 
 INTERACT_NAMES: tuple[str, ...] = ("none", "eat", "pick_up", "place", "dig", "push")

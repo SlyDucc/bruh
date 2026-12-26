@@ -10,6 +10,7 @@ from jax.experimental import topologies
 from jax.sharding import make_single_device_sharding
 
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import ChunkedRollout, _schedule_residue
+from sim import native
 
 HERE = Path(__file__).resolve().parent
 # These instructions only name or view memory. Every other instruction starts work on the GPU.
@@ -55,8 +56,9 @@ def launches(found: dict[str, list[str]], name: str) -> int:
     return total
 
 
+@native.reference()
 def compile_for_gpu(fn, *args) -> str:
-    """Return the optimized GPU program of `fn` as text. The A100 description replaces the device."""
+    """Compile the JAX schedule for the simulated A100, which has no CUDA library to run Sim."""
     target = (HERE / "a100.txtpb").read_text()
     device = topologies.get_topology_desc("a100", "cuda", topology="1x1x1", target_config=target).devices[0]
     placed = jax.tree.map(

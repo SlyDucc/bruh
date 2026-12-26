@@ -4,7 +4,7 @@
 Reports, at Gate-5 size by default (64 worlds x 16 agents, 32x16x32, k=4 physics ticks), all timed inside one jit with
 a `fori_loop` over at least 40 calls and a median over reps:
 
-- `support_pass` ms/tick, bit-packed path vs `_support_pass_reference`.
+- `support_pass` ms/tick, with the JAX baseline when `SIM_REFERENCE` is set.
 - 4-tick physics ms/step, static schedule vs a runtime-cond reference (the reference passes a traced schedule to
   `run_tick`).
 - Full Gate-5 `run_steps` ms/step over `--steps` steps in one jit, static schedule vs the runtime-cond reference
@@ -27,6 +27,7 @@ XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20; this script does not set that itself.
 """
 
 import argparse
+import os
 import statistics
 import time
 
@@ -133,7 +134,7 @@ def _timed_passes(args, jax, chem, key, worlds, ticks, batched_cells, support_pa
         )
         print(f"support_pass reference: {support_ref_ms:.4f} ms/tick (compile {support_ref_s:.2f}s)")
     else:
-        print("support_pass reference: unavailable (no _support_pass_reference in support module yet)")
+        print("Set SIM_REFERENCE to include the JAX support timing. See README.md.")
     physics_new_ms, physics_new_s = _inloop_ms(
         jax,
         _physics_body_for(jax, run_tick, chem, key, worlds, ticks, True, rates),
@@ -193,18 +194,18 @@ def _projected_minutes(ms_per_step, episode_steps, target_gens):
 def _build_bench_worlds(args, jax, jnp, np):
     from evolutionary_neural_networks.brains.growing import GrowingBrain
     from evolutionary_neural_networks.brains.io import matter_brain_config
-    from evolutionary_neural_networks.matter.cells import Config
-    from evolutionary_neural_networks.matter.chemistry import compile_catalog
-    from evolutionary_neural_networks.matter.physics.support import support_pass
-    from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
     from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
     from evolutionary_neural_networks.scenarios.stage_common import random_population
     from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+    from sim import native
+    from sim.cells import Config
+    from sim.chemistry import compile_catalog
+    from sim.physics.support import support_pass
+    from sim.step import DEFAULT_PASS_RATES, run_tick
 
-    try:
-        from evolutionary_neural_networks.matter.physics.support import _support_pass_reference
-    except ImportError:
-        _support_pass_reference = None
+    support_reference = None
+    if os.environ.get("SIM_REFERENCE"):
+        support_reference = native.reference_function("physics.support", "_support_pass_reference")
 
     chem = compile_catalog()
     brain = GrowingBrain(matter_brain_config())
@@ -234,7 +235,7 @@ def _build_bench_worlds(args, jax, jnp, np):
         "stacked": stacked,
         "genomes": genomes,
         "support_pass": support_pass,
-        "support_reference": _support_pass_reference,
+        "support_reference": support_reference,
         "run_tick": run_tick,
         "run_steps": run_steps,
         "step_world": step_world,

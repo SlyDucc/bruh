@@ -13,14 +13,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS
 from evolutionary_neural_networks.matter.agents.bodies import compute_grounded
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.fluids.flow import refresh_flow
 from evolutionary_neural_networks.matter.world import WorldConfig, resolve_step
+from evolutionary_neural_networks.matter.world.brain_io import brain_step
+from evolutionary_neural_networks.matter.world.step import observe_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     cells_from_material,
@@ -29,6 +26,9 @@ from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     rotate_mask,
     validate_square_side,
 )
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
+from sim.fluids.flow import refresh_flow
 
 __all__ = ["build_comm_cells", "comm_chem", "food_side_draw", "make_comm_rollout", "signal_mutual_info_bits"]
 EVAL_SEED_BASE, VAL_SEED_BASE, TRAIN_SEED_MOD = 50000, 51000, 10000
@@ -215,19 +215,21 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     """Advance one comm tick with scout/listener brains; return food and alive."""
     chem, cfg = ctx.chem, ctx.cfg
     alive = st.bodies.alive
-    spatial, scalar, aim = sense_all(st.cells, st.bodies, chem, cfg.body)
-    obs = BrainObs(spatial, scalar, aim, st.last_reward_delta, jnp.zeros((2,), jnp.bool_))
-    act_s, next_s = ctx.brain_scout.apply(genome_s, c_s, jax.tree.map(lambda x: x[0], obs))
-    act_l, next_l = ctx.brain_listener.apply(genome_l, c_l, jax.tree.map(lambda x: x[1], obs))
-    width = max(int(act_s.logits.shape[0]), int(act_l.logits.shape[0]))
-    pad = lambda lg: lg if int(lg.shape[0]) >= width else jnp.pad(lg, (0, width - int(lg.shape[0])))  # noqa: E731
+    obs = observe_world(st, chem, cfg)
+    scout = brain_step(ctx.brain_scout, cfg.body)
+    listener = brain_step(ctx.brain_listener, cfg.body)
+    act_s, next_s = scout(genome_s, c_s, jax.tree.map(lambda x: x[0], obs))
+    act_l, next_l = listener(genome_l, c_l, jax.tree.map(lambda x: x[1], obs))
+    width = act_s.logits.shape[0]
     # The scout can only signal: its noise, or its body in view of the listener, would replace the signal.
     signals = (jnp.arange(width) == 6) | (jnp.arange(width) >= N_ACTIONS)
-    scout_logits = jnp.where(signals, pad(act_s.logits), 0.0)
-    logits = jnp.where(alive[:, None], jnp.stack([scout_logits, pad(act_l.logits)]), 0.0)
+    scout_logits = jnp.where(signals, act_s.logits, 0.0)
+    logits = jnp.where(alive[:, None], jnp.stack([scout_logits, act_l.logits]), 0.0)
     next_s = jax.tree.map(lambda n_, o: jnp.where(alive[0], n_, o), next_s, c_s)
     next_l = jax.tree.map(lambda n_, o: jnp.where(alive[1], n_, o), next_l, c_l)
-    nxt, food, _ = resolve_step(st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks)
+    nxt, food, _ = resolve_step(
+        st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks, snapshot=False
+    )
     return nxt, next_s, next_l, food, nxt.bodies.alive
 
 

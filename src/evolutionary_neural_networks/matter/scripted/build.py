@@ -10,8 +10,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from ...brains.io import BrainAction
-from .agents import _DEFAULT_RGB, _EAT, _PICK_UP, _PLACE, _params_or_default
+from .agents import _DEFAULT_RGB, _EAT, _PICK_UP, _PLACE, _base_action, _params_or_default
 from .scoring import _brick_scores, _food_scores, _patches
 from .steering import _NONE, _make_logits, _seek, _steer
 
@@ -91,7 +90,7 @@ class DamBuilder:
         new_phase = jnp.where(to_harvest, jnp.int32(_HARVEST), jnp.where(to_seal, jnp.int32(_SEAL), phase))
         new_timer = jnp.where(new_phase != phase, jnp.zeros((), jnp.int32), timer + 1)
         new_carry = {"phase": new_phase, "timer": new_timer, "key": next_key, "laid": laid, "fill": fill}
-        return BrainAction(logits=logits), new_carry
+        return _base_action(logits, obs), new_carry
 
     def default_params(self) -> dict:
         """Return red and green food prototypes, plus the seed prototype."""
@@ -206,7 +205,7 @@ class StepBuilder:
             "fill_at": fill_at,
             "second": carry["second"] | (second_trig & (phase == _CLIMB_AND_EAT)),
         }
-        return BrainAction(logits=logits), new_carry
+        return _base_action(logits, obs), new_carry
 
     def default_params(self) -> dict:
         """Return the red fruit prototype."""

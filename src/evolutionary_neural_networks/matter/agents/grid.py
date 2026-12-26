@@ -3,7 +3,8 @@
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
+from sim.cells import Cells
+
 from .bodies import Bodies
 
 

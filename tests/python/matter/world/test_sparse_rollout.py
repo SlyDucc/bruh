@@ -6,30 +6,40 @@ For GPU replay use JAX_PLATFORMS=cuda,cpu so the host can receive branch callbac
 from dataclasses import replace
 
 import jax
+import jax.numpy as jnp
 import pytest
 from _schedule_helpers import _assert_same_tree
 from test_world_step import CFG, _jitted_setup
 
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.physics import move
-from evolutionary_neural_networks.matter.world import step_world
+from evolutionary_neural_networks.matter.world import init_world, resolve_step, step_world
+from sim import step as physics_step
+
+
+@pytest.mark.parametrize(
+    ("capacity", "cuda_passes", "error"),
+    [(0, (), "capacity must be positive"), (1, ("move",), "mutually exclusive"), (None, ("unknown",), "Unknown CUDA")],
+)
+def test_world_rejects_invalid_passes(chem, canonical_logit_brain, capacity, cuda_passes, error):
+    state = init_world(CFG, chem, canonical_logit_brain, jax.random.PRNGKey(0))
+    config = replace(CFG, move_capacity=capacity, cuda_passes=cuda_passes)
+    with pytest.raises(ValueError, match=error):
+        resolve_step(state, jnp.zeros((CFG.max_agents, 13), jnp.float32), state.brain_carry, chem, config)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize(("capacity", "branch"), [(128, "selected"), (64, "mixed"), (1, "fallback")])
 def test_sparse_world_replay(chem, canonical_brain, capacity, branch, monkeypatch):
     calls = []
+    sparse_move = physics_step.sparse_move_batch
 
-    def observe(fn, label):
-        def wrapped(*args):
-            # A trace sees both branches. Only count the one executed on the device.
-            jax.debug.callback(lambda: calls.append(label), ordered=True)
-            return fn(*args)
+    def observe(*args, **kwargs):
+        result, fallback = sparse_move(*args, **kwargs)
+        # A trace sees both branches. Read the device's decision once per movement tick.
+        jax.debug.callback(lambda flag: calls.append("fallback" if flag else "selected"), fallback, ordered=True)
+        return result, fallback
 
-        return wrapped
-
-    monkeypatch.setattr(move, "_move_selected", observe(move._move_selected, "selected"))
-    monkeypatch.setattr(move, "move_pass", observe(move.move_pass, "fallback"))
+    monkeypatch.setattr(physics_step, "sparse_move_batch", observe)
     setup = _jitted_setup(chem, canonical_brain, CFG)
     start = setup["stacked_s"]
     material = start.cells.material.at[1, 2:5, 5, 2:5].set(chem.names.index("water"))

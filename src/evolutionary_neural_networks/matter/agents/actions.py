@@ -9,10 +9,11 @@ from functools import cache
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
-from ..chemistry import Chemistry
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+from sim.schema.base import LIQUID
+
 from ..flow import refresh_flow
-from ..schema.base import LIQUID
 from .bodies import Bodies, BodyConfig, is_passable, signal_array
 from .grid import _inside, _mat_at, _occupied_by_other
 from .interact import _apply_interact
@@ -180,8 +181,11 @@ def _resolve(i, carry, cfg, *, active=None):
     cells, bodies, action_cost, result = _apply_interact(
         cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, active=active
     )
-    cells, bodies, signal_cost = _apply_signal(cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i, active=active)
-    step_cost = jnp.where(alive_i, jnp.float32(cfg.life_cost) + move_cost + action_cost + signal_cost, jnp.float32(0.0))
+    prior_cost = jnp.float32(cfg.life_cost) + move_cost + action_cost
+    cells, bodies, step_cost = _apply_signal(
+        cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i, prior_cost=prior_cost, active=active
+    )
+    step_cost = jnp.where(alive_i, step_cost, jnp.float32(0.0))
     energy_now = jnp.where(alive_i, bodies.energy[i] - step_cost, bodies.energy[i])
     grounded_now = jnp.where(alive_i, _grounded_at(bodies, cells, chem, nx, ny, nz, i), bodies.grounded[i])
     bodies = bodies.replace(
@@ -231,6 +235,9 @@ def apply_actions(
 ):
     """Resolve actions sequentially or in parallel rounds, preserving drawn order for conflicting bodies."""
     count = int(bodies.pos.shape[0])
+    expected_shape = (count, n_actions_for(cfg))
+    if logits.shape != expected_shape or logits.dtype != jnp.float32:
+        raise ValueError(f"expected logits {expected_shape} float32, got {logits.shape} {logits.dtype}")
     bodies = bodies.replace(signal=signal_array(bodies, cfg))
     order = jax.random.permutation(key, count)
     empty_id = jnp.argmax(chem.empty).astype(jnp.int32)

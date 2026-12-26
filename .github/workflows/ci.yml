@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -77,6 +77,50 @@ jobs:
           uv sync --locked --extra dev --extra gpu-count
           .venv/bin/python tests/python/performance/check_stage1_gpu.py
 
+  agent-io:
+    name: Agent I/O (JAX x64)
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      JAX_ENABLE_X64: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Check all brain architectures with 64-bit math
+        run: .venv/bin/python -m pytest -q -W error::FutureWarning tests/python/matter/world/test_brain_io.py
+
+  sim:
+    name: Sim replay
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Check the native sensor projection and its index bounds
+        run: |
+          z3=$(.venv/bin/python -c 'import pathlib, z3; print(pathlib.Path(z3.__file__).parent)')
+          cmake -S . -B build/sensors -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_BUILD_TYPE=Release \
+            -DSIM_VERIFY_CONTRACTS=ON -DCMAKE_PREFIX_PATH="$z3"
+          cmake --build build/sensors --parallel 2 --target senses_test senses_proofs
+          ctest --test-dir build/sensors --output-on-failure
+      - name: Check native schedules, world independence, and agent outputs
+        run: .venv/bin/python -m pytest tests/sim
+      - name: Check irrigation and dam flow with and without evaporation, without a JAX archive
+        run: >-
+          env -u SIM_REFERENCE .venv/bin/python -m pytest --runslow
+          tests/python/matter/test_scripted.py::test_chain_agent_digs_and_floods_stage3_worlds_slow
+          tests/python/scenarios/tasks/test_building.py::test_single_breach_plug_keeps_water_out_of_pit
+      - name: Check replay without fused multiply-add
+        env:
+          XLA_FLAGS: --xla_cpu_max_isa=SSE4_2
+        run: >-
+          .venv/bin/python -m pytest tests/sim/test_native.py tests/sim/test_flow.py tests/sim/test_shared_flow.py
+          -k "tick_replay or scheduled_batch or charge_rounding or pipe_motion or test_flow or test_shared_flow"
+
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -124,7 +168,7 @@ jobs:
 
   summary:
     name: CI summary
-    needs: [changes, lint, docs, cost, test, package-smoke]
+    needs: [changes, lint, docs, cost, agent-io, sim, test, package-smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -140,7 +184,9 @@ jobs:
           jobs = json.loads(os.environ["RESULTS"])
           scope = jobs["changes"]["outputs"]
           expected = {"changes": "success", "lint": "success"}
-          for job, key in [("docs", "docs"), ("cost", "test"), ("test", "test"), ("package-smoke", "package")]:
+          selected = {"docs": "docs", "cost": "test", "agent-io": "test",
+                      "sim": "test", "test": "test", "package-smoke": "package"}
+          for job, key in selected.items():
               expected[job] = {"true": "success", "false": "skipped"}[scope[key]]
           for job, result in expected.items():
               actual = jobs[job]["result"]

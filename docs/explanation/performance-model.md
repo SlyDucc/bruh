@@ -9,8 +9,8 @@ tags:
   - xla
 generated:
   by: human+agent
-  at: "2026-12-15T00:00:00Z"
-stale_after: "2027-06-15"
+  at: "2026-12-26T18:10:00Z"
+stale_after: "2027-06-26"
 ---
 
 # Performance model
@@ -25,9 +25,18 @@ JAX compiles a graph once per shape and config.
 Execution then reuses the compiled kernels.
 A scan with `unroll=1` keeps graph size flat.
 Tick counts and step counts stay out of graph size.
-`matter/step.py:run_ticks` uses a scan for static counts.
 
+`sim/step.py:run_ticks` uses one native call for a static count and supported passes.
 Traced counts use a `fori_loop` in one compiled call.
+With agents, the native step includes actions, all the physics ticks, and body effects.
+The [sensors](../../bindings/sim/observe.h) read the current frame in a separate call.
+The training code converts brain outputs to commands and computes the learning signal on the same device.
+
+On CUDA, one warp samples each patch of the local view.
+When no body in the batch is alive, the native training loop can skip the brain and still run every physics tick.
+It takes the full path when it records action events or uses sparse movement.
+The CPU loop also takes the full path to keep rounding consistent when agents are alive.
+For timing comparisons, report how long agents stay alive and include a run with live agents throughout.
 
 `matter/world/rollout.py:run_steps` follows the same rule.
 Compile time flat in step count protects long rollouts.
@@ -41,6 +50,10 @@ Execute cost repeats per generation.
 ## CPU checks in CI
 
 Run the optimized cost check separately from the test suite.
+The compiler cannot count floating-point operations inside a native call.
+The cost checks use the [JAX reference](../../README.md#compare-with-jax) for these estimates.
+Use the [native benchmark](../../experiments/benchmarks/sim_physics.py) for actual execution times.
+With `--compare-jax`, it reports paired timings only for matching results.
 
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python tests/python/performance/check_stage1.py

@@ -11,6 +11,7 @@ from _schedule_helpers import _assert_same_tree, _count_primitives
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("world")
 
@@ -30,6 +31,7 @@ def _demo_cells(chem):
     return cells.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
 
 
+@native.reference()
 def _reference_run_ticks(cells, chem, key, start_tick, n_ticks, passes, rates, traced_count: bool):
     """Reference ticks: a scan (or fori when `traced_count`) calling `run_tick` with a traced schedule."""
     start = jnp.asarray(start_tick, jnp.int32)
@@ -62,6 +64,7 @@ def test_run_ticks_static_one_tick_bit_exact(chem) -> None:
 
 
 @pytest.mark.parametrize("n_ticks", [1, pytest.param(19, marks=pytest.mark.slow)])
+@native.reference()
 def test_run_ticks_static_schedule_has_zero_runtime_conds(chem, n_ticks) -> None:
     """Static `run_ticks` traces with zero conds (n_ticks=1 default, 19 slow)."""
     cells, key = _demo_cells(chem), jax.random.PRNGKey(11)

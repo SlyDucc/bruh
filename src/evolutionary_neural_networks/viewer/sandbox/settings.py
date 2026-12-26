@@ -3,7 +3,7 @@
 import pathlib
 from dataclasses import dataclass
 
-from evolutionary_neural_networks.matter.chemistry import DEFAULT_CATALOG_DIR
+from sim.chemistry import DEFAULT_CATALOG_DIR
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_PHYSICS_TICKS = 4

@@ -35,10 +35,10 @@ Stage 1 also runs holdout worlds once on the winning checkpoint after selection 
 ## Find ADRs by path
 
 Before planning, pass the target files or directories to the lookup. Include new paths as the work expands.
-For example, run these commands from the repository root to look up a fluid change and then check the whole diff.
+For example, run these commands from the repository root to look up a world change and then check the whole diff.
 
 ```bash
-python scripts/adr_context.py src/evolutionary_neural_networks/matter/fluids/flow.py
+python scripts/adr_context.py src/evolutionary_neural_networks/matter/world/step.py
 python scripts/adr_context.py --diff origin/main
 ```
 
@@ -53,21 +53,26 @@ Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md
 
 ### `matter/` layers (ADR 0012, ADR 0030)
 
-A module imports only its own layer or earlier layers. Passes never import other passes. The fluid solver in `fluids/` runs `move_pass` for powders.
-The test `tests/python/matter/test_import_layers.py` checks this order. When this table and the test disagree, follow the test.
+[Sim](https://github.com/SlyDucc/sim/tree/main/src) runs the environment in C++ and CUDA.
+Sim accepts physical commands and writes only the current state.
+The `sim` package and material catalog live in `src/sim/`. Native bindings and sensors live in `bindings/sim/`.
+The brain adapters, action selection, and learning signals live in `matter/`.
+Existing imports under `evolutionary_neural_networks.matter` still resolve to the same physics modules.
+
+A module imports only its own layer or earlier layers. See `tests/python/matter/test_import_layers.py`.
 
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
 | 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
-| 2 | `cells.py` | `Cells`, `FluidCells`, and `Config` state |
-| 3 | `physics/` (`charge`, `heat`, `moisture`, `move`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
+| 2 | `cells.py`, `cuda.py`, `native.py`, `environment.py` | `Cells`, `FluidCells`, `Config`, and native calls |
+| 3 | `physics/` (`charge`, `heat`, `moisture`, `move/`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
 | 3 | `chemistry/` (`react`, `fire`) | Passes for contact reactions and burning |
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
 | 3 | `signals/` (`fields`) | Pass for odor and sound |
 | 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
 | 4 | `step.py` | Pass scheduler (`run_tick`) |
 | 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
-| 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
+| 6 | `world/` (`state`, `environment`, `brain_io`, `step`, `rollout`) | World state, steps, and rollouts |
 | 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
 
 ## Documentation
@@ -123,22 +128,30 @@ Each language keeps its tooling in its own section. Delete a section when you de
 ### Python
 
 - Package: `src/evolutionary_neural_networks/`. Tests: `tests/python/` (pytest).
+- Install Git, CMake 3.24 or later, and a C++20 compiler for Sim.
 - Environment:
   ```bash
-  uv venv .venv --python 3.12
-  uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-  uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+  uv sync --locked --python 3.12 --extra dev  # CPU
   ```
 
-  Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+  For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
   The commands assume Linux or WSL and the `.venv/bin/` folder.
-  macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 - Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
 - Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
 - Types: `ty check` covers `src/`, `scripts/`, and `experiments/`. Settings are in `pyproject.toml`.
   When code is right and the checker is wrong, ignore one line with the rule name: `# ty: ignore[rule-name]`.
 - Test: `JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less; reasons in ADR 0021).
   A plain `.venv/bin/python -m pytest` with no `-n` flag works exactly as before.
+
+### CUDA physics
+
+- CMake fetches the Sim revision in `pyproject.toml` and builds the bindings in `bindings/sim/`.
+- For GPU runs, build Sim with `SIM_ENABLE_CUDA=ON` and `nvcc`.
+- Check Sim against the physical rules and the [replay tests](tests/sim) for state and actions.
+  Use historical comparisons to investigate changed behavior. Keep a regression case when the old code has a bug.
+- For historical comparisons outside pytest, [set `SIM_REFERENCE`](README.md#compare-with-jax).
+  Trace a new function inside `with sim.native.reference():` to compare Sim with the JAX schedule.
+- See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests, and benchmarks (ADR 0019).
 
 ### JavaScript
 

@@ -13,7 +13,6 @@ from evolutionary_neural_networks.brains.genome_io import load_genome, tile_geno
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import WorldConfig
@@ -25,6 +24,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks import comm
+from sim.cells import Config
 
 MAX_WORLDS = 256
 

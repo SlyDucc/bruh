@@ -20,10 +20,10 @@ from dataclasses import dataclass, field
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.biology.life import stagger_ages
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.physics.moisture import hydrate_cells
+from sim.biology.life import stagger_ages
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
+from sim.physics.moisture import hydrate_cells
 
 __all__ = ["build_ecosystem_cells", "material_id"]
 

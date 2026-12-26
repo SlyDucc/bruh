@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.matter.chemistry import Chemistry, rate_to_chance
+from sim.chemistry import Chemistry, rate_to_chance
 
 from .ecosystem import material_id
 

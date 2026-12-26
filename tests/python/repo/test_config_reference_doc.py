@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import sim
 from evolutionary_neural_networks.brains.growing import config as growing_config
 from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
@@ -18,6 +19,7 @@ from evolutionary_neural_networks.viewer.sandbox.presets import AGENT_KINDS, PRE
 
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = ROOT / "src" / "evolutionary_neural_networks"
+PHYSICS = Path(sim.__file__).resolve().parent
 GENERATOR_PATH = ROOT / "scripts" / "gen_config_reference.py"
 CONFIG_PATH = ROOT / "docs" / "reference" / "config-and-presets.md"
 CONFIG_DOC = CONFIG_PATH.read_text(encoding="utf-8")
@@ -99,7 +101,7 @@ def test_matter_blocks_list_every_field_default(block: str, cls: type) -> None:
         if field.default is dataclasses.MISSING:
             assert f"| `{field.name}` | " in text, f"{block} has no row for `{field.name}`"
         else:
-            cell = f"`{field.default}`" if isinstance(field.default, bool | None) else repr(field.default)
+            cell = f"`{field.default}`" if isinstance(field.default, bool | tuple | None) else repr(field.default)
             assert f"| `{field.name}` | {cell} |" in text, f"{block} row `{field.name}` differs from {cell}"
 
 
@@ -143,7 +145,11 @@ def test_guide_code_references_resolve() -> None:
     refs = re.findall(r"`((?:[\w/]+/)?\w+\.py):(\w+)`", GUIDE_DOC)
     assert refs, "matter-guide.md holds no code references"
     for path, name in refs:
-        files = [f for f in PACKAGE.rglob("*.py") if str(f).endswith("/" + path)]
+        if path.startswith("sim/"):
+            source = PHYSICS / path.removeprefix("sim/")
+            files = [source] if source.is_file() else []
+        else:
+            files = [f for f in PACKAGE.rglob("*.py") if str(f).endswith("/" + path)]
         assert files, f"matter-guide.md reference `{path}:{name}`: no such file"
         pattern = re.compile(rf"^(?:def|class) {name}\b|^{name}\b\s*[:=]", re.MULTILINE)
         found = any(pattern.search(f.read_text(encoding="utf-8")) for f in files)

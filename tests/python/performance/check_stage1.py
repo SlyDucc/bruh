@@ -18,6 +18,7 @@ from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tic
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from sim import native
 
 HERE = Path(__file__).resolve().parent
 BUDGET = tomllib.loads((HERE / "budgets.toml").read_text())
@@ -35,7 +36,9 @@ def require_cpu():
         raise SystemExit("Run with JAX_PLATFORMS=cpu")
 
 
+@native.reference()
 def cost(fn, *args):
+    """Measure the JAX graph against its budget. XLA reports -1 FLOPs for a native tick."""
     executable = jax.jit(fn).lower(*args).compile()
     report = executable.cost_analysis()
     return int(report["bytes accessed"]), int(report["flops"])

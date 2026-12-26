@@ -24,14 +24,15 @@ stale_after: "2027-06-11"
 
 # Matter guide: cells, passes, properties, cycles, and agents
 
-This guide describes the material world code on `main`.
+This guide covers agents in this repository and the [physics engine](https://github.com/SlyDucc/sim).
+References that start with `sim/` point to the bindings and catalog in `src/sim/`.
 The [generated matter tables](matter-materials.md) list every catalog number.
 This guide explains only what each field and property does, and where.
 Code references use the form `file:function`.
 
 ## What a cell holds
 
-One grid cell holds ten fields (`cells.py:Cells`):
+One grid cell holds ten fields (`sim/cells.py:Cells`):
 
 - `material` holds one material id per cell.
 
@@ -55,9 +56,11 @@ One grid cell holds ten fields (`cells.py:Cells`):
 
 The first five fields and `moisture` travel with matter in the move pass. Light, odor, and sound fields belong to positions. The move pass leaves those three fields at their cells. Dig progress resets when the material of its cell changes. Default cell size measures 0.25 meters and default tick length 0.05 seconds.
 
-Gravity pulls toward `y = 0` (`cells.py:Config`). A new world starts with an air interior and a bedrock shell.
+Gravity pulls toward `y = 0` (`sim/cells.py:Config`).
+A new world starts with an air interior and a bedrock shell.
 
-Temperature starts at the catalog `start_temp` of each material. Every other field starts at zero (`cells.py:initial_cells`).
+Temperature starts at the catalog `start_temp` of each material.
+Every other field starts at zero (`sim/cells.py:initial_cells`).
 
 The catalog holds <!-- generated:begin catalog-count -->24<!-- generated:end catalog-count --> materials in four states. Gases: `air`, `fire`, `smoke`, `steam`, and `vapor`. Liquids: `water`, `oil`, and `mud`. Powders: `ash`, `sand`, `soil`, `clay`, `seed`, and `rot`. Solids: `bedrock`, `rock`, `brick`, `glass`, `plant`, `fruit`, `wood`, `metal`, `chargedmetal`, and `ice`. Pass code reads catalog tables and names no material.
 
@@ -66,10 +69,10 @@ Only world construction looks materials up by name.
 ## Fluid flow
 
 Use `--sandbox --fluid-flow` in the viewer or set `WorldConfig.fluid_flow=True` before you call `init_world`.
-For a grid without agents, call `fluids/flow.py:enable_flow` before you call `run_ticks`.
+For a grid without agents, call `sim/fluids/flow.py:enable_flow` before you call `run_ticks`.
 The default block solver stays available for comparison under [ADR 0020](../adr/0020-fluid-flow.md).
 
-`fluids/flow.py:flow_pass` starts with pressure from the weight of each fluid column.
+`sim/fluids/flow.py:flow_pass` starts with pressure from the weight of each fluid column.
 Each tick uses gravity, viscosity, wall drag, and 16 pressure corrections.
 Pressure is in pascals at cell centers.
 Each cell stores velocity in meters per second and displacement in cell widths on its three positive faces.
@@ -92,7 +95,12 @@ They measure the base pass, the pass with pressure iterations, and the full pass
 
 ## How one tick runs
 
-`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives <!-- generated:begin pass-rates -->`(1, 1, 2, 2, 2, 2, 8, 2, 8)`<!-- generated:end pass-rates -->. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 
+`sim/step.py:run_tick` runs the passes in `DEFAULT_PASSES` order.
+The schedule tuple `DEFAULT_PASS_RATES` gives
+<!-- generated:begin pass-rates -->`(1, 1, 2, 2, 2, 2, 8, 2, 8)`<!-- generated:end pass-rates -->.
+A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick.
+`WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule.
+A pass with rate `r` runs when the tick number is a multiple of `r`.
 
 A pass with rate 1 gets the block phase `tick % 8`. A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
 
@@ -107,14 +115,14 @@ Body harm lives in `bodies.py:apply_body_effects` instead.
 
 Passes in step order:
 
-1. Move, rate 1 (`physics/move.py:move_pass`).
+1. Move, rate 1 (`sim/physics/move/__init__.py:move_pass`).
    Cells swap inside 2 by 2 by 2 blocks under gravity and flow rules.
    Denser movable cells drop, powders and liquids slide diagonally down.
    By default, a liquid also moves sideways by spread chance toward a drop at most 8 cells away, and rests on level ground.
    Gases mix sideways by spread chance.
    With `WorldConfig.fluid_flow=True`, the move pass uses the [face solver](#fluid-flow) for liquids and gases.
 
-2. Support, rate 1 (`physics/support.py:support_pass`).
+2. Support, rate 1 (`sim/physics/support.py:support_pass`).
    The pass runs on every move tick and recomputes support distance each tick.
    A break solid breaks when support distance exceeds `span`.
    A broken cell takes `break_into` and resets age and burn.
@@ -126,36 +134,36 @@ Passes in step order:
    It stops on a solid, a powder, the floor, or a denser fluid under it.
    A landed block becomes supported on the next tick and stays put.
 
-3. React, rate 2 (`chemistry/react.py:react_pass`).
+3. React, rate 2 (`sim/chemistry/react.py:react_pass`).
    Paired neighbor cells test catalog contact reactions.
    Temperature, charge, and burn gates limit each reaction slot.
    A changed cell resets age and burn to zero.
 
-4. Heat, rate 2 (`physics/heat.py:heat_pass`).
+4. Heat, rate 2 (`sim/physics/heat.py:heat_pass`).
    Heat conducts between face neighbors by thermal diffusivity.
    The bottom row holds `geo_temp` and the top row holds `sky_temp`.
    Phase thresholds then change materials at high and low temperatures.
 
-5. Fire, rate 2 (`chemistry/fire.py:fire_pass`).
+5. Fire, rate 2 (`sim/chemistry/fire.py:fire_pass`).
    Burning cells heat neighbors and heat themselves.
    A cell with `burn_ticks` ignites by a flammability draw when it touches a burning neighbor or sits at 300 degrees or more.
    Burned-out cells turn into `burn_into` or fall back to air.
 
-6. Charge, rate 2 (`physics/charge.py:charge_pass`).
+6. Charge, rate 2 (`sim/physics/charge.py:charge_pass`).
    Charge diffuses only between conducting materials.
    Nonzero stored charge triggers `charged_into` and clears charge.
 
-7. Life, rate 8 (`biology/life/step.py:life_pass`).
+7. Life, rate 8 (`sim/biology/life/step.py:life_pass`).
    Light recomputes from the top through each row transparency.
    Age rises by one on each run and `age_into` fires at `max_age`. The new cell does not burn.
    Emit rules write products into empty neighbor cells or self.
 
-8. Fields, rate 2 (`signals/fields.py:fields_pass`).
+8. Fields, rate 2 (`sim/signals/fields.py:fields_pass`).
    Odor and sound decay and diffuse on the coarse grid.
    Material odor rates add fresh odor after diffusion.
    Sound gets no physics source in this pass.
 
-9. Moisture, rate 8 (`physics/moisture.py:moisture_pass`).
+9. Moisture, rate 8 (`sim/physics/moisture.py:moisture_pass`).
    Porous cells soak up water from a source beside them, and faster from a source above.
    Moisture spreads between porous neighbors and dries at faces that touch air.
 
@@ -163,7 +171,7 @@ Passes in step order:
 
 Catalog records define `name`, `color`, `state`, and `density` at minimum.
 The compiler turns rates per second into per-tick chances.
-`chemistry/tables.py:rate_to_chance` applies the formula `1 - exp(-rate * tick_s)`.
+`sim/chemistry/tables.py:rate_to_chance` applies the formula `1 - exp(-rate * tick_s)`.
 Missing `*_into` fields mean no change and missing thresholds mean infinity.
 Default `heat_capacity` measures 1000 joules per kilogram per kelvin.
 Default `start_temp` measures 20 degrees Celsius.
@@ -173,11 +181,11 @@ Contact reactions are slower again, because `react` tries each pair of touching 
 
 Movement properties:
 
-- `state` chooses the move rules for a cell (`physics/move.py:move_pass`).
+- `state` chooses the move rules for a cell (`sim/physics/move/__init__.py:move_pass`).
 
 - `density` sets swap order, with gas density scaled by temperature.
 
-- `viscosity` sets liquid sideways spread through `chemistry/tables.py:spread_chance`.
+- `viscosity` sets liquid sideways spread through `sim/chemistry/tables.py:spread_chance`.
 
 - `mass` limits pushes in `interact.py:_apply_interact`.
 
@@ -187,12 +195,12 @@ Movement properties:
 
 No physics pass reads `mass` or `hardness` on `main` today.
 Bodies pass through liquid and gas cells only (`bodies.py:is_passable`).
-The `empty` tag marks air in `chemistry/compile.py:compile_catalog`.
+The `empty` tag marks air in `sim/chemistry/compile.py:compile_catalog`.
 Emit writes and action clearing target empty-tagged materials.
 
 Support properties:
 
-- `span` sets the support distance a solid tolerates (`physics/support.py:support_pass`).
+- `span` sets the support distance a solid tolerates (`sim/physics/support.py:support_pass`).
 
 - `unsupported` is `fall` or `break` and picks the unsupported action.
 
@@ -218,7 +226,7 @@ Reaction properties:
 
 - Contact reactions live in `chemistry/tables.py` tables with two slots per pair.
 
-- `chemistry/react.py:react_pass` checks temp, charge, and burn gates per slot.
+- `sim/chemistry/react.py:react_pass` checks temp, charge, and burn gates per slot.
 
 - `rate_per_s` becomes a per-tick chance in the compiler.
 
@@ -228,11 +236,11 @@ Reaction properties:
 
 Heat properties:
 
-- `conductivity` and `heat_capacity` feed `chemistry/compile.py:_diffusivity`.
+- `conductivity` and `heat_capacity` feed `sim/chemistry/compile.py:_diffusivity`.
 
 - Diffusivity equals conductivity over density times heat capacity.
 
-- `physics/heat.py:heat_pass` moves heat by diffusivity each tick.
+- `sim/physics/heat.py:heat_pass` moves heat by diffusivity each tick.
 
 - `temp_high` and `high_into` change a cell over the threshold.
 
@@ -244,7 +252,7 @@ Heat properties:
 
 Fire properties:
 
-- `flammability` gives the per-tick ignite chance (`chemistry/fire.py:fire_pass`).
+- `flammability` gives the per-tick ignite chance (`sim/chemistry/fire.py:fire_pass`).
 
 - `burn_ticks` sets burn duration after ignition, from 0 to 255 fire pass runs.
 
@@ -252,7 +260,8 @@ Fire properties:
 
 - `burn_heat` gives degrees per second to each burning neighbor.
 
-- A cell at 300 degrees or more can ignite without a burning neighbor (`chemistry/fire.py:AUTO_IGNITE_TEMP`).
+- A cell at 300 degrees or more can ignite without a burning neighbor
+  (`sim/chemistry/fire.py:AUTO_IGNITE_TEMP`).
 
 - A burned-out cell with no `burn_into` falls back to air.
 
@@ -260,7 +269,7 @@ Charge properties:
 
 - `conducts` lets charge diffuse into and out of a material.
 
-- `charged_into` fires at any nonzero stored charge (`physics/charge.py:charge_pass`).
+- `charged_into` fires at any nonzero stored charge (`sim/physics/charge.py:charge_pass`).
 
 - `metal` conducts and turns into `chargedmetal` once charged.
 
@@ -270,9 +279,10 @@ Charge properties:
 
 Life and field properties:
 
-- `max_age`, from 0 to 255 life pass runs, and `age_into` drive aging (`biology/life/aging.py:advance_age`).
+- `max_age`, from 0 to 255 life pass runs, and `age_into` drive aging
+  (`sim/biology/life/aging.py:advance_age`).
 
-- `transparency` multiplies light down each column (`biology/life/light.py:column_light`).
+- `transparency` multiplies light down each column (`sim/biology/life/light.py:column_light`).
 
 - Emit rules name `product`, `direction`, `need`, and temperature range.
 
@@ -287,7 +297,7 @@ Life and field properties:
 - `need_moisture_below` sets the moisture that an emit rule needs in the cell below, from 0 to 1.
   `consume_moisture_below` takes that much moisture from the cell when the rule fires.
 
-- `odor` adds odor at the material rate (`signals/fields.py:fields_pass`).
+- `odor` adds odor at the material rate (`sim/signals/fields.py:fields_pass`).
 
 Water storage properties ([ADR 0029](../adr/0029-cell-moisture-and-plant-ecology.md)):
 
@@ -491,7 +501,7 @@ Charge in actions:
 
 Block wrap guard:
 
-- `cells.py:block_valid_axes` masks gate the move and react swaps.
+- `sim/cells.py:block_valid_axes` masks gate the move and react swaps.
 
 - The final block row and column never wrap.
 

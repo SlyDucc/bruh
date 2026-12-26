@@ -4,9 +4,10 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
-from ..chemistry import Chemistry
-from ..step import DEFAULT_PASS_RATES, run_tick
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+from sim.step import DEFAULT_PASS_RATES, run_tick
+
 from .cycles import CycleCounts, _zero_counts, detect_tick_cycles
 from .metrics import activity_fraction, build_health_masks, delete_edible, edible_count, material_counts
 

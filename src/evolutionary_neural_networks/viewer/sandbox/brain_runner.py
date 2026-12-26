@@ -7,8 +7,8 @@ import logging
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.actions import n_actions_for
+from evolutionary_neural_networks.matter.world.brain_io import brain_step, observations
 from evolutionary_neural_networks.viewer.sandbox.compile_tracker import CompileTracker
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState, SlotBrain
 
@@ -21,15 +21,21 @@ class SandboxBrainRunner:
     def __init__(self, state: SandboxState, compiles: CompileTracker):
         self._state = state
         self._compiles = compiles
+        self._indices = jax.device_put(tuple(range(state.capacity)))
         self._fns: dict = {}
         self._vmap_fns: dict = {}
         self._vmap_bad: set = set()
 
     def _brain_apply(self, slot: SlotBrain):
-        """Return a jitted `brain.apply`, shared by every brain of the same kind; eager apply is slow."""
+        """Select the observation row inside the shared jit so each slot uses one device call."""
         key = (slot.kind, type(slot.brain))
         if key not in self._fns:
-            self._fns[key] = self._compiles.jit(slot.brain.apply, f"brain:{slot.kind}")
+            step = brain_step(slot.brain, self._state.body_cfg)
+
+            def apply(params, carry, obs, index):
+                return step(params, carry, jax.tree.map(lambda x: x[index], obs))
+
+            self._fns[key] = self._compiles.jit(apply, f"brain:{slot.kind}")
         return self._fns[key]
 
     def _brain_vmap_apply(self, slot: SlotBrain):
@@ -38,15 +44,9 @@ class SandboxBrainRunner:
         if key in self._vmap_bad:
             return None
         if key not in self._vmap_fns:
-            body = jax.vmap(slot.brain.apply, in_axes=(0, 0, 0))
+            body = jax.vmap(brain_step(slot.brain, self._state.body_cfg))
             self._vmap_fns[key] = self._compiles.jit(body, f"brain:{slot.kind}")
         return self._vmap_fns[key]
-
-    def _pad_logits(self, logits):
-        """Pad the last axis with zeros, because scripted agents have no logits for extra signal channels."""
-        logits = jnp.asarray(logits, dtype=jnp.float32)
-        missing = n_actions_for(self._state.body_cfg) - logits.shape[-1]
-        return jnp.pad(logits, [(0, 0)] * (logits.ndim - 1) + [(0, missing)]) if missing else logits
 
     def logits(self, alive, spatial, scalar, aim):
         """Return stacked `(capacity, actions)` logits, updating the carry of each alive slot.
@@ -57,31 +57,29 @@ class SandboxBrainRunner:
         jitted applies. The vmapped path is abandoned for a brain type that
         raises under `vmap`, so exotic brains keep the per-slot route.
         """
+        obs = observations((spatial, scalar, aim), self._state.last_reward)
         slots = self._state.living_brains(alive)
         groups: dict = {}
         for index, slot in slots.items():
             groups.setdefault((slot.kind, type(slot.brain)), {})[index] = slot
         largest = max(groups.values(), key=len, default={})
-        logits = self._logits_vmap(largest, alive, spatial, scalar, aim) if len(largest) >= 2 else None
+        logits = self._logits_vmap(largest, alive, obs) if len(largest) >= 2 else None
         if logits is None:
             largest = {}
-            logits = jnp.zeros((self._state.capacity, n_actions_for(self._state.body_cfg)), jnp.float32)
+            rows = [jnp.zeros(n_actions_for(self._state.body_cfg), jnp.float32)] * self._state.capacity
+        elif len(largest) == len(slots):
+            return logits
+        else:
+            rows = list(jnp.unstack(logits))
         for index, slot in slots.items():
             if index in largest:
                 continue
-            obs = BrainObs(
-                spatial=spatial[index],
-                scalar=scalar[index],
-                aim_features=aim[index],
-                reward_delta=self._state.last_reward[index],
-                born=jnp.bool_(False),
-            )
-            action, carry = self._brain_apply(slot)(slot.params, slot.carry, obs)
-            logits = logits.at[index].set(self._pad_logits(action.logits))
+            action, carry = self._brain_apply(slot)(slot.params, slot.carry, obs, self._indices[index])
+            rows[index] = action.logits
             self._state.update_carry(index, carry)
-        return logits
+        return jnp.stack(rows)
 
-    def _logits_vmap(self, group: dict[int, SlotBrain], alive, spatial, scalar, aim):
+    def _logits_vmap(self, group: dict[int, SlotBrain], alive, obs):
         """One vmapped brain pass over fixed capacity for the homogeneous group; None means use per-slot."""
         capacity = self._state.capacity
         donor = next(iter(group.values()))
@@ -92,13 +90,6 @@ class SandboxBrainRunner:
         try:
             stacked_params = jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *[slot.params for slot in members])
             stacked_carry = jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *[slot.carry for slot in members])
-            obs = BrainObs(
-                spatial=spatial,
-                scalar=scalar,
-                aim_features=aim,
-                reward_delta=self._state.last_reward,
-                born=jnp.zeros((capacity,), jnp.bool_),
-            )
             actions, new_carry = vmap_fn(stacked_params, stacked_carry, obs)
         except Exception:
             # Logged once per key: the bad set keeps this key off the batched path from now on.
@@ -108,4 +99,4 @@ class SandboxBrainRunner:
             return None
         for index in group:
             self._state.update_carry(index, jax.tree_util.tree_map(lambda leaf, i=index: leaf[i], new_carry))
-        return jnp.where(jnp.asarray(alive)[:, None], self._pad_logits(actions.logits), jnp.float32(0.0))
+        return jnp.where(jnp.asarray(alive)[:, None], actions.logits, jnp.float32(0.0))

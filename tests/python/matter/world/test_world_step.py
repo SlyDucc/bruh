@@ -19,6 +19,7 @@ from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cy
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
 from evolutionary_neural_networks.matter.world.rollout import _run_steps_static_int
 from evolutionary_neural_networks.matter.world.step import alive_means, food_energy_gain
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("worldstep")  # own group: no fixtures shared with "world"
 
@@ -340,6 +341,7 @@ def test_vmapped_run_steps_matches_single_world(chem, canonical_brain, canonical
                 np.testing.assert_array_equal(a_arr, b_arr)
 
 
+@native.reference()
 def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup=None):
     """Return vmapped primitive counts: with-rate, fallback (no rate_start), all-passes."""
     key = (cfg.physics_ticks, cfg.use_pass_rates, steps, rate_start)

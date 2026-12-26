@@ -14,12 +14,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.matter.world import WorldConfig, advance_world, init_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from sim.cells import Cells, Config, initial_cells
+from sim.chemistry import Chemistry
 
 __all__ = [
     "batched_params",
@@ -201,8 +199,7 @@ def make_trace_fn(
 
     History holds food, inventory, logits, position, and alive per
     step; with `record` it also holds the full material and sound
-    grids after each step. Logits are recomputed with the same
-    deterministic apply the step itself used, for recording only.
+    grids after each step. Logits are the values used by the world.
     With `chem2`, energy and toxicity swap to it at `shift_step`.
     """
     genomes = batched_params(_agent_params(params, agent), int(cfg.max_agents))
@@ -215,20 +212,11 @@ def make_trace_fn(
                 energy=jnp.where(use_first, chem.energy, chem2.energy),
                 toxicity=jnp.where(use_first, chem.toxicity, chem2.toxicity),
             )
-        next_state, metrics = step_world(state, genomes, active, agent, cfg)
-        spatial, scalar, aim = sense_all(state.cells, state.bodies, active, cfg.body)
-        obs = BrainObs(
-            spatial=spatial,
-            scalar=scalar,
-            aim_features=aim,
-            reward_delta=state.last_reward_delta,
-            born=jnp.zeros_like(state.last_reward_delta, dtype=jnp.bool_),
-        )
-        recorded, _carry = jax.vmap(agent.apply)(genomes, state.brain_carry, obs)
+        next_state, food, logits, _ = advance_world(state, genomes, active, agent, cfg, snapshot=False)
         hist = {
-            "food": metrics["food_eaten"],
+            "food": food,
             "inv_has": next_state.bodies.inv_has[:, 0],
-            "logits": recorded.logits,
+            "logits": logits,
             "pos": next_state.bodies.pos,
             "alive": next_state.bodies.alive,
         }

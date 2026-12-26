@@ -1,4 +1,4 @@
-"""Prove that movement and vertical fluid exchange never lose, copy or misplace matter (ADR 0012, ADR 0020)."""
+"""Check the JAX movement rules and vertical exchange for loss, duplication and misplaced cells (ADR 0012, ADR 0020)."""
 
 import types
 
@@ -12,8 +12,11 @@ from _prover import counterexample, permutation
 
 from evolutionary_neural_networks.matter.cells import Cells, block_offset, block_valid_axes, to_corners
 from evolutionary_neural_networks.matter.fluids import parcels
-from evolutionary_neural_networks.matter.physics import move
+from evolutionary_neural_networks.matter.physics.move import move_pass
 from evolutionary_neural_networks.matter.schema.base import SOLID
+from sim import native
+
+move = native.reference_module("physics.move")
 
 CORNERS = 8
 MOVED = ("material", "temp", "charge", "burn", "age", "moisture")
@@ -161,7 +164,7 @@ def test_move_pass_carries_every_field_and_respects_blocked_cells(chem, phase):
     blocked = jnp.asarray(rng.random(shape) < 0.3)
     ids = jnp.arange(material.size, dtype=jnp.int32).reshape(shape)
     cells = Cells(material, temp, *[ids] * 6, moisture=ids)
-    result = move.move_pass(cells, chem, jax.random.PRNGKey(phase), phase, blocked=blocked)
+    result = move_pass(cells, chem, jax.random.PRNGKey(phase), phase, blocked=blocked)
     source = result.charge
     assert (source != ids).any()
     np.testing.assert_array_equal(np.sort(source, axis=None), ids.ravel())

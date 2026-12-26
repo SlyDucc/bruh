@@ -13,24 +13,35 @@ stale_after: "2027-06-12"
 
 # Architecture overview
 
-This document maps the current system.
-The 3D material world holds the center.
-One brain type serves the material world in matter mode.
+The [Sim repository](https://github.com/SlyDucc/sim) contains the C++ and CUDA environment.
+The build fetches the commit in `pyproject.toml` and links the JAX bindings to Sim.
+Python imports these bindings as `sim`.
+Older physics imports under `evolutionary_neural_networks.matter` still work.
+
+Sim resets worlds and places agents. A frame holds cells, bodies, the random key, tick and step.
+An agent can read the frame directly. The [sensors](../../bindings/sim/observe.h) here project it into arrays.
+Each brain reads those arrays and its previous training signal, updates its memory and returns action scores.
+
+The [brain adapter](../../src/evolutionary_neural_networks/matter/world/brain_io.py) chooses physical commands.
+Sim bounds the commands, resolves conflicts, runs the physics ticks and applies body effects.
+It writes only the next frame. The training code computes feedback and decides when to reset.
+The [replay tests](../../tests/sim/test_agent_io.py) load the JAX reference from a separate checkout.
 
 ```text
-catalog TOML -> Chemistry -> cells -> passes -> senses -> brain
-     ^                                                    |
-     |                                                    v
-evolution <- fitness <- bodies <- actions <- logits <- growing brain
-     |
-     +--> viewer pages in web/
+catalog TOML -> Chemistry -> reset -> frame -> sensors -> brain
+                                       ^  |                 |
+                                       |  v                 v
+                                       |  training       commands
+                                       |                    |
+                                       +------ step <-------+
 ```
 
 ## System map
 
 | Part | Folder | Responsibility |
 | :--- | :--- | :--- |
-| Material world | `src/evolutionary_neural_networks/matter/` | Physics, materials, bodies, senses, and actions |
+| Sim bindings | `bindings/sim/`, `src/sim/` | Catalog, array layouts, native sensors, and physics calls |
+| Material world | `src/evolutionary_neural_networks/matter/` | Body settings, sensors, actions, and rollouts |
 | Brains | `src/evolutionary_neural_networks/brains/` | The brains, plasticity, and mutation |
 | Scenarios | `src/evolutionary_neural_networks/scenarios/` | Worlds in `environments/`, goals in `tasks/`, selection in `evolution/`, stage runs in `runner/`, stage scores in `evaluation/`, and the definition of each stage in `stages.py` |
 | Matter viewer | `src/evolutionary_neural_networks/viewer/` | Material world and sandbox HTTP servers |

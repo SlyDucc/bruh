@@ -15,6 +15,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.evaluation import lifetime as evaluator
 from evolutionary_neural_networks.scenarios.tasks import lifetime
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
+from sim import native
 
 
 def test_schedule_redraws_both_colors_within_one_life():
@@ -211,7 +212,8 @@ def test_shared_pass_schedule_keeps_states_and_choices():
             lambda state, _: lifetime.transition(sites, state, genomes, brain, cfg, pair, plan), initial, length=17
         )
 
-    expected = jax.jit(jax.vmap(per_world_schedule))(*inputs)
+    with native.reference():
+        expected = jax.jit(jax.vmap(per_world_schedule))(*inputs)
     assert np.any(expected[1])
     for schedule in ((None,), lifetime.schedule_residues(cfg, "gpu")):
         # 17 steps leave a remainder after the two-step blocks of the accelerator schedule.
@@ -219,6 +221,7 @@ def test_shared_pass_schedule_keeps_states_and_choices():
         jax.tree.map(np.testing.assert_array_equal, actual, expected)
 
 
+@native.reference()
 def test_batched_rollout_skips_passes_that_are_not_due():
     chem = compile_catalog()
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)

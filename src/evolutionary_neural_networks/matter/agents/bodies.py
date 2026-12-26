@@ -14,9 +14,9 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
-from ..chemistry import Chemistry
-from ..schema.base import GAS, LIQUID
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+from sim.schema.base import GAS, LIQUID
 
 
 @dataclass(frozen=True)
@@ -194,6 +194,13 @@ def _breathe(bodies, cells, chem, cfg):
     return oxygen, jnp.where(submerged & (oxygen <= 0), cfg.drown_damage, 0.0)
 
 
+def learning_signal(alive, energy, health, energy_before, health_before, expected_step_cost, cfg):
+    """Compute the training signal used by the existing plasticity rules in bruh."""
+    net = (energy - energy_before) + expected_step_cost
+    delta_health = health - health_before
+    return jnp.where(alive, net + cfg.health_m_weight * delta_health, jnp.float32(0.0)).astype(jnp.float32)
+
+
 def apply_body_effects(
     bodies: Bodies,
     cells: Cells,
@@ -243,9 +250,7 @@ def apply_body_effects(
     frozen_health = jnp.where(alive, new_health, bodies.health)
     frozen_energy = jnp.where(alive, new_energy, bodies.energy)
     frozen_temp = jnp.where(alive, new_temp, bodies.body_temp)
-    net = (frozen_energy - energy_before) + expected_step_cost
-    delta_health = frozen_health - health_before
-    reward = jnp.where(alive, net + cfg.health_m_weight * delta_health, jnp.float32(0.0))
+    reward = learning_signal(alive, frozen_energy, frozen_health, energy_before, health_before, expected_step_cost, cfg)
     updated = bodies.replace(
         oxygen=oxygen,
         energy=frozen_energy.astype(jnp.float32),
@@ -253,4 +258,4 @@ def apply_body_effects(
         body_temp=frozen_temp.astype(jnp.float32),
         alive=alive & (frozen_health > 0.0),
     )
-    return updated, reward.astype(jnp.float32)
+    return updated, reward

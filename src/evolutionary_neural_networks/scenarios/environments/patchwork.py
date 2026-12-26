@@ -7,8 +7,8 @@ from typing import NamedTuple
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from sim.cells import Cells, Config
+from sim.chemistry import Chemistry
 
 from .biomes import BIOMES
 from .canvas import Canvas

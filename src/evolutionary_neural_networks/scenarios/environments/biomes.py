@@ -6,11 +6,11 @@ from collections.abc import Callable
 
 import numpy as np
 
-from evolutionary_neural_networks.matter.biology.life import stagger_ages
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.physics.moisture import hydrate_cells
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
+from sim.biology.life import stagger_ages
+from sim.cells import Cells, Config
+from sim.chemistry import Chemistry
+from sim.physics.moisture import hydrate_cells
 
 from .canvas import Canvas, smooth_heights
 

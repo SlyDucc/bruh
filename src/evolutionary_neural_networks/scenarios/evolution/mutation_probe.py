@@ -5,10 +5,11 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.matter.world.brain_io import observations
 from evolutionary_neural_networks.scenarios.environments import build_environment_cells, safe_spawn_cells, spread_spawns
+from sim.cells import Config
 
 PROBE_SEED = 61_000  # apart from the training, validation and holdout world seeds
 PROBE_AGENTS = 4
@@ -43,4 +44,4 @@ def record_probe(chem, body, grid=(32, 16, 32)) -> BrainObs:
     sign = jnp.where((index // PULSE_EVERY) % 2 == 0, PULSE, -PULSE)
     pulses = jnp.where(index % PULSE_EVERY == PULSE_EVERY - 1, sign, 0.0)
     shape = (PROBE_AGENTS, PROBE_STEPS)
-    return BrainObs(spatial, scalar, aim, jnp.broadcast_to(pulses, shape), jnp.zeros(shape, jnp.bool_))
+    return observations((spatial, scalar, aim), jnp.broadcast_to(pulses, shape))

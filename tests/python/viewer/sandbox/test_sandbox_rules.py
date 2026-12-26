@@ -168,11 +168,12 @@ def test_each_agent_gets_its_own_reward_and_memory(sim) -> None:
         _spawn(sim, slot=slot, x=2 + slot)
         state._brains[slot] = (brain, jnp.float32(slot * 100), jnp.float32(slot))
     state._last_reward = state._last_reward.at[:4].set(jnp.array([1.0, 2.0, 3.0, 4.0]))
-    alive, blank = np.asarray(state._bodies.alive), jnp.zeros((state._capacity, 1))
+    alive = np.asarray(state._bodies.alive)
+    senses = [jnp.zeros((state._capacity, *shape), jnp.float32) for shape in ((54, 10), (16,), (10,))]
     for age, brains in enumerate((_Counter, _Counter, None)):
         if brains is None:  # A single agent takes the path without a batch.
             alive = alive & (np.arange(state._capacity) == 2)
-        logits = np.asarray(sim._brains.logits(alive, blank, blank, blank))[:4, 0]
+        logits = np.asarray(sim._brains.logits(alive, *senses))[:4, 0]
         want = np.array([slot * 100 + 10 * (slot + age) + slot + 1 for slot in range(4)]) * alive[:4]
         np.testing.assert_array_equal(logits, want)
     assert [float(state._brains[slot][2]) for slot in range(3)] == [2, 3, 5]

@@ -15,9 +15,12 @@ stale_after: "2027-06-12"
 
 # Material world physics
 
-This document answers one question.
-How does a grid of cells produce falling sand, fire, growth, and standing structures?
-The short answer follows.
+[Sim](https://github.com/SlyDucc/sim) runs the world in C++ and CUDA.
+The `sim` package in this repository passes JAX arrays to the native environment.
+Sim resets the world and applies physical commands. Each call writes only the current frame.
+The [sensor code](../../bindings/sim/observe.h) in this repository reads that frame for the brains.
+
+This page explains how its grid of cells produces falling sand, fire, growth, and standing structures.
 Materials carry numbers, passes exchange cells, and no pass names a material.
 
 For each field and property, read the [matter guide](../reference/matter-guide.md).
@@ -26,7 +29,7 @@ For each catalog number, read the [generated matter tables](../reference/matter-
 
 ## What one cell holds
 
-One cell holds ten fields (`matter/cells.py:Cells`).
+One cell holds ten fields (`sim/cells.py:Cells`).
 
 | Field | Shape | Holds |
 | :--- | :--- | :--- |
@@ -48,7 +51,7 @@ The move pass carries `material`, `temp`, `charge`, `burn`, `age`, and `moisture
 Light, odor, and sound stay at their positions.
 Those three fields describe space, not matter.
 
-Grid sizes must stay even and at least 4 (`matter/cells.py:Config`).
+Grid sizes must stay even and at least 4 (`sim/cells.py:Config`).
 One cell measures 0.25 meters by default.
 One tick lasts 0.05 seconds by default.
 
@@ -60,10 +63,10 @@ Every other field starts at zero.
 
 ## How the catalog compiles
 
-Materials live in TOML files under `matter/catalog/`.
+Materials live in TOML files under `sim/catalog/`.
 The shipped catalog holds 24 materials.
 Ten materials are solids, six are powders, three are liquids, and five are gases.
-`compile_catalog` in `matter/chemistry/compile.py` turns the files into `Chemistry` arrays.
+`compile_catalog` in `sim/chemistry/compile.py` turns the files into `Chemistry` arrays.
 Each array indexes materials by id.
 
 Pass code reads the arrays and names no material.
@@ -98,7 +101,7 @@ Strided slices build the registers from the full grid.
 No index gathers read scattered cells into blocks.
 
 One shared phase splits blocks for a tick.
-`run_tick` in `matter/step.py` sets `phase = tick % 8`.
+`run_tick` in `sim/step.py` sets `phase = tick % 8`.
 The low bit offsets blocks along `x`.
 The next bit offsets blocks along `y`.
 The high bit offsets blocks along `z`.
@@ -126,7 +129,7 @@ The bedrock shell covers the edge in shipped worlds.
 
 ## Pass order and rates
 
-`DEFAULT_PASSES` in `matter/step.py` fixes one order.
+`DEFAULT_PASSES` in `sim/step.py` fixes one order.
 The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2, 8)`.
 Callers opt in to the schedule with `rates=DEFAULT_PASS_RATES`.
 The default `rates=None` runs every pass on every tick.

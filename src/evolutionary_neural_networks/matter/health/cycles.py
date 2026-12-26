@@ -6,8 +6,9 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
-from ..chemistry import Chemistry
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+
 from .metrics import HealthMasks
 
 

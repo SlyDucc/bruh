@@ -19,24 +19,27 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from gate5_probes import compare_movement, emit_report, flow_cost, movement_activity, timed, world_genomes
+from gate5_probes import compare_generations, emit_report, flow_cost, movement_activity, timed, world_genomes
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+from sim import native
+from sim.cells import Config
+from sim.chemistry import compile_catalog
+from sim.step import CUDA_PASSES
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gate5.json"
 
@@ -58,6 +61,10 @@ def parse_args(argv=None):
     parser.add_argument("--bar-minutes", type=float, default=20.0, help="ADR 0012 RTX 5080 bar in minutes")
     parser.add_argument("--out", type=pathlib.Path, help="JSON report path")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cuda", type=pathlib.Path, metavar="PATH", help="use the CUDA physics library at PATH")
+    parser.add_argument("--cuda-passes", nargs="+", choices=CUDA_PASSES, help="select a subset with --cuda")
+    mode.add_argument("--cuda-move", type=pathlib.Path, metavar="PATH", help="use only movement from the CUDA library")
+    parser.add_argument("--compare", action="store_true", help="check fitness and time matched JAX and CUDA runs")
     mode.add_argument("--fluid-flow", action="store_true", help="measure the full ADR 0020 face solver")
     mode.add_argument("--compare-move", type=int, metavar="CAPACITY", help="compare full and sparse movement")
     mode.add_argument(
@@ -70,14 +77,11 @@ def parse_args(argv=None):
         help="tiny CPU check: pop 16, 4 agents per world, 1 seed, 20 steps, 1 timed generation, 8 x 8 x 8 grid",
     )
     args = parser.parse_args(argv)
+    _resolve_cuda(parser, args)
     if args.compare_move is not None and args.compare_move < 1:
         parser.error("--compare-move requires a positive capacity")
     if args.out is None:
-        args.out = DEFAULT_OUT
-        if args.move_activity:
-            args.out = DEFAULT_OUT.with_name("matter_gate5_activity.json")
-        elif args.compare_move is not None:
-            args.out = DEFAULT_OUT.with_name("matter_gate5_compare.json")
+        args.out = _report_path(args)
     if args.smoke:
         args.pop = 16
         args.agents_per_world = 4
@@ -95,6 +99,28 @@ def parse_args(argv=None):
     if any(size < 4 or size % 2 for size in args.grid):
         parser.error("--grid sizes must be even and at least 4")
     return args
+
+
+def _resolve_cuda(parser, args):
+    if args.cuda_passes and not args.cuda:
+        parser.error("--cuda-passes requires --cuda")
+    args.cuda_passes = tuple(args.cuda_passes or CUDA_PASSES) if args.cuda else ()
+    if args.cuda_move:
+        args.cuda, args.cuda_passes = args.cuda_move, ("move",)
+    if args.compare and not args.cuda:
+        parser.error("--compare requires --cuda or --cuda-move")
+
+
+def _report_path(args):
+    if args.compare:
+        return DEFAULT_OUT.with_name("matter_gate5_cuda_compare.json")
+    if args.move_activity:
+        return DEFAULT_OUT.with_name("matter_gate5_activity.json")
+    if args.compare_move is not None:
+        return DEFAULT_OUT.with_name("matter_gate5_compare.json")
+    if args.cuda is not None:
+        return DEFAULT_OUT.with_name("matter_gate5_cuda.json")
+    return DEFAULT_OUT
 
 
 def _even_picks(count: int, total: int) -> np.ndarray:
@@ -118,6 +144,10 @@ def _initial_states(world_cfg, chem, brain, n_worlds: int, agents: int):
 
 
 def _setup_run(args):
+    if args.cuda is not None:
+        from sim.cuda import register_cuda
+
+        register_cuda(args.cuda)
     groups = args.pop // args.agents_per_world
     worlds = groups * args.seeds
     chem = compile_catalog()
@@ -127,6 +157,7 @@ def _setup_run(args):
         grid=Config(*args.grid),
         body=BodyConfig(parallel_actions=args.parallel_actions),
         fluid_flow=args.fluid_flow,
+        cuda_passes=args.cuda_passes,
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
     )
@@ -189,7 +220,7 @@ def _time_generation(ctx, args):
     return compile_eval_s, compile_evolve_s, eval_times, evolve_times
 
 
-def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs) -> dict:
+def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, *, movement) -> dict:
     """Build the Gate 5 report dict, print it, and write the JSON file."""
     mean_eval_s = float(np.mean(eval_times))
     mean_evolve_s = float(np.mean(evolve_times))
@@ -199,6 +230,8 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
     report = {
         "device": str(jax.devices()[0]),
         "fluid_flow": args.fluid_flow,
+        "movement_backend": movement,
+        "cuda_passes": args.cuda_passes,
         "movement_s_base_pressure_full": costs,
         "peak_bytes": args.peak_bytes,
         "pop": args.pop,
@@ -239,15 +272,27 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
 def main(argv=None) -> dict:
     """Run the selected benchmark and print its JSON report."""
     args = parse_args(argv)
+    partial = args.cuda and set(args.cuda_passes) != set(CUDA_PASSES)
+    with native.reference() if partial else nullcontext():
+        return _run(args)
+
+
+def _run(args) -> dict:
     ctx = _setup_run(args)
-    if args.compare_move is not None:
-        return compare_movement(ctx, args)
+    if args.compare or args.compare_move is not None:
+        return compare_generations(ctx, args)
     if args.move_activity:
         return movement_activity(ctx, args)
     compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)
     args.peak_bytes = (jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use")
     costs = list(flow_cost(ctx)) if args.fluid_flow else None
-    return _write_report(args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs)
+    movement = "cuda" if "move" in args.cuda_passes else "jax"
+    first = jax.tree.map(lambda x: x[0], ctx.states.cells)
+    if native.enabled(first, ctx.chem, ctx.states.key[0]):
+        movement = "cpp" if jax.default_backend() == "cpu" else "cuda"
+    return _write_report(
+        args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, movement=movement
+    )
 
 
 if __name__ == "__main__":

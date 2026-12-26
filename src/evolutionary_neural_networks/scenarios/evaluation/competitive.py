@@ -9,11 +9,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.registry import learning_off
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import grouped
+from sim.cells import Config
 
 EVAL_MODES = ("clone", "shared")
 DEFAULT_EVAL_MODE = "clone"

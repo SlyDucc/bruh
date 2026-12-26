@@ -14,14 +14,4 @@ runs:
         uv export --locked --no-dev --no-emit-project --no-hashes -o /tmp/constraints.txt
         uv venv /tmp/wheel-venv --python 3.12
         uv pip install --python /tmp/wheel-venv/bin/python -c /tmp/constraints.txt dist/*.whl
-        cd /tmp
-        /tmp/wheel-venv/bin/python - <<'PY'
-        from pathlib import Path
-        import evolutionary_neural_networks as pkg
-
-        root = Path(pkg.__file__).resolve().parent
-        for rel in ("matter/catalog/land.toml", "matter/catalog/water.toml", "web/matter_viewer.html"):
-            target = root / rel
-            assert target.is_file(), f"Missing packaged data file: {target}"
-        print(f"Verified wheel install and packaged data under {root}")
-        PY
+        (cd /tmp && /tmp/wheel-venv/bin/python "$GITHUB_WORKSPACE/scripts/check_sim_install.py")

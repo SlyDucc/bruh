@@ -5,8 +5,9 @@ import math
 import jax
 import jax.numpy as jnp
 
-from ..chemistry import Chemistry
-from ..step import pass_rates_for_ticks, rate_cycle_period
+from sim.chemistry import Chemistry
+from sim.step import pass_rates_for_ticks, rate_cycle_period
+
 from .state import WorldConfig, WorldState
 from .step import _zero_metrics, step_world
 

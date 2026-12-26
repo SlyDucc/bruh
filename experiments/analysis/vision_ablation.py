@@ -14,8 +14,6 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, EnvironmentMix
@@ -28,6 +26,8 @@ from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     run_vision_ablation,
 )
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome
+from sim.cells import Config
+from sim.chemistry import compile_catalog
 
 # Used when neither a flag nor the checkpoint gives the setting.
 _WORLD_DEFAULTS = {

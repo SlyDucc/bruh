@@ -38,15 +38,26 @@ The JavaScript lint needs Node.js, which supplies `npx`.
 Use `uv sync --locked --extra dev` with Python 3.12 to match the CPU dependencies in CI.
 Run `uv lock` after you change dependencies. Commit the updated `uv.lock`.
 
-GitHub Actions checks pull requests to `main` and pushes to `main`.
+GitHub Actions checks pull requests to any branch and pushes to `main`.
+CI checks the merge against the current target branch each time a pull request opens, reopens, or changes.
+Changing the target branch, title, or description also starts a new run.
 The `CI summary` check confirms that each selected job passed.
 
 - Markdown changes in `docs/` and edits to this file, `README.md`, or `AGENTS.md` run Vale.
   Errors fail the job. Review warnings in the annotations.
   Documentation alone runs repository tests and reference checks without the full simulation or wheel build.
   Changes to issue templates, the pull request template, and `tests/python/repo/` also skip the CPU test suite.
-- Every run starts the static checks. Other test changes run CPU tests. Source, experiment, and script changes also run the wheel smoke test.
+- Every run starts the static checks. Other test changes run CPU tests.
+  Source, experiment, and script changes also run the wheel smoke test.
   Mixed changes combine these checks. Other paths and manual runs start all jobs.
+- CI runs a separate check of agent inputs and outputs alongside the CPU tests with `JAX_ENABLE_X64=1`.
+  To run that job locally, use the following command.
+
+  ```bash
+  JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 .venv/bin/python -m pytest -q -W error::FutureWarning \
+    tests/python/matter/world/test_brain_io.py
+  ```
+
 - New commits cancel older runs for that pull request. Each push to `main` has its own run.
 - CI keeps the JAX compile cache local to each run. The CPU job logs the processor and package versions.
   Local golden replay needs exact results by default. Choose `exact` on a manual CI run for the same check.

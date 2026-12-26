@@ -8,8 +8,8 @@ tags:
   - getting-started
 generated:
   by: human+agent
-  at: "2026-11-30T00:00:00Z"
-stale_after: "2027-05-30"
+  at: "2026-12-26T04:20:00Z"
+stale_after: "2027-06-26"
 ---
 
 # Getting started
@@ -23,7 +23,9 @@ Read the files that the smoke check writes.
 
 ## Prerequisites
 
-- Python 3.12 and `uv` on your machine.
+- Git, Python 3.12, and `uv` on your machine.
+- CMake 3.24 or later and C17 and C++20 compilers.
+  The installer uses Git to fetch [Sim](https://github.com/SlyDucc/sim) and builds its CPU library.
 - Install [Vale](https://vale.sh/docs/install) only if you plan to edit documentation.
 
 ## Steps
@@ -31,17 +33,14 @@ Read the files that the smoke check writes.
 ### 1. Create the environment and install the project
 
 Clone the repository and open the repository root.
-Then create the Python environment and install the project in editable mode:
+Use the CPU for this tutorial. For an NVIDIA GPU, see [CUDA physics](../../README.md#cuda-physics).
 
 ```bash
-uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+uv sync --locked --python 3.12 --extra dev
 ```
 
-Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
 The commands assume Linux or WSL and the `.venv/bin/` folder.
-macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 
 ### 2. Launch the physics sandbox
 

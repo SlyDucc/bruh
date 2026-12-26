@@ -15,11 +15,11 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainObs
+from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig, BrainObs
 from evolutionary_neural_networks.brains.registry import network_size
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from sim.cells import Config
 
 __all__ = [
     "build_batched_states",
@@ -48,13 +48,8 @@ _EVAL_KEY_OFFSET = 999_983
 
 def _init_genomes(brain, keys: jax.Array):
     """Return one fresh genome per key."""
-    obs = BrainObs(
-        spatial=jnp.zeros((54, 10)),
-        scalar=jnp.zeros((16,)),
-        aim_features=jnp.zeros((10,)),
-        reward_delta=jnp.zeros(()),
-        born=jnp.zeros((), jnp.bool_),
-    )
+    config = getattr(brain, "config", None)
+    obs = BrainObs.zeros(config if isinstance(config, BrainConfig) else BrainConfig())
     return jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(keys)
 
 

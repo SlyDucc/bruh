@@ -16,6 +16,7 @@ from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
+from sim import native
 
 pytestmark = pytest.mark.xdist_group("world")
 
@@ -73,6 +74,7 @@ def _zero_metrics(count: int) -> dict:
     }
 
 
+@native.reference()
 def _reference_traced_steps(state, genomes, chem, brain, cfg, n_steps, rate_start_tick):
     """Reference traced rollout: a fori loop calling `step_world` with a traced schedule."""
     rate_start = jnp.asarray(rate_start_tick, jnp.int32)
@@ -118,6 +120,7 @@ _ZERO_COND_PARAMS = [(4, 2), (8, 2)] + [pytest.param(k, n, marks=pytest.mark.slo
 
 
 @pytest.mark.parametrize(("physics_ticks", "n_steps"), _ZERO_COND_PARAMS)
+@native.reference()
 def test_run_steps_static_schedule_has_zero_runtime_conds(chem, brain, init_state, physics_ticks, n_steps) -> None:
     """Static `run_steps` zero conds (no compile): default (4,2), (8,2) (S<=2); slow k in (4, 8) at n=4,5."""
     cfg, genomes = _cfg(physics_ticks), jnp.zeros((AGENTS,), jnp.float32)
@@ -128,6 +131,7 @@ def test_run_steps_static_schedule_has_zero_runtime_conds(chem, brain, init_stat
 
 
 @pytest.mark.parametrize("physics_ticks", [4, 8])
+@native.reference()
 def test_run_steps_traced_schedule_conds_only_in_tail(chem, brain, init_state, physics_ticks) -> None:
     """Traced `run_steps`: conds only in tail body (k=4 S=2 at n=2; k=8 S=1 at n=3; S>2 falls back)."""
     cfg, genomes = _cfg(physics_ticks), jnp.zeros((AGENTS,), jnp.float32)

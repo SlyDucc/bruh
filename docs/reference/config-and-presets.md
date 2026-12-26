@@ -139,7 +139,7 @@ Each vocal channel past the first adds one output logit.
 
 ## Matter grid and cells
 
-The frozen grid config lives in `matter/cells.py` as `Config`.
+The frozen grid config lives in `sim/cells.py` as `Config`.
 
 <!-- generated:begin grid-config -->
 
@@ -153,7 +153,7 @@ The frozen grid config lives in `matter/cells.py` as `Config`.
 
 <!-- generated:end grid-config -->
 
-`Cells` in `matter/cells.py` holds ten fields per world.
+`Cells` in `sim/cells.py` holds ten fields per world.
 Eight fields have shape `(X, Y, Z)`.
 Two coarse fields have shape `(X//2, Y//2, Z//2)`.
 
@@ -175,7 +175,7 @@ A bedrock shell covers all six outer faces.
 
 ## Matter chemistry scalars
 
-`compile_catalog` in `matter/chemistry/compile.py` stores five scalars.
+`compile_catalog` in `sim/chemistry/compile.py` stores five scalars.
 Catalog rates use per second units.
 The compiler converts rates to per tick chances.
 
@@ -193,7 +193,7 @@ The compiler converts rates to per tick chances.
 
 <!-- generated:end chemistry-scalars -->
 
-`Chemistry` in `matter/chemistry/tables.py` indexes arrays by material id.
+`Chemistry` in `sim/chemistry/tables.py` indexes arrays by material id.
 Material ids follow catalog file order.
 Air has id 0 in the shipped catalog.
 The [generated matter tables](matter-materials.md) list per material numbers.
@@ -206,7 +206,7 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 
 | Field | Default | Meaning |
 | :--- | :--- | :--- |
-| `grid` | required | Grid `Config` from `matter/cells.py` |
+| `grid` | required | Grid `Config` from `sim/cells.py` |
 | `body` | `BodyConfig()` | Body constants from `matter/agents/bodies.py` |
 | `max_agents` | 4 | Fixed body count in one world |
 | `physics_ticks` | 4 | Physics ticks per agent step |
@@ -214,13 +214,19 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 | `persist_world` | `False` | Keep cells across body resets when true |
 | `move_capacity` | `None` | Maximum active movement blocks across a batch |
 | `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
+| `cuda_passes` | `()` | Names of physics passes that use CUDA |
 
 <!-- generated:end world-config -->
 
-With `None`, movement uses the full grid.
+With `move_capacity=None`, movement uses the full grid.
 A positive capacity allows sparse movement for batches of worlds.
 If active blocks exceed capacity or worlds have different movement phases, the whole batch uses the full grid.
 Single worlds use the full grid.
+
+For CUDA physics, call `sim.cuda.register_cuda(path)` before you trace the step.
+Use `cuda_passes=("react",)` for reactions or `sim.step.CUDA_PASSES` for all available kernels.
+Leave `move_capacity=None` when you choose CUDA movement.
+If you set `fluid_flow=True`, the face solver takes priority over block movement.
 
 One agent step in `matter/world/step.py` senses, applies brains, and resolves actions.
 The step then runs `physics_ticks` physics ticks.
@@ -265,7 +271,7 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 ### Step passes and rates
 
-`matter/step.py` runs nine passes in a fixed order.
+`sim/step.py` runs nine passes in a fixed order.
 `DEFAULT_PASS_RATES` aligns with that order.
 
 <!-- generated:begin pass-table -->

@@ -4,12 +4,13 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
-from ..chemistry import Chemistry
+from sim.cells import Cells
+from sim.chemistry import Chemistry
+from sim.physics.move import move_pass
+from sim.schema.base import GAS, LIQUID, SELF
+from sim.step import run_ticks
+
 from ..flow import refresh_flow
-from ..physics.move import move_pass
-from ..schema.base import GAS, LIQUID, SELF
-from ..step import run_ticks
 
 
 @flax.struct.dataclass

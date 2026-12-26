@@ -6,11 +6,12 @@ from time import perf_counter
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.fluids.flow import _interface_head, _predict, enable_flow
-from evolutionary_neural_networks.matter.fluids.parcels import fluid_density
-from evolutionary_neural_networks.matter.fluids.pressure import _incoming, project_velocity
+from sim import native
+from sim.cells import Config, initial_cells
+from sim.chemistry import compile_catalog
+from sim.fluids.flow import enable_flow
+from sim.fluids.parcels import fluid_density
+from sim.fluids.pressure import _incoming, project_velocity
 
 
 def channel(chem):
@@ -34,8 +35,9 @@ def measure(chem):
 
     cells = channel(chem)
     rho = fluid_density(cells, chem)
-    predicted = _predict(cells, chem, rho)
-    interface = _interface_head(cells, chem, rho)
+    reference = native.reference_module("fluids.flow")
+    predicted = reference._predict(cells, chem, rho)
+    interface = reference._interface_head(cells, chem, rho)
     print(f"water and air (kg/m³) {float(rho[1, 1, 16]):g} {float(rho[-2, 1, 16]):g}")
     for count in (0, 8, 16, 32, 64, 128, 512):
         args = cells, predicted, interface, jnp.int32(count)

@@ -9,9 +9,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.fluids.pressure import project_velocity
+from sim.cells import Config, initial_cells
+from sim.chemistry import compile_catalog
+from sim.fluids.pressure import project_velocity
 
 
 def _column(model, length, mixed):

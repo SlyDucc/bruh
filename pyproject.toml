@@ -1,33 +1,31 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core>=0.10", "jax==0.12.1", "jaxlib==0.12.1"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "evolutionary-neural-networks"
 version = "0.1.0"
 requires-python = ">=3.12"
 license = {text = "MIT"}
-dependencies = ["jax>=0.12", "numpy>=2.0", "flax>=0.12", "ml-dtypes>=0.5"]
+dependencies = [
+    "jax>=0.12.1",
+    "numpy>=2.0",
+    "flax>=0.12",
+    "ml-dtypes>=0.5",
+]
 
 [project.optional-dependencies]
-cuda = ["jax[cuda12]>=0.12"]
+cuda = ["jax[cuda12]>=0.12.1"]
 # The GPU compiler without the CUDA runtime: it counts GPU launches on a computer that has no GPU.
 gpu-count = ["jax-cuda12-plugin>=0.12", "nvidia-cuda-nvcc-cu12"]
 dev = ["pytest", "pytest-xdist", "ruff", "ty==1.5.0", "filelock", "z3-solver"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.scikit-build]
+wheel.packages = ["src/evolutionary_neural_networks", "src/sim"]
+sdist.exclude = ["build", "vendor", ".venv", ".cache", "experiments/results"]
 
-[tool.setuptools.package-data]
-"evolutionary_neural_networks" = [
-    "web/*.html",
-    "web/css/*.css",
-    "web/matter/*.js",
-    "web/matter/*.css",
-    "web/matter/*/*.js",
-    "web/matter/*/*.css",
-    "matter/catalog/*.toml",
-]
+[tool.scikit-build.cmake.define]
+SIM_REVISION = "41d3d6f58d47403f7e7e673b2c6cb3b00b66d96c"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
@@ -45,6 +43,10 @@ extend-exclude = ["vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "C901", "SLF001"]
+
+[tool.ruff.lint.isort]
+# Previous matter imports resolve through package aliases, so file discovery misses them.
+known-first-party = ["evolutionary_neural_networks", "sim"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12

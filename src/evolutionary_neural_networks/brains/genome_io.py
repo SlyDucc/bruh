@@ -18,7 +18,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.io import BrainConfig
+from evolutionary_neural_networks.brains.io import BrainConfig, BrainObs
 
 _SEP = "/"
 
@@ -124,15 +124,7 @@ _SIGHT_FIELDS = (
 
 def _dummy_obs(cfg: BrainConfig):
     """Return a zero observation shaped from `cfg` for template genome building."""
-    from evolutionary_neural_networks.brains.io import BrainObs
-
-    return BrainObs(
-        spatial=jnp.zeros((cfg.spatial_cells, cfg.spatial_channels)),
-        scalar=jnp.zeros((cfg.scalar_inputs,)),
-        aim_features=jnp.zeros((cfg.spatial_channels,)),
-        reward_delta=jnp.zeros((), dtype=jnp.float32),
-        born=jnp.zeros((), dtype=jnp.bool_),
-    )
+    return BrainObs.zeros(cfg)
 
 
 def _embed_dense(

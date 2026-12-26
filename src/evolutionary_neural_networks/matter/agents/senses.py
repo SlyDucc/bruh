@@ -1,7 +1,7 @@
 """Compact facing patch encoder for bodies (ADR 0012, slice 7).
 
-This module is layer 5. It imports layers 1 to 4 and `bodies` and `actions` from its own layer, and it never names
-a material. Native fields pad once per step. Each living body then slices one forward-shifted 9 by 9 by 9 patch and
+The native projection serves both running worlds and standalone readings. The JAX reference pads the fields
+once per step. Each living body then slices one forward-shifted 9 by 9 by 9 patch and
 builds only that patch. The patch rotates into the facing frame (forward, up, right). The body cell sits at patch
 index (2, 4, 4), because the slice center shifts two cells forward. The output holds 27 near cells at full detail
 and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar vector. Dead bodies read all zeros.
@@ -11,16 +11,23 @@ and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar vector. Dea
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
-from ..chemistry import Chemistry
+from sim import environment
+from sim.cells import Cells, FluidCells
+from sim.chemistry import Chemistry
+
 from .actions import _basis_jax
-from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
+from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array, signal_width
 from .los import _EYE_FLAT, PATCH_SIZE, _lazy_jax, los_visible
 from .rays import cast_rays_all
 
 SPATIAL_CELLS = 54
 SPATIAL_CHANNELS = 10
 SCALAR_INPUTS = 16
+
+
+def signal_channels_for(scalar_inputs: int) -> int:
+    """Vocal observations append the channels and two direction values to the body senses."""
+    return max(0, scalar_inputs - SCALAR_INPUTS - 2)
 
 
 def scalar_inputs_for(cfg: BodyConfig) -> int:
@@ -225,12 +232,45 @@ def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
     return ears.astype(jnp.float32)
 
 
+def project(cells, bodies, chem, cfg, key, tick, step):
+    """Project a Sim frame into the three sensor arrays used by bruh."""
+    count = bodies.pos.shape[0]
+    fields, key_index = environment.frame_inputs(cells, bodies, key, tick, step)
+    specs = (
+        jax.ShapeDtypeStruct((count, SPATIAL_CELLS, SPATIAL_CHANNELS), jnp.float32),
+        jax.ShapeDtypeStruct((count, scalar_inputs_for(cfg)), jnp.float32),
+        jax.ShapeDtypeStruct((count, SPATIAL_CHANNELS), jnp.float32),
+    )
+    return environment.call(
+        "bruh_observe",
+        cells.material.shape,
+        chem,
+        cfg,
+        count,
+        isinstance(cells, FluidCells),
+        fields,
+        specs,
+        key_index=key_index,
+    )
+
+
 def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return `(spatial, scalar, aim)` with shapes `(A,54,10)`, `(A,S)`, `(A,10)`.
 
     `S` is 16 without vocal channels and `16 + K + 2` with them. Visual channels obey limited vision (forward field of
     view plus line-of-sight occlusion); odor, sound, and touch stay unmasked.
     """
+    # Standalone views have no clock or random stream. Observe neither consumes a key nor advances time.
+    key = jax.random.key(0)
+    if (
+        environment.supported(cells, chem, key, bodies)
+        and bodies.pos.shape[0] > 0
+        and bodies.signal is not None
+        and bodies.signal.shape[1] == signal_width(cfg)
+        and bodies.inv_mat.shape[1] == cfg.inventory_size
+    ):
+        clock = jnp.zeros((), jnp.int32)
+        return project(cells, bodies, chem, cfg, key, clock, clock)
     shape = cells.material.shape
     pads = (
         jnp.pad(cells.material, HALO, mode="constant", constant_values=0),

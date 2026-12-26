@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -572,8 +572,8 @@ gpu-count = [
 requires-dist = [
     { name = "filelock", marker = "extra == 'dev'" },
     { name = "flax", specifier = ">=0.12" },
-    { name = "jax", specifier = ">=0.12" },
-    { name = "jax", extras = ["cuda12"], marker = "extra == 'cuda'", specifier = ">=0.12" },
+    { name = "jax", specifier = ">=0.12.1" },
+    { name = "jax", extras = ["cuda12"], marker = "extra == 'cuda'", specifier = ">=0.12.1" },
     { name = "jax-cuda12-plugin", marker = "extra == 'gpu-count'", specifier = ">=0.12" },
     { name = "ml-dtypes", specifier = ">=0.5" },
     { name = "numpy", specifier = ">=2.0" },

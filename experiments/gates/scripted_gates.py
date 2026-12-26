@@ -27,10 +27,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     ChainAgent,
@@ -41,7 +38,7 @@ from evolutionary_neural_networks.matter.scripted import (
 )
 from evolutionary_neural_networks.matter.scripted.scoring import _liquid_mask, _place_scores
 from evolutionary_neural_networks.matter.scripted.steering import _aim_choice
-from evolutionary_neural_networks.matter.world import WorldConfig, step_world
+from evolutionary_neural_networks.matter.world import WorldConfig, advance_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     batched_params,
@@ -56,6 +53,8 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     phase_chems,
     post_shift_food,
 )
+from sim.cells import Cells, Config
+from sim.chemistry import compile_catalog
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_scripted_gates.json"
 REACH_GRID = Config(12, 10, 12)
@@ -112,17 +111,8 @@ def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
     plant_id = material_id(chem, "plant")
 
     def scan_body(state, offset):
-        next_state, _metrics = step_world(state, genomes, chem, agent, cfg)
-        spatial, scalar, aim = sense_all(state.cells, state.bodies, chem, cfg.body)
-        obs = BrainObs(
-            spatial=spatial,
-            scalar=scalar,
-            aim_features=aim,
-            reward_delta=state.last_reward_delta,
-            born=jnp.zeros_like(state.last_reward_delta, dtype=jnp.bool_),
-        )
-        recorded, _carry = jax.vmap(agent.apply)(genomes, state.brain_carry, obs)
-        near_cells = obs.spatial[0, :27]
+        next_state, _, logits, _ = advance_world(state, genomes, chem, agent, cfg)
+        near_cells = sense_all(state.cells, state.bodies, chem, cfg.body)[0][0, :27]
         mat = next_state.cells.material
         region = mat[x0:x1, y, z0:z1]
         carry = state.brain_carry
@@ -135,9 +125,9 @@ def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
             "inv_has": next_state.bodies.inv_has[0, 0],
             "liquid_near": jnp.any(_liquid_mask(near_cells)),
             "place_hit": _aim_choice(_place_scores(near_cells), 0.5)[0],
-            "choice": jnp.argmax(recorded.logits[0, 7:13]),
-            "pitch": recorded.logits[0, 4],
-            "yaw": recorded.logits[0, 5],
+            "choice": jnp.argmax(logits[0, 7:13]),
+            "pitch": logits[0, 4],
+            "yaw": logits[0, 5],
             "berm_changed": jnp.any(mat[berm[:, 0], berm[:, 1], berm[:, 2]] != clay_id),
             "water_cnt": (region == water_id).sum(),
             "seed_cnt": (region == seed_id).sum(),

@@ -12,8 +12,8 @@ import numpy as np
 
 from evolutionary_neural_networks.matter import render
 from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
+from sim.cells import Cells
 
 
 class Capture(NamedTuple):

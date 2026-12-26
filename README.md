@@ -14,19 +14,128 @@ Agents sense, eat, build, and talk inside a voxel world of physical materials.
 
 ## Set up
 
-Each language has its own section in `AGENTS.md`.
+Install Git, CMake 3.24 or later, and a C++20 compiler.
+The installer fetches [Sim](https://github.com/SlyDucc/sim) at the commit in `pyproject.toml`.
+Sim applies physical commands, advances the world and returns the current state.
+This repository supplies the material catalog, JAX bindings, sensors, brains, training code and viewer.
 
 ### Python
 
 ```bash
-uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+uv sync --locked --python 3.12 --extra dev
 ```
 
-Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
 The commands assume Linux or WSL and the `.venv/bin/` folder.
-macOS works for the CPU install. The NVIDIA install has no macOS test yet.
+
+The installer builds the CPU library. Each brain receives the same observation fields and returns an action vector.
+The training loop keeps brain memory, chooses physical commands and computes feedback.
+
+For any policy, use the [environment calls](src/evolutionary_neural_networks/matter/world/environment.py).
+Call `reset` to get a frame. Read its fields directly or use `observe` for the sensors in this repository.
+Pass `Actions(motion, interaction, signal)` to `step` to get the next frame.
+Both frames contain only cells, bodies, the random key, tick and step.
+For example, `frame.bodies.energy` gives each body's current reserve.
+
+The [install check](scripts/check_sim_install.py) shows a two-agent policy with no learned parameters.
+See [Sim's native interface](https://github.com/SlyDucc/sim/blob/main/docs/reference/agent-interface.md)
+for shapes, action indices and a link to the C++ and CUDA headers.
+
+For an NVIDIA GPU, follow [CUDA physics](#cuda-physics).
+The [replay tests](tests/sim) check the state, the actions, and the sensors.
+They compare a full native step with separate action, physics, and body updates.
+Run the same world alone and in a batch to check that other worlds cannot change its state.
+
+To use a local Sim checkout, add these options to the install command.
+Replace `/path/to/sim` with the full path to the checkout.
+
+```text
+--reinstall-package evolutionary-neural-networks -C cmake.define.FETCHCONTENT_SOURCE_DIR_SIM=/path/to/sim
+```
+
+Run the install command with `--reinstall-package evolutionary-neural-networks` to restore the pinned revision.
+
+### CUDA physics
+
+On Linux, install the CUDA Toolkit with `nvcc`. The project tested this build with CUDA Toolkit 12.9.
+If `nvcc` is outside `PATH`, set `CUDACXX` to its full path.
+Build the CPU and CUDA code together for the local GPU.
+
+```bash
+uv sync --locked --python 3.12 --extra dev --extra cuda --reinstall-package evolutionary-neural-networks \
+  -C cmake.define.SIM_ENABLE_CUDA=ON -C cmake.define.CMAKE_CUDA_ARCHITECTURES=native
+export JAX_PLATFORMS=cuda
+```
+
+Training and the viewer use the installed library.
+Use its path to test individual CUDA passes and complete rollouts on the same GPU.
+
+```bash
+lookup='from importlib.util import find_spec; print(find_spec("sim.libenn_physics").origin)'
+export ENN_CUDA_LIBRARY=$(.venv/bin/python -c "$lookup")
+.venv/bin/python -m pytest tests/python/matter/test_cuda_*.py
+.venv/bin/python -m pytest tests/sim
+```
+
+### Measure native performance
+
+Run a native benchmark with the installed library. Each sample starts from the same inputs.
+The benchmark checks the complete outputs against a warmup run and records the timing samples.
+
+```bash
+JAX_PLATFORMS=cuda .venv/bin/python experiments/benchmarks/sim_physics.py \
+  --scope generation --steps 4000 --reps 7 --out experiments/results/sim/generation.json
+```
+
+### Compare with JAX
+
+Use the historical implementation to investigate changes. The physical rules take priority when an old result is wrong.
+For example, the old movement rule let parcels cross a solid corner.
+The [movement tests](tests/python/matter/physics/test_cells_move_fields.py) track each parcel along an open route.
+The [pressure tests](tests/sim/test_flow.py) check that batching does not change a solve.
+
+Run these native checks from a source archive or a shallow clone without the old commit.
+
+```bash
+.venv/bin/python -m pytest tests/sim/test_flow.py tests/sim/test_shared_flow.py tests/sim/test_agent_io.py
+```
+
+The tests for unchanged operations and the cost checks read the original JAX physics from a fixed Git commit.
+For a shallow clone, fetch that commit first. To run a comparison outside pytest, extract the same package.
+
+```bash
+revision=004bdd89464abc8d7075b94648782acbbae68279
+git cat-file -e "$revision" || git fetch --depth=1 origin "$revision"
+export SIM_REFERENCE="$(mktemp -d)"
+git archive "$revision:src/evolutionary_neural_networks/matter" | tar -x -C "$SIM_REFERENCE"
+```
+
+Use a trusted checkout because Python runs code from `SIM_REFERENCE`.
+Set `SIM_BACKEND=jax` before starting Python to run the reference.
+The channel projection experiment uses this checkout to prepare the input velocities.
+The step speed benchmark uses it for the optional JAX support timing.
+
+For a historical comparison, add `--compare-jax` to the [benchmark command](#measure-native-performance).
+The benchmark times both versions only when the results match.
+When they differ, the report records the first difference and gives native timings alone.
+
+The [agent replay](tests/sim/test_agent_io.py) fixes GPU autotuning on both sides of its byte comparison.
+With timing-based autotuning, the compiler can choose different kernels for the same brain calculation.
+The benchmark and training keep the usual compiler settings.
+
+The physics profiler and Gate 5 benchmark accept the library path with `--cuda`.
+Use `--cuda` for the full Sim schedule. Add `--cuda-passes react` to run only contact reactions in CUDA.
+
+With `--compare`, the profiler checks the output against JAX and alternates the timing order.
+The profiler times each pass separately and measures complete scheduled ticks without agents.
+Gate 5 measures full generations with agents. With `--compare`, it checks fitness before each population update.
+
+```bash
+SIM_BACKEND=jax JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py
+JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py --compare --cuda "$ENN_CUDA_LIBRARY"
+SIM_BACKEND=jax JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py
+JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py --compare --cuda "$ENN_CUDA_LIBRARY"
+```
 
 ## Run the 3D physics sandbox
 
