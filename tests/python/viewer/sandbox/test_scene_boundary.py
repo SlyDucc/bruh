@@ -38,6 +38,30 @@ def _wait_for(condition) -> None:
         time.sleep(0.001)
 
 
+def test_reset_reuses_only_the_latest_pristine_preset(chem) -> None:
+    sim = SandboxSimulation(SandboxSimConfig(8, 8, 8, preset="water_cycle", physics_ticks=1), chem=chem)
+    state = sim._state
+    original = state.cells
+    saved = sim.export_scene_bytes()
+    assert sim.step_once()
+    edit = {"op": "paint", "x": 2, "y": 5, "z": 2, "material": chem.names.index("rock")}
+    sim.control({"action": "edit", "edit": edit})
+    sim.import_scene_bytes(sim.export_scene_bytes())
+    sim.reset_state()
+    assert state.cells is original
+    assert sim.export_scene_bytes() == saved
+
+    sim.reset_state(seed=7)
+    assert state.seed == 7
+    sim.reset_state(seed=42)
+    assert state.cells is not original
+    assert sim.export_scene_bytes() == saved
+    state.load_preset("empty", state.grid, 42)
+    assert not np.array_equal(state.cells.material, original.material)
+    state.load_preset("empty", Config(12, 8, 8), 42)
+    assert state.shape == (12, 8, 8)
+
+
 @pytest.mark.parametrize("save", ["export", "snapshot"])
 def test_save_during_a_step_waits_for_the_whole_step(sim, chem, monkeypatch, save) -> None:
     """The save starts after the agents act, and an edit makes the step release its lock before physics."""
