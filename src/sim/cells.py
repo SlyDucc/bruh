@@ -13,6 +13,7 @@ from functools import cache
 import flax.struct
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from sim.chemistry import Chemistry
 from sim.schema.base import GAS
@@ -217,14 +218,24 @@ def _initial_cells(shape: tuple[int, int, int], shell_id: int, air_id: int, star
     )
 
 
+@cache
+def _bf16_gas_factors() -> np.ndarray:
+    """Round the division in float32 before XLA can approximate it and change a pressure refresh decision."""
+    with np.errstate(invalid="ignore"):  # The full bfloat16 range includes signaling NaNs.
+        temp = np.arange(1 << 16, dtype=np.uint16).view(jnp.bfloat16).astype(np.float32)
+        return 293.15 / (np.maximum(temp, -200.0) + 273.15)
+
+
 def effective_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> jax.Array:
     """Return the effective density of cells from material and temperature.
 
     Gas cells scale density by `293.15 / (temp + 273.15)` with temp
     clamped to at least -200 degrees. Other states use density.
     """
-    temp_f32 = temp.astype(jnp.float32)
-    factor = 293.15 / (jnp.maximum(temp_f32, -200.0) + 273.15)
+    if temp.dtype == jnp.bfloat16:
+        factor = jnp.asarray(_bf16_gas_factors())[temp.view(jnp.uint16)]
+    else:
+        factor = 293.15 / (jnp.maximum(temp.astype(jnp.float32), -200.0) + 273.15)
     return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])
 
 
