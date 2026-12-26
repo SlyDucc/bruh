@@ -54,10 +54,10 @@ def _layout(grid: Config, rng: np.random.Generator, n_bricks: int, breach_width:
     approach.update((east - 1, z) for z in range(zb, zb + breach_width))
     near = [(x, z) for (x, z) in open_beds if x >= east - 3 and zb - 2 <= z <= zb + 3 and (x, z) != seed_col]
     rng.shuffle(near)
-    available = [bed for bed in near if bed not in approach]
-    if len(available) < n_bricks:
-        available.extend(bed for bed in open_beds if bed not in near and bed not in approach and bed != seed_col)
-    if len(available) < n_bricks:
+    other = [bed for bed in open_beds if bed not in near and bed != seed_col]
+    extra = [(east - 3, z) for z in range(zc - 2, zc + 2)]
+    bricks = [bed for bed in near + other + extra if bed not in approach][:n_bricks]
+    if len(bricks) < n_bricks:
         raise ValueError(f"garden too small to place {n_bricks} bricks near the breach")
     return {
         "zc": zc,
@@ -65,9 +65,9 @@ def _layout(grid: Config, rng: np.random.Generator, n_bricks: int, breach_width:
         "zb": zb,
         "res_z0": zc - 3,
         "res_z1": zc + 2,
-        "beds": sorted(bed_set),
+        "beds": sorted(bed_set.union(bricks)),
         "spawn": spawn,
-        "bricks": available[:n_bricks],
+        "bricks": bricks,
         "seed_col": seed_col,
     }
 

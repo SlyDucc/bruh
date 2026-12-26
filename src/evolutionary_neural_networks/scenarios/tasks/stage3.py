@@ -92,12 +92,34 @@ def build_stage3_cells(
     return cells, spawn, meta
 
 
+def _flooded(before, after, chem, berm_mask, terrace_mask):
+    """Check transfer across an open berm even when water moves several cells between samples.
+
+    Liquid alone can disappear by evaporation and appear as rain.
+    The combined count can change when vapor drifts over the berm. Check both.
+    """
+    water, vapor = material_id(chem, "water"), material_id(chem, "vapor")
+
+    def crossed(start, end):
+        change = jnp.sum(end, axis=1, dtype=jnp.int32) - jnp.sum(start, axis=1, dtype=jnp.int32)
+        released = jnp.sum(jnp.where(terrace_mask, 0, change)) < 0
+        received = jnp.sum(jnp.where(terrace_mask, change, 0)) > 0
+        return released & received
+
+    start, end = before.material == water, after.material == water
+    liquid = crossed(start, end)
+    total = crossed(start | (before.material == vapor), end | (after.material == vapor))
+    row = after.material[:, 3, :]
+    opened = jnp.any(berm_mask & ((row == water) | (row == material_id(chem, "air"))))
+    arrived = jnp.any(terrace_mask & ~start[:, 3, :] & end[:, 3, :])
+    return opened & liquid & total & arrived
+
+
 def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress):
-    """Credit a berm dig, water beside an opening, a later seed placement and its subsequent sprout.
+    """Credit a berm dig, water transfer to the terrace, a later seed placement and its subsequent sprout.
 
     `before` and `after` are the `Cells` on both sides of one world step.
 
-    Water can reach a diagonal neighbor of the opening within one step.
     Flooding can follow the dig in the same step, but placement needs water in the previous carry.
 
     Follow the placed seed when matter moves it, while it is the only loose seed in the world. Every new plant grows
@@ -107,15 +129,11 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     """
     dug, wet, placed, sprouted, pending = progress
     dig, place, x, y, z, original, deposited = events
-    prior, row = before.material[:, 3, :], after.material[:, 3, :]
-    water = material_id(chem, "water")
     seed = material_id(chem, "seed")
     plant = material_id(chem, "plant")
     earth = (original == material_id(chem, "clay")) | (original == material_id(chem, "soil"))
     dug = dug | jnp.any(dig & earth & (y == 3) & berm_mask[x, z])
-    openings = berm_mask & ((row == water) | (row == material_id(chem, "air")))
-    edge = jax.lax.reduce_window(openings, False, jax.lax.bitwise_or, (3, 3), (1, 1), "SAME")
-    flooded = jnp.any(terrace_mask & edge & (prior != water) & (row == water))
+    flooded = _flooded(before, after, chem, berm_mask, terrace_mask)
     qualified = wet & place & (deposited == seed) & (y == 3) & terrace_mask[x, z]
     was_seed, is_seed = before.material == seed, after.material == seed
     loose, left = jnp.sum(was_seed), jnp.sum(is_seed)

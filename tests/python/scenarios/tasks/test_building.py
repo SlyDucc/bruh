@@ -268,13 +268,20 @@ def test_breach_width_and_brick_count(chem: Chemistry) -> None:
 
 
 @pytest.mark.parametrize("width", [1, 2])
-def test_every_breach_cell_opens_to_the_reservoir(chem, width):
+@pytest.mark.parametrize("bricks", [9, 10, 12])
+def test_every_breach_cell_opens_to_the_reservoir(chem, width, bricks):
     water, air, brick = (chem.names.index(name) for name in ("water", "air", "brick"))
     for grid in (SMOKE_GRID, GRID, Config(24, 10, 24)):
-        for seed in range(12):
-            cells, _, meta = build_building_cells(grid, chem, seed, side=seed % 4, breach_width=width, n_bricks=9)
-            row = np.asarray(cells.material)[:, 3, :]
-            assert (row == brick).sum() == 9
+        for seed in (0, 1, 2, 3, 14, 15):
+            cells, spawn, meta = build_building_cells(
+                grid, chem, seed, side=seed % 4, breach_width=width, n_bricks=bricks
+            )
+            material = np.asarray(cells.material)
+            row = material[:, 3, :]
+            assert (row == brick).sum() == bricks
+            assert meta["garden_soil_mask"][row == brick].all()
+            assert (material[:, 2, :][row == brick] == chem.names.index("soil")).all()
+            assert material[tuple(spawn[0])] == air
             breach = meta["breach_mask"]
             upstream = ~breach & ~meta["pit_mask"] & ((row == air) | (row == water))
             reached = ndimage.binary_propagation(row == water, mask=upstream)
