@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
+from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate.structure import add_connection
@@ -132,6 +132,21 @@ def test_fixed_list_rejects_an_overfull_child_before_scoring(tmp_path):
     assert json.loads((tmp_path / "history.jsonl").read_text())["synapses_max"] == 16
     assert load_genome(tmp_path / "best_genome.npz")[1] == config
     assert not (tmp_path / "population.npz").exists()
+
+
+def test_fixed_list_counts_links_to_a_masked_output_in_a_warm_start(tmp_path):
+    config = matter_brain_config(hidden_max=4, synapse_slots=16, synapse_levels=7)
+    brain = GrowingBrain(config)
+    genome = brain.init(jax.random.PRNGKey(0), None, None)
+    genome["node_mask"] = genome["node_mask"].at[-1].set(0)
+    genome["conn_mask"] = jnp.zeros_like(genome["conn_mask"]).at[-2, :16].set(1).at[-1, 0].set(1)
+    path = save_genome(tmp_path / "initial.npz", genome, config)
+    args = RunOptions(pop=1, seed=9, gens=1, elites=1, mut_std=0.05, eval_every=1, init_genome=path)
+    error = r"active synapses \(17\) exceed GROW_SYNAPSE_SLOTS \(16\)"
+    with pytest.raises(ValueError, match=error):
+        brain.prepare(genome)
+    with pytest.raises(ValueError, match=error):
+        _run(tmp_path / "warm", args)
 
 
 def test_rollout_runs_after_sparse_slots_grow_at_the_same_width():
