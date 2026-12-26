@@ -17,7 +17,7 @@ from evolutionary_neural_networks.brains.mutate.structure import add_connection
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity
+from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity, checked_list_metrics
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
@@ -147,6 +147,19 @@ def test_fixed_list_counts_links_to_a_masked_output_in_a_warm_start(tmp_path):
         brain.prepare(genome)
     with pytest.raises(ValueError, match=error):
         _run(tmp_path / "warm", args)
+
+
+def test_fixed_list_counts_one_connection_beyond_float32_precision():
+    slots = 2**24
+    config = matter_brain_config(hidden_max=4096, synapse_slots=slots, synapse_levels=7)
+    brain = GrowingBrain(config)
+    links = np.zeros((1, brain.m, brain.n_nodes), dtype=bool)
+    links.flat[: slots + 1] = True
+    genomes = {"node_mask": jnp.ones((1, brain.m), bool), "conn_mask": jnp.asarray(links)}
+    with pytest.raises(ValueError, match=r"active synapses \(16777217\) exceed GROW_SYNAPSE_SLOTS \(16777216\)"):
+        checked_list_metrics(genomes, brain.h_max, brain.n_out, slots)
+    metrics = checked_list_metrics(genomes, brain.h_max, brain.n_out, slots + 1)
+    assert metrics["synapses_max"] == slots + 1
 
 
 def test_rollout_runs_after_sparse_slots_grow_at_the_same_width():
