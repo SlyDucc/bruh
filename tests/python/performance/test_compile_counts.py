@@ -66,7 +66,9 @@ def _backend_compiles():
 
 
 @pytest.mark.parametrize(
-    "settings", [{}, {"architecture": "gru"}, {"synapse_levels": 7, "synapse_slots": 32}], ids=["growing", "gru", "list"]
+    "settings",
+    [{}, {"architecture": "gru"}, {"synapse_levels": 7, "synapse_slots": 32}],
+    ids=["growing", "gru", "list"],
 )
 def test_fresh_brains_with_equal_config_reuse_the_population_initializer(settings):
     config = replace(matter_brain_config(hidden_max=2), **settings)
