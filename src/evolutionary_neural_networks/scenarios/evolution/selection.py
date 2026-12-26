@@ -56,7 +56,11 @@ def finalist_fitness(first: np.ndarray, second: np.ndarray, finalists: np.ndarra
     """
     before, after = seeds
     pooled = ((first[finalists] * before + second * after) / (before + after)).astype(np.float32)
-    fitness = np.minimum(first.astype(np.float32), np.nextafter(pooled.min(), np.float32(-np.inf)))
+    # XLA can treat subnormal scores as zero when it sorts the parents.
+    worst = pooled.min()
+    tiny = np.finfo(np.float32).tiny
+    ceiling = -tiny if abs(worst) < tiny else np.nextafter(worst, np.float32(-np.inf))
+    fitness = np.minimum(first.astype(np.float32), ceiling)
     fitness[finalists] = pooled
     return fitness
 
