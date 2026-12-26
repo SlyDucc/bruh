@@ -124,6 +124,36 @@ def test_all_baselines_run_in_every_validation_world():
     assert calls == [("RandomAgent", 1, pairs), ("BlindForager", 16, pairs), ("ReactiveForager", 1, pairs)]
 
 
+@pytest.mark.parametrize(
+    ("mode", "eval_groups", "grid", "copies"),
+    [
+        ("clone", None, Config(12, 10, 12), 4),
+        ("clone", 2, Config(12, 10, 12), 2),
+        ("shared", 2, Config(16, 10, 16), 4),
+    ],
+)
+def test_controls_use_the_validation_grid_and_blind_copy_count(monkeypatch, mode, eval_groups, grid, copies):
+    calls = []
+
+    def episode(self, brain, genomes, pairs):
+        shape = (genomes["target_rgb"] if isinstance(genomes, dict) else genomes).shape[:2]
+        calls.append((type(brain).__name__, self._cfg.grid, self._cfg.max_agents, shape))
+        return np.zeros((len(pairs), *shape)), None
+
+    monkeypatch.setattr(foraging.ForagingEvaluator, "episode", episode)
+    monkeypatch.setattr(foraging, "stage_context", lambda *args, **fields: SimpleNamespace(**fields))
+    args = _options(
+        pop=8, agents_per_world=2, grid=(12, 10, 12), eval_grid=(16, 10, 16), eval_mode=mode, eval_groups=eval_groups
+    )
+    ctx = foraging.setup(args, "chem")
+    assert ctx.groups == 4 and ctx.evaluator._cfg.grid == Config(12, 10, 12)
+    assert calls == [
+        ("RandomAgent", grid, 2, (1, 2)),
+        ("BlindForager", grid, 2, (copies, 2)),
+        ("ReactiveForager", grid, 2, (1, 2)),
+    ]
+
+
 def test_setup_wires_the_worlds_of_each_phase(monkeypatch):
     monkeypatch.setattr(foraging, "ForagingEvaluator", _Worlds)
     monkeypatch.setattr(foraging, "make_brain", lambda config: None)

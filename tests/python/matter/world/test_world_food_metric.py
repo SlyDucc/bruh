@@ -2,8 +2,7 @@
 
 All cases run one `canonical_step_logit` step (session fixture: 8x8x8, 2 agents,
 1 physics tick, genome rows emitted as logits). The metric is read in the action
-phase, before the physics tick runs, so one tick keeps both readings. Agent 0 is
-the subject and agent 1 is a dead idle bystander. Eating fruit at full energy
+phase, before the physics tick runs, so one tick keeps both readings. Eating fruit at full energy
 still reports the full 60 (the catalog fruit energy, flag independent). Eating
 rot reports zero.
 """
@@ -77,9 +76,46 @@ def test_fruit_energy_gain(chem, canonical_logit_brain, canonical_step_logit, en
         [True, False],
     )
     assert metrics["food_eaten"].shape == (2,)
-    assert float(metrics["food_eaten"][0]) == pytest.approx(60.0, abs=1e-4)
+    np.testing.assert_array_equal(metrics["food_eaten"], [60.0, 0.0])
     np.testing.assert_allclose(metrics["food_energy_gain"], [gain, 0.0], atol=1e-4)
     assert float(new_state.bodies.energy[0]) == pytest.approx(energy + gain)
+
+
+def test_failed_bites_earn_no_food(chem, canonical_logit_brain, canonical_step_logit) -> None:
+    """Eating air and walking both incur costs that can leave a positive rounding error."""
+    walk = np.zeros(13, dtype=np.float32)
+    walk[1] = 1.0
+    _state, _genomes, after, metrics = _run_one(
+        canonical_step_logit,
+        chem,
+        canonical_logit_brain,
+        {(1, 1, 2): "rock", (2, 1, 1): "rock"},
+        [_eat_logits(), walk],
+        [100.0, 100.0],
+        [100.0, 100.0],
+        [True, True],
+    )
+    np.testing.assert_allclose(after.bodies.energy, [99.65, 99.4])
+    np.testing.assert_array_equal(metrics["food_eaten"], [0.0, 0.0])
+
+
+def test_only_the_winner_gets_the_fruit(chem, canonical_logit_brain, canonical_step_logit) -> None:
+    """Two agents eat the same target in one step."""
+    turn_aim = _eat_logits()
+    turn_aim[5] = 1.0
+    _state, _genomes, after, metrics = _run_one(
+        canonical_step_logit,
+        chem,
+        canonical_logit_brain,
+        {(1, 1, 2): "rock", (2, 1, 1): "rock", (2, 2, 2): "fruit"},
+        [_eat_logits(), turn_aim],
+        [100.0, 100.0],
+        [100.0, 100.0],
+        [True, True],
+    )
+    winner = np.argmax(after.bodies.energy)
+    assert float(after.bodies.energy[winner]) == 150.0
+    np.testing.assert_array_equal(metrics["food_eaten"], np.where(np.arange(2) == winner, 60.0, 0.0))
 
 
 def test_rot_reports_zero_food(chem, canonical_logit_brain, canonical_step_logit) -> None:

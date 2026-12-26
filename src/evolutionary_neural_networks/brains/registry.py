@@ -39,7 +39,8 @@ def make_mutator(config: BrainConfig, *, scale_connections: bool = False, effect
         keys = jax.random.split(rng, len(names))
         noise = {name: std * jax.random.normal(key, genome[name].shape) for name, key in zip(names, keys, strict=True)}
         scale = 1.0 if limit is None else limit(genome, noise)
-        return {**genome, **{name: genome[name] + scale * noise[name] for name in names}}
+        updated = {name: (genome[name] + scale * noise[name]).astype(genome[name].dtype) for name in names}
+        return {**genome, **updated}
 
     return mutate
 

@@ -14,10 +14,7 @@ inline constexpr int kBaseScalars = 16;
 
 SIM_HD inline void material_features(const ReadScene& scene, int material, uint8_t moisture, float* values) {
   constexpr float kScale = 1.f / 255.f;
-  // A single patch rounds the moisture term before applying it to the color.
-  const float lightness = scene.env.agents == 1 && scene.env.grid.worlds == 1
-                              ? 1.f - 0.35f * (moisture * kScale)
-                              : scene.env.chem.multiply_add(-0.35f, moisture * kScale, 1.f);
+  const float lightness = scene.env.chem.multiply_add(-0.35f, moisture * kScale, 1.f);
   for (int i = 0; i < 3; ++i) values[i] = (scene.env.tables.color[material * 3 + i] * kScale) * lightness;
   values[3] = scene.env.chem.state[material] * (1.f / 3.f);
   values[4] = log_density(scene.env.chem.density[material]);
@@ -82,10 +79,7 @@ inline void pool(const ReadScene& scene, const Frame& frame, int tile, float* ou
   Reading sum;
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
-      Reading row;
-      auto& accumulator = scene.env.grid.worlds == 1 ? row : sum;
-      for (int k = 0; k < 3; ++k) accumulator.add(patch_cell(scene, frame, f + i, u + j, r + k, counts));
-      if (scene.env.grid.worlds == 1) sum.add(row);
+      for (int k = 0; k < 3; ++k) sum.add(patch_cell(scene, frame, f + i, u + j, r + k, counts));
     }
   }
   for (int c = 0; c < kSpatialChannels; ++c) {

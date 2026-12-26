@@ -362,3 +362,10 @@ def test_finalists_pool_every_world_equally_and_outrank_the_rest():
     np.testing.assert_allclose(fitness[:3], [1.0, 6.0, 5.0])
     assert fitness[3] < fitness[0] and np.isfinite(fitness).all()
     assert top_genomes(fitness, 3).tolist() == [1, 2, 0]
+
+
+def test_zero_score_finalist_still_outranks_a_genome_that_did_not_advance():
+    """Genome 1 wins screening, then loses the same amount on the extra world."""
+    scores = finalist_fitness(np.array([0.0, 0.5]), np.array([-0.5]), np.array([1]), (1, 1))
+    _, kept = evolve_with_elites({"w": jnp.zeros((2, 1))}, scores, jax.random.PRNGKey(0), 1, 0.0)
+    assert kept.tolist() == [1]

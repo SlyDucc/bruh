@@ -203,6 +203,22 @@ def test_stage1_cli_refuses_options_that_would_be_ignored(capsys, argv, message)
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("race", "flag", "minimum"),
+    [
+        (["--paired-gate"], "--seeds", 16),
+        (["--paired-gate", "--min-swap-worlds", "4"], "--seeds", 4),
+        (["--finalists", "16", "--seeds", "32"], "--finalist-seeds", 16),
+    ],
+)
+def test_single_elite_needs_enough_worlds_for_a_swap_in_one_generation(capsys, race, flag, minimum):
+    with pytest.raises(SystemExit):
+        stage1.parse_args([*race, "--elites", "1", flag, str(minimum - 1)])
+    assert f"{flag} {minimum}" in capsys.readouterr().err
+    assert stage1.parse_args([*race, "--elites", "1", flag, str(minimum)]).elites == 1
+    assert stage1.parse_args([*race, "--elites", "2", flag, "1"]).elites == 2
+
+
 def test_skipped_baselines_leave_the_controls_empty(monkeypatch):
     monkeypatch.setattr(foraging, "_baselines", lambda *_: pytest.fail("baselines ran"))
     ctx = stage1._setup(

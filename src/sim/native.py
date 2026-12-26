@@ -71,12 +71,17 @@ _cuda_library = None
 _tables = ()
 
 
-def _targets(library, platform):
-    for name in ("sim_ticks", "sim_pipe", "sim_reset", "sim_step", "bruh_observe"):
-        symbol = getattr(library, f"{name}_{platform.lower()}")
-        jax.ffi.register_ffi_target(name, jax.ffi.pycapsule(symbol), platform=platform)
-    if platform == "CUDA":
-        jax.ffi.register_ffi_target("enn_downhill", jax.ffi.pycapsule(library.enn_downhill), platform=platform)
+def _targets(library, *platforms):
+    # Resolve every symbol before changing JAX's process-wide registry.
+    targets = {}
+    for platform in platforms:
+        for name in ("sim_ticks", "sim_pipe", "sim_reset", "sim_step", "bruh_observe"):
+            symbol = getattr(library, f"{name}_{platform.lower()}")
+            targets[platform, name] = jax.ffi.pycapsule(symbol)
+        if platform == "CUDA":
+            targets[platform, "enn_downhill"] = jax.ffi.pycapsule(library.enn_downhill)
+    for (platform, name), capsule in targets.items():
+        jax.ffi.register_ffi_target(name, capsule, platform=platform)
 
 
 def register(path: str | Path) -> None:
@@ -95,11 +100,13 @@ def register(path: str | Path) -> None:
     library.sim_agent_workspace.restype = ctypes.c_size_t
     library.sim_body_options.restype = ctypes.c_char_p
     library.sim_body_tables.restype = ctypes.c_char_p
-    _tables = tuple(library.sim_tables().decode("ascii").split())
-    _targets(library, "cpu")
+    tables = tuple(library.sim_tables().decode("ascii").split())
     if hasattr(library, "sim_ticks_cuda"):
-        _targets(library, "CUDA")
+        _targets(library, "cpu", "CUDA")
         _cuda_library = library
+    else:
+        _targets(library, "cpu")
+    _tables = tables
     _library = library
 
 
@@ -109,9 +116,16 @@ def register_cuda_backend(library):
     if _library is None:
         register(library._name)
     elif _cuda_library is None:
-        library.sim_tables.restype = ctypes.c_char_p
-        if tuple(library.sim_tables().decode("ascii").split()) != _tables:
-            raise ValueError("CPU and CUDA catalog layouts differ")
+        # Python packs every device's inputs in the CPU library's declaration order.
+        for field, label in (
+            ("sim_tables", "catalog"),
+            ("sim_body_tables", "body table"),
+            ("sim_body_options", "body option"),
+        ):
+            layout = getattr(library, field)
+            layout.restype = ctypes.c_char_p
+            if layout().split() != getattr(_library, field)().split():
+                raise ValueError(f"CPU and CUDA {label} layouts differ")
         _targets(library, "CUDA")
         _cuda_library = library
     elif library._name != _cuda_library._name:
