@@ -7,6 +7,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from sim.cells import Config
 from sim.chemistry import compile_catalog
 
@@ -30,10 +32,11 @@ def replay(lower, cfg, *inputs):
     return result
 
 
-@pytest.mark.parametrize(("ticks", "fluid"), [(1, False), (4, False), (1, True)])
-def test_agent_replay(ticks, fluid):
-    from evolutionary_neural_networks.brains.growing import GrowingBrain
-    from evolutionary_neural_networks.brains.io import matter_brain_config
+@pytest.mark.parametrize(
+    ("architecture", "ticks", "fluid"),
+    [(name, 1, False) for name in ARCHITECTURES] + [("growing", 4, False), ("growing", 1, True)],
+)
+def test_agent_replay(architecture, ticks, fluid):
     from evolutionary_neural_networks.matter.world import WorldConfig, advance_world, init_world
     from evolutionary_neural_networks.matter.world.step import observe_world
     from evolutionary_neural_networks.scenarios.stage_common import random_population
@@ -41,7 +44,7 @@ def test_agent_replay(ticks, fluid):
 
     chem = compile_catalog()
     cfg = WorldConfig(grid=Config(16, 12, 16), max_agents=4, physics_ticks=ticks, fluid_flow=fluid)
-    brain = GrowingBrain(matter_brain_config())
+    brain = make_brain(matter_brain_config(architecture=architecture))
     genomes = random_population(brain, cfg.max_agents, 0)
     states = []
     for seed in (1000, 1001):
@@ -56,7 +59,7 @@ def test_agent_replay(ticks, fluid):
             after, food, logits, actions = advance_world(
                 s, genes, chem, brain, config, rate_tick=t * ticks, record_events=True
             )
-            return after, (obs, food, logits, actions, after.last_reward_delta)
+            return after, (obs, food, logits, actions, after.last_reward_delta, after.cells, after.bodies)
 
         return jax.lax.scan(step, state, jnp.arange(16, dtype=jnp.int32))
 
