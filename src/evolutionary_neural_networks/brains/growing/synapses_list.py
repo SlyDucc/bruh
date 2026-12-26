@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import jax
 import jax.numpy as jnp
 from jax.core import Tracer
 
@@ -20,9 +21,21 @@ def check_list_capacity(active: int, slots: int) -> None:
         raise ValueError(f"active synapses ({active}) exceed GROW_SYNAPSE_SLOTS ({slots})")
 
 
-def list_node_mask(node_mask, h_max: int):
+def _list_masks(node_mask, conn_mask, h_max: int, inputs):
     """The brain always activates output nodes, even when a saved genome masks them."""
-    return (jnp.asarray(node_mask) > 0.5).at[..., h_max:].set(True)
+    nodes = (jnp.asarray(node_mask) > 0.5).at[..., h_max:].set(True)
+    sources = jnp.concatenate([inputs, nodes], axis=-1)
+    return (conn_mask > 0.5) & nodes[..., :, None] & sources[..., None, :], nodes
+
+
+@jax.jit(static_argnums=2)
+def fixed_list_size(node_mask, conn_mask, n_out: int):
+    """Count the links the quantized list will pack. A float32 count can miss an extra link above 2**24."""
+    h_max = node_mask.shape[-1] - n_out
+    n_in = conn_mask.shape[-1] - node_mask.shape[-1]
+    inputs = jnp.ones((*node_mask.shape[:-1], n_in), jnp.bool_)
+    links, nodes = _list_masks(node_mask, conn_mask, h_max, inputs)
+    return links.sum(axis=(-2, -1)), nodes[..., :h_max].sum(axis=-1)
 
 
 def synapse_list(brain, genome: dict) -> dict:
@@ -32,12 +45,10 @@ def synapse_list(brain, genome: dict) -> dict:
     The stage checks fixed lists and sizes floating-point lists before a traced rollout.
     See tests/python/scenarios/evolution/test_growth.py.
     """
-    node_b = list_node_mask(genome["node_mask"], brain.h_max)
     inputs = _input_source_mask(
         brain.n_in, None if brain.levels else genome.get("ret_mask"), brain.n_spatial, jnp.bool_
     )
-    src_b = jnp.concatenate([inputs, node_b])
-    mask = (genome["conn_mask"] > 0.5) & node_b[:, None] & src_b[None, :]
+    mask, _ = _list_masks(genome["node_mask"], genome["conn_mask"], brain.h_max, inputs)
     active = mask.sum()
     if not isinstance(active, Tracer):
         check_list_capacity(int(active), brain.slots)

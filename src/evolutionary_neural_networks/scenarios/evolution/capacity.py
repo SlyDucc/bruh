@@ -7,15 +7,15 @@ import jax
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
-from evolutionary_neural_networks.brains.growing.synapses_list import check_list_capacity, list_node_mask
+from evolutionary_neural_networks.brains.growing.synapses_list import check_list_capacity, fixed_list_size
 from evolutionary_neural_networks.brains.registry import make_brain, network_size
-from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
+from evolutionary_neural_networks.scenarios.stage_common import capacity_from_counts
 
 
 def checked_list_metrics(genomes, h_max: int, n_out: int, slots: int) -> dict:
     """Check fixed lists before tracing and reuse the same counts for the generation history."""
-    nodes = list_node_mask(genomes["node_mask"], h_max)
-    metrics = capacity_metrics({**genomes, "node_mask": nodes}, h_max, n_out=n_out)
+    counts = fixed_list_size(genomes["node_mask"], genomes["conn_mask"], n_out)
+    metrics = capacity_from_counts(genomes, h_max, *counts)
     check_list_capacity(int(metrics["synapses_max"]), slots)
     return metrics
 
