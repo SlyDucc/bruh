@@ -119,7 +119,9 @@ def resolve_step(
     The default snapshot holds cells, bodies and expected costs before physics. Set `snapshot=False` to
     avoid a second grid copy. When requested, action events always come last.
     """
-    if _native(state, chem):
+    passes = configured_passes(config.move_capacity, config.cuda_passes)
+    # Sparse movement needs the batch-wide overflow decision in the movement pass.
+    if config.move_capacity is None and _native(state, chem):
         result = environment.step(
             state, logits, chem, config, rate_tick, static_rate_mod, snapshot=snapshot, record_events=record_events
         )
@@ -135,7 +137,7 @@ def resolve_step(
         acted.physics_key,
         state.tick,
         config.physics_ticks,
-        passes=configured_passes(config.move_capacity, config.cuda_passes),
+        passes=passes,
         rates=rates,
         rate_tick=rate_tick,
         static_sched_mod=static_rate_mod,

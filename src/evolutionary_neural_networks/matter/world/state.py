@@ -7,6 +7,7 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.core import Tracer
 
 from sim.cells import Cells, Config, initial_cells
 from sim.chemistry import Chemistry
@@ -94,7 +95,10 @@ def _reset(config, chem, brain, key, spawn_pos, cells, tick):
     if cells is not None and config.fluid_flow and tick is None:
         cells = enable_flow(cells, chem)
     if supported(cells, chem, key):
-        frame, _ = environment.reset(config, chem, key, spawn_pos, cells, tick)
+        frame, failed = environment.reset(config, chem, key, spawn_pos, cells, tick)
+        if spawn_pos is None and not isinstance(failed, Tracer) and failed:
+            # Recover the original floor capacity error only for failed eager placements.
+            _default_positions(frame.cells, chem, count)
         return WorldState(brain_carry=brain_carry, **frame._asdict())
     if cells is None:
         cells = initial_cells(config.grid, chem)
