@@ -107,14 +107,19 @@ jobs:
             -DSIM_VERIFY_CONTRACTS=ON -DCMAKE_PREFIX_PATH="$z3"
           cmake --build build/sensors --parallel 2 --target senses_test senses_proofs
           ctest --test-dir build/sensors --output-on-failure
-      - name: Compare native physics and agent outputs with JAX
+      - name: Check native schedules, world independence, and agent outputs
         run: .venv/bin/python -m pytest tests/sim
+      - name: Check irrigation and dam flow with and without evaporation
+        run: >-
+          .venv/bin/python -m pytest --runslow
+          tests/python/matter/test_scripted.py::test_chain_agent_digs_and_floods_stage3_worlds_slow
+          tests/python/scenarios/tasks/test_building.py::test_single_breach_plug_keeps_water_out_of_pit
       - name: Check replay without fused multiply-add
         env:
           XLA_FLAGS: --xla_cpu_max_isa=SSE4_2
         run: >-
-          .venv/bin/python -m pytest tests/sim/test_native.py
-          -k "tick_replay or scheduled_batch or charge_rounding or pipe_motion"
+          .venv/bin/python -m pytest tests/sim/test_native.py tests/sim/test_flow.py tests/sim/test_shared_flow.py
+          -k "tick_replay or scheduled_batch or charge_rounding or pipe_motion or test_flow or test_shared_flow"
 
   test:
     needs: changes

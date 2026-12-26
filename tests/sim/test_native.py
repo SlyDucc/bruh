@@ -1,4 +1,4 @@
-"""Exercise the agent-facing API against JAX with all cell fields and independent keys."""
+"""Exercise the native API with independent schedules, cell fields and per-world keys."""
 
 import dataclasses
 import hashlib
@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from _sim_replay import SPLIT_PASSES
 
 from sim.cells import Config, initial_cells
 from sim.chemistry import compile_catalog
@@ -49,7 +50,7 @@ def compare(got, expected, context):
             raw = np.dtype(f"u{a.itemsize}")
             diff = a.view(raw) != b.view(raw)
             i = tuple(int(n) for n in np.argwhere(diff)[0])
-            raise AssertionError(f"{context}, {field.name}{i}: native {a[i]}, JAX {b[i]}, {diff.sum()} differences")
+            raise AssertionError(f"{context}, {field.name}{i}: got {a[i]}, expected {b[i]}, {diff.sum()} differences")
 
 
 def test_comparison_detects_every_field(chem):
@@ -91,15 +92,45 @@ def test_standalone_replay(chem, monkeypatch):
     assert digest(end) == "086d058b8c598acd2a0d3887008a22b13d439813277226b697d3411378f03659"
 
 
-def paired(fn, *args, expect_native=True):
+def paired(fn, *args):
+    """Check operations whose rules are unchanged against the archived implementation."""
     from sim import native
 
     with native.reference():
         reference = jax.jit(lambda *a: fn(*a)).lower(*args)
     candidate = jax.jit(fn).lower(*args)
-    assert ("sim_ticks" in candidate.as_text()) == expect_native
+    assert "@sim_ticks" in candidate.as_text()
     assert all(name not in reference.as_text() for name in ("sim_ticks", "sim_pipe"))
     return candidate.compile(), reference.compile()
+
+
+def scheduled(fn, *args):
+    """Compare the native scheduler with the caller applying the same passes individually."""
+    reference = jax.jit(lambda *a: fn(*a, passes=SPLIT_PASSES)).lower(*args)
+    candidate = jax.jit(lambda *a: fn(*a, passes=DEFAULT_PASSES)).lower(*args)
+    assert candidate.as_text().count("@sim_ticks") == 1
+    assert reference.as_text().count("@sim_ticks") > 1
+    return candidate.compile(), reference.compile()
+
+
+def by_world(fn, cells, keys, phases, *args):
+    """Check vectorized calls against independent dispatches, including every parcel field."""
+    axes = (None, 0, 0) + (None,) * len(args)
+    together = jax.jit(jax.vmap(fn, axes)).lower(cells, keys, phases, *args)
+    assert together.as_text().count("@sim_ticks") == 1
+
+    def individual(c, k, p, *shared):
+        return jax.lax.map(lambda pair: fn(c, *pair, *shared), (k, p))
+
+    expected = jax.jit(individual)(cells, keys, phases, *args)
+    return together.compile()(cells, keys, phases, *args), expected
+
+
+def pass_outputs(fn, one, inputs):
+    if fn is DEFAULT_PASSES[0]:
+        return by_world(one, *inputs)
+    candidate, reference = paired(jax.vmap(one, (None, 0, 0)), *inputs)
+    return candidate(*inputs), reference(*inputs)
 
 
 @pytest.mark.parametrize("fn", DEFAULT_PASSES, ids=lambda fn: fn.__name__)
@@ -112,8 +143,8 @@ def test_each_pass(chem, fn):
         return run_tick(c, chem, key, tick, passes=(fn,))
 
     inputs = cells, keys, phases
-    candidate, reference = paired(jax.vmap(one, (None, 0, 0)), *inputs)
-    compare(candidate(*inputs), reference(*inputs), f"seed=92 {fn.__name__} world=phase")
+    actual, expected = pass_outputs(fn, one, inputs)
+    compare(actual, expected, f"seed=92 {fn.__name__} world=phase")
 
 
 def test_tick_replay(chem):
@@ -121,10 +152,13 @@ def test_tick_replay(chem):
     cells = jax.tree.map(lambda *xs: jnp.stack(xs), *(world(chem, s) for s in [4, 8, 15]))
     ticks = jnp.asarray([3, 8, 11], jnp.int32)
 
-    def one(c, k, t):
-        return run_tick(c, chem, k, t, rates=DEFAULT_PASS_RATES, rate_tick=t + 2)
+    def batch(c, k, t, passes):
+        def one(state, key, tick):
+            return run_tick(state, chem, key, tick, passes, rates=DEFAULT_PASS_RATES, rate_tick=tick + 2)
 
-    candidate, reference = paired(jax.vmap(one), cells, keys, ticks)
+        return jax.vmap(one)(c, k, t)
+
+    candidate, reference = scheduled(batch, cells, keys, ticks)
     for off in range(10):
         expected = reference(cells, keys, ticks + off)
         actual = candidate(cells, keys, ticks + off)
@@ -136,21 +170,21 @@ def test_tick_replay(chem):
 def test_scheduled_batch(chem):
     args = world(chem).replace(moisture=None, dig_progress=None), jax.random.split(jax.random.key(9), 2)
 
-    def many(c, k):
-        return run_ticks(c, chem, k, 5, 9, rates=DEFAULT_PASS_RATES, rate_tick=8)
+    def many(c, keys, passes):
+        return jax.vmap(lambda k: run_ticks(c, chem, k, 5, 9, passes, rates=DEFAULT_PASS_RATES, rate_tick=8))(keys)
 
-    candidate, reference = paired(jax.vmap(many, (None, 0)), *args)
+    candidate, reference = scheduled(many, *args)
     actual = candidate(*args)
     compare(actual, reference(*args), "seed=9, tick=5..13, schedule=8..16")
     compare(candidate(args[0], args[1][::-1]), jax.tree.map(lambda a: a[::-1], actual), "permuted worlds")
 
 
 def test_dynamic_count_and_rates(chem):
-    def simulate(c, key, count, rates):
-        return run_ticks(c, chem, key, 12, count, rates=rates, rate_tick=3, select_rates=True)
+    def simulate(c, key, count, rates, passes):
+        return run_ticks(c, chem, key, 12, count, passes, rates=rates, rate_tick=3, select_rates=True)
 
     args = world(chem), jax.random.key(191), jnp.int32(3), jnp.array(DEFAULT_PASS_RATES, dtype=jnp.int32)
-    candidate, reference = paired(simulate, *args)
+    candidate, reference = scheduled(simulate, *args)
     compare(candidate(*args), reference(*args), "seed=191 dynamic count and rates")
     compare(candidate(*args[:2], jnp.int32(0), args[-1]), args[0], "zero ticks")
 
@@ -160,11 +194,11 @@ def test_fluid_tick(chem):
     cells = enable_flow(world(chem, grid=grid), chem)
     keys = jax.random.split(jax.random.key(48), 2)
 
-    def tick(c, k, t):
-        return run_tick(c, chem, k, t, rates=DEFAULT_PASS_RATES)
+    def tick(c, k, t, passes):
+        return jax.vmap(lambda s, key: run_tick(s, chem, key, t, passes, rates=DEFAULT_PASS_RATES))(c, k)
 
     state = jax.tree.map(lambda a: jnp.stack([a, a]), cells)
-    candidate, reference = paired(jax.vmap(tick, (0, 0, None)), state, keys, jnp.int32(0))
+    candidate, reference = scheduled(tick, state, keys, jnp.int32(0))
     for t in range(9):
         args = state, keys, jnp.int32(t)
         expected = reference(*args)
@@ -223,16 +257,17 @@ def test_direct_pass(chem, fn):
         return fn(c, chem, key, phase)
 
     inputs = world(chem), jax.random.split(jax.random.key(91), 3), jnp.array([-1, 4, 9], jnp.int32)
-    candidate, reference = paired(jax.vmap(one, (None, 0, 0)), *inputs)
-    compare(candidate(*inputs), reference(*inputs), f"seed=91 {fn.__name__} direct")
+    actual, expected = pass_outputs(fn, one, inputs)
+    compare(actual, expected, f"seed=91 {fn.__name__} direct")
 
 
 def test_direct_flow(chem):
     from sim.fluids.flow import flow_pass
 
-    inputs = enable_flow(world(chem), chem), jax.random.key(123), jnp.int32(7)
-    candidate, reference = paired(lambda c, k, p: flow_pass(c, chem, k, p), *inputs)
-    compare(candidate(*inputs), reference(*inputs), "seed=123 direct flow")
+    cells = enable_flow(world(chem), chem)
+    keys = jax.random.split(jax.random.key(123), 9)
+    actual, expected = by_world(lambda c, k, p: flow_pass(c, chem, k, p), cells, keys, jnp.arange(9))
+    compare(actual, expected, "seed=123 direct flow")
 
 
 def test_deep_light(chem):
@@ -278,52 +313,6 @@ def test_fallback_for_nonstandard_fields(chem):
     cells = cells.replace(temp=cells.temp.astype(jnp.float32))
     lowered = jax.jit(lambda c: run_tick(c, chem, jax.random.key(0), 0, passes=DEFAULT_PASSES[3:4])).lower(cells)
     assert "sim_ticks" not in lowered.as_text()
-
-
-@pytest.mark.parametrize("iterations", [0, 1, 2, 4, 16])
-@pytest.mark.parametrize("fixed_grid", [False, True])
-def test_project_velocity(chem, iterations, fixed_grid):
-    from sim.fluids.pressure import project_velocity
-
-    cells = world(chem)
-    materials = jnp.array([chem.names.index(name) for name in ("air", "water", "steam", "oil", "rock")], jnp.uint8)
-    cells = cells.replace(material=materials[cells.material % len(materials)])
-    rng = np.random.default_rng(244)
-    shape = cells.material.shape
-    velocity = jnp.asarray(rng.uniform(-1, 1, size=(2, 3, *shape)), jnp.float32)
-    pressure = jnp.asarray(rng.uniform(0, 200, size=(2, *shape)), jnp.float32)
-    thresholds = jnp.asarray(rng.uniform(0, 1, size=velocity.shape), jnp.float32)
-
-    def project(c, v, p, cap):
-        return project_velocity(cells if fixed_grid else c, chem, v, p, iterations, interface_pa=cap)
-
-    for fn, args in (
-        (project, (cells, velocity[0], pressure[0], thresholds[0])),
-        (jax.vmap(project, (None, 0, 0, 0)), (cells, velocity, pressure, thresholds)),
-    ):
-        candidate, reference = paired(fn, *args, expect_native=iterations > 1)
-        for a, b in zip(candidate(*args), reference(*args), strict=True):
-            np.testing.assert_array_equal(a.view(jnp.uint32), b.view(jnp.uint32))
-
-
-@pytest.mark.parametrize("interface", [False, True])
-def test_shared_pressure_faces(chem, interface):
-    from sim.fluids.pressure import project_velocity
-
-    grid = (8, 8, 8)
-    cells = initial_cells(Config(*grid), chem)
-    rng = np.random.default_rng(237)
-    velocity = jnp.asarray(rng.uniform(-2, 2, size=(3, *grid)), jnp.float32)
-    pressure = jnp.asarray(rng.uniform(-100, 100, size=(4, *grid)), jnp.float32)
-    threshold = jnp.asarray(rng.uniform(0, 1, size=velocity.shape), jnp.float32)
-
-    def solve(c, v, p, cap):
-        return project_velocity(c, chem, v, p, 16, interface_pa=cap if interface else None)
-
-    args = cells, velocity, pressure, threshold
-    candidate, reference = paired(jax.vmap(solve, (None, None, 0, None)), *args)
-    for a, b in zip(candidate(*args), reference(*args), strict=True):
-        np.testing.assert_array_equal(a.view(jnp.uint32), b.view(jnp.uint32))
 
 
 @pytest.mark.parametrize("separate_reload", [False, True])
@@ -441,7 +430,7 @@ def test_column_pressure_support(chem):
     ],
 )
 def test_pipe_motion(chem, grid, batch):
-    from sim import native
+    """No other world in a batch can change the contents or momentum of this pipe."""
     from sim.fluids import initial_pipe_flow, pipe_flow_pass
 
     material = jnp.full(grid, chem.names.index("rock"), jnp.uint8)
@@ -455,21 +444,19 @@ def test_pipe_motion(chem, grid, batch):
     def step(c, h):
         return pipe_flow_pass(c, chem, h)
 
-    if batch is None:
-        cells = filled_pipe(85)
-        history = initial_pipe_flow(cells)
-    else:
-        cells = jax.tree.map(lambda *xs: jnp.stack(xs), *(filled_pipe(85 + i) for i in range(batch)))
-        history = jax.vmap(initial_pipe_flow)(cells)
-        step = jax.vmap(step)
+    count = 1 if batch is None else batch
+    cells = jax.tree.map(lambda *xs: jnp.stack(xs), *(filled_pipe(85 + i) for i in range(count)))
+    history = jax.vmap(initial_pipe_flow)(cells)
+    together = jax.jit(jax.vmap(step)).lower(cells, history)
+    assert "@sim_pipe" in together.as_text()
+    candidate = together.compile()
 
-    with native.reference():
-        old = jax.jit(lambda c, h: step(c, h)).lower(cells, history)
-    new = jax.jit(step).lower(cells, history)
-    assert "sim_pipe" in new.as_text() and "sim_pipe" not in old.as_text()
-    candidate, reference = new.compile(), old.compile()
+    @jax.jit
+    def individual(c, h):
+        return jax.lax.map(lambda pair: step(*pair), (c, h))
+
     for i in range(8):
-        expected, motion = reference(cells, history)
+        expected, motion = individual(cells, history)
         cells, history = candidate(cells, history)
         compare(cells, expected, f"seed=85 grid={grid} batch={batch} pipe cells step={i}")
         compare(history, motion, f"seed=85 grid={grid} batch={batch} pipe history step={i}")
@@ -517,12 +504,15 @@ def test_movement_options(chem, powders_only, blocked):
         return move_pass(c, chem, k, t, powders_only=powders_only, blocked=mask if blocked else None)
 
     args = cells, jax.random.split(jax.random.key(212), 8), jnp.arange(8), mask
-    candidate, reference = paired(jax.vmap(one, (None, 0, 0, None)), *args)
-    compare(candidate(*args), reference(*args), f"movement seed=212 powders={powders_only} blocked={blocked}")
+    actual, expected = by_world(one, *args)
+    compare(actual, expected, f"movement seed=212 powders={powders_only} blocked={blocked}")
+    if blocked:
+        locked = np.asarray(cells.material)[mask]
+        np.testing.assert_array_equal(np.asarray(actual.material)[:, mask], np.broadcast_to(locked, (8, len(locked))))
 
 
 def test_sparse_overflow(chem):
-    from sim.physics.move import sparse_move_batch
+    from sim.physics.move import move_pass, sparse_move_batch
 
     cells = initial_cells(Config(6, 6, 6), chem)
     cells = jax.tree.map(lambda a: jnp.stack([a, a]), cells)
@@ -532,18 +522,18 @@ def test_sparse_overflow(chem):
 
     keys = jax.random.split(jax.random.key(535), 2)
     phases = jnp.zeros(2, jnp.int32)
-    candidate, reference = paired(many, cells, keys, phases)
+    candidate = jax.jit(many)
+    dense = jax.jit(jax.vmap(lambda c, k, p: move_pass(c, chem, k, p)))
     for count in range(3):
         state = cells.replace(material=cells.material.at[:count, 2, 3, 2].set(chem.names.index("water")))
         args = state, keys, phases
         new, fallback = candidate(*args)
-        old, expected = reference(*args)
-        assert bool(fallback) == bool(expected) == (count > 1)
-        compare(new, old, f"sparse seed=535 blocks={count}")
+        assert bool(fallback) == (count > 1)
+        compare(new, dense(*args), f"sparse seed=535 blocks={count}")
     args = cells, keys, jnp.array([1, 2], jnp.int32)
     new, fallback = candidate(*args)
     assert bool(fallback)
-    compare(new, reference(*args)[0], "sparse seed=535 different phases")
+    compare(new, dense(*args), "sparse seed=535 different phases")
 
 
 @pytest.mark.parametrize("grid", [(34, 8, 38), (8, 36, 6)])
@@ -552,32 +542,32 @@ def test_large_support_and_movement(chem, grid):
     keys = jax.random.split(jax.random.key(77), 8)
     phases = jnp.arange(8, dtype=jnp.int32)
 
-    def one(c, k, t):
-        return run_tick(c, chem, k, t, passes=DEFAULT_PASSES[:2])
+    def batch(c, keys, phases, passes):
+        return jax.vmap(lambda k, t: run_tick(c, chem, k, t, passes=passes[:2]))(keys, phases)
 
     inputs = cells, keys, phases
-    candidate, reference = paired(jax.vmap(one, (None, 0, 0)), *inputs)
+    candidate, reference = scheduled(batch, *inputs)
     compare(candidate(*inputs), reference(*inputs), f"seed=77 grid={grid} shifted tiles and columns")
 
 
 def test_sparse_schedule(chem):
-    from sim import native
     from sim.step import movement_passes
 
     sparse = movement_passes(32)[:2]
     cells = world(chem)
     inputs = cells, jax.random.split(jax.random.key(217), 2), jnp.array([7, 15], jnp.int32)
 
-    def simulate(c, key, tick):
-        return run_ticks(c, chem, key, tick, 3, passes=sparse)
+    def compile_schedule(passes):
+        def simulate(c, key, tick):
+            return run_ticks(c, chem, key, tick, 3, passes=passes)
 
-    batched = jax.vmap(simulate, (None, 0, 0))
-    candidate = jax.jit(batched).lower(*inputs)
-    assert "sim_ticks" in candidate.as_text()
-    with native.reference():
-        expected = jax.jit(lambda *a: batched(*a)).lower(*inputs)
-    assert "sim_ticks" not in expected.as_text()
-    compare(candidate.compile()(*inputs), expected.compile()(*inputs), "sparse schedule seed=217")
+        lowered = jax.jit(jax.vmap(simulate, (None, 0, 0))).lower(*inputs)
+        assert "sim_ticks" in lowered.as_text()
+        return lowered.compile()
+
+    actual = compile_schedule(sparse)(*inputs)
+    expected = compile_schedule(DEFAULT_PASSES[:2])(*inputs)
+    compare(actual, expected, "sparse schedule seed=217")
 
 
 def test_per_world_rates_and_wrapped_ticks(chem):
@@ -601,48 +591,3 @@ def test_empty_batch(chem):
     keys = jax.random.split(jax.random.key(12), 0)
     simulate = jax.jit(jax.vmap(lambda c, k: run_ticks(c, chem, k, 3, 2)))
     compare(simulate(cells, keys), cells, "empty batch")
-
-
-@pytest.mark.parametrize("worlds", [7, 8])
-@pytest.mark.parametrize("iterations", [0, 1, 2, 4, 16, None])
-def test_pressure_batch_rounding(chem, worlds, iterations):
-    """The CPU reference changes its reduction code at 4,096 pressure values in a batch."""
-    from sim.fluids.pressure import project_velocity
-
-    grid = (8, 8, 8)
-    cells = initial_cells(Config(*grid), chem)
-    rng = np.random.default_rng(901)
-    velocities = jnp.asarray(rng.uniform(-2, 2, size=(worlds, 3, *grid)), jnp.float32)
-    pressures = jnp.asarray(rng.uniform(0, 100, size=(worlds, *grid)), jnp.float32)
-
-    def solve(c, v, p, count):
-        return project_velocity(c, chem, v, p, count if iterations is None else iterations)
-
-    counts = jnp.array([0, 1, 2, 4, 16, 7, 8, 3], jnp.int32)[:worlds]
-    inputs = cells, velocities, pressures, counts
-    candidate, reference = paired(
-        jax.vmap(solve, (None, 0, 0, 0)), *inputs, expect_native=iterations is None or iterations > 1
-    )
-    for a, b in zip(candidate(*inputs), reference(*inputs), strict=True):
-        np.testing.assert_array_equal(a.view(jnp.uint32), b.view(jnp.uint32))
-
-
-@pytest.mark.parametrize("vary_tick", [True, False])
-def test_projection_catalog_batch(chem, vary_tick):
-    """A different tick changes each pressure solve. An unrelated catalog entry leaves the solve shared."""
-    from sim.fluids.pressure import project_velocity
-
-    grid = (8, 8, 8)
-    cells = initial_cells(Config(*grid), chem)
-    rng = np.random.default_rng(191)
-    velocity = jnp.asarray(rng.uniform(-2, 2, size=(3, *grid)), jnp.float32)
-    pressure = jnp.asarray(rng.uniform(0, 100, size=grid), jnp.float32)
-
-    def project(c, v, p, value):
-        catalog = chem.replace(tick_s=value) if vary_tick else chem.replace(heat_speedup=value)
-        return project_velocity(c, catalog, v, p, 16)
-
-    inputs = cells, velocity, pressure, jnp.linspace(0.01, 0.05, num=8, dtype=jnp.float32)
-    candidate, reference = paired(jax.vmap(project, (None, None, None, 0)), *inputs)
-    for a, b in zip(candidate(*inputs), reference(*inputs), strict=True):
-        np.testing.assert_array_equal(a.view(jnp.uint32), b.view(jnp.uint32))

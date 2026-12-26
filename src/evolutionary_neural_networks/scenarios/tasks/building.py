@@ -31,7 +31,7 @@ __all__ = ["build_building_cells", "dam_standing", "make_building_rollout"]
 RETAINED_SHARE = 0.25
 
 
-def _layout(grid: Config, rng: np.random.Generator, n_bricks: int = 4) -> dict:
+def _layout(grid: Config, rng: np.random.Generator, n_bricks: int, breach_width: int) -> dict:
     """Return canonical (side 0) layout landmarks for a square grid."""
     n = grid.size_x
     zc = n // 2
@@ -50,10 +50,15 @@ def _layout(grid: Config, rng: np.random.Generator, n_bricks: int = 4) -> dict:
     open_beds = [(x, z) for (x, z) in sorted(bed_set) if zc - 3 <= z <= zc + 2 and (x, z) != spawn]
     dry = [(x, z) for (x, z) in open_beds if x >= east - 2 and z in (zc - 3, zc + 2)]
     seed_col = dry[int(rng.integers(len(dry)))]
+    approach = {(x, zb) for x in range(5, east)}
+    approach.update((east - 1, z) for z in range(zb, zb + breach_width))
     near = [(x, z) for (x, z) in open_beds if x >= east - 3 and zb - 2 <= z <= zb + 3 and (x, z) != seed_col]
-    if len(near) < n_bricks:
+    rng.shuffle(near)
+    available = [bed for bed in near if bed not in approach]
+    if len(available) < n_bricks:
+        available.extend(bed for bed in open_beds if bed not in near and bed not in approach and bed != seed_col)
+    if len(available) < n_bricks:
         raise ValueError(f"garden too small to place {n_bricks} bricks near the breach")
-    bricks = [near[int(i)] for i in rng.permutation(len(near))[:n_bricks]]
     return {
         "zc": zc,
         "east": east,
@@ -62,7 +67,7 @@ def _layout(grid: Config, rng: np.random.Generator, n_bricks: int = 4) -> dict:
         "res_z1": zc + 2,
         "beds": sorted(bed_set),
         "spawn": spawn,
-        "bricks": bricks,
+        "bricks": available[:n_bricks],
         "seed_col": seed_col,
     }
 
@@ -128,7 +133,7 @@ def build_building_cells(
         raise ValueError(f"breach_width must be 1 or 2, not {breach_width}")
     if n_bricks < 1:
         raise ValueError(f"n_bricks must be at least 1, not {n_bricks}")
-    lay = _layout(grid, rng, n_bricks)
+    lay = _layout(grid, rng, n_bricks, breach_width)
     n = grid.size_x
     base = initial_cells(grid, chem)
     material = np.array(base.material)

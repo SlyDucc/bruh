@@ -63,7 +63,6 @@ class _Flag(IntFlag):
     X64_DRAWS = 1 << 11
     CHANGED = 1 << 12
     RELOAD = 1 << 13
-    PRESSURE_BATCHES = 1 << 14
 
 
 _reference = ContextVar("reference", default=os.environ.get("SIM_BACKEND") == "jax")
@@ -233,7 +232,7 @@ def direct(op, cells, chem, key, phase, **options):
     return run(cells, chem, key, phase, 1, (op,), None, phase, None, direct=True, **options)
 
 
-def _execute(fields, inputs, tables, options, pressure_batches=None):
+def _execute(fields, inputs, tables, options):
     if _library is None:
         raise RuntimeError("No native physics library is registered")
     grid = fields[0].shape[-3:]
@@ -243,8 +242,6 @@ def _execute(fields, inputs, tables, options, pressure_batches=None):
         return fields
     if any(size > 2**31 - 1 for size in (*grid, worlds)):
         raise ValueError("Grid and batch sizes must fit int32")
-    if pressure_batches and pressure_batches != (worlds, worlds):
-        options = (*options[:4], options[4] | _Flag.PRESSURE_BATCHES, *options[5:], *pressure_batches)
     fluid = bool(options[4] & (_Flag.FLOW | _Flag.PROJECTION))
     size = _library.sim_workspace(*grid, worlds, options[0], fluid)
     if not size:
@@ -265,38 +262,27 @@ def _execute(fields, inputs, tables, options, pressure_batches=None):
     return tuple(x.reshape(y.shape) for x, y in zip(results[:-1], fields, strict=True))
 
 
-def _batched_call(fields, inputs, tables, execute, shared_pressure=None, pressure_batches=(1, 1)):
-    @jax.custom_batching.custom_vmap
-    def call(state, controls, chemistry):
-        if shared_pressure:
-            return execute(state, controls, chemistry, pressure_batches)
-        return execute(state, controls, chemistry)
+def _batched_call(fields, inputs, tables, execute):
+    call = jax.custom_batching.custom_vmap(execute)
 
     @call.def_vmap
     def batch(size, mapped, state, controls, chemistry):
         def expand(x, batched):
             return x if batched else jnp.broadcast_to(x, (size, *x.shape))
 
-        def nested(*args):
-            if not shared_pressure:
-                return call(*args)
-            first, full = pressure_batches
-            sizes = (first if shared_pressure(*mapped) else first * size, full * size)
-            return _batched_call(*args, execute, shared_pressure, sizes)
-
         state, controls = jax.tree.map(expand, [state, controls], mapped[:2])
         if any(mapped[2]):
             catalogs = jax.tree.map(expand, chemistry, mapped[2])
-            results = jax.lax.map(lambda args: nested(*args), (state, controls, catalogs))
+            results = jax.lax.map(lambda args: call(*args), (state, controls, catalogs))
         else:
-            results = nested(state, controls, chemistry)
+            results = call(state, controls, chemistry)
         return results, (True,) * len(results)
 
     return call(fields, inputs, tables)
 
 
 def pipe_sources(material, gas, remaining, used):
-    """Find liquid and gas paths on the device and preserve the original reduction order for motion."""
+    """Find the liquid and gas paths for each world on the device."""
     grid = material.shape
     fields = (material, gas.reshape(grid), remaining.reshape(grid), used.reshape(grid))
 
@@ -316,14 +302,6 @@ def pipe_sources(material, gas, remaining, used):
         )
         run = jax.ffi.ffi_call("sim_pipe", outputs, vmap_method="sequential")
         active, sources, _ = run(*(x.reshape(flat) for x in state), options=np.array((*grid, worlds), np.int32))
-        if len(shape) > 3 and jax.default_backend() == "gpu":
-            # Keep the per-world branch before the momentum sums. Folding the identity path into
-            # the search changes XLA's GPU reduction order for some batches (test_pipe_motion).
-            sources = sources.reshape(worlds, -1)
-            ids = jnp.broadcast_to(jnp.arange(sources.shape[-1], dtype=sources.dtype), sources.shape)
-            found = jnp.any(sources != ids, axis=1)
-            found, sources, ids = jax.lax.optimization_barrier((found, sources, ids))
-            sources = jax.vmap(lambda f, path, same: jax.lax.cond(f, lambda: path, lambda: same))(found, sources, ids)
         return active.reshape(shape), sources.reshape(shape)
 
     active, sources = _batched_call(fields, (), (), search)
@@ -345,20 +323,6 @@ def _state_flags(cells, column, direct):
     if jax.default_backend() == "cpu" and (jax.config.jax_disable_jit or not _cpu_fuses_multiply_add()):
         flags |= _Flag.SEPARATE_ROUNDING
     return flags
-
-
-def _shares_first_solve(ops, static_rates, controls, dynamic, residue, select_rates):
-    for op, rate in zip(ops, static_rates, strict=True):
-        if residue is not None and residue % rate:
-            continue
-        if not select_rates and (dynamic or (rate != 1 and residue is None)):
-            if controls[2] or (dynamic and controls[3]):
-                return False
-        if op == Operation.FLOW:
-            return True
-        if op in (Operation.REACT, Operation.HEAT, Operation.FIRE, Operation.LIFE):
-            return False
-    return False
 
 
 def _prepare_inputs(cells, key, start, rate_tick, rates, ops, direct, projection, column, saturation, optional):
@@ -394,8 +358,6 @@ def run(
     residue,
     *,
     direct=False,
-    scan=False,
-    select_rates=False,
     iterations=16,
     paths=True,
     projection=None,
@@ -440,29 +402,10 @@ def run(
     fields, tree = jax.tree.flatten(cells)
     tables = tuple(getattr(chem, name) for name in _tables)
 
-    def execute(state, controls, chemistry, pressure_batches=None):
-        if projection is not None and pressure_batches:
-            # A direct solve has no later transport. Only its prepared arrays affect its batch shape.
-            first, _ = pressure_batches
-            pressure_batches = first, first
-        return _execute(state, controls, chemistry, options, pressure_batches)
+    def execute(state, controls, chemistry):
+        return _execute(state, controls, chemistry, options)
 
-    # The first pressure solve reads the input world before random choices can make its replicas diverge.
-    # A scan batches its carry from the outset. A mapped cond also batches every branch input.
-    def shared_pressure(state, controls, catalog):
-        if projection is not None:
-            return not any(state) and not any(controls)
-        mapped = jax.tree.unflatten(tree, state)
-        if scan or mapped.material or mapped.temp or mapped.velocity_m_s or mapped.pressure_pa:
-            return False
-        if any(catalog[_tables.index(name)] for name in ("state", "density", "viscosity", "tick_s", "cell_size_m")):
-            return False
-        return _shares_first_solve(ops, static_rates, controls, dynamic, residue, select_rates)
-
-    track = (projection is not None or Operation.FLOW in ops) and jax.default_backend() == "cpu"
-    return jax.tree.unflatten(
-        tree, _batched_call(tuple(fields), inputs, tables, execute, shared_pressure if track else None)
-    )
+    return jax.tree.unflatten(tree, _batched_call(tuple(fields), inputs, tables, execute))
 
 
 if path := os.environ.get("SIM_LIBRARY"):

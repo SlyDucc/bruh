@@ -211,7 +211,7 @@ def run_tick(
     ops = _native_ops(cells, chem, passes, key)
     if ops:
         schedule = tick if rate_tick is None else rate_tick
-        return native.run(cells, chem, key, tick, 1, ops, rates, schedule, sched_mod, select_rates=select_rates)
+        return native.run(cells, chem, key, tick, 1, ops, rates, schedule, sched_mod)
     tick_arr = jnp.asarray(tick, jnp.int32)
     sched_arr = tick_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
     phase = tick_arr % 8
@@ -344,12 +344,7 @@ def run_ticks(
                 assert isinstance(rates, jax.Array) or all(rate >= 1 for rate in rates)
             base = _static_sched_mod(static_sched_mod, rate_tick, start_tick) if _is_traced(cells) else None
             schedule = start_tick if rate_tick is None else rate_tick
-            scan = _is_traced(cells) and not (
-                isinstance(rates, tuple) and base is not None and n_ticks <= rate_cycle_period(rates)
-            )
-            return native.run(
-                cells, chem, key, start_tick, n_ticks, ops, rates, schedule, base, scan=scan, select_rates=select_rates
-            )
+            return native.run(cells, chem, key, start_tick, n_ticks, ops, rates, schedule, base)
     start_arr = jnp.asarray(start_tick, jnp.int32)
     if not _is_traced(cells):
         for step_index in range(int(n_ticks)):

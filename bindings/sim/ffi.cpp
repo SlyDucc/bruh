@@ -42,9 +42,7 @@ ffi::Error ticks(ffi::RemainingArgs args, ffi::RemainingRets rets, Options opts,
     plan.count = opts[11];
     plan.iterations = opts[12];
     plan.paths = opts[13] != 0;
-    const size_t extra = (flags & kPressureBatches) ? 2 : 0;
-    if (plan.count < 0 || plan.count > sim::kMaxPasses ||
-        opts.size() != 14 + 2 * static_cast<size_t>(plan.count) + extra) {
+    if (plan.count < 0 || plan.count > sim::kMaxPasses || opts.size() != 14 + 2 * static_cast<size_t>(plan.count)) {
       throw std::invalid_argument("invalid pass count");
     }
     for (int i = 0; i < plan.count; ++i) {
@@ -87,12 +85,6 @@ ffi::Error ticks(ffi::RemainingArgs args, ffi::RemainingRets rets, Options opts,
     batch.chem = tables(buffers, opts[4], opts[5], opts[6], opts[7]);
     batch.chem.contract = (flags & kSeparateRounding) == 0;
     batch.chem.x64_draws = (flags & kX64Draws) != 0;
-    if (flags & kPressureBatches) {
-      const int64_t first = opts[opts.size() - 2], full = opts[opts.size() - 1];
-      if (first < 1 || first > full || full < grid.worlds) throw std::invalid_argument("invalid pressure batches");
-      plan.contract_first_pressure = grid.n * first < sim::kSeparatePressureRounding;
-      batch.chem.contract_reductions = grid.n * full < sim::kSeparatePressureRounding;
-    }
     run(batch, plan, buffers.scratch(sim::workspace_bytes(grid, batch.chem.kinds, state.pressure_pa != nullptr)));
     return ffi::Error::Success();
   } catch (const std::invalid_argument& e) {

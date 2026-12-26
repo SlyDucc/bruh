@@ -64,12 +64,12 @@ _SCENE_PARAMS = [scene if scene == _FAST_SCENE else pytest.param(scene, marks=py
 
 
 @pytest.mark.parametrize("scene", _SCENE_PARAMS)
-def test_every_pass_matches_jax(scene: str, scenes: dict, ref_chem: Chemistry) -> None:
+def test_every_pass_matches_reference(scene: str, scenes: dict, ref_chem: Chemistry) -> None:
     for idx, pass_fn in enumerate(DEFAULT_PASSES):
         assert_pass_matches_reference(pass_fn, pass_fn, scenes[scene], ref_chem, KEY, idx=idx, scene=scene)
 
 
-def test_whole_tick_matches_jax(scenes: dict, ref_chem: Chemistry) -> None:
+def test_whole_tick_matches_individual_passes(scenes: dict, ref_chem: Chemistry) -> None:
     assert_ticks_match_reference(DEFAULT_PASSES, scenes["dense"], ref_chem, KEY, scene="dense")
 
 

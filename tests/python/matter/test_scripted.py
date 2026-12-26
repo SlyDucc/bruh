@@ -238,12 +238,16 @@ def test_chain_agent_sees_and_digs_a_berm_that_hides_the_water() -> None:
 
 
 @pytest.mark.slow
-def test_chain_agent_digs_and_floods_stage3_worlds_slow() -> None:
+@pytest.mark.parametrize("evaporation", [True, False])
+def test_chain_agent_digs_and_floods_stage3_worlds_slow(evaporation: bool) -> None:
     """Every side of the Stage 3 room gets a dug berm and a flooded terrace.
 
     Fast sibling: `test_chain_agent_sees_and_digs_a_berm_that_hides_the_water`.
     """
     chem = compile_catalog()
+    if not evaporation:
+        water, air = chem.names.index("water"), chem.names.index("air")
+        chem = chem.replace(chance=chem.chance.at[water, air].set(0.0))
     cfg = WorldConfig(grid=Config(16, 10, 16), max_agents=1, physics_ticks=4)
     agent = ChainAgent()
     states, berms, terraces = [], [], []

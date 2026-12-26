@@ -12,7 +12,7 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
 from evolutionary_neural_networks.matter.scripted.build import DamBuilder, _breach_scores
 from evolutionary_neural_networks.matter.scripted.scoring import _brick_scores
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.tasks.building import (
     build_building_cells,
     dam_standing,
@@ -267,37 +267,51 @@ def test_breach_width_and_brick_count(chem: Chemistry) -> None:
         build_building_cells(GRID, chem, seed=9300, side=0, n_bricks=0)
 
 
+@pytest.mark.parametrize("width", [1, 2])
+def test_every_breach_cell_opens_to_the_reservoir(chem, width):
+    water, air, brick = (chem.names.index(name) for name in ("water", "air", "brick"))
+    for grid in (SMOKE_GRID, GRID, Config(24, 10, 24)):
+        for seed in range(12):
+            cells, _, meta = build_building_cells(grid, chem, seed, side=seed % 4, breach_width=width, n_bricks=9)
+            row = np.asarray(cells.material)[:, 3, :]
+            assert (row == brick).sum() == 9
+            breach = meta["breach_mask"]
+            upstream = ~breach & ~meta["pit_mask"] & ((row == air) | (row == water))
+            reached = ndimage.binary_propagation(row == water, mask=upstream)
+            assert ndimage.binary_dilation(reached)[breach].all(), (grid, seed)
+
+
 @pytest.mark.slow
-def test_single_breach_plug_keeps_water_out_of_pit(chem: Chemistry) -> None:
+@pytest.mark.parametrize("evaporation", [True, False])
+def test_single_breach_plug_keeps_water_out_of_pit(chem: Chemistry, evaporation: bool) -> None:
+    """Check the breach itself in normal weather and isolate drainage from rain in the dry run."""
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
     brain = _NoopBrain()
     water = chem.names.index("water")
     brick = chem.names.index("brick")
+    if not evaporation:
+        chem = chem.replace(chance=chem.chance.at[water, chem.names.index("air")].set(0.0))
+    cells, spawn, meta = build_building_cells(GRID, chem, seed=9400, side=0, breach_width=1)
+    x, z = np.argwhere(meta["breach_mask"])[0]
     states_list = []
-    pit_masks = []
     for plugged in (True, False):
-        cells, spawn, meta = build_building_cells(GRID, chem, seed=9400, side=0, breach_width=1)
-        material = np.array(cells.material)
-        if plugged:
-            for x, z in np.argwhere(meta["breach_mask"]):
-                material[x, 3, z] = brick
-            cells = cells.replace(material=jnp.asarray(material, jnp.uint8))
-        states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells))
-        pit_masks.append(np.asarray(meta["pit_mask"]))
+        start = cells.replace(material=cells.material.at[x, 3, z].set(brick)) if plugged else cells
+        states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=start))
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
 
-    @jax.jit
-    def run(world_states):
-        def one(state):
-            return run_steps(state, jnp.zeros((1,), jnp.float32), chem, brain, cfg, 125, rate_start_tick=0)[0]
+    def run(state):
+        def advance(cur, offset):
+            nxt, _ = step_world(
+                cur, jnp.zeros((1,), jnp.float32), chem, brain, cfg, rate_tick=offset * cfg.physics_ticks
+            )
+            return nxt, nxt.cells.material[x, 3, z] == water
 
-        return jax.vmap(one)(world_states)
+        return jax.lax.scan(advance, state, jnp.arange(125))
 
-    finals = run(states)
-    jax.block_until_ready(finals.cells.material)
-    counts = []
-    for i in range(2):
-        mat = np.asarray(finals.cells.material)[i]
-        counts.append(int(((mat[:, 1:4, :] == water) & pit_masks[i][:, None, :]).sum()))
-    assert counts[0] == 0
-    assert counts[1] > 0
+    finals, flow = jax.jit(jax.vmap(run))(states)
+    np.testing.assert_array_equal(np.asarray(flow).any(axis=1), [False, True])
+    pit_water = (np.asarray(finals.cells.material)[:, :, 1:4, :] == water) & meta["pit_mask"][:, None, :]
+    plugged, open_gate = pit_water.sum(axis=(1, 2, 3))
+    assert open_gate > plugged
+    if not evaporation:
+        assert plugged == 0

@@ -98,3 +98,100 @@ def test_traced_pressure_count_keeps_rounding(chem, worlds):
         expected = static(velocity, pressure, count)
         for a, b in zip(actual, expected, strict=True):
             np.testing.assert_array_equal(a[counts == count].view(jnp.uint32), b[counts == count].view(jnp.uint32))
+
+
+def _check_projection_batch(solve, inputs, axes, *, native=True):
+    """Compare a vectorized solve with independent one-world solves, including both outputs."""
+
+    def individual(*args):
+        size = next(len(x) for x, axis in zip(args, axes, strict=True) if axis == 0)
+
+        def one(i):
+            return solve(*(x if axis is None else x[i] for x, axis in zip(args, axes, strict=True)))
+
+        return jax.lax.map(one, jnp.arange(size))
+
+    batch = jax.jit(jax.vmap(solve, axes)).lower(*inputs)
+    assert ("@sim_ticks" in batch.as_text()) == native
+    actual = batch.compile()(*inputs)
+    expected = jax.jit(individual)(*inputs)
+    for together, single in zip(actual, expected, strict=True):
+        assert np.isfinite(together).all()
+        np.testing.assert_array_equal(together.view(jnp.uint32), single.view(jnp.uint32))
+    return actual
+
+
+@pytest.mark.parametrize("iterations", [0, 1, 2, 4, 16])
+@pytest.mark.parametrize("fixed_grid", [False, True])
+def test_project_velocity(chem, iterations, fixed_grid):
+    cells = initial_cells(Config(10, 8, 6), chem)
+    materials = [chem.names.index(name) for name in ("air", "water", "steam", "oil", "rock")]
+    layout = np.random.default_rng(85).choice(materials, size=cells.material.shape)
+    cells = cells.replace(material=jnp.asarray(layout, jnp.uint8))
+    rng = np.random.default_rng(244)
+    shape = cells.material.shape
+    velocity = jnp.asarray(rng.uniform(-1, 1, size=(2, 3, *shape)), jnp.float32)
+    pressure = jnp.asarray(rng.uniform(0, 200, size=(2, *shape)), jnp.float32)
+    thresholds = jnp.asarray(rng.uniform(0, 1, size=velocity.shape), jnp.float32)
+
+    def project(c, v, p, cap):
+        return project_velocity(cells if fixed_grid else c, chem, v, p, iterations, interface_pa=cap)
+
+    args = cells, velocity, pressure, thresholds
+    speed, gauge = _check_projection_batch(project, args, (None, 0, 0, 0), native=iterations > 0)
+    rock = layout == chem.names.index("rock")
+    assert not np.any(np.asarray(speed)[:, :, rock])
+    assert not np.any(np.asarray(gauge)[:, rock])
+    assert np.any(np.asarray(speed))
+
+
+@pytest.mark.parametrize("interface", [False, True])
+def test_shared_pressure_faces(chem, interface):
+    grid = (8, 8, 8)
+    cells = initial_cells(Config(*grid), chem)
+    rng = np.random.default_rng(237)
+    velocity = jnp.asarray(rng.uniform(-2, 2, size=(3, *grid)), jnp.float32)
+    pressure = jnp.asarray(rng.uniform(-100, 100, size=(4, *grid)), jnp.float32)
+    threshold = jnp.asarray(rng.uniform(0, 1, size=velocity.shape), jnp.float32)
+
+    def solve(c, v, p, cap):
+        return project_velocity(c, chem, v, p, 16, interface_pa=cap if interface else None)
+
+    args = cells, velocity, pressure, threshold
+    _check_projection_batch(solve, args, (None, None, 0, None))
+
+
+@pytest.mark.parametrize("worlds", [7, 8])
+@pytest.mark.parametrize("iterations", [0, 1, 2, 4, 16, None])
+def test_pressure_batch_rounding(chem, worlds, iterations):
+    """Check both sides of the former 4,096-cell rounding boundary."""
+    grid = (8, 8, 8)
+    cells = initial_cells(Config(*grid), chem)
+    rng = np.random.default_rng(901)
+    velocities = jnp.asarray(rng.uniform(-2, 2, size=(worlds, 3, *grid)), jnp.float32)
+    pressures = jnp.asarray(rng.uniform(0, 100, size=(worlds, *grid)), jnp.float32)
+
+    def solve(c, v, p, count):
+        return project_velocity(c, chem, v, p, count if iterations is None else iterations)
+
+    counts = jnp.array([0, 1, 2, 4, 16, 7, 8, 3], jnp.int32)[:worlds]
+    inputs = cells, velocities, pressures, counts
+    _check_projection_batch(solve, inputs, (None, 0, 0, 0), native=iterations != 0)
+
+
+@pytest.mark.parametrize("vary_tick", [True, False])
+def test_projection_catalog_batch(chem, vary_tick):
+    """A different tick changes each pressure solve. An unrelated catalog entry leaves the solve shared."""
+    grid = (8, 8, 8)
+    cells = initial_cells(Config(*grid), chem)
+    rng = np.random.default_rng(191)
+    velocity = jnp.asarray(rng.uniform(-2, 2, size=(3, *grid)), jnp.float32)
+    pressure = jnp.asarray(rng.uniform(0, 100, size=grid), jnp.float32)
+
+    def project(c, v, p, value):
+        catalog = chem.replace(tick_s=value) if vary_tick else chem.replace(heat_speedup=value)
+        return project_velocity(c, catalog, v, p, 16)
+
+    inputs = cells, velocity, pressure, jnp.linspace(0.01, 0.05, num=8, dtype=jnp.float32)
+    _, pressure = _check_projection_batch(project, inputs, (None, None, None, 0))
+    assert np.array_equal(pressure[0], pressure[-1]) != vary_tick

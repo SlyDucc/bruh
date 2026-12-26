@@ -1,4 +1,4 @@
-"""Replay CUDA movement and whole ticks against the JAX reference on the same GPU (ADR 0019)."""
+"""Check CUDA movement in whole ticks and in independent calls on the same GPU (ADR 0019)."""
 
 import jax
 import jax.numpy as jnp
@@ -90,8 +90,11 @@ def test_mapped_phases_and_large_planes(cuda, chem, grid):
     hlo = candidate.lower(cells, keys, phases).as_text()
     assert hlo.count("stablehlo.custom_call @sim_ticks(") == 1
     assert "enn_downhill" not in hlo
-    with native.reference():
-        expected = batched(move_pass)(cells, keys, phases)
+
+    def individual(c, k, p):
+        return jax.lax.map(lambda pair: move_pass(c, chem, *pair), (k, p))
+
+    expected = jax.jit(individual)(cells, keys, phases)
     assert first_difference(candidate(cells, keys, phases), expected) is None
 
 
