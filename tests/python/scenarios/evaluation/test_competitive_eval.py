@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import runpy
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -13,7 +17,12 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation import competitive as comp
 from evolutionary_neural_networks.scenarios.evaluation import foraging
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, slot_order
-from evolutionary_neural_networks.scenarios.runner.stage_runner import CheckpointOutcome, RunOptions, run_stage_loop
+from evolutionary_neural_networks.scenarios.runner.stage_runner import (
+    CheckpointOutcome,
+    RunOptions,
+    run_stage,
+    run_stage_loop,
+)
 
 
 class _SharedWorldProbe:
@@ -101,8 +110,9 @@ def test_every_genome_appears_once_shares_resources_and_restores_slot_after_shuf
     assert worst["eval_food_plastic"] < out["eval_food_plastic"]
 
 
-def test_shared_mode_invalidates_candidate_cache_when_opponents_change():
-    """#275: even when the memory candidate stays the same genome, new children must trigger a fresh eval."""
+@pytest.mark.parametrize("elites", [2, 4])
+def test_shared_mode_evaluates_new_placements_even_when_the_candidate_is_unchanged(elites):
+    """Both new opponents and new spawn permutations can change a candidate's score."""
     eval_gens = []
     steady_scores = [[0.9, 0.8, 0.2, 0.1]] * 3  # slot 0 leads every generation
 
@@ -113,7 +123,7 @@ def test_shared_mode_invalidates_candidate_cache_when_opponents_change():
         )
         run_stage_loop(
             args=RunOptions(
-                seed=0, gens=3, eval_every=1, elites=2, mut_std=0.0, selection="memory", eval_mode=eval_mode
+                seed=0, pop=4, gens=3, eval_every=1, elites=elites, mut_std=0.0, selection="memory", eval_mode=eval_mode
             ),
             brain_cfg=matter_brain_config(),
             mutate_fn=lambda key, genome, std: {**genome, "tag": genome["tag"] + 10.0},
@@ -136,7 +146,51 @@ def test_shared_mode_invalidates_candidate_cache_when_opponents_change():
         return list(eval_gens)
 
     assert run_mode("clone") == [0]  # same candidate, no opponents -> reused in gens 1 and 2
-    assert run_mode("shared") == [0, 1, 2]  # new mutated children each gen -> cache invalidated every gen
+    assert run_mode("shared") == [0, 1, 2]
+
+
+@pytest.mark.parametrize("every_eval", [False, True])
+def test_identical_genomes_score_the_selected_slot_on_validation_and_holdout(every_eval):
+    """Every genome is identical. Each spawn carries a different food score."""
+    args = RunOptions(
+        seed=7, gens=1, eval_every=1, elites=1, mut_std=0.0, pop=4, eval_mode="shared", holdout_every_eval=every_eval
+    )
+
+    class SpawnScores(_SharedWorldProbe):
+        def episode(self, brain, grouped_genomes, seed_keys, slot_orders=None):
+            food = np.asarray(slot_orders, np.float32)[:, None, :] + 1
+            return food, np.ones_like(food)
+
+    ctx = SimpleNamespace(
+        args=args,
+        genomes={"node_mask": np.ones((4, 2)), "conn_mask": np.ones((4, 2, 3))},
+        brain=None,
+        brain_cfg=None,
+        h_max=1,
+        mutate=None,
+        shared_evaluator=SpawnScores(),
+        eval_pairs=[(10_000, 0)],
+        holdout_pairs=[(31_000, 0)],
+        random_food=None,
+        random_name="skipped",
+        reactive_food=None,
+        blind_food=None,
+        baseline_timings={},
+    )
+    entry = Path(__file__).resolve().parents[4] / "experiments/evolve/stage1.py"
+    spec = replace(
+        runpy.run_path(str(entry))["STAGE"],
+        setup=lambda _: ctx,
+        train_step=lambda *_: (np.arange(4.0), {}),
+        format_row=str,
+        n_out=1,
+    )
+    writer = Mock()
+    run_stage(spec, args, writer)
+    summary = writer.write_summary.call_args.args[0]
+    winner = np.flatnonzero(population_order(args.seed, 0, 4) == 3)[0]
+    assert summary["best_eval_food_plastic"] == slot_order(args.seed, 0, 10_000, 4)[winner] + 1
+    assert summary["best_holdout_food_plastic"] == slot_order(args.seed, 0, 31_000, 4)[winner] + 1
 
 
 def test_shared_mode_evaluate_best_and_end_holdout_retain_winning_population(monkeypatch):
