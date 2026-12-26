@@ -59,6 +59,7 @@ class SandboxState:
         self._pass_rates: tuple[int, ...] = pass_rates_for_ticks(self._physics_ticks)
         self._scene_gen = 0
         self._preset: str | None = None
+        self._cached_preset: tuple[tuple[str, Config, int], Scene] | None = None
         self._edits = EditHistory()
         self._snapshot: Scene | None = None
         self._brains: dict[int, tuple] = {}
@@ -219,12 +220,17 @@ class SandboxState:
         return enable_flow(cells, self._chem) if self._fluid_flow else cells
 
     def _preset_scene(self, name: str, grid: Config, seed: int) -> Scene:
-        """Build preset `name` at the physics ticks this sandbox started with."""
+        """Reuse the last pristine preset before applying the current fluid solver."""
         from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
-        return build_preset_scene(
+        key = (name, grid, seed)
+        if self._cached_preset is not None and self._cached_preset[0] == key:
+            return self._cached_preset[1]
+        scene = build_preset_scene(
             name, grid, self._chem, seed=seed, max_agents=self._capacity, physics_ticks=self._start_ticks
         )
+        self._cached_preset = (key, scene)
+        return scene
 
     def _check_agent_kinds(self, scene: Scene) -> None:
         """Refuse a scene with a living agent that this sandbox cannot build, before it replaces the world."""
