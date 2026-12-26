@@ -11,6 +11,7 @@ from evolutionary_neural_networks.brains.io import ARCHITECTURES, BrainObs, matt
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.agents.senses import sense_all
+from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import (
     WorldConfig,
     act_step,
@@ -162,6 +163,54 @@ def _same(actual, expected):
         if jax.dtypes.issubdtype(a.dtype, jax.dtypes.prng_key):
             a, b = jax.random.key_data(a), jax.random.key_data(b)
         assert np.asarray(a).tobytes() == np.asarray(b).tobytes(), jax.tree_util.keystr(path)
+
+
+@pytest.mark.parametrize(("batch", "x64"), [((), False), ((2, 3), True)])
+def test_idle_and_mixed_worlds_match_full_step(batch, x64):
+    """One live body anywhere in the batch must keep the regular action path."""
+    with jax.enable_x64(x64):
+        chem = compile_catalog()
+        body = BodyConfig(signal_channels=3)
+        cfg = WorldConfig(Config(6, 6, 6), body=body, max_agents=2, physics_ticks=2)
+        brain = RandomAgent()
+        cells = initial_cells(cfg.grid, chem)
+        cells = cells.replace(material=cells.material.at[3, 4, 3].set(chem.names.index("sand")))
+        state = init_world(cfg, chem, brain, jax.random.key(19), cells=cells)
+        state = state.replace(
+            last_reward_delta=jnp.array([-3.0, -1.0], jnp.float32),
+            bodies=state.bodies.replace(signal=jnp.ones_like(state.bodies.signal)),
+            tick=jnp.int32(10),
+            step=jnp.int32(5),
+        )
+        state = jax.tree.map(lambda x: jnp.broadcast_to(x, (*batch, *x.shape)), state)
+
+        def lower(events):
+            def step(s):
+                after, metrics = step_world(s, {}, chem, brain, cfg, jnp.int32(7), 3, record_events=events)
+                metrics.pop("action_events", None)
+                return after, metrics
+
+            for _ in batch:
+                step = jax.vmap(step)
+            return jax.jit(step).lower(state)
+
+        program = lower(False)
+        assert "stablehlo.case" in program.as_text()
+        run = program.compile()
+        # Event recording always evaluates the full action sequence.
+        full = lower(True).compile()
+        dead = jnp.zeros_like(state.bodies.alive)
+        for alive in (dead, dead.at[(-1,) * dead.ndim].set(True)):
+            before = state.replace(bodies=state.bodies.replace(alive=alive))
+            after, metrics = run(before)
+            _same((after, metrics), full(before))
+            np.testing.assert_array_equal(after.tick, 12)
+            np.testing.assert_array_equal(after.step, 6)
+            assert not np.array_equal(after.cells.material, before.cells.material)
+            if not alive.any():
+                _same(after.brain_carry, before.brain_carry)
+                for value in metrics.values():
+                    np.testing.assert_array_equal(value, 0)
 
 
 def test_reset_matches_original_world_and_preserves_custom_cells():

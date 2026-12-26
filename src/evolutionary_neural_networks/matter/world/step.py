@@ -50,9 +50,9 @@ def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, bef
 
 
 def _zero_metrics(count: int) -> dict:
-    """Return zero metrics with the step metric shapes, for loop starts."""
+    """Match the step metric shapes and the default integer width of the alive count."""
     return {
-        "alive_count": jnp.zeros((), jnp.int32),
+        "alive_count": jnp.zeros((), int),
         "energy_mean": jnp.zeros((), jnp.float32),
         "health_mean": jnp.zeros((), jnp.float32),
         "reward_delta": jnp.zeros((count,), jnp.float32),
@@ -203,6 +203,30 @@ def advance_world(
     return new_state, food_eaten, logits, resolved
 
 
+@jax.custom_batching.custom_vmap
+def _any_alive(alive):
+    """Keep one scalar predicate across all worlds so vmap can skip an entire branch."""
+    return jnp.any(alive)
+
+
+@_any_alive.def_vmap
+def _batch_any_alive(size, mapped, alive):
+    return _any_alive(alive), False
+
+
+def _idle_step(state, chem, config, rate_tick, static_rate_mod):
+    """Advance physics with the zero actions and frozen memory of dead bodies."""
+    count = state.bodies.pos.shape[0]
+    actions = environment.Actions(
+        jnp.zeros((count, 6), jnp.float32),
+        jnp.zeros((count,), jnp.uint8),
+        jnp.zeros_like(state.bodies.signal),
+    )
+    frame = environment.step(state, actions, chem, config, rate_tick, static_rate_mod)
+    metrics = _zero_metrics(count)
+    return state.replace(last_reward_delta=metrics["reward_delta"], **frame._asdict()), metrics
+
+
 def step_world(
     state: WorldState,
     genomes,
@@ -215,10 +239,18 @@ def step_world(
     record_events=False,
 ) -> tuple[WorldState, dict]:
     """Run one agent step and return its metrics. Only event-aware callers receive action arrays."""
-    new_state, food_eaten, _logits, resolved = advance_world(
-        state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events, snapshot=False
+
+    def active():
+        new_state, food_eaten, _logits, resolved = advance_world(
+            state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events, snapshot=False
+        )
+        metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
+        if record_events:
+            metrics["action_events"] = resolved[-1]
+        return new_state, metrics
+
+    if record_events or config.move_capacity is not None or not _native(state, chem):
+        return active()
+    return jax.lax.cond(
+        _any_alive(state.bodies.alive), active, lambda: _idle_step(state, chem, config, rate_tick, static_rate_mod)
     )
-    metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
-    if record_events:
-        metrics["action_events"] = resolved[-1]
-    return new_state, metrics
