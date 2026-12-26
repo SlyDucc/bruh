@@ -194,3 +194,22 @@ def test_learning_off_also_stops_predictive_coding():
         np.testing.assert_array_equal(later, off[0])
     live = weights({**learning_off(genome), "pc_log_eta_f": genome["pc_log_eta_f"]})
     assert not np.array_equal(live[-1], live[0])
+
+
+def test_x64_scan_can_grow_list_synapses():
+    config = _config(**CASES["list_growth"])
+    brain = GrowingBrain(config)
+
+    @jax.jit
+    def grow(key, senses):
+        genome = brain.prepare(brain.init(key, None, None))
+        genome["log_theta_grow"] = jnp.float32(-20)
+
+        def step(carry, obs):
+            return brain.apply(genome, carry, obs)[1], None
+
+        final, _ = jax.lax.scan(step, brain.initialize_carry(key, None), senses)
+        return final["syn_on"].sum()
+
+    with jax.enable_x64(True):
+        assert grow(jax.random.PRNGKey(0), _senses(config, 0)) > config.init_conns
