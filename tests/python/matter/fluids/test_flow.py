@@ -219,27 +219,33 @@ def test_old_scene_preserves_block_replay_unless_converted(chem):
 def test_skipped_flow_preserves_edits_for_the_final_refresh(chem, select_rates):
     site = (3, 2, 3)
     face = (0, *site)
-    cells = enable_flow(_cells_with_fields(chem, 6, {}), chem)
+    landing = (2, 2, 1)
+    layout = {(1, 3, 1): "sand", (1, 2, 1): "bedrock"}
+    cells = enable_flow(_cells_with_fields(chem, 6, layout), chem)
     cells = cells.replace(
         velocity_m_s=cells.velocity_m_s.at[face].set(12.5),
         displacement=cells.displacement.at[face].set(0.25),
     )
 
-    def fill(state, model, _key, _phase):
-        return state.replace(material=state.material.at[site].set(model.names.index("water")))
+    def edit(state, model, _key, _phase):
+        material = state.material.at[site].set(model.names.index("water"))
+        # On tick two this removes sand that the first flow pass just moved onto the landing site.
+        return state.replace(material=material.at[landing].set(model.names.index("air")))
 
     def advance(state, tick, rates):
-        return run_tick(state, chem, jax.random.key(9), tick, (fill, move_pass), rates, select_rates=select_rates)
+        passes = (move_pass, edit, move_pass)
+        return run_tick(state, chem, jax.random.key(9), tick, passes, rates, select_rates=select_rates)
 
-    traced_tick = jax.jit(lambda state, tick: advance(state, tick, (1, 2)))
+    rates = (2, 1, 3)
+    traced_tick = jax.jit(lambda state, tick: advance(state, tick, rates))
     traced_rates = jax.jit(advance)
-    for tick in (1, 2):
-        expected = advance(cells, tick, (1, 2))
-        if tick == 1:
+    for tick in (1, 2, 3, 6):
+        expected = advance(cells, tick, rates)
+        if tick in (1, 2):
             assert expected.pressure_pa[site] > cells.pressure_pa[site]
             assert expected.velocity_m_s[face] == expected.displacement[face] == 0
         _same(traced_tick(cells, jnp.int32(tick)), expected)
-        _same(traced_rates(cells, jnp.int32(tick), jnp.int32([1, 2])), expected)
+        _same(traced_rates(cells, jnp.int32(tick), jnp.int32(rates)), expected)
 
 
 def test_freezing_invalidates_faces_but_preserves_distant_motion(chem):
