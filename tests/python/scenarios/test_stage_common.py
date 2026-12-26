@@ -1,6 +1,7 @@
 """Check the seed streams, warm starts, metrics, and state builder that every stage shares."""
 
 from types import SimpleNamespace
+from weakref import ref
 
 import jax
 import jax.numpy as jnp
@@ -73,6 +74,28 @@ def test_state_builder_follows_the_chemistry(monkeypatch):
     for chem in chems:
         states = stage_common.build_batched_states(cfg, chem, brain, cells, *extras)
         np.testing.assert_array_equal(states, [chem.value] * 2)
+
+
+def test_state_builder_reuses_catalog_layout_without_holding_old_tables(monkeypatch):
+    def air_temperature(cfg, chem, *args, **kwargs):
+        return chem.start_temp[chem.names.index("air")]
+
+    cache = {}
+    monkeypatch.setattr(stage_common, "_BATCH_BUILDERS", cache)
+    monkeypatch.setattr(stage_common, "init_world", air_temperature)
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1)
+    base = compile_catalog()
+    cells = jax.tree.map(lambda x: x[None], initial_cells(cfg.grid, base))
+    brain, extras = object(), (jnp.zeros((1, 1, 3)), jnp.zeros((1, 2)), 1)
+    previous = []
+    for names, temp in ((base.names, 15.0), (base.names, 33.0), (base.names[::-1], 51.0)):
+        chem = base.replace(names=names, start_temp=base.start_temp.at[names.index("air")].set(temp))
+        previous.append(ref(chem))
+        states = stage_common.build_batched_states(cfg, chem, brain, cells, *extras)
+        np.testing.assert_array_equal(states, [temp])
+    del chem
+    assert len(cache) == 2
+    assert all(item() is None for item in previous)
 
 
 def test_warm_start_mutates_by_the_given_size_and_run_seed():
