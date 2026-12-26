@@ -50,6 +50,15 @@ def test_block_offset_bits() -> None:
     assert block_offset(8) == (0, 0, 0)
 
 
+def test_initial_cells_use_the_current_catalog_temperatures(chem: Chemistry) -> None:
+    grid = Config(4, 6, 8)
+    initial_cells(grid, chem)
+    warmer = chem.replace(start_temp=chem.start_temp + 5.0)
+    cells = initial_cells(grid, warmer)
+    expected = warmer.start_temp[cells.material].astype(jnp.bfloat16)
+    np.testing.assert_array_equal(cells.temp, expected)
+
+
 def test_initial_cells_shell_shapes_and_dtypes(chem: Chemistry) -> None:
     cells = initial_cells(Config(4, 4, 4), chem)
     bedrock = _name_id(chem, "bedrock")

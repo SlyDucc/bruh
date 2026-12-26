@@ -232,6 +232,15 @@ def test_stagger_ages_bounds_and_non_aging_zero(chem: Chemistry) -> None:
     assert int(ages[1, 1, 1]) == 0 and int(ages[2, 1, 1]) == 0
 
 
+def test_stagger_ages_matches_eager_draws_for_each_seed_and_fraction(chem: Chemistry) -> None:
+    cells = _cells_with(chem, 8, {(x, 2, z): "plant" for x in range(1, 7) for z in range(1, 7)})
+    for seed, fraction in ((7, 0.8), (8, 0.8), (8, 0.3)):
+        with jax.disable_jit():
+            expected = stagger_ages(cells, chem, seed, fraction)
+        actual = stagger_ages(cells, chem, seed, fraction)
+        np.testing.assert_array_equal(actual.age, expected.age)
+
+
 def test_charge_spreads_along_conductors_only(chem: Chemistry, canonical_pass_jits) -> None:
     cells = _cells_with(chem, 8, {(2, 2, 2): "chargedmetal", (3, 2, 2): "chargedmetal", (4, 2, 2): "rock"})
     cells = _with_charge(cells, {(2, 2, 2): 100, (4, 2, 2): 50})
