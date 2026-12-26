@@ -49,19 +49,20 @@ def _hear(chem, calls, capacity):
     bodies = state.bodies.replace(alive=jnp.arange(capacity) < live, signal=signal)
     readings = environment.observe(state._replace(bodies=bodies), chem, body)
     ears = np.asarray(readings.scalar[:, 16:])
+    assert np.isfinite(ears).all()
     np.testing.assert_array_equal(ears[live:], 0)
     return ears[:live]
 
 
 def test_unused_slots_do_not_change_hearing():
-    """Both channels put the listener close to its 0.1 steering threshold."""
+    """Place two different sums near 0.1, where the scripted listener switches direction."""
     chem = compile_catalog()
     calls = [(0, 0), (0.276, 0), (0, 0.2507), (0, -0.3277)]
     heard = _hear(chem, calls, 4)
     expected = np.tanh([0.276 / (1 + 21 / 12), 0.2507 / (1 + 1 / 12) - 0.3277 / (1 + 18 / 12)])
     np.testing.assert_allclose(heard[0, :2], expected, rtol=1e-5)
     for capacity in (9, 10):
-        np.testing.assert_array_equal(_hear(chem, calls, capacity), heard)
+        assert _hear(chem, calls, capacity).tobytes() == heard.tobytes()
 
 
 def test_solitary_listener_hears_the_same_silence_with_an_empty_slot():

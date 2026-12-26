@@ -6,7 +6,6 @@
 namespace bruh::senses {
 
 using sim::divide;
-using sim::float_bits;
 
 // JAX 0.12.1 CPU rounds these rational approximations differently from the
 // standard library. Keep each fused step explicit for host and device replay.
@@ -56,24 +55,6 @@ SIM_HD inline float signal_root(float value) {
 #else
   return sqrtf(value);
 #endif
-}
-
-// JAX GPU selects a TF32 product for larger signal matrices. Round the
-// operands to ten fraction bits and keep a fixed scalar accumulation order.
-SIM_HD inline bool uses_tf32([[maybe_unused]] int agents, [[maybe_unused]] int channels) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-  const auto count = static_cast<size_t>(agents);
-  return agents > 1 && channels > 1 && count * (count + channels) >= 100;
-#else
-  return false;
-#endif
-}
-
-SIM_HD inline float signal_operand(float value, [[maybe_unused]] bool tf32) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-  if (tf32) return __uint_as_float((float_bits(value) + 0x1000U) & 0xffffe000U);
-#endif
-  return value;
 }
 
 }  // namespace bruh::senses
