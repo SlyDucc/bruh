@@ -121,8 +121,8 @@ def _list_grow(
     grant = want & (want_rank < free.sum())
     hit = free[:, None] & grant[None, :] & ((jnp.cumsum(free) - 1)[:, None] == want_rank[None, :])
     sprout = hit.any(axis=1)
-    src = jnp.where(sprout, jnp.sum(jnp.where(hit, c_src[None, :], 0), axis=1), src)
-    dst = jnp.where(sprout, jnp.sum(jnp.where(hit, c_dst[None, :], 0), axis=1), dst)
+    src = jnp.where(sprout, jnp.sum(jnp.where(hit, c_src[None, :], 0), axis=1, dtype=src.dtype), src)
+    dst = jnp.where(sprout, jnp.sum(jnp.where(hit, c_dst[None, :], 0), axis=1, dtype=dst.dtype), dst)
 
     turn = (jnp.arange(c) == carry["grow_step"] % c) & (jnp.abs(score) <= 0.5 * theta_grow)
     replace = grant | ~valid | turn
