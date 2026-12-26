@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
-from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.registry import make_brain
+from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
 from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.viewer import runs
 from evolutionary_neural_networks.viewer.replay import Replay
@@ -35,6 +35,15 @@ def stage3():
 def _run(stage, folder, *flags):
     assert stage.main(["--smoke", "--out-dir", str(folder), *flags]) == 0
     return folder
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+def test_mutation_keeps_the_checkpoint_layout_in_x64(architecture):
+    with jax.enable_x64(True):
+        config = matter_brain_config(architecture=architecture)
+        parent = jax.eval_shape(make_brain(config).init, jax.random.key(1), None, None)
+        child = jax.eval_shape(make_mutator(config), jax.random.key(2), parent, 0.05)
+        assert child == parent
 
 
 def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monkeypatch):
