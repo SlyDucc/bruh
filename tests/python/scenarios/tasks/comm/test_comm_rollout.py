@@ -238,6 +238,20 @@ def test_comm_rollout_listener_carry_counter_persists(chem_c: Chemistry) -> None
     _assert_rerun_equal(out, _run_comm(chem_c, setup, steps_per_trial=2, trials=2))
 
 
+def test_completed_world_stops_while_its_neighbor_keeps_playing(chem_c: Chemistry) -> None:
+    """The first listener enters the empty chamber immediately. The other waits for the timeout."""
+    setup = _counter_setup(chem_c, worlds=2)
+    states = setup["states"]
+    air = states.cells.material[0, :, 1, :] == _mid(chem_c, "air")
+    x, z = np.argwhere(np.asarray(setup["east"][0] & air))[0]
+    bodies = states.bodies.replace(pos=states.bodies.pos.at[0, 1].set(jnp.array([x, 1, z])))
+    worlds = {**setup, "states": states.replace(bodies=bodies)}
+    out = _run_comm(chem_c, worlds, steps_per_trial=5, trials=1)
+    np.testing.assert_array_equal(out[4], [True, False])
+    np.testing.assert_array_equal(out[1], [[1, 1], [5, 5]])
+    np.testing.assert_array_equal(out[8]["n"], [1, 5])
+
+
 @pytest.mark.slow
 def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
     """Slow tier: listener carry persists across trials in the compiled rollout.

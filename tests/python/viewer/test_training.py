@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios import stages
 from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.viewer import matter, metrics, runs, training
 from evolutionary_neural_networks.viewer.replay import Replay
@@ -215,6 +216,29 @@ def test_comm_replay_runs_the_trial_transition():
         assert row[f"{name}_mean"] == pytest.approx(float(getattr(bodies, name).mean()))
     assert sim._sps > 0  # The status rounds the speed, so a slow first compile reads 0 there.
     sim.limit = 1
+    sim.unlimited = True
+    sim.step_once()
+    assert sim.status()["step"] == 2
+
+
+def test_comm_replay_pauses_at_the_last_choice(monkeypatch):
+    build = stages.build_comm_cells
+
+    def start_inside_empty_chamber(grid, chem, seed, side, food):
+        cells, spawn, meta = build(grid, chem, seed, side, food)
+        mask = meta["west_mask" if food else "east_mask"]
+        x, z = np.argwhere(mask)[0]
+        spawn[1] = (x, 1, z)
+        return cells, spawn, meta
+
+    monkeypatch.setattr(stages, "build_comm_cells", start_inside_empty_chamber)
+    root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
+    item = runs.discover([root])[str(root / "comm-c1a-listener")]
+    sim = Replay(dict(item, options={"steps": 5, "trials": 1}), 0, 0)
+    sim.reset_state()
+    sim.step_once()
+    sim.step_once()
+    assert sim.status()["step"] == sim.status()["episode_steps"] == 1
     sim.unlimited = True
     sim.step_once()
     assert sim.status()["step"] == 2
