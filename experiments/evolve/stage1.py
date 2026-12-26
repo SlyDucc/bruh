@@ -416,6 +416,7 @@ STAGE = StageSpec(
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,
+    evaluate_shared=_evaluate_best,
     format_row=_format_row,
     build_summary=_build_summary,
     selection_modes=SELECTION_MODES,

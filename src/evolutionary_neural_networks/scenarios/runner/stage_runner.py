@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
@@ -191,6 +191,7 @@ class StageSpec:
     `name` is the id of the stage in `scenarios.stages`. Saved runs record it.
     `selection_modes` lists the modes the stage supports. The `memory` mode needs a
     `train_step` that returns rank scores (ADR 0026), so a stage must opt in to it.
+    `evaluate_shared` also receives the candidate's population index before the placement shuffle.
     """
 
     name: str
@@ -202,6 +203,7 @@ class StageSpec:
     n_out: int = N_ACTIONS
     selection_modes: tuple[str, ...] = (DEFAULT_SELECTION,)
     finalize: Callable[[Any, StageResult, ResultWriter], StageResult] | None = None
+    evaluate_shared: Callable[[Any, int, Any, Any, int], CheckpointOutcome] | None = None
 
 
 class _TrainStep(Protocol):
@@ -291,20 +293,24 @@ def _save_checkpoint(writer: ResultWriter, best_single, brain_cfg: BrainConfig, 
 
 
 class _CandidateEvaluation:
-    """Evaluate the checkpoint candidate, and reuse the last outcome while the candidate is the same genome.
+    """Reuse a candidate's outcome only on fixed worlds with fixed keys (ADR 0026)."""
 
-    Only a selection mode that follows genomes across generations gives a candidate identity
-    (ADR 0026). A stage that supports such a mode must evaluate a genome on fixed worlds and
-    keys, so that a second evaluation of the same genome would give the same outcome.
-    """
-
-    def __init__(self, evaluate_best: _EvaluateBest):
+    def __init__(
+        self, evaluate_best: _EvaluateBest, evaluate_shared: Callable[[int, Any, Any, int], CheckpointOutcome] | None
+    ):
         self._evaluate_best = evaluate_best
+        self._evaluate_shared = evaluate_shared
         self._identity = None
         self._outcome: CheckpointOutcome | None = None
         self.fresh = False
 
-    def __call__(self, gen: int, best_single, genomes, identity) -> CheckpointOutcome:
+    def __call__(self, gen: int, best_single, genomes, identity, shared_idx: int | None) -> CheckpointOutcome:
+        # Shared placement depends on the generation even when every genome survives.
+        if shared_idx is not None:
+            self.fresh = True
+            if self._evaluate_shared is not None:
+                return self._evaluate_shared(gen, best_single, genomes, shared_idx)
+            return self._evaluate_best(gen, best_single, genomes)
         outcome = self._outcome if identity is not None and identity == self._identity else None
         self.fresh = outcome is None
         if outcome is None:
@@ -355,24 +361,25 @@ def run_stage_loop(
     h_max: int,
     n_out: int = N_ACTIONS,
     capacity=None,
+    evaluate_shared: Callable[[int, Any, Any, int], CheckpointOutcome] | None = None,
 ) -> StageResult:
     """Score and evolve each generation, retaining the best and final candidates.
 
     A resumed segment starts after the saved generation. Selection chooses
-    the candidate and unchanged candidates reuse their local validation score.
+    the candidate and unchanged candidates reuse their score on fixed validation worlds.
     """
     selection = make_selection(args.selection, args.elites, lcb_weight=args.lcb_weight)
     evolution = Evolution(args, mutate_fn, selection)
     writer.reserve()
     checkpoints = _Checkpoints(writer, brain_cfg, n_out)
-    evaluate_candidate = _CandidateEvaluation(evaluate_best)
+    evaluate_candidate = _CandidateEvaluation(evaluate_best, evaluate_shared)
     start, genomes = evolution.start(genomes)
     for gen in range(start, args.gens):
         generation_start = time.perf_counter()
         if capacity is not None:
             genomes = capacity.prepare(genomes)
             if brain_cfg != capacity.config:
-                evaluate_candidate = _CandidateEvaluation(evaluate_best)
+                evaluate_candidate = _CandidateEvaluation(evaluate_best, evaluate_shared)
                 brain_cfg = checkpoints.brain_cfg = capacity.config
                 h_max = brain_cfg.hidden_max
         fitness, train_row = train_step(gen, genomes)
@@ -385,12 +392,8 @@ def run_stage_loop(
         if gen % args.eval_every == 0 or gen == args.gens - 1:
             best_idx, candidate_row, identity = selection.candidate(fitness)
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
-            cache_key = (
-                (identity, selection.population_identity())
-                if args.eval_mode == "shared" and identity is not None
-                else identity
-            )
-            outcome = evaluate_candidate(gen, best_single, genomes, cache_key)
+            shared_idx = best_idx if args.eval_mode == "shared" else None
+            outcome = evaluate_candidate(gen, best_single, genomes, identity, shared_idx)
             row.update(candidate_row)
             row.update(outcome.row_updates)
             if evaluate_candidate.fresh:
@@ -431,6 +434,7 @@ def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
         started=started,
         train_step=lambda gen, g: spec.train_step(ctx, gen, g),
         evaluate_best=lambda gen, best, g: spec.evaluate_best(ctx, gen, best, g),
+        evaluate_shared=partial(spec.evaluate_shared, ctx) if spec.evaluate_shared is not None else None,
         format_row=spec.format_row,
         h_max=ctx.h_max,
         n_out=spec.n_out,
