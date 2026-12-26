@@ -407,7 +407,8 @@ def _non_race_fitness(ctx, args, genomes, food, alive):
         return food_per, alive_per, food_per + args.survival_weight * alive_per
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
     scores = stage1_score_matrix(food, alive, np.asarray(hidden, dtype=np.float64), args).mean(axis=0)
-    return food_per, alive_per, scores
+    # Rank checkpoint candidates at the same precision as the saved population and the elite sort.
+    return food_per, alive_per, scores.astype(np.float32)
 
 
 def train_step(ctx, gen: int, genomes):
