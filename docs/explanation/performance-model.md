@@ -9,8 +9,8 @@ tags:
   - xla
 generated:
   by: human+agent
-  at: "2026-12-15T00:00:00Z"
-stale_after: "2027-06-15"
+  at: "2026-12-26T08:54:00Z"
+stale_after: "2027-06-26"
 ---
 
 # Performance model
@@ -31,6 +31,12 @@ Traced counts use a `fori_loop` in one compiled call.
 With agents, the native step includes actions, all the physics ticks, and body effects.
 The [sensors](../../bindings/sim/observe.h) read the current frame in a separate call.
 The training code converts brain outputs to commands and computes the learning signal on the same device.
+
+On CUDA, one warp samples each patch of the local view.
+When no body in the batch is alive, the native training loop can skip the brain and still run every physics tick.
+It takes the full path when it records action events or uses sparse movement.
+The CPU loop also takes the full path to keep rounding consistent when agents are alive.
+For timing comparisons, report how long agents stay alive and include a run with live agents throughout.
 
 `matter/world/rollout.py:run_steps` follows the same rule.
 Compile time flat in step count protects long rollouts.
