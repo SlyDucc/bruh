@@ -8,6 +8,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics import native
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
@@ -35,7 +36,9 @@ def require_cpu():
         raise SystemExit("Run with JAX_PLATFORMS=cpu")
 
 
+@native.reference()
 def cost(fn, *args):
+    """Measure the JAX graph against its budget. XLA reports -1 FLOPs for a native tick."""
     executable = jax.jit(fn).lower(*args).compile()
     report = executable.cost_analysis()
     return int(report["bytes accessed"]), int(report["flops"])

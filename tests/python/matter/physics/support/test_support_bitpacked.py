@@ -15,6 +15,7 @@ import jax.numpy as jnp
 import ml_dtypes
 import numpy as np
 import pytest
+from matter_physics import native
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
@@ -289,6 +290,7 @@ def _count_primitives(jaxpr, counts: dict) -> dict:
     return counts
 
 
+@native.reference()
 def test_bitpacked_support_has_zero_associative_scan_in_jaxpr(chem: Chemistry) -> None:
     for size_y in (16, 32):
         cells = initial_cells(Config(12, size_y, 12), chem)

@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from matter_physics import native
 
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
@@ -211,7 +212,8 @@ def test_shared_pass_schedule_keeps_states_and_choices():
             lambda state, _: lifetime.transition(sites, state, genomes, brain, cfg, pair, plan), initial, length=17
         )
 
-    expected = jax.jit(jax.vmap(per_world_schedule))(*inputs)
+    with native.reference():
+        expected = jax.jit(jax.vmap(per_world_schedule))(*inputs)
     assert np.any(expected[1])
     for schedule in ((None,), lifetime.schedule_residues(cfg, "gpu")):
         # 17 steps leave a remainder after the two-step blocks of the accelerator schedule.
@@ -219,6 +221,7 @@ def test_shared_pass_schedule_keeps_states_and_choices():
         jax.tree.map(np.testing.assert_array_equal, actual, expected)
 
 
+@native.reference()
 def test_batched_rollout_skips_passes_that_are_not_due():
     chem = compile_catalog()
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)

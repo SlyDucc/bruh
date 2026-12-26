@@ -18,6 +18,7 @@ echo "$1 $2" >> {calls}
 case "$1 $2" in
     "search offers") echo '{offers}' ;;
     "create instance")
+        echo "image ${{*:4}}" >> {calls}
         python3 -c "import time; time.sleep(${{CREATE_S:-0}})"
         while [[ "$1" != --label ]]; do shift; done
         echo "label $2" >> {calls}
@@ -37,6 +38,9 @@ esac
 # The remote tools act on the folder `home`, not on a box. `ssh` and `tmux` start a new shell for their last argument.
 SHELL = 'exec bash -c "${!#}"\n'
 REMOTE = {
+    "cmake": "",
+    "g++": "",
+    "nvcc": "",
     "ssh": 'export HOME={home}; cd; [[ "${!#}" == "tar "* ]] || ' + SHELL,
     "tmux": SHELL,
     "scp": "",
@@ -202,7 +206,7 @@ def test_budget_counts_the_ledger_rows(box):
 
 def test_commands_reach_the_box_unchanged(box, tmp_path):
     """A batch line passes through three shells, and only the last one may expand it."""
-    start, _, ledger = box
+    start, calls, ledger = box
     home, stubs = tmp_path / "home", tmp_path / "bin"
     (home / "repo").mkdir(parents=True)
     for name, text in REMOTE.items():
@@ -215,6 +219,8 @@ def test_commands_reach_the_box_unchanged(box, tmp_path):
     process = start(STATUS="running")
     output = process.communicate(timeout=60)[0].decode()
     assert process.returncode == 0, output
+    request = next(line for line in calls.read_text().splitlines() if line.startswith("image "))
+    assert "-devel-ubuntu" in request and "build-essential cmake" in request
     logs = [(ledger.parent / f"batch-j{i}.log").read_text().splitlines() for i in range(2)]
     assert logs[0] == ["seed 1 costs $5 it's ok", "seed 2 costs $5 it's ok", "EXIT 0"]
     assert logs[1] == ["0.45", "EXIT 3"]

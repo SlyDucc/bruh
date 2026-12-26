@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import pytest
 from _reference_harness_helpers import assert_ticks_match_reference, first_difference
 from _reference_scenes_helpers import SCENES
+from matter_physics import native
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry.react import cuda_react_pass
@@ -26,7 +27,7 @@ def test_only_selected_passes_change():
         configured_passes(None, ("unknown",))
 
 
-def test_mixed_schedule(cuda_library, chem):
+def test_mixed_schedule(sim_cuda, chem):
     worlds = [build(Config(16, 12, 18), chem, 3) for build in SCENES.values()]
     cells = jax.tree.map(lambda *fields: jnp.stack(fields), *worlds)
     key = jax.random.PRNGKey(96)
@@ -40,4 +41,7 @@ def test_mixed_schedule(cuda_library, chem):
 
         return jax.jit(jax.vmap(run))(cells, keys)
 
-    assert first_difference(replay(passes), replay(DEFAULT_PASSES)) is None
+    result = replay(passes)
+    with native.reference():
+        expected = replay(DEFAULT_PASSES)
+    assert first_difference(result, expected) is None

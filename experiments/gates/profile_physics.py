@@ -14,11 +14,13 @@ import dataclasses
 import json
 import statistics
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics import native
 from matter_physics.cells import Config
 from matter_physics.chemistry import compile_catalog
 from matter_physics.step import (
@@ -104,8 +106,10 @@ def _mismatched_fields(candidate, reference):
 
 def _measure(fn, inputs, calls, reps, reference=None):
     """Warm up each compiled path and reverse the execution order on alternate samples."""
-    functions = (fn,) if reference is None else (fn, reference)
-    compiled = [_compile(f, inputs) for f in functions]
+    compiled = [_compile(fn, inputs)]
+    if reference is not None:
+        with native.reference():
+            compiled.append(_compile(reference, inputs))
     outputs = [jax.block_until_ready(run(*inputs)) for run, _ in compiled]
     mismatches = _mismatched_fields(*outputs) if reference is not None else []
     del outputs
@@ -149,7 +153,12 @@ def profile(args):
         from matter_physics.cuda import register_cuda
 
         register_cuda(args.cuda)
-    passes = configured_passes(None, args.cuda_passes)
+    partial = args.cuda and set(args.cuda_passes) != set(CUDA_PASSES)
+    with native.reference() if partial else nullcontext():
+        return _profile(args)
+
+
+def _profile(args):
     chem = compile_catalog()
     grid = Config(*args.grid)
     seeds = range(FIRST_SEED, FIRST_SEED + args.worlds)
@@ -157,13 +166,19 @@ def profile(args):
     cells = jax.tree.map(lambda *fields: jnp.stack(fields), *worlds)
     keys = jax.vmap(jax.random.PRNGKey)(jnp.arange(FIRST_SEED, FIRST_SEED + args.worlds))
     inputs = jax.block_until_ready((cells, keys))
+    use_sim = native.enabled(worlds[0], chem, keys[0])
+    passes = DEFAULT_PASSES if use_sim else configured_passes(None, args.cuda_passes)
+    movement = "cuda" if "move" in args.cuda_passes else "jax"
+    if use_sim:
+        movement = "cpp" if jax.default_backend() == "cpu" else "cuda"
     rates = pass_rates_for_ticks(args.physics_ticks)
     calls = 8 * rate_cycle_period(rates) * args.cycles
     timings = {}
     for index, (fn, rate) in enumerate(zip(passes, rates, strict=True)):
         run = _isolated_pass(fn, chem, index, rate, calls)
         default = DEFAULT_PASSES[index]
-        reference = _isolated_pass(default, chem, index, rate, calls) if args.compare and fn is not default else None
+        compare = args.compare and (use_sim or fn is not default)
+        reference = _isolated_pass(default, chem, index, rate, calls) if compare else None
         timings[default.__name__] = {"rate": rate, **_measure(run, inputs, calls, args.reps, reference)}
 
     def scheduled(implementations):
@@ -174,7 +189,7 @@ def profile(args):
     report = {
         "device": jax.devices()[0].device_kind,
         "backend": jax.default_backend(),
-        "movement_backend": "cuda" if "move" in args.cuda_passes else "jax",
+        "movement_backend": movement,
         "cuda_passes": args.cuda_passes,
         "jax_version": jax.__version__,
         "terrain": "ecosystem",

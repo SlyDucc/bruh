@@ -139,12 +139,13 @@ print(next((r["id"] for r in rows if r.get("label") == sys.argv[2]), ""))
 # for two minutes. A new box can take a while to show up in the list.
 create_box() {
     local out id
+    local packages="git curl tmux rsync ca-certificates build-essential cmake"
     if [[ ! -e "$work/asked-$label" ]]; then
         : > "$work/asked-$label" || return 1
         # One try only: a retry after a lost answer gets a refusal, although the first try rented the box.
-        out=$(limit 180 vastai --retry 1 create instance "$1" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" \
-            --ssh --direct --label "$label" --raw \
-            --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" \
+        out=$(limit 180 vastai --retry 1 create instance "$1" --image nvidia/cuda:12.8.1-devel-ubuntu24.04 \
+            --disk "$disk" --ssh --direct --label "$label" --raw \
+            --onstart-cmd "apt-get update && apt-get install -y $packages" \
             < /dev/null 2> "$work/error")
         id=$(python3 -c 'import json, sys; print(int(json.loads(sys.argv[1])["new_contract"]))' "$out" 2> /dev/null)
         [[ -n "$id" ]] && { echo "$id"; return 0; }
@@ -297,8 +298,9 @@ done
 [[ "$status" == running ]] || { echo "no box started" >&2; exit 1; }
 ssh_opts=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -o ServerAliveInterval=30 -p "$port")
 remote() { ssh "${ssh_opts[@]}" "root@$host" "$@"; }
-for _ in $(seq 1 40); do
-    remote 'command -v tmux && command -v rsync && command -v git' > /dev/null 2>&1 && break
+for attempt in $(seq 1 40); do
+    remote 'for tool in tmux rsync git cmake g++ nvcc; do command -v "$tool" || exit 1; done' >/dev/null 2>&1 && break
+    [[ "$attempt" != 40 ]] || { echo "remote setup tools are unavailable" >&2; exit 1; }
     sleep 15
 done
 echo "box ready at $host:$port"

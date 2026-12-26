@@ -5,6 +5,7 @@ import dataclasses
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics import native
 
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
@@ -52,29 +53,30 @@ def world_keys(key: jax.Array, batch: int) -> jax.Array:
 _JITS: dict = {}
 
 
-def _jit_pass(pass_fn: Pass, chem: Chemistry, idx: int, batched: bool):
+def _jit_pass(pass_fn: Pass, chem: Chemistry, idx: int, batched: bool, *, jax_only=False):
     """Return the jitted pass (cached, so each compiles once) with key and phase derived as `run_tick` does."""
 
     def one(cells: Cells, key: jax.Array, tick: jax.Array) -> Cells:
         key_i = jax.random.fold_in(key, tick * 16 + idx)
         return pass_fn(cells, chem, key_i, tick % 8)
 
-    return _cached(("pass", pass_fn, idx), chem, one, batched)
+    return _cached(("pass", pass_fn, idx), chem, one, batched, jax_only)
 
 
-def _jit_tick(passes: tuple[Pass, ...], chem: Chemistry, batched: bool):
+def _jit_tick(passes: tuple[Pass, ...], chem: Chemistry, batched: bool, *, jax_only=False):
     """Return the jitted whole `run_tick` with the given passes (cached)."""
 
     def one(cells: Cells, key: jax.Array, tick: jax.Array) -> Cells:
         return run_tick(cells, chem, key, tick, passes)
 
-    return _cached(("tick", passes), chem, one, batched)
+    return _cached(("tick", passes), chem, one, batched, jax_only)
 
 
-def _cached(name: tuple, chem: Chemistry, one, batched: bool):
-    """Jit `one` (vmapped over cells and key when batched) once per name, chemistry, and batching."""
-    full = (*name, id(chem), batched)
+def _cached(name: tuple, chem: Chemistry, one, batched: bool, jax_only: bool):
+    full = (*name, id(chem), batched, jax_only)
     if full not in _JITS:
+        if jax_only:
+            one = native.reference()(one)
         _JITS[full] = (jax.jit(jax.vmap(one, in_axes=(0, 0, None)) if batched else one), chem)  # keeps chem alive
     return _JITS[full][0]
 
@@ -104,7 +106,7 @@ def assert_pass_matches_reference(
     """
     if idx is None:
         idx = DEFAULT_PASSES.index(reference)
-    want_fn = _jit_pass(reference, chem, idx, batched)
+    want_fn = _jit_pass(reference, chem, idx, batched, jax_only=True)
     got_fn = _jit_pass(candidate, chem, idx, batched)
     keys = _keys(key, cells, batched)
     for tick in range(start_tick, start_tick + n_ticks):
@@ -128,7 +130,7 @@ def assert_ticks_match_reference(
 
     The reference output is fed forward each tick. Batched worlds use the same key rule as the pass check.
     """
-    want_fn = _jit_tick(DEFAULT_PASSES, chem, batched)
+    want_fn = _jit_tick(DEFAULT_PASSES, chem, batched, jax_only=True)
     got_fn = _jit_tick(candidate_passes, chem, batched)
     keys = _keys(key, cells, batched)
     for tick in range(start_tick, start_tick + n_ticks):

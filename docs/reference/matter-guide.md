@@ -24,7 +24,7 @@ stale_after: "2027-06-11"
 
 # Matter guide: cells, passes, properties, cycles, and agents
 
-This guide covers agents in this repository and the [physics engine](https://github.com/SlyDucc/matter-physics).
+This guide covers agents in this repository and the [physics engine](https://github.com/SlyDucc/sim).
 References that start with `matter_physics/` point to the installed engine.
 The [generated matter tables](matter-materials.md) list every catalog number.
 This guide explains only what each field and property does, and where.

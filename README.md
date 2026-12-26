@@ -14,40 +14,35 @@ Agents sense, eat, build, and talk inside a voxel world of physical materials.
 
 ## Set up
 
-Install Git before you set up Python.
-The Python installer fetches [matter-physics](https://github.com/SlyDucc/matter-physics) at the commit in `pyproject.toml`.
-That package contains the material catalog, JAX physics, and optional CUDA kernels.
+Install Git, CMake 3.24 or later, and C17 and C++20 compilers.
+The Python installer fetches [Sim](https://github.com/SlyDucc/sim) at the commit in `pyproject.toml`.
+Sim includes the material catalog and the `matter_physics` Python package.
 This repository contains the agents, training code, and viewer.
 
 ### Python
 
 ```bash
-uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+uv sync --locked --python 3.12 --extra dev               # CPU
+uv sync --locked --python 3.12 --extra dev --extra cuda  # NVIDIA GPU instead (Linux)
 ```
 
-Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
 The commands assume Linux or WSL and the `.venv/bin/` folder.
-macOS works for the CPU install. The NVIDIA install has no macOS test yet.
+
+The installer builds the C++ physics library for the CPU.
+Sim uses it automatically for standard worlds and returns JAX arrays to the agents.
+Set `SIM_BACKEND=jax` before starting Python to run the JAX reference.
+Sim also uses JAX for 64-bit mode.
 
 To try a development checkout, install it after the project with
-`uv pip install --python .venv/bin/python --no-deps -e ../matter-physics`.
+`uv pip install --python .venv/bin/python --no-deps -e ../sim`.
 Run `uv sync --locked --extra dev` to restore the pinned CPU environment.
 Add `--extra cuda` to restore the GPU environment. Rebuild the CUDA library after changing native sources.
 
 ### CUDA physics
 
-JAX is the default physics engine and the reference for the optional CUDA kernels.
-You can choose movement, structural support, contact reactions, heat, fire, and charge separately.
-JAX supplies the random draws and runs the other passes.
-
-CUDA searches for downhill paths and chooses cell swaps. JAX applies the swaps.
-When a horizontal plane has more than 1,024 cells (`X × Z`), JAX searches for paths and CUDA chooses swaps.
-JAX handles support when the grid has more than 32 rows along the Y axis.
-
 Install the NVIDIA GPU Python dependencies first.
-The build needs CMake 3.24 or later, a C++20 compiler, and the CUDA Toolkit with `nvcc`.
+The CUDA build also needs the CUDA Toolkit with `nvcc`.
 The project tested this build with CUDA Toolkit 12.9.
 
 From the repository root, build the library from the installed `matter_physics` package.
@@ -62,15 +57,25 @@ ENN_CUDA_LIBRARY="$PWD/build/physics/libenn_physics.so" JAX_PLATFORMS=cuda \
   .venv/bin/python -m pytest tests/python/matter/test_cuda_*.py
 ```
 
-Use `--cuda` to run all available kernels. Add `--cuda-passes react` to choose only contact reactions.
+For training or the viewer, set these variables before starting Python.
+Without a CUDA library, Sim runs the JAX reference on the GPU.
+
+```bash
+export SIM_LIBRARY="$PWD/build/physics/libenn_physics.so"
+export JAX_PLATFORMS=cuda
+```
+
+The benchmarks also accept the library path with `--cuda`.
+Use `--cuda` for the full Sim schedule. Add `--cuda-passes react` to run only contact reactions in CUDA.
+
 With `--compare`, the profiler checks the output against JAX and alternates the timing order.
 The profiler times each pass separately and measures complete scheduled ticks without agents.
 Gate 5 measures full generations with agents. With `--compare`, it checks fitness before each population update.
 
 ```bash
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py
+SIM_BACKEND=jax JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py
 JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py --compare --cuda build/physics/libenn_physics.so
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py
+SIM_BACKEND=jax JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py
 JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py --compare --cuda build/physics/libenn_physics.so
 ```
 

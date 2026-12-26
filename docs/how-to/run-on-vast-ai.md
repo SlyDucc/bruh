@@ -16,7 +16,8 @@ stale_after: "2027-06-09"
 # How to run on a vast.ai box
 
 Use this guide to run a long evolution on a rented GPU.
-The pack script puts the committed code in one file. The box does not need access to the repository.
+The pack script puts the committed code in one file.
+The setup script fetches [Sim](https://github.com/SlyDucc/sim) from GitHub at the commit in `pyproject.toml`.
 
 ## Prerequisites
 
@@ -34,7 +35,7 @@ The pack script puts the committed code in one file. The box does not need acces
    Packing a run folder copies its files. To continue a saved population on the box, use `--resume-population`
    ([Common flags](run-matter-evolution-stages.md#common-flags)).
 
-2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
+2. Choose a CUDA 12 development image with `nvcc`, Git, CMake 3.24 or later, and C17 and C++20 compilers.
    Choose 40 GB of disk or more.
 3. Copy the SSH port and address from the **Instances** page.
 4. Copy the file to the box. Use your port, address, and commit:
@@ -51,7 +52,8 @@ The pack script puts the committed code in one file. The box does not need acces
    scripts/remote/setup.sh
    ```
 
-6. Make sure that the last line of the setup shows a `CudaDevice`, not only a `CpuDevice`.
+6. Check that the last line shows a `CudaDevice` and `physics: Sim`.
+   The setup script builds Sim with CUDA when it finds `nvcc` and runs one tick.
 7. Start the run in `tmux`, so that it continues when the SSH connection stops:
 
    ```bash
@@ -118,6 +120,7 @@ To add a file or a folder to the upload, for example a run folder to score, use 
 
 ## Troubleshooting
 
-- **The setup shows only `CpuDevice`:** the NVIDIA driver of the box is too old for CUDA 12. Rent a box with a newer driver.
+- **The setup shows only `CpuDevice`.** Check that the NVIDIA driver supports CUDA 12 and JAX sees the GPU.
+- **The setup shows `physics: JAX`.** Check that `nvcc` is on `PATH` and run the setup again.
 - **The setup cannot reach the internet:** the box cannot install `uv` or the Python packages. Rent a different box.
 - **The pack script shows a warning about uncommitted changes:** commit the changes and pack again.

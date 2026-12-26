@@ -18,8 +18,11 @@ runs:
         /tmp/wheel-venv/bin/python - <<'PY'
         from pathlib import Path
         import evolutionary_neural_networks as pkg
+        import jax
         import matter_physics
-        from evolutionary_neural_networks.matter.cells import Cells
+        from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+        from evolutionary_neural_networks.matter.step import run_ticks
+        from matter_physics import native
         from matter_physics.cells import Cells as PhysicsCells
         from matter_physics.chemistry import compile_catalog
 
@@ -28,8 +31,26 @@ runs:
         assert (root / "web/matter_viewer.html").is_file()
         assert not (root / "matter/catalog").exists()
         assert Cells is PhysicsCells
-        assert compile_catalog().names
+        chem = compile_catalog()
+        assert chem.names
         for rel in ("catalog/land.toml", "catalog/water.toml", "CMakeLists.txt", "chemistry/react.cu"):
             assert (physics / rel).is_file(), f"Missing physics package data: {rel}"
+
+        cells = initial_cells(Config(8, 8, 8), chem)
+        key = jax.random.key(7)
+
+        def trace():
+            return jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 2)).lower(cells, key)
+
+        sim = trace()
+        with native.reference():
+            reference = trace()
+        assert "sim_ticks" in sim.as_text()
+        assert "sim_ticks" not in reference.as_text()
+        got = sim.compile()(cells, key)
+        want = reference.compile()(cells, key)
+        assert jax.tree.structure(got) == jax.tree.structure(want)
+        for a, b in zip(jax.tree.leaves(got), jax.tree.leaves(want), strict=True):
+            assert a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes()
         print(f"Verified wheel installation under {root} with physics from {physics}")
         PY
