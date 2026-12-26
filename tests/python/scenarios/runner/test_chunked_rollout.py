@@ -249,6 +249,23 @@ def test_rollout_distinguishes_same_shape_genomes_with_different_keys(chem):
         np.testing.assert_array_equal(food, [[0.0, gain]])
 
 
+def test_rollout_distinguishes_weak_and_strong_parameters(chem):
+    class ThresholdBrain(_RandomBrain):
+        def apply(self, params, carry, obs):
+            # A weak float32 rounds to the float16 threshold. A strong float32 stays above it.
+            delta = params - jnp.float16(1.0)
+            logits = jnp.zeros((13,), jnp.float32).at[8].set((delta > 0).astype(jnp.float32))
+            return BrainAction(logits=logits), carry
+
+    brain = ThresholdBrain()
+    cfg, states, _ = _fruit_inputs(chem, brain)
+    rollout = ChunkedRollout(chem, cfg, steps=1)
+    weak = jnp.full((1, AGENTS), 1.0002)
+    for params, gain in ((weak, 0.0), (weak.astype(jnp.float32), 10.0), (weak, 0.0)):
+        food, _ = rollout.food_alive(brain, states, params)
+        np.testing.assert_array_equal(food, [[0.0, gain]])
+
+
 def test_repeated_compaction_keeps_bucket_shapes_and_drops_padding():
     """A second gather still routes survivors to their original worlds, even after a padded first gather."""
     states = jnp.arange(6)
