@@ -315,7 +315,9 @@ For a Stage 2 lifetime run, you can add these options separately or together.
 
 - `--auto-grow` increases hidden neuron capacity by 50% when at least 80% of agents use at least 90% of their slots
   for 10 consecutive generations. Set `--growth-patience` to change the generation count.
-  The next generation gets the extra slots. They stay inactive until mutation adds neurons.
+  The next generation gets the extra slots and two
+  [residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth).
+  New slots stay inactive until mutation adds neurons. Each new layer starts with a zero gate.
 - `--scale-connections` increases connection mutations when more than 64 hidden neurons are active.
   At 96 active neurons, a child gets a second addition and deletion trial at half the usual probabilities.
   At 128, both trials use the full probabilities.
@@ -323,10 +325,15 @@ For a Stage 2 lifetime run, you can add these options separately or together.
   It needs floating-point weights and fixed wiring during each life.
   The list grows to a power of two that fits the largest network. Checkpoints keep the dense genome format.
 
-Read `hidden_capacity`, `expanded_from`, `capacity_streak`, `sparse_slots`, `synapse_density` and `generation_s`
-in `history.jsonl`. Large networks can exhaust device memory.
-A different order of floating-point operations can change the trajectory.
+In `history.jsonl`, check `hidden_capacity` and `residual_layers` for the width and depth of each generation.
+After growth, `expanded_from` gives the previous width.
+The field `capacity_streak` counts consecutive generations that meet the occupancy threshold.
 Use the same options with `--resume-population` to keep the growth counter.
+If you resume an older population with `--auto-grow`, it gets its first pair of layers at the next expansion.
+
+Check `sparse_slots`, `synapse_density`, and `generation_s` as the brain grows.
+Residual layers stay dense even with `--sparse-synapses`. Large networks can exhaust device memory.
+A different order of floating-point operations can change the trajectory.
 
 Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.

@@ -48,7 +48,6 @@ def _unflatten(flat: dict) -> dict:
 
 
 def _check_layers(genome: dict, config: BrainConfig) -> None:
-    """Reject incomplete stacks before a migration can silently replace or drop a layer."""
     depth = config.residual_layers
     if not depth:
         if "layer_w" in genome or "layer_gate" in genome:
@@ -97,7 +96,7 @@ def load_genome(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dic
 
 
 def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dict, BrainConfig, dict]:
-    """Read a genome or a batch of genomes without modifying the leading axis."""
+    """Read one genome or a population. Archives that predate residual layers start at zero depth."""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"genome file not found: {path}")
@@ -116,7 +115,6 @@ def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[di
     except (OSError, EOFError, ValueError, TypeError, KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"corrupt genome file {path}: {exc}") from exc
     genome = _unflatten(flat)
-    # A legacy archive has no layer weights even when the requested stage starts deeper.
     saved = {"GROW_RESIDUAL_LAYERS": 0, **(meta.get("brain_config") or {})}
     config = BrainConfig.from_dict(saved, defaults=defaults)
     _check_layers(genome, config)
@@ -157,7 +155,6 @@ def _node_blocks(old_h: int, new_h: int, old_out: int):
 
 
 def _embed_layer_weights(old_arr, out, old_h: int, new_h: int, old_out: int):
-    """Copy all four hidden/output blocks, leaving new coordinates at identity."""
     blocks = _node_blocks(old_h, new_h, old_out)
     for src_r, dst_r in blocks:
         for src_c, dst_c in blocks:
@@ -300,7 +297,6 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
     _check_layout(old_brain, new_brain)
     template = new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg, device=key.device))
     if "syn" in genome:
-        # The list needs room for the saved wiring only, regardless of the template's random links.
         template["conn_mask"].zero_()
         template = new_brain.prepare(template)
     old_h, new_h = int(old_brain.h_max), int(new_brain.h_max)

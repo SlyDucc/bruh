@@ -62,7 +62,6 @@ def test_layer_does_not_transform_hormone_bias_or_noise():
     genome["hormone_rec_bias"].fill_(1)
     _, carry = brain.apply(genome, brain.initialize_carry(key, None), obs)
 
-    # Fresh wiring reads only the zero inputs, so the entire output comes from bias and noise.
     closed, updated = brain.apply(genome, carry, obs)
     assert updated["hormones"].item() > 0
     assert closed.logits.item() != 0
