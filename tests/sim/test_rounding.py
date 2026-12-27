@@ -21,10 +21,33 @@ def test_fused_oracle_preserves_small_addends_at_a_tie():
 
     for sign in (-1, 1):
         a = sign * (1.0 + 2.0**-23)
-        c = np.array([-2.0**-60, 0.0, 2.0**-60], np.float32) * sign
+        c = np.array([-(2.0**-60), 0.0, 2.0**-60], np.float32) * sign
         expected = np.array([0x3FC00001, 0x3FC00002, 0x3FC00002], np.uint32).view(np.float32) * sign
         np.testing.assert_array_equal(multiply_add(a, 1.5, c, fused=True), expected)
         np.testing.assert_array_equal(multiply_add(a, 1.5, c, fused=False), expected[1])
+
+
+def test_wet_soil_color_uses_the_same_rounding_as_physics():
+    from _rounding_oracle import expect_fused, multiply_add
+
+    from evolutionary_neural_networks.matter.world import WorldConfig, environment
+
+    chem = compile_catalog()
+    soil = chem.names.index("soil")
+    cfg = WorldConfig(Config(6, 6, 6), max_agents=1, physics_ticks=0)
+    state = environment.reset(cfg, chem, jax.random.key(7), spawn_pos=[(2, 1, 2)])
+    target = (3, 1, 2)
+    material = state.cells.material.at[target].set(soil)
+
+    def read(water):
+        cells = state.cells.replace(material=material, moisture=state.cells.moisture.at[target].set(water))
+        return environment.observe(state._replace(cells=cells), chem, cfg.body).aim_features[0, :3]
+
+    water = np.arange(256, dtype=np.uint8)
+    scale = np.float32(1 / 255)
+    shade = multiply_add(-0.35, water * scale, 1.0, fused=expect_fused())
+    expected = shade[:, None] * (np.asarray(chem.color[soil], np.float32) * scale)
+    np.testing.assert_array_equal(jax.jit(jax.vmap(read))(water), expected)
 
 
 def _charge_ties(fused):

@@ -20,7 +20,17 @@ def archive_fuses():
 
 
 def multiply_add(a, b, c, *, fused):
-    """A binary64 product holds both binary32 significands before the final cast."""
-    left = np.asarray(a, np.float32)
-    product = left.astype(np.float64 if fused else np.float32) * np.asarray(b, np.float32)
-    return (product + np.asarray(c, np.float32)).astype(np.float32)
+    """Round a finite binary32 multiply-add independently of compiler contraction."""
+    left, right, addend = (np.asarray(value, np.float32) for value in (a, b, c))
+    if not fused:
+        return left * right + addend
+
+    # The product fits in binary64. TwoSum recovers what the addition lost at a binary32 midpoint.
+    product = left.astype(np.float64) * right
+    total = product + addend
+    part = total - product
+    error = (product - (total - part)) + (addend - part)
+    # Round inexact sums to an odd low bit before narrowing (test_fused_oracle_preserves_small_addends_at_a_tie).
+    adjust = (error != 0) & ((total.view(np.uint64) & 1) == 0)
+    toward = np.copysign(np.float64(np.inf), error)
+    return np.where(adjust, np.nextafter(total, toward), total).astype(np.float32)

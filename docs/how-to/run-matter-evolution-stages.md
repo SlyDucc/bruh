@@ -432,7 +432,7 @@ Registration alone cannot tell you which calls used a library.
 
 The `multiply_add` field gives the default for native operations that use the arithmetic option.
 By default, the CPU and CUDA round the product to `float32` before addition.
-This can change charge, heat, fluid motion and vocal costs in older CPU replays.
+This can change charge, heat, fluid motion, wet material colors and vocal costs in older CPU replays.
 
 To request the older fused CPU arithmetic, set `SIM_CPU_ROUNDING=fused` before you start Python.
 Use `SIM_CPU_ROUNDING=separate` or unset the variable for the default.
