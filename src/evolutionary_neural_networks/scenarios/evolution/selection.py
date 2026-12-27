@@ -144,8 +144,8 @@ class MemorySelection:
         self._means: np.ndarray | None = None
         self._next_id = 0
 
-    def observe(self, fitness) -> tuple[np.ndarray, dict]:
-        """Add this generation's scores; return LCB selection values and the elite history fields.
+    def observe(self, fitness, *, cost: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
+        """Add raw ranks to memory and subtract any layer cost from the lower confidence bound.
 
         All-tied generations (e.g. empty worlds where nobody eats) carry no ranking signal and do
         not increment memory counts, so zero-food elites cannot accumulate confidence against the
@@ -168,7 +168,10 @@ class MemorySelection:
         means = np.where(has_scores, self._total / safe_count, 0.5)
         self._means = means
         penalty = self._lcb_weight / np.sqrt(safe_count)
-        values = (means - penalty).astype(np.float32)
+        values = means - penalty
+        if cost is not None:
+            values -= cost
+        values = values.astype(np.float32)
         counts = self._count[self.elite_order(values)]
         return values, {"elite_scores_mean": float(counts.mean()), "elite_age_max": int(counts.max())}
 

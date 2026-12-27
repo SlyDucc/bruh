@@ -33,7 +33,7 @@ def _take(params, idx):
     return tree_map(lambda x: x.index_select(0, idx), params)
 
 
-def evolve_with_elites(genomes, fitness, key, elites: int, mut_std: float, mutate_fn=None):
+def evolve_with_elites(genomes, fitness, key, elites: int, mut_std: float, mutate_fn=None, *, prepare_children=None):
     """Return the next population and the old population indices of its elites.
 
     `fitness` holds one score per genome, shape `(pop,)`, higher is
@@ -41,6 +41,9 @@ def evolve_with_elites(genomes, fitness, key, elites: int, mut_std: float, mutat
     result is deterministic for a given key. The elites fill the first
     `elites` slots unchanged, in fitness order. Parents for the mutated
     children in the other slots are drawn uniformly from the elites.
+    `prepare_children(key, elites, parents, parent_indices)` can resize
+    both batches before mutation. Parent indices refer to the original
+    population, before sorting by fitness.
     """
     mutate = _mutate if mutate_fn is None else mutate_fn
     pop = int(tree_leaves(genomes)[0].shape[0])
@@ -58,6 +61,8 @@ def evolve_with_elites(genomes, fitness, key, elites: int, mut_std: float, mutat
     pick_key, mut_key = rng.split(key, 2)
     parents = rng.randint(pick_key, (n_kids,), 0, elites)
     parent_pop = _take(elite_pop, parents)
+    if prepare_children is not None:
+        elite_pop, parent_pop = prepare_children(rng.fold_in(key, 2), elite_pop, parent_pop, elite_idx[parents])
     kids = torch.vmap(mutate, in_dims=(0, 0, None))(rng.split(mut_key, n_kids), parent_pop, mut_std)
     return tree_map(lambda a, b: torch.cat((a, b)), elite_pop, kids), elite_idx
 
