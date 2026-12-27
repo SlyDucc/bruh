@@ -1,0 +1,65 @@
+---
+type: ADR
+title: "0038: Project observations and state into one hidden layer"
+description: "Places a 128-neuron hidden layer between the growing brain's inputs and its plastic readout."
+status: proposed
+tags:
+  - architecture
+  - learning
+generated:
+  by: human+agent
+  at: "2026-12-27T08:20:00Z"
+sources:
+  - id: design-issue
+    title: "Design issue 455"
+    resource: https://github.com/SlyDucc/bruh/issues/455
+stale_after: "2027-06-27"
+---
+
+# ADR 0038: Project observations and state into one hidden layer
+
+- **Status:** Proposed
+- **Date:** 2026-12-27
+
+## Context
+
+[Issue 455](https://github.com/SlyDucc/bruh/issues/455) asks for 128 neurons per hidden layer.
+The request for the starting depth was `keep one hidden layer`.
+In the direct recurrent layout, each memory slot adds both a row and a column to the plastic matrix.
+The number of weights grows quadratically with memory capacity.
+
+## Decision
+
+Start a new growing brain with one hidden layer of 128 neurons.
+Join the 124 current inputs to the previous 64 memory values and 13 action outputs.
+Mask inactive memory slots. Compute `h = tanh(input_w @ inputs)` with an evolved 128 × 201 matrix.
+
+Each [extra layer](0037-grow-residual-layers.md) transforms these features before the readout.
+It uses a 128 × 128 matrix `W` and a scalar gate `g` to compute `h = (1 - g) * h + g * tanh(W @ h)`.
+An identity matrix with `g = 0` passes the features through unchanged.
+
+Use a plastic 77 × 128 matrix to drive the next memory values and action outputs.
+Start with 16 active connections to the outputs and no active memory slots.
+Keep the hidden layer fixed during a life. The readout and retina can learn at each step.
+
+Save the feature width in `GROW_PROJECTION_WIDTH`.
+Checkpoints without this field keep the direct recurrent layout.
+In Stages 1 and 2, use `--residual-layers 0` to start a new brain with that layout.
+Comparison brains keep their own layouts.
+
+## Alternatives considered
+
+- A direct recurrent path alongside the projection keeps the quadratic cost.
+- Learning at the projection would move plasticity away from the neurons with hormone receptors.
+
+## Consequences
+
+### Positive
+
+- One more sense adds 128 projection weights. One more memory slot adds 128 projection and 128 readout weights.
+- Extra hidden layers keep the same shape when the senses or memory change.
+
+### Negative and risks
+
+- The dense projection adds work even when the readout has few active connections.
+- The projection can discard useful information. Review its width after comparing scores and runtime at other widths.

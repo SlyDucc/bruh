@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-27T06:08:00Z"
+  at: "2026-12-27T08:20:00Z"
 stale_after: "2027-06-27"
 ---
 
@@ -167,54 +167,57 @@ The default brain uses a shared 10 × 2 matrix to read each of 54 spatial cells.
 These 108 visual values and 16 scalar readings give the brain 124 current inputs.
 With the retina off, the brain reads all 540 spatial values and the 16 scalar readings.
 
-Each row of the weight matrix `w` computes the drive for one hidden node or output.
-Each column supplies either a current input or a node value from the previous step.
-This lets a node read its own previous value.
+The default growing brain has one hidden layer of 128 neurons.
+It combines the 124 current inputs with 77 values from the previous step.
+These 77 values come from 64 memory slots and 13 action outputs. Inactive slots contribute zero.
+The hidden layer computes 128 features for this decision. It does not carry these features to the next step.
 
-| Part of the default matrix | Calculation | Size |
-| :--- | :--- | ---: |
-| Rows | 64 hidden slots + 13 outputs | 77 |
-| Columns | 124 current inputs + 77 previous values | 201 |
-| Possible connections | 77 × 201 | 15,477 |
+| Matrix | Default shape | Role |
+| :--- | :--- | :--- |
+| Projection `input_w` | 128 × 201 | Computes `h = tanh(input_w @ inputs)` |
+| Readout `w` | 77 × 128 | Maps the features to the drive for each memory slot and output |
 
-The 13 outputs give six motion and aim values, one signal, and six scores for the interaction choice.
+Evolution changes the projection. During a life, Hebbian learning changes active readout weights and retinal weights.
 The eligibility trace has the same shape as `w`.
-The initial population starts with 16 active input-to-output connections and no active hidden nodes per brain.
+The default genome starts with 16 active connections from features to outputs and no active memory slots.
 All outputs stay active. Mutation changes `node_mask` and `conn_mask` within the current capacity.
-Hebbian learning can change the active recurrent weights and the shared retinal weights during a life.
 
 ### How the brain grows in depth
 
-A new growing brain starts with two residual layers by default.
-In lifetime runs, `experiments/evolve/stage2.py` uses `--auto-grow` to widen the matrices and add two more layers.
-With 124 sensory inputs and 13 action outputs, the first two expansions give these shapes.
+Evolution can add a layer between the projection and the readout.
+Each new layer starts with a 128 × 128 identity matrix `W` and a scalar gate `g`.
+It computes `h = (1 - g) * h + g * tanh(W @ h)`.
+A new gate starts at zero, so the layer passes its input through unchanged.
+Gaussian mutation can change the matrix and open the gate in the same child.
 
-| Hidden slots | Recurrent matrix `w` | Residual layers | Matrix per layer | Total residual weights |
-| ---: | ---: | ---: | ---: | ---: |
-| 64 | 77 × 201 | 2 | 77 × 77 | 11,858 |
-| 96 | 109 × 233 | 4 | 109 × 109 | 47,524 |
-| 144 | 157 × 281 | 6 | 157 × 157 | 147,894 |
+The first layer and all extra layers stay fixed during a life.
+The brain still updates the state and learns once per step.
+Crossover takes each shared matrix and its gate from the same parent.
+The parent that supplies the depth also supplies any layers beyond the shared depth.
 
-At the first expansion, the 13 output rows and columns move from indices 64 through 76 to indices 96 through 108.
-Both original layers keep the weights between those outputs and the original hidden slots.
+Evolution can try one extra layer when training fitness levels off near a peak after sustained gains.
+For example, suppose each block of 64 generations has a constant score.
+Block scores of `0, 1, 2, 3` still show progress, so training continues without a trial.
+Scores of `0, 1, 1, 1` qualify for a trial. Scores of `0, 0, 0, 0` show no gain.
 
-The recurrent matrix reads the senses and the previous state.
-Each residual layer reads only the current drive `h` for the hidden slots and outputs.
-With matrix `W` and gate `g`, the layer adds `g * tanh(W @ h)` to `h`.
-The brain masks inactive slots between layers so they cannot relay signals.
-Hormone gain, bias, exploration noise, and the final `tanh` follow the last layer.
+The trial compares siblings with the same ordinary mutations in the same slot among the same peers.
+The deeper sibling needs a gain after cost on both extra batches of training worlds.
+The result says which sibling did better on those worlds. Either sibling could improve with more training.
+The winner then has to earn a place among the elites before it can pass the layer on.
 
-`BrainConfig.residual_layers` stores the layer count `L` under `GROW_RESIDUAL_LAYERS` in checkpoints.
-Checkpoints without this field load with zero layers. For `L > 0`, the genome has two top-level arrays.
-With `m` hidden slots and outputs combined, `layer_w` has shape `(L, m, m)` and `layer_gate` has shape `(L,)`.
+A child with two or more layers can lose one. Memory expansion preserves depth.
+The projection gains one column and the readout gains one row per new slot.
+All extra layers stay 128 × 128, even when the memory grows beyond 128 slots.
+[Proposed ADR 0038](../adr/0038-project-observations-and-state.md) explains the fixed feature width.
 
-Each new matrix starts as an identity and its gate starts at zero.
-At fixed width, the zero gate preserves the parent's computation.
-Moving the outputs during expansion can change which noise samples they receive.
+Checkpoints store the batch capacity in `GROW_RESIDUAL_LAYERS` and each genome's depth in `layer_count`.
+Both counts include the projection. A genome at depth 3 uses the projection and the first two square matrices.
+Only these two extra layers cost training fitness, even if the batch holds space for more.
+[Proposed ADR 0037](../adr/0037-grow-residual-layers.md) explains how selection charges each genome.
 
-Gaussian mutation changes the matrices and gates. Crossover takes each matrix and its gate from the same parent.
-The layers stay fixed during a life and add no recurrent steps or Hebbian updates.
-[Proposed ADR 0037](../adr/0037-grow-residual-layers.md) explains how expansion preserves earlier layers.
+Older checkpoints without `GROW_PROJECTION_WIDTH` keep their direct recurrent matrix.
+Their residual layers apply `h = h + g * tanh(W @ h)` to the readout drive.
+An older genome without `layer_count` uses all its saved layers. Checkpoints that predate layers start at depth zero.
 
 ## Other brains for comparison
 
@@ -275,6 +278,9 @@ By default, all connections into a neuron share its `A` through `E`.
 With `GROW_INPUT_RULES` on, the genome also holds `rule_offset`, one set of five offsets per neuron and kind of input.
 The five kinds are far sight, near sight, the aimed cell, body senses, and neurons.
 The trace of a connection uses the shared value plus the offset for the kind of its source.
+
+Each projected feature takes the kind of input with the largest absolute weighted contribution on this step.
+If a layer's transformed term outweighs the value it keeps, the strongest contributor to that term supplies the kind.
 Only salience heads give the brain the aimed cell as an input, so its offsets have no effect without them.
 Offsets start at zero, and mutation changes them.
 The learning rate, trace, and decay stay shared.
@@ -311,6 +317,7 @@ Predictive coding has a different status.
 The code retains `GROW_PREDICTIVE` for experiments.
 This result does not reject predictive learning in general or establish its value in the 3D world.
 
+The [layer cost](../how-to/run-matter-evolution-stages.md#control-brain-growth) affects selection only.
 A larger brain costs an agent no energy.
 `experiments/evolve/stage1.py` can subtract a cost for each active hidden neuron from the fitness score (`--neuron-cost`).
 The default is zero.
@@ -350,19 +357,17 @@ Full inventory detail stays out of brain inputs.
 A genome holds brain structure and learning rule values.
 Mutation adds Gaussian noise to continuous leaves.
 Mutation also adds and deletes connections.
-Mutation adds, splits, and deletes hidden neurons.
+Mutation adds and deletes memory neurons.
 `mutate_growing` in `brains/mutate/mutation.py` applies these operations.
 The optional limit in `brains/mutate/effect.py` shrinks the noise of a child that acts too differently from its parent.
 
-Crossover moves each hidden neuron as one unit.
-
-Hormone columns move with the neuron unit.
+Crossover moves each memory neuron with its readout row, feedback column, and hormone weights.
 A Jaccard overlap gate checks structural compatibility.
 Incompatible parents fall back to a copy of parent one.
 Default overlap threshold measures 0.3.
 
 Matter scripts use `scenarios/evolution/evolve.py:evolve_population`.
-Matter evolution keeps elites unchanged.
+Elites skip mutation and keep their depth when memory expands.
 
 Remaining slots become mutated children of random elites.
 Callers pass structure-aware mutation for brain genomes.
