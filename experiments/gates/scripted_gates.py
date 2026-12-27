@@ -25,10 +25,9 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.scripted import (
+from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted import (
     AdaptiveForager,
     ChainAgent,
     FixedForager,
@@ -36,11 +35,8 @@ from evolutionary_neural_networks.matter.scripted import (
     ReactiveForager,
     WaitNearWater,
 )
-from evolutionary_neural_networks.matter.scripted.scoring import _liquid_mask, _place_scores
-from evolutionary_neural_networks.matter.scripted.steering import _aim_choice
-from evolutionary_neural_networks.matter.world import WorldConfig, advance_world
-from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted.scoring import _liquid_mask, _place_scores
+from evolutionary_neural_networks.scenarios.scripted.steering import _aim_choice
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     batched_params,
     build_adaptation_task,
@@ -54,6 +50,10 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     phase_chems,
     post_shift_food,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig, advance_world
+from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_scripted_gates.json"

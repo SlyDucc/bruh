@@ -6,11 +6,11 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, act_step, init_world
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
+from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 GRID = Config(14, 10, 14)

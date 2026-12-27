@@ -7,11 +7,11 @@ from dataclasses import replace
 import torch
 
 from evolutionary_neural_networks.brains.registry import learning_off
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import grouped
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, updated
 
 EVAL_MODES = ("clone", "shared")

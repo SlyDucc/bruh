@@ -21,9 +21,9 @@ from _bodies_helpers import (
     _with_charge,
 )
 
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import settle_step
+from evolutionary_neural_networks.scenarios.world import settle_step
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import updated
 
 

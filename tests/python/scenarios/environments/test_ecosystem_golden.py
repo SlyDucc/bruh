@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 import torch
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy
 
 GOLDEN = Path(__file__).resolve().parent / "golden_ecosystem.npz"

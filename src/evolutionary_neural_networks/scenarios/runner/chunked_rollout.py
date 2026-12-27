@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
-from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
+from evolutionary_neural_networks.scenarios.world import WorldConfig, run_steps
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
 from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
 # About 20 host checks for a 4,000-step episode. Each check waits for the chunk to finish.

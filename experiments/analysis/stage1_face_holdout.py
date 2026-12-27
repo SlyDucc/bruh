@@ -15,13 +15,13 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, judge_pass
 from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 RUN = Path(__file__).resolve().parents[1] / "results" / "stage1-face-51acaae"
 SEEDS = list(range(20_000, 20_032))

@@ -6,10 +6,10 @@ import json
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.matter.sandbox import apply_edit, load_scene
-from evolutionary_neural_networks.matter.step import run_tick
+from evolutionary_neural_networks.sim_adapter.step import run_tick
 from evolutionary_neural_networks.tensors import updated
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
+from evolutionary_neural_networks.viewer.sandbox.scene_io import apply_edit, load_scene
 from evolutionary_neural_networks.viewer.sandbox.settings import SandboxSimConfig
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimulation
 from evolutionary_neural_networks.viewer.server import MAX_BODY

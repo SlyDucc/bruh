@@ -9,8 +9,6 @@ import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
-from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.mutation_probe import record_probe
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
@@ -18,6 +16,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     stage_context,
 )
+from evolutionary_neural_networks.scenarios.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     eval_keys,
@@ -37,6 +36,7 @@ from evolutionary_neural_networks.scenarios.tasks.stage2 import (
     make_stage2_rollout,
     stage2_chems,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
 EVAL_SEED_BASE, TRAIN_SEED_MOD = 20_000, 10_000

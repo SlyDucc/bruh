@@ -13,9 +13,9 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.cells import Cells
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 from evolutionary_neural_networks.viewer.server import ViewerServer
 

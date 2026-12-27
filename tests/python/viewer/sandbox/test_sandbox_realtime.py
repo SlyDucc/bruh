@@ -7,8 +7,8 @@ import pytest
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 from evolutionary_neural_networks.viewer import limits as limits_module
 from evolutionary_neural_networks.viewer import matter_sim as matter_sim_module
 from evolutionary_neural_networks.viewer.sandbox import runner

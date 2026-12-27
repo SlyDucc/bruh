@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 import torch
 
-from evolutionary_neural_networks.matter.agents import BodyConfig
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.evaluation import foraging, stage2
 from evolutionary_neural_networks.scenarios.evolution.mutation_probe import PROBE_AGENTS, PROBE_STEPS, record_probe
 from evolutionary_neural_networks.scenarios.runner import stage_runner
+from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 
 def _stage(name):

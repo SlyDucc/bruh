@@ -13,7 +13,6 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.scenarios.evaluation import foraging
 from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
     apply_mutation_overrides,
@@ -23,6 +22,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
 from evolutionary_neural_networks.scenarios.evolution.selection import GenerationSelection
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
 from evolutionary_neural_networks.scenarios.stage_common import sensing_body, train_worlds
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 
 STAGE1_PATH = Path(__file__).resolve().parents[4] / "experiments/evolve/stage1.py"
 _SPEC = importlib.util.spec_from_file_location("stage1_cli_test", STAGE1_PATH)

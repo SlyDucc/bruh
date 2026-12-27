@@ -9,13 +9,13 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.environments import EnvironmentMix, spawn
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.environments import registry as environment_registry
 from evolutionary_neural_networks.scenarios.evaluation import foraging
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, slot_order
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult, run_stage_loop
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 
 SEED_PAIRS = [(10, torch.tensor(1)), (20, torch.tensor(2))]
 
@@ -28,21 +28,22 @@ class _NoStats:
 
 
 @pytest.fixture
-def evaluator(monkeypatch):
+def evaluator(monkeypatch, chem):
+    catalog = chem
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
     launches = []
     brains = []
 
-    def cells(name, grid, chem, seed):
-        assert chem == "chem" and name == "ecosystem"
+    def cells(name, grid, chem, seed, **options):
+        assert chem is catalog and name == "ecosystem"
         return torch.tensor(seed)
 
     def spawns(world_cells, chem, count, layout, seed):
-        assert chem == "chem" and count == 2 and layout == "spread"
+        assert chem is catalog and count == 2 and layout == "spread"
         return np.full((count, 3), world_cells, dtype=np.int32)
 
     def states(world_cfg, chem, brain, cells_batch, spawn_batch, keys, groups):
-        assert world_cfg == cfg and chem == "chem"
+        assert world_cfg == cfg and chem is catalog
         np.testing.assert_array_equal(keys, cells_batch // 10)
         assert spawn_batch.shape == (len(keys), 2, 3)
         assert len(keys) * groups <= max(groups, foraging.MAX_WORLDS)
@@ -60,7 +61,7 @@ def evaluator(monkeypatch):
     monkeypatch.setattr(environment_registry, "build_environment_cells", cells)
     monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", states)
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5)
     runner._rollout = FakeRollout()
     return runner, launches, brains
 
@@ -92,21 +93,18 @@ def test_paired_evaluation_matches_single_and_reuses_rollout(evaluator):
     assert len(brains) == 1
 
 
-def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(monkeypatch):
-    chem = SimpleNamespace(names=["air", "soil", "fire", "water"])
-    material = np.zeros((5, 5, 5), dtype=np.uint8)
-    material[:, 1, :] = 1  # soil floor
-    material[1, 1, 1] = 2  # fire floor: unsafe
-    material[2, 1, 2] = 3  # water floor: unsafe
-    material[3, 2, 3] = 2  # fire in cell: unsafe
-    monkeypatch.setattr(spawn, "is_passable", lambda mat, _c: (mat == 0) | (mat == 2) | (mat == 3))
-    spots = foraging.spawn_pos(SimpleNamespace(material=material), chem, count=3)
-    assert spots.shape == (3, 3)
-    for x, y, z in spots:
-        assert 1 <= x <= 3 and y == 2 and 1 <= z <= 3
-        assert material[x, y, z] == 0 and material[x, y - 1, z] == 1
-    with pytest.raises(ValueError, match="only 6 spawn cells"):
-        foraging.spawn_pos(SimpleNamespace(material=material), chem, count=7)
+def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(chem):
+    cells = initial_cells(Config(6, 6, 6), chem)
+    cells.material[1:-1, 1, 1:-1] = chem.names.index("soil")
+    cells.material[1, 1, 1] = chem.names.index("fire")
+    cells.material[2, 1, 2] = chem.names.index("water")
+    cells.material[3, 2, 3] = chem.names.index("fire")
+    cells.material[4, 2, 4] = chem.names.index("water")
+    spots = foraging.spawn_pos(cells, chem, count=12)
+    expected = [(x, 2, z) for x in range(1, 5) for z in range(1, 5) if x != z]
+    np.testing.assert_array_equal(spots, expected)
+    with pytest.raises(ValueError, match="only 12 spawn cells"):
+        foraging.spawn_pos(cells, chem, count=13)
 
 
 def test_reactive_baseline_receives_one_group_of_agent_parameters():
@@ -160,11 +158,11 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
 
 
-def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch):
+def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch, chem):
     """World seed `s` uses `names[s % len(names)]`, and the spawn layout and seed pass through (ADR 0024)."""
     built, spawned = [], []
 
-    def cells(name, grid, chem, seed):
+    def cells(name, grid, chem, seed, **options):
         built.append((name, seed))
         return torch.full((2, 2), seed)
 
@@ -177,20 +175,22 @@ def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch):
     monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[3])
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
     worlds = EnvironmentMix(names=("wetland", "arid"))
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5, worlds=worlds, spawn="cluster")
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5, worlds=worlds, spawn="cluster")
     runner._seed_worlds([(4, torch.tensor(1)), (7, torch.tensor(2))], object(), 1)
     assert built == [("wetland", 4), ("arid", 7)]
     assert spawned == [("cluster", 4), ("cluster", 7)]
 
 
-def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
+def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch, chem):
     """Agent slot `k` of seed `i` starts at spawn cell `slot_orders[i][k]` (ADR 0026 rule 3)."""
     cells = np.arange(9).reshape(3, 3)
-    monkeypatch.setattr(environment_registry, "build_environment_cells", lambda name, grid, chem, seed: torch.zeros(1))
+    monkeypatch.setattr(
+        environment_registry, "build_environment_cells", lambda name, grid, chem, seed, **options: torch.zeros(1)
+    )
     monkeypatch.setattr(foraging, "spawn_pos", lambda world_cells, chem, count, layout, seed: cells + 100 * seed)
     monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[4])
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=3, physics_ticks=1)
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5)
     plain = runner._seed_worlds([(1, torch.tensor(0)), (2, torch.tensor(0))], object(), 1)
     np.testing.assert_array_equal(plain, [cells + 100, cells + 200])
     monkeypatch.setattr(foraging, "MAX_WORLDS", 1)

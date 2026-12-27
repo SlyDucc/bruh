@@ -20,10 +20,10 @@ from _sandbox_core_helpers import (
     _step_scene_canonical,
 )
 
-from evolutionary_neural_networks.matter import sandbox
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import updated
+from evolutionary_neural_networks.viewer.sandbox import scene_io as sandbox
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene, save_scene, step_scene_ticks
 
 pytestmark = pytest.mark.xdist_group("passes")
 

@@ -18,13 +18,10 @@ PACKAGE_ALLOWED_IMPORTS: dict[str, frozenset[str]] = {
     "tensors": frozenset(),
     "randomness": frozenset({"_native"}),
     "brains": frozenset({"tensors", "randomness"}),
-    "matter": COMMON_MODULES | {"brains"},
-    "scenarios": frozenset({"brains", "matter", "randomness", "tensors"}),
-    "viewer": frozenset({"brains", "matter", "scenarios", "randomness", "tensors"}),
+    "sim_adapter": COMMON_MODULES,
+    "scenarios": frozenset({"brains", "sim_adapter", "randomness", "tensors"}),
+    "viewer": frozenset({"brains", "sim_adapter", "scenarios", "randomness", "tensors"}),
 }
-
-# Only matter/world/ (layer 6) and matter/scripted/* (layer 7) may import brains.io.
-MATTER_ALLOWED_BRAINS_TARGETS = frozenset({f"{ROOT_PKG}.brains.io"})
 
 # Intra-package layer maps: a module may import its own layer or earlier layers only.
 BRAINS_LAYERS: dict[str, int] = {
@@ -54,11 +51,25 @@ BRAINS_LAYERS: dict[str, int] = {
 
 SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios": 1,
+    f"{ROOT_PKG}.scenarios.health": 1,
+    f"{ROOT_PKG}.scenarios.health.cycles": 1,
+    f"{ROOT_PKG}.scenarios.health.metrics": 1,
+    f"{ROOT_PKG}.scenarios.health.reports": 1,
+    f"{ROOT_PKG}.scenarios.scripted": 1,
+    f"{ROOT_PKG}.scenarios.scripted.agents": 1,
+    f"{ROOT_PKG}.scenarios.scripted.build": 1,
+    f"{ROOT_PKG}.scenarios.scripted.comm": 1,
+    f"{ROOT_PKG}.scenarios.scripted.scoring": 1,
+    f"{ROOT_PKG}.scenarios.scripted.steering": 1,
+    f"{ROOT_PKG}.scenarios.world": 1,
+    f"{ROOT_PKG}.scenarios.world.brain_io": 1,
+    f"{ROOT_PKG}.scenarios.world.rollout": 1,
+    f"{ROOT_PKG}.scenarios.world.state": 1,
+    f"{ROOT_PKG}.scenarios.world.step": 1,
     f"{ROOT_PKG}.scenarios._moved": 1,
     f"{ROOT_PKG}.scenarios.stage_common": 1,
     f"{ROOT_PKG}.scenarios.environments": 3,
     f"{ROOT_PKG}.scenarios.environments.biomes": 2,
-    f"{ROOT_PKG}.scenarios.environments.canvas": 1,
     f"{ROOT_PKG}.scenarios.environments.ecosystem": 1,
     f"{ROOT_PKG}.scenarios.environments.extra_food": 1,
     f"{ROOT_PKG}.scenarios.environments.patchwork": 2,
@@ -106,6 +117,12 @@ SCENARIOS_LAYERS: dict[str, int] = {
 
 VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer": 1,
+    f"{ROOT_PKG}.viewer.render": 1,
+    f"{ROOT_PKG}.viewer.sandbox.scene_io": 1,
+    f"{ROOT_PKG}.viewer.sandbox.scene_io.edits": 1,
+    f"{ROOT_PKG}.viewer.sandbox.scene_io.inspect": 1,
+    f"{ROOT_PKG}.viewer.sandbox.scene_io.ray": 1,
+    f"{ROOT_PKG}.viewer.sandbox.scene_io.scene": 1,
     f"{ROOT_PKG}.viewer.device": 1,
     f"{ROOT_PKG}.viewer.limits": 1,
     f"{ROOT_PKG}.viewer.saved_genome": 1,
@@ -197,8 +214,8 @@ def _ancestors(name: str) -> set[str]:
 
 def test_root_imports_resolve_to_the_named_packages(tmp_path):
     path = tmp_path / "brain.py"
-    path.write_text(f"from {ROOT_PKG} import matter as physics, viewer", encoding="utf-8")
-    assert _imports_of(path, tmp_path) == [f"{ROOT_PKG}.matter", f"{ROOT_PKG}.viewer"]
+    path.write_text(f"from {ROOT_PKG} import sim_adapter as physics, viewer", encoding="utf-8")
+    assert _imports_of(path, tmp_path) == [f"{ROOT_PKG}.sim_adapter", f"{ROOT_PKG}.viewer"]
 
 
 def test_old_module_paths_resolve_to_the_moved_module() -> None:
@@ -215,7 +232,7 @@ def test_top_level_packages_match_declared_table() -> None:
 
 
 def test_cross_package_dependency_direction() -> None:
-    """Cross-package imports obey ADR 0016 direction and matter imports only `brains.io`."""
+    """Cross-package imports keep Sim independent of its clients."""
     modules = sorted(PKG_DIR.rglob("*.py"))
     known = {_dotted_name(p) for p in modules}
     for path in modules:
@@ -234,10 +251,10 @@ def test_cross_package_dependency_direction() -> None:
             if dst_pkg is None or dst_pkg == src_pkg:
                 continue
             assert dst_pkg in allowed, f"{src_mod} imports forbidden package {dst_pkg} via {dst_mod}"
-            if src_pkg == "matter" and dst_pkg == "brains":
-                assert dst_mod in MATTER_ALLOWED_BRAINS_TARGETS, (
-                    f"{src_mod} imports {dst_mod}; matter may import only {sorted(MATTER_ALLOWED_BRAINS_TARGETS)}"
-                )
+            if dst_pkg == "brains" and src_mod.startswith(
+                (f"{ROOT_PKG}.scenarios.world.", f"{ROOT_PKG}.scenarios.scripted.")
+            ):
+                assert dst_mod == f"{ROOT_PKG}.brains.io", f"{src_mod} imports {dst_mod}"
 
 
 def test_intra_package_layers_for_brains_scenarios_and_viewer() -> None:

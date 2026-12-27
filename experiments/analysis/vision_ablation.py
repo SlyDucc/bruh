@@ -13,11 +13,6 @@ from pathlib import Path
 import torch
 
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, EnvironmentMix
 from evolutionary_neural_networks.scenarios.environments.patchwork import REGION_SIDE
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
@@ -28,6 +23,11 @@ from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     run_vision_ablation,
 )
 from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted import RandomAgent, ReactiveForager
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome
 
 # Used when neither a flag nor the checkpoint gives the setting.

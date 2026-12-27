@@ -38,16 +38,8 @@ if(OpenMP_CXX_FOUND)
   target_link_libraries(bruh_senses PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
-# Sim exposes name-to-ID lookups. The inverse list labels the viewer palette and saved maps.
-file(READ "${sim_SOURCE_DIR}/src/catalog/catalog.inc" catalog_source)
-string(REGEX MATCH "constexpr std::string_view kNames[^;]*;" material_names "${catalog_source}")
-if(NOT material_names)
-  message(FATAL_ERROR "Cannot find the linked Sim material names")
-endif()
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/material_names.h" "${material_names}\n")
-
-add_library(_bruh SHARED bindings/random.cpp bindings/catalog.cpp bindings/environment.cpp bindings/feedback.cpp)
-target_include_directories(_bruh PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_library(_bruh SHARED
+  bindings/generation.cpp bindings/random.cpp bindings/catalog.cpp bindings/environment.cpp bindings/feedback.cpp)
 # A local FetchContent override can differ from the requested pin or have no Git metadata.
 execute_process(COMMAND git rev-parse --show-prefix WORKING_DIRECTORY "${sim_SOURCE_DIR}"
   OUTPUT_VARIABLE sim_prefix OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE sim_git ERROR_QUIET)

@@ -18,16 +18,16 @@ from torch.utils._pytree import keystr, tree_flatten_with_path, tree_leaves_with
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
-from evolutionary_neural_networks.matter import native
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.flow import enable_flow
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.sim_adapter import native
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 

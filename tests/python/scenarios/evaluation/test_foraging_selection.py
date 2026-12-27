@@ -7,11 +7,11 @@ import numpy as np
 import pytest
 import torch
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation import competitive, foraging
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, slot_order
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
 
 # Rows are world seeds. In the first world every genome eats far more than in the second.
 FOOD = np.array([[1000.0, 1010.0, 1020.0, 1030.0], [3.0, 2.0, 1.0, 1.0]])

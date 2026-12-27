@@ -7,11 +7,11 @@ import threading
 
 import numpy as np
 
-from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.sandbox import PASS_NAMES, agent_vision_mask, inspect_cell
+from evolutionary_neural_networks.viewer import render
 from evolutionary_neural_networks.viewer.limits import MAX_STEPS_PER_TICK, check_int
 from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl
+from evolutionary_neural_networks.viewer.sandbox.scene_io import PASS_NAMES, agent_vision_mask, inspect_cell
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 
 

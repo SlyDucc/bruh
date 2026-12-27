@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import LIQUID, compile_catalog, rate_to_chance
-from evolutionary_neural_networks.matter.health import measure_health
-from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.environments.sweep_params import SweepParams, apply_sweep_params
+from evolutionary_neural_networks.scenarios.health import measure_health
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import LIQUID, compile_catalog, rate_to_chance
+from evolutionary_neural_networks.sim_adapter.step import run_ticks
 from evolutionary_neural_networks.tensors import as_numpy
 
 TINY_GRID = Config(12, 10, 12)

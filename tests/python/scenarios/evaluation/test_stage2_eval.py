@@ -9,10 +9,10 @@ import numpy as np
 import pytest
 import torch
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation import stage2
 from evolutionary_neural_networks.scenarios.runner.stage_runner import StageResult
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
 
 SCHEDULES = [(10, torch.tensor(1), 0, 5), (20, torch.tensor(2), 1, 7)]
 

@@ -11,8 +11,8 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_map
 
 EXPERIMENTS = Path(__file__).resolve().parents[3] / "experiments"

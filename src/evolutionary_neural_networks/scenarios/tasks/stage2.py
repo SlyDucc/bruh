@@ -5,12 +5,13 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig, step_world
-from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome
+from evolutionary_neural_networks.scenarios.world import WorldConfig, step_world
+from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.generation import generate_world
 from evolutionary_neural_networks.tensors import updated
 
 __all__ = [
@@ -60,40 +61,8 @@ def build_stage2_cells(
     spawn cells on the standing row `y = 3`. The default cue count
     is one per ten interior columns, clipped to 4..36 per cue.
     """
-    if n_agents < 1:
-        raise ValueError(f"n_agents must be 1 or more, not {n_agents}")
-    interior_cols = (grid.size_x - 2) * (grid.size_z - 2)
-    if per_cue is None:
-        per_cue = int(np.clip(interior_cols // 10, 4, 36))
-    per_cue = int(per_cue)
-    if per_cue < 0:
-        raise ValueError(f"per_cue must be 0 or more, not {per_cue}")
-    if n_agents == 1:
-        spawn_xs = [grid.size_x // 2]
-    else:
-        spawn_xs = np.rint(np.linspace(1, grid.size_x - 2, n_agents)).astype(int).tolist()
-    spawn_z = grid.size_z // 2
-    spawns = [(int(x), spawn_z) for x in spawn_xs]
-    if len(set(spawns)) != n_agents:
-        raise ValueError(f"only {len(set(spawns))} distinct spawn cells for {n_agents} agents on this grid")
-    spawn_set = set(spawns)
-    cols = [(x, z) for x in range(1, grid.size_x - 1) for z in range(1, grid.size_z - 1) if (x, z) not in spawn_set]
-    if 2 * per_cue > len(cols):
-        raise ValueError(f"per_cue {per_cue} needs {2 * per_cue} floor columns, only {len(cols)} free")
-    rng = np.random.default_rng(int(seed))
-    order = [cols[int(i)] for i in rng.permutation(len(cols))]
-    base = initial_cells(grid, chem)
-    material = base.material.clone()
-    material[1:-1, 1:3, 1:-1] = material_id(chem, "soil")
-    fruit = material_id(chem, "fruit")
-    seed_id = material_id(chem, "seed")
-    if per_cue:
-        x, z = torch.tensor(order[: 2 * per_cue], device=material.device).T
-        material[x[:per_cue], 3, z[:per_cue]] = fruit
-        material[x[per_cue:], 3, z[per_cue:]] = seed_id
-    cells = base.replace(material=material, temp=chem.start_temp[material.long()].bfloat16())
-    spawn_pos = np.asarray([[x, 3, z] for x, z in spawns], dtype=np.int32)
-    return cells, spawn_pos
+    world = generate_world(grid, chem, seed, preset="stage2", agents=n_agents, per_cue=per_cue)
+    return world.cells, world.spawn
 
 
 def draw_shift_schedule(seed: int, steps: int, polarity: int | None = None) -> tuple[int, int]:

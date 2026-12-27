@@ -14,16 +14,16 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, act_step, init_world, settle_step
-from evolutionary_neural_networks.matter.world.brain_io import brain_actions
-from evolutionary_neural_networks.matter.world.step import observe_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
 from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world, settle_step
+from evolutionary_neural_networks.scenarios.world.brain_io import brain_actions
+from evolutionary_neural_networks.scenarios.world.step import observe_world
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 

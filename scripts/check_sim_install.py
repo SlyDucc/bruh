@@ -8,11 +8,11 @@ import torch
 
 import evolutionary_neural_networks as pkg
 from evolutionary_neural_networks import randomness
-from evolutionary_neural_networks.matter import native
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import run_tick, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, environment
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter import environment, generation, native
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import run_tick, run_ticks
 from evolutionary_neural_networks.tensors import tree_leaves
 
 
@@ -26,6 +26,19 @@ def check_ticks(grid, chem, key):
     want = run_tick(run_tick(cells, chem, key, 0), chem, key, 1)
     for a, b in zip(tree_leaves(got), tree_leaves(want), strict=True):
         torch.testing.assert_close(a, b, rtol=0, atol=0)
+
+
+def check_generation(chem):
+    """Exercise the installed preset registry, default world and custom material input."""
+    grid = Config(16, 10, 16)
+    assert generation.default_environment() in generation.world_presets()
+    terrain = generation.generate_world(grid, chem, seed=42)
+    material = terrain.cells.material.clone()
+    material[4, 3, 5] = chem.names.index("ice")
+    custom = generation.generate_world(grid, chem, material=material)
+    assert custom.cells.material.device == chem.state.device
+    assert torch.equal(custom.cells.material, material)
+    torch.testing.assert_close(custom.cells.temp, chem.start_temp[material.long()].bfloat16())
 
 
 def check_agents(grid, chem, key):
@@ -57,6 +70,7 @@ def main():
     with device:
         chem = compile_catalog()
         grid, key = Config(8, 8, 8), randomness.key(7)
+        check_generation(chem)
         check_ticks(grid, chem, key)
         check_agents(grid, chem, key)
     print(

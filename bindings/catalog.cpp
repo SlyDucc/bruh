@@ -1,8 +1,13 @@
 // Describe the linked Sim catalog so clients can read and override tables by name.
 #include "agents/buffers.h"
-#include "material_names.h"
+#include "worlds/worlds.h"
 
 namespace {
+
+struct BodyOption {
+  const char* name;
+  double value;
+};
 
 struct Table {
   const char* name;
@@ -14,13 +19,14 @@ struct Table {
 }  // namespace
 
 extern "C" const char* material_name(int index) {
-  return index >= 0 && static_cast<size_t>(index) < std::size(kNames) ? kNames[index].data() : nullptr;
+  const auto names = sim::material_names();
+  return index >= 0 && static_cast<size_t>(index) < names.size() ? names[index].data() : nullptr;
 }
 
 extern "C" const Table* catalog() {
   sim::Environment env;
   const auto& chem = env.chem;
-  constexpr int n = static_cast<int>(std::size(kNames));
+  const int n = static_cast<int>(sim::material_names().size());
   static const Table tables[] = {
 #define material {n}
 #define rgb {n, 3}
@@ -51,13 +57,14 @@ extern "C" const Table* catalog() {
   return matches && i == std::size(tables) - 1 ? tables : nullptr;
 }
 
-extern "C" const char* const* body_options() {
-  static const char* names[] = {
-#define SIM_BODY_OPTION(type, name, value) #name,
+extern "C" const BodyOption* body_defaults() {
+  constexpr sim::BodyConfig body{};
+  static constexpr BodyOption options[] = {
+#define SIM_BODY_OPTION(type, name, value) {#name, body.name},
 #include "agents/body_config.inc"
 #undef SIM_BODY_OPTION
-      nullptr};
-  return names;
+      {}};
+  return options;
 }
 
 extern "C" void pass_rates(int ticks, int* rates) {

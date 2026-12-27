@@ -6,7 +6,7 @@ from typing import Any
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.scripted import (
+from evolutionary_neural_networks.scenarios.scripted import (
     AdaptiveForager,
     ChainAgent,
     FixedForager,
@@ -14,7 +14,7 @@ from evolutionary_neural_networks.matter.scripted import (
     ReactiveForager,
     WaitNearWater,
 )
-from evolutionary_neural_networks.matter.scripted.build import DamBuilder, StepBuilder
+from evolutionary_neural_networks.scenarios.scripted.build import DamBuilder, StepBuilder
 
 AGENT_KINDS: tuple[str, ...] = (
     "random",

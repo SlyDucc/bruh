@@ -12,10 +12,7 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.agents.senses import material_features, sense_all
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.scripted import (
+from evolutionary_neural_networks.scenarios.scripted import (
     AdaptiveForager,
     BlindForager,
     ChainAgent,
@@ -28,8 +25,8 @@ from evolutionary_neural_networks.matter.scripted import (
     StepBuilder,
     WaitNearWater,
 )
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedPeeker
-from evolutionary_neural_networks.matter.scripted.scoring import (
+from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedPeeker
+from evolutionary_neural_networks.scenarios.scripted.scoring import (
     _BERM,
     _PLANT,
     _ROOM,
@@ -43,9 +40,12 @@ from evolutionary_neural_networks.matter.scripted.scoring import (
     _liquid_mask,
     _place_scores,
 )
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.sim_adapter.agents.senses import material_features, sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack, updated
 
 AGENTS = (

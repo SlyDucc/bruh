@@ -1,10 +1,7 @@
-"""Task builders and metric evaluators for the Slice 8 scripted gates.
+"""Build tasks and evaluate metrics for the Slice 8 scripted gates.
 
-Material names live only in this module, through `material_id`. Builders return `(cells, spawn)` on a flat soil floor
-(soil at `y = 1..2`, standing row `y = 3`); the depth builder also returns placement metadata for the chain evaluator.
-
+Builders return cells and spawn positions. The depth task also returns the berm coordinates and terrace bounds.
 With `chem2` set, `make_trace_fn` swaps only the energy and toxicity tables at `shift_step`.
-Evaluators use NumPy over the stacked trace arrays.
 """
 
 from __future__ import annotations
@@ -12,11 +9,11 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig, advance_world, init_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.tasks.grid_ops import cells_from_material
+from evolutionary_neural_networks.scenarios.world import WorldConfig, advance_world, init_world
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.generation import generate_world
 from evolutionary_neural_networks.tensors import as_numpy, tree_map, tree_stack
 
 __all__ = [
@@ -35,19 +32,6 @@ __all__ = [
 ]
 
 
-def _floor(grid: Config, chem: Chemistry) -> tuple[Cells, np.ndarray]:
-    """Return base cells and a material array with a two-row soil floor."""
-    base = initial_cells(grid, chem)
-    material = as_numpy(base.material).copy()
-    material[1:-1, 1:3, 1:-1] = material_id(chem, "soil")
-    return base, material
-
-
-def _inside(grid: Config, x: int, z: int) -> bool:
-    """Return where a floor column is inside the shell."""
-    return 1 <= x <= grid.size_x - 2 and 1 <= z <= grid.size_z - 2
-
-
 def build_reachable_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, np.ndarray]:
     """Build a compact rich sandbox around the spawn for one-step interactions.
 
@@ -56,26 +40,8 @@ def build_reachable_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cell
     small water pocket with ash and fire beside it exercises the
     contact reactions. The layout is seeded per life.
     """
-    rng = np.random.default_rng(int(seed))
-    base, material = _floor(grid, chem)
-    cx, cz = grid.size_x // 2, grid.size_z // 2
-    ring = [(dx, dz) for dx in (-2, -1, 1, 2) for dz in (-2, -1, 0, 1, 2) if _inside(grid, cx + dx, cz + dz)]
-    ring += [(dx, dz) for dx in (-1, 0, 1) for dz in (-2, 3) if _inside(grid, cx + dx, cz + dz)]
-    ring = [ring[int(i)] for i in rng.permutation(len(ring))]
-    kinds = ["fruit", "plant", "seed", "sand", "soil", "clay", "ash", "seed", "fruit", "sand", "plant", "soil"]
-    for (dx, dz), name in zip(ring, kinds * 4, strict=False):
-        material[cx + dx, 3, cz + dz] = material_id(chem, name)
-    wx = min(max(cx + 2, 2), grid.size_x - 3)
-    wz = min(max(cz + 2, 2), grid.size_z - 3)
-    for x in (wx, wx + 1):
-        material[x, 3, wz] = material_id(chem, "water")
-    material[wx, 3, wz - 1] = material_id(chem, "ash")
-    burn = np.zeros(material.shape, dtype=np.uint8)
-    burn[wx + 1, 3, wz + 1] = min(int(as_numpy(chem.burn_ticks)[material_id(chem, "fire")]), 255)
-    material[wx + 1, 3, wz + 1] = material_id(chem, "fire")
-    spawn = np.asarray([[cx, 3, cz]], dtype=np.int32)
-    cells = cells_from_material(base, chem, material)
-    return cells.replace(burn=torch.as_tensor(burn, device=cells.material.device)), spawn
+    world = generate_world(grid, chem, seed, preset="reachable")
+    return world.cells, world.spawn
 
 
 def build_depth_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, np.ndarray, dict]:
@@ -89,33 +55,9 @@ def build_depth_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
     soil terrace holding one dry seed that cannot sprout until
     water crosses. Metadata carries the berm cells and bounds.
     """
-    if grid.size_x < 12 or grid.size_z < 10:
-        raise ValueError("depth task needs a grid of at least 12 by 6 by 10")
-    rng = np.random.default_rng(int(seed))
-    base, material = _floor(grid, chem)
-    zb0 = max(2, grid.size_z // 2 - 4)
-    zb1 = min(grid.size_z - 3, grid.size_z // 2 + 3)
-    rock = material_id(chem, "rock")
-    material[1:7, 1:3, zb0 - 1 : zb1 + 2] = rock
-    material[2:6, 3:5, zb0 : zb1 + 1] = material_id(chem, "water")
-    material[1, 3:5, zb0 : zb1 + 1] = rock
-    material[1:7, 3:5, zb0 - 1] = rock
-    material[1:7, 3:5, zb1 + 1] = rock
-    material[6, 4, zb0 : zb1 + 1] = rock
-    material[6, 3, zb0 : zb1 + 1] = material_id(chem, "clay")
-    spawn_x = grid.size_x // 2 + 2
-    spawn_z = (zb0 + zb1) // 2
-    cols = [(x, z) for x in range(8, grid.size_x - 2) for z in range(zb0, zb1 + 1)]
-    cols = [(x, z) for x, z in cols if (x, z) != (spawn_x, spawn_z)]
-    picks = [cols[int(i)] for i in rng.permutation(len(cols))[:1]]
-    for x, z in picks:
-        material[x, 3, z] = material_id(chem, "seed")
-    spawn = np.asarray([[spawn_x, 3, spawn_z]], dtype=np.int32)
-    meta = {
-        "berm": np.asarray([[6, 3, z] for z in range(zb0, zb1 + 1)], dtype=np.int32),
-        "terrace": (7, grid.size_x - 1, 1, grid.size_z - 1, 3),
-    }
-    return cells_from_material(base, chem, material), spawn, meta
+    cells, spawn, meta = generate_world(grid, chem, seed, preset="depth")
+    meta["terrace"] = tuple(meta["terrace"].tolist())
+    return cells, spawn, meta
 
 
 def build_adaptation_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, np.ndarray]:
@@ -125,21 +67,8 @@ def build_adaptation_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cel
     either preference finds food nearby. Which cue feeds is set by
     `phase_chems`, never by the layout.
     """
-    rng = np.random.default_rng(int(seed))
-    base, material = _floor(grid, chem)
-    spawn_x, spawn_z = grid.size_x // 2, grid.size_z // 2
-    cols = [(x, z) for x in range(2, grid.size_x - 2) for z in range(2, grid.size_z - 2)]
-    cols = [(x, z) for x, z in cols if (x, z) != (spawn_x, spawn_z)]
-    order = [cols[int(i)] for i in rng.permutation(len(cols))]
-    each = int(np.clip(len(cols) // 12, 6, 18))
-    red = material_id(chem, "fruit")
-    gold = material_id(chem, "seed")
-    for x, z in order[:each]:
-        material[x, 3, z] = red
-    for x, z in order[each : 2 * each]:
-        material[x, 3, z] = gold
-    spawn = np.asarray([[spawn_x, 3, spawn_z]], dtype=np.int32)
-    return cells_from_material(base, chem, material), spawn
+    world = generate_world(grid, chem, seed, preset="adaptation")
+    return world.cells, world.spawn
 
 
 def phase_chems(chem: Chemistry) -> tuple[Chemistry, Chemistry]:

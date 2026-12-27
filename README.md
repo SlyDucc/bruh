@@ -16,9 +16,9 @@ Agents sense, eat, build, and talk inside a voxel world of physical materials.
 
 Install Git, CMake 3.24 or later, and a C++20 compiler.
 The installer fetches [Sim](https://github.com/SlyDucc/sim) at the commit in `pyproject.toml`.
-Sim applies physical commands, advances the world and returns the current state.
-Sim also supplies the material catalog.
-This repository supplies the sensors, PyTorch brains, training code, and viewer.
+Sim supplies the material catalog and generates worlds from presets or custom grids.
+It applies physical commands, advances the world, and returns the current state.
+This repository supplies the PyTorch adapter, sensors, brains, training code, and viewer.
 
 ### Python
 
@@ -39,7 +39,10 @@ Each brain receives the same observation fields and returns an action vector.
 The training loop keeps brain memory, chooses physical commands and computes feedback.
 
 The [matter guide](docs/reference/matter-guide.md) lists the policy calls and tensor shapes.
-Call `reset` to get a frame. Read its fields directly or use `observe` for the sensors in this repository.
+Use [`generate_world`](docs/reference/matter-guide.md#world-generation) to prepare a starting grid.
+Pass its `cells` to `reset` to get a frame.
+
+Read the frame fields directly or use `observe` for the sensors in this repository.
 Pass `Actions(motion, interaction, signal)` to `step` to get the next frame.
 Both frames contain only cells, bodies, the random key, tick and step.
 For example, `frame.bodies.energy` gives each body's current reserve.

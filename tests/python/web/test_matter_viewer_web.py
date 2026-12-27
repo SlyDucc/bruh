@@ -12,10 +12,10 @@ from pathlib import Path
 import numpy as np
 
 import evolutionary_neural_networks
-from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.render import (
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.cells import Cells
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.viewer.render import (
     OVERLAY_NAMES,
     STATE_NAMES,
     encode_agents,

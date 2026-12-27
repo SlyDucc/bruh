@@ -8,20 +8,20 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.senses import material_features, sense_all
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import (
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
+from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE, spawn_pos
+from evolutionary_neural_networks.scenarios.stage_common import single_grouped
+from evolutionary_neural_networks.scenarios.world import (
     WorldConfig,
     WorldState,
     food_energy_gain,
     init_world,
     resolve_step,
 )
-from evolutionary_neural_networks.matter.world.brain_io import observations
-from evolutionary_neural_networks.matter.world.rollout import rollout_actions
-from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
-from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE, spawn_pos
-from evolutionary_neural_networks.scenarios.stage_common import single_grouped
+from evolutionary_neural_networks.scenarios.world.brain_io import observations
+from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.sim_adapter.agents.senses import material_features, sense_all
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 __all__ = [

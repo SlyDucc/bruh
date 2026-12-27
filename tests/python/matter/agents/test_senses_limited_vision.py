@@ -9,8 +9,8 @@ import pytest
 import torch
 from _bodies_helpers import CFG, NEAR_AHEAD, _bodies, _cells, _los_probe_scenes, _lv_sense, _lv_world, _mid
 
-from evolutionary_neural_networks.matter.agents import los, sense_all
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.agents import los, sense_all
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_stack, updated
 
 
@@ -179,7 +179,7 @@ def test_limited_vision_aim_always_visible(chem: Chemistry) -> None:
 
 def test_senses_names_no_material(chem: Chemistry) -> None:
     repo_root = Path(__file__).resolve().parents[4]
-    source = (repo_root / "src/evolutionary_neural_networks/matter/agents/senses.py").read_text()
+    source = (repo_root / "src/evolutionary_neural_networks/sim_adapter/agents/senses.py").read_text()
     for name in chem.names:
         assert f'"{name}"' not in source
         assert f"'{name}'" not in source
@@ -230,7 +230,7 @@ def test_viewer_visibility_matches_native_near_patch(chem):
             cells.material[coord] = _mid(chem, "rock")
         patch = cells.material[4:13, 2:11, 2:11]
         see = (chem.transparency[patch.long()] > 0.25).flatten()
-        see[los._EYE_FLAT] = True
+        see[los.EYE_FLAT] = True
         visible = los.los_visible(see)
         assert not visible[:2].any()
         assert visible[2, 4, 4]
@@ -245,7 +245,7 @@ def test_viewer_mask_matches_every_native_pooled_cell(chem):
     blockers = torch.rand(patch.shape, generator=torch.Generator().manual_seed(17)) < 0.2
     patch[blockers] = _mid(chem, "rock")
     see = (chem.transparency[patch.long()] > 0.25).flatten()
-    see[los._EYE_FLAT] = True
+    see[los.EYE_FLAT] = True
     visible = los.los_visible(see)
     batch = tree_stack([cells] * 27)
     lights = batch.light[:, 4:13, 2:11, 2:11]

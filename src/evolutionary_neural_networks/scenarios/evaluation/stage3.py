@@ -10,14 +10,13 @@ import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
-from evolutionary_neural_networks.matter.scripted import ChainAgent, RandomAgent, ReactiveForager, WaitNearWater
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
     RunOptions,
     stage_context,
 )
+from evolutionary_neural_networks.scenarios.scripted import ChainAgent, RandomAgent, ReactiveForager, WaitNearWater
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     eval_keys,
@@ -32,6 +31,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 )
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout
+from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
 EVAL_SEED_BASE, TRAIN_SEED_MOD = 30_000, 10_000

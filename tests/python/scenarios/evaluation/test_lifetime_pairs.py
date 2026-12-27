@@ -9,10 +9,10 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.scenarios.evaluation import lifetime
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult
 from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds, train_worlds
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import as_numpy
 
 STEPS, SEEDS, GROUPS, AGENTS = 4, (3, 5), 3, 2

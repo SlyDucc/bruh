@@ -6,17 +6,17 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
-from evolutionary_neural_networks.matter.scripted.build import DamBuilder, _breach_scores
-from evolutionary_neural_networks.matter.scripted.scoring import _brick_scores
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.scenarios.scripted import DamBuilder as ReexportedDamBuilder
+from evolutionary_neural_networks.scenarios.scripted.build import DamBuilder, _breach_scores
+from evolutionary_neural_networks.scenarios.scripted.scoring import _brick_scores
 from evolutionary_neural_networks.scenarios.tasks.building import (
     build_building_cells,
     dam_standing,
     make_building_rollout,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack, updated
 
 GRID = Config(16, 10, 16)

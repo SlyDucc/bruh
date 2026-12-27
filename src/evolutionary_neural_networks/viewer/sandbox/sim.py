@@ -2,7 +2,7 @@
 
 import threading
 
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.brain_runner import SandboxBrainRunner
 from evolutionary_neural_networks.viewer.sandbox.controls import SandboxControls
