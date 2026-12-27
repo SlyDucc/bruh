@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-26T22:13:11Z"
+  at: "2026-12-27T00:00:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -19,14 +19,12 @@ sources:
   - id: adr-0013
     title: "ADR 0013: matter evolution curriculum"
     resource: ../adr/0013-matter-evolution-curriculum.md
-stale_after: "2027-06-15"
+stale_after: "2027-06-27"
 ---
 
 # Configuration and presets reference
 
-This reference lists defaults from source code at the base commit.
-Each table names the file that holds the default.
-One brain mode exists.
+This reference lists defaults for the installed Sim library and the PyTorch brains.
 The matter world reads brain settings from `matter_brain_config`.
 
 ## Brain config
@@ -43,7 +41,7 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | Field | Saved key | Matter config | `BrainConfig` default | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
 | `architecture` | `GROW_ARCHITECTURE` | `growing` | `growing` | Brain to build: `growing`, `gru`, `gru_memory`, `lstm`, or `transformer` (ADR 0033) |
-| `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
+| `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Hidden neuron slots per brain in a batch |
 | `init_conns` | `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
 | `lifetime_rigl` | `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
 | `hormones` | `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
@@ -72,7 +70,8 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 
 ### Lifetime learning and optional mechanisms
 
-[ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires in-life plasticity and learning-off controls for matter evolution.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) describes learning within a life and the knockout control.
+Stage 1 uses plasticity and skips the knockout by default.
 The `False` values for `lifetime_rigl` and `predictive` do not turn off Hebbian weight learning.
 
 [ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md) gives evolution control of lifetime growth and pruning when RigL is on.
@@ -139,7 +138,7 @@ Each vocal channel past the first adds one output logit.
 
 ## Matter grid and cells
 
-The frozen grid config lives in `sim/cells.py` as `Config`.
+The frozen grid config lives in `matter/cells.py` as `Config`.
 
 <!-- generated:begin grid-config -->
 
@@ -153,9 +152,10 @@ The frozen grid config lives in `sim/cells.py` as `Config`.
 
 <!-- generated:end grid-config -->
 
-`Cells` in `sim/cells.py` holds ten fields per world.
+`Cells` in `matter/cells.py` holds ten fields per world.
 Eight fields have shape `(X, Y, Z)`.
 Two coarse fields have shape `(X//2, Y//2, Z//2)`.
+A batch adds a leading world dimension to each field.
 
 | Field | Content |
 | :--- | :--- |
@@ -175,28 +175,22 @@ A bedrock shell covers all six outer faces.
 
 ## Matter chemistry scalars
 
-`compile_catalog` in `sim/chemistry/compile.py` stores five scalars.
-Catalog rates use per second units.
-The compiler converts rates to per tick chances.
+`compile_catalog` in `matter/chemistry.py` reads the material tables and scalars from Sim.
 
 <!-- generated:begin chemistry-scalars -->
 
-| Scalar or constant | Default | Meaning |
+| Scalar | Default | Meaning |
 | :--- | :--- | :--- |
-| `cell_size_m` | 0.25 | Compile cell edge in meters |
-| `tick_s` | 0.05 | Compile tick length in seconds |
-| `heat_speedup` | 488000.0 | Dimensionless heat diffusion game speed |
+| `tick_s` | 0.05 | Tick length in seconds |
+| `cell_size_m` | 0.25 | Cell edge in meters |
+| `heat_speedup` | 488000.0 | Heat diffusion speed factor |
 | `geo_temp` | 30.0 | Geothermal heat source in degrees Celsius |
 | `sky_temp` | 20.0 | Sky heat source in degrees Celsius |
-| `SPREAD_RATE_REF` | 0.02 | Reference rate for liquid spread chance |
-| `SPREAD_RATE_MAX_PER_S` | 20.0 | Maximum liquid spread rate per second |
 
 <!-- generated:end chemistry-scalars -->
 
-`Chemistry` in `sim/chemistry/tables.py` indexes arrays by material id.
-Material ids follow catalog file order.
-Air has id 0 in the shipped catalog.
-The [generated matter tables](matter-materials.md) list per material numbers.
+`Chemistry` indexes per-material tensors by id. Air has id 0 in the default catalog.
+The [material tables](matter-materials.md) list the properties, reaction slots, and transforms.
 
 ## Matter world config
 
@@ -206,27 +200,18 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 
 | Field | Default | Meaning |
 | :--- | :--- | :--- |
-| `grid` | required | Grid `Config` from `sim/cells.py` |
+| `grid` | required | Grid `Config` from `matter/cells.py` |
 | `body` | `BodyConfig()` | Body constants from `matter/agents/bodies.py` |
 | `max_agents` | 4 | Fixed body count in one world |
 | `physics_ticks` | 4 | Physics ticks per agent step |
 | `use_pass_rates` | `True` | Use the default pass rate schedule |
 | `persist_world` | `False` | Keep cells across body resets when true |
-| `move_capacity` | `None` | Maximum active movement blocks across a batch |
 | `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
-| `cuda_passes` | `()` | Names of physics passes that use CUDA |
 
 <!-- generated:end world-config -->
 
-With `move_capacity=None`, movement uses the full grid.
-A positive capacity allows sparse movement for batches of worlds.
-If active blocks exceed capacity or worlds have different movement phases, the whole batch uses the full grid.
-Single worlds use the full grid.
-
-For CUDA physics, call `sim.cuda.register_cuda(path)` before you trace the step.
-Use `cuda_passes=("react",)` for reactions or `sim.step.CUDA_PASSES` for all available kernels.
-Leave `move_capacity=None` when you choose CUDA movement.
-If you set `fluid_flow=True`, the face solver takes priority over block movement.
+Sim runs on the device that holds the world tensors.
+With `fluid_flow=True`, the face solver takes priority over block movement.
 
 One agent step in `matter/world/step.py` senses, applies brains, and resolves actions.
 The step then runs `physics_ticks` physics ticks.
@@ -271,8 +256,11 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 ### Step passes and rates
 
-`sim/step.py` runs nine passes in a fixed order.
-`DEFAULT_PASS_RATES` aligns with that order.
+`matter/step.py` lists the nine passes in execution order.
+`DEFAULT_PASS_RATES` gives the schedule for the default four ticks per agent step.
+Sim chooses rates for other step lengths with `pass_rates_for_ticks`.
+For example, at one tick per step, life and moisture run every second tick.
+All other passes run on every tick.
 
 <!-- generated:begin pass-table -->
 
@@ -298,13 +286,8 @@ The world tick still controls random draws.
 
 The signed 32-bit schedule clock advances once per physics tick, from `2147483647` to `-2147483648` at wrap.
 The rate period is the least common multiple of the pass rates.
-For a traced start, `rate_start_mod` gives the initial clock modulo the rate period.
-Two clocks with the same remainder can wrap on different steps.
-If this can change the schedule, each pass checks the actual clock.
-
-With a fixed positive tick count, `run_ticks` uses one native call for supported passes.
-The JAX fallback can unroll one period when the schedule stays predictable.
-Otherwise it uses a Python loop, a scan, or a `fori_loop` for a traced count.
+The native engine runs the requested ticks on the CPU or GPU.
+See [Sim material physics](https://github.com/SlyDucc/sim/blob/main/docs/reference/material-physics.md).
 
 ### Senses and actions
 
@@ -319,7 +302,6 @@ Each body reads one forward shifted 9 by 9 by 9 patch.
 | `SPATIAL_CHANNELS` | 10 | Normalized property channels per cell |
 | `SCALAR_INPUTS` | 16 | Scalar values per body with no vocal channels |
 | `PATCH_SIZE` | 9 | Edge length of the sensed patch |
-| `HALO` | 6 | Zero pad cells on each spatial face |
 | `OPAQUE_THRESHOLD` | 0.25 | Transparency greater than this value reads as see through |
 
 <!-- generated:end senses-constants -->
@@ -328,7 +310,7 @@ Vocal configs add scalars.
 `scalar_inputs_for` returns 16 plus `signal_channels` plus 2.
 Dead bodies read zero spatial, scalar, and aim values.
 
-`matter/agents/actions.py` reads <!-- generated:begin action-count -->13<!-- generated:end action-count --> logits by default (`N_ACTIONS`).
+The brain adapter expects <!-- generated:begin action-count -->13<!-- generated:end action-count --> logits by default.
 Each vocal channel past the first adds one logit.
 Logits 0 to 6 cover turn, move, climb, aim, and signal.
 Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
@@ -384,7 +366,7 @@ Conversion to block physics discards face motion.
 `AGENT_KINDS` in `viewer/sandbox/agent_kinds.py` lists nine kinds.
 Scripted kinds return a fresh brain with default parameters.
 The `genome` kind needs a loaded genome.
-It wraps the genome in a `GrowingBrain` with the loaded or default matter config.
+The saved configuration identifies the brain architecture.
 
 | Kind | Source |
 | :--- | :--- |
@@ -396,7 +378,7 @@ It wraps the genome in a `GrowingBrain` with the loaded or default matter config
 | `adaptive` | `AdaptiveForager` in `matter/scripted/agents.py` |
 | `dam_builder` | `DamBuilder` in `matter/scripted/build.py` |
 | `step_builder` | `StepBuilder` in `matter/scripted/build.py` |
-| `genome` | `GrowingBrain` with a loaded genome |
+| `genome` | `make_brain` in `brains/registry.py` with the saved configuration |
 
 Pass names come from `PASS_NAMES` in `matter/sandbox/scene.py`.
 The names are `move`, `support`, `react`, `heat`, `fire`, `charge`, `life`, `fields`, and `moisture`.

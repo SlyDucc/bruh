@@ -65,7 +65,6 @@ def _assert_playbar_markup(html: str) -> None:
         assert f'id="{element_id}"' in playbar, element_id
         assert html.count(f'id="{element_id}"') == 1, element_id
     assert "play-primary" in playbar
-    assert '<div id="compile-banner"' in panel
     assert '<div id="perf-panel"' in panel
     header = html[html.index("<header>") : html.index("</header>")]
     for element_id in PLAYBAR_IDS:

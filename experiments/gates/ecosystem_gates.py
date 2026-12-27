@@ -2,8 +2,7 @@
 
 Gate 1 checks move conservation. Gate 2 checks windowed activity.
 Gate 3 checks edible recovery after deletion. Gate 4 checks the
-water, fire, and plant cycles. All four run under one `jax.vmap`
-over seeds on the default JAX device. The script prints a summary
+water, fire, and plant cycles. All four run in batches over seeds. The script prints a summary
 table and writes strict JSON. It does not modify the catalog.
 It exits with 1 when a gate fails.
 
@@ -16,8 +15,8 @@ half of the seeds.
 
 Use `--smoke` for a tiny CPU check (2 seeds, 100 ticks, a 50 tick
 window, and an 8 by 8 by 8 grid, the smallest ecosystem grid). Use `--full-adr` for 32 seeds,
-10000 ticks, and the default grid. Run with the package on
-`PYTHONPATH`, for example `PYTHONPATH=src python experiments/gates/ecosystem_gates.py --smoke`.
+10000 ticks, and the default grid.
+Run `.venv/bin/python experiments/gates/ecosystem_gates.py --smoke`.
 """
 
 from __future__ import annotations
@@ -27,10 +26,13 @@ import json
 import pathlib
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.health import (
     check_move_conservation,
     cycles_complete,
@@ -38,9 +40,8 @@ from evolutionary_neural_networks.matter.health import (
     measure_recovery,
 )
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
-from sim.cells import Config
-from sim.chemistry import Chemistry, compile_catalog
-from sim.fluids.flow import enable_flow
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gates.json"
 CYCLE_EVENT_FIELDS = (
@@ -72,6 +73,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="JSON output path")
     parser.add_argument("--no-write", action="store_true", help="print the table but do not write JSON")
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, 100 ticks, window 50, grid 8 8 8")
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if args.smoke:
         args.seeds, args.ticks, args.window_ticks, args.grid = 2, 100, 50, [8, 8, 8]
@@ -90,68 +92,33 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-_CHEM_FIELDS = tuple(Chemistry.__dataclass_fields__)  # includes "names" first
-_CHEM_ARRAY_FIELDS = tuple(name for name in _CHEM_FIELDS if name != "names")
-
-
-def _chem_leaves(chem):
-    """Return the traced array fields of `chem` in catalog field order.
-
-    Catalog names are static strings and cannot be traced leaves, so
-    the jitted functions take the array fields as the traced pytree
-    argument and rebuild the full chemistry from the template inside.
-    Leaf shapes and dtypes are fixed per catalog, so one compile
-    serves every candidate chemistry.
-    """
-    return tuple(getattr(chem, name) for name in _CHEM_ARRAY_FIELDS)
-
-
-def _chem_from_leaves(template, leaves):
-    return template.replace(**dict(zip(_CHEM_ARRAY_FIELDS, leaves, strict=True)))
-
-
 def _stack_cells(grid: Config, chem, seeds: int):
     cells = [build_ecosystem_cells(grid, chem, seed) for seed in range(seeds)]
-    return jax.tree_util.tree_map(lambda *parts: jnp.stack(parts, axis=0), *cells)
+    return tree_stack(cells)
 
 
 def _floats(values) -> list[float]:
-    return [float(v) for v in np.asarray(values).reshape(-1)]
+    return [float(v) for v in as_numpy(values).reshape(-1)]
 
 
-def _block(values) -> None:
-    jax.tree_util.tree_map(lambda v: v.block_until_ready(), values)
-
-
-def _run_gate1(stacked, leaves, chem, keys, gate1_ticks):
+def _run_gate1(stacked, chem, keys, gate1_ticks):
     """Run Gate 1 conservation over all seeds and return (conserved, elapsed seconds)."""
-
-    def gate1(cells, chem_leaves, key):
-        return check_move_conservation(cells, _chem_from_leaves(chem, chem_leaves), key, gate1_ticks)
-
     t0 = time.perf_counter()
-    conserved, _before, _after = jax.jit(jax.vmap(gate1, in_axes=(0, None, 0)))(stacked, leaves, keys)
-    _block(conserved)
-    return conserved, time.perf_counter() - t0
+    conserved, _, _ = check_move_conservation(stacked, chem, keys, gate1_ticks)
+    return as_numpy(conserved), time.perf_counter() - t0
 
 
-def _run_health_recovery(stacked, leaves, chem, keys, n_windows, window_ticks):
-    """Run the health and recovery measurements and return (report, rec, timings)."""
-
-    def health(cells, chem_leaves, key):
-        return measure_health(cells, _chem_from_leaves(chem, chem_leaves), key, n_windows, window_ticks)
-
+def _run_health_recovery(stacked, chem, keys, n_windows, window_ticks):
+    """Time the two measurements separately, including the wait for device work."""
     t0 = time.perf_counter()
-    report = jax.jit(jax.vmap(health, in_axes=(0, None, 0)))(stacked, leaves, keys)
-    _block(report)
+    report = measure_health(stacked, chem, keys, n_windows, window_ticks)
+    if keys.is_cuda:
+        torch.cuda.synchronize(keys.device)
     timings = {"gate2_gate4_s": time.perf_counter() - t0}
-
-    def recovery(cells, chem_leaves, key):
-        return measure_recovery(cells, _chem_from_leaves(chem, chem_leaves), key, n_windows, window_ticks)
-
     t0 = time.perf_counter()
-    rec = jax.jit(jax.vmap(recovery, in_axes=(0, None, 0)))(stacked, leaves, keys)
-    _block(rec)
+    rec = measure_recovery(stacked, chem, keys, n_windows, window_ticks)
+    if keys.is_cuda:
+        torch.cuda.synchronize(keys.device)
     timings["gate3_s"] = time.perf_counter() - t0
     return report, rec, timings
 
@@ -159,8 +126,8 @@ def _run_health_recovery(stacked, leaves, chem, keys, n_windows, window_ticks):
 def _gate1_block(conserved, seeds: int, gate1_ticks: int) -> dict:
     """Build the Gate 1 conservation result block."""
     return {
-        "pass": bool(np.asarray(conserved).all()),
-        "conserved_seeds": int(np.asarray(conserved).sum()),
+        "pass": bool(as_numpy(conserved).all()),
+        "conserved_seeds": int(as_numpy(conserved).sum()),
         "seeds": int(seeds),
         "ticks": int(gate1_ticks),
     }
@@ -168,7 +135,7 @@ def _gate1_block(conserved, seeds: int, gate1_ticks: int) -> dict:
 
 def _gate2_block(report, args: argparse.Namespace, n_windows: int):
     """Build the Gate 2 activity result block and return it with the settle count."""
-    activity = np.asarray(report.activity_per_window, dtype=np.float64)
+    activity = as_numpy(report.activity_per_window, dtype=np.float64)
     settle = min(args.settle_windows, max(0, n_windows - 1)) if n_windows > 1 else 0
     post = activity[:, settle:] if settle else activity
     median_activity = float(np.median(post)) if post.size else 0.0
@@ -194,15 +161,15 @@ def _gate2_block(report, args: argparse.Namespace, n_windows: int):
 def _gate3_block(rec) -> dict:
     ratios = _floats(rec.recovery_ratio)
     mean_ratio = float(np.mean(ratios)) if ratios else 0.0
-    after_delete = [int(v) for v in np.asarray(rec.edible_after_delete).reshape(-1)]
+    after_delete = [int(v) for v in as_numpy(rec.edible_after_delete).reshape(-1)]
     return {
         "pass": bool(mean_ratio >= 0.5 and all(v == 0 for v in after_delete)),
         "mean_recovery_ratio": mean_ratio,
         "fraction_seeds_ratio_ge_0_5": float(np.mean([r >= 0.5 for r in ratios])) if ratios else 0.0,
         "per_seed_ratio": ratios,
-        "edible_start": [int(v) for v in np.asarray(rec.edible_start).reshape(-1)],
+        "edible_start": [int(v) for v in as_numpy(rec.edible_start).reshape(-1)],
         "edible_after_delete": after_delete,
-        "edible_final": [int(v) for v in np.asarray(rec.edible_final).reshape(-1)],
+        "edible_final": [int(v) for v in as_numpy(rec.edible_final).reshape(-1)],
     }
 
 
@@ -211,7 +178,7 @@ def _gate4_block(report) -> dict:
     cycle_results = {}
     gate4_pass = True
     for name in ("water", "fire", "plant"):
-        done = [bool(v) for v in np.asarray(complete[name]).reshape(-1)]
+        done = [bool(v) for v in as_numpy(complete[name]).reshape(-1)]
         count = int(sum(done))
         passed_cycle = bool(done) and count * 2 >= len(done)
         gate4_pass = gate4_pass and passed_cycle
@@ -221,7 +188,7 @@ def _gate4_block(report) -> dict:
             "fraction": count / len(done) if done else 0.0,
             "pass": passed_cycle,
         }
-    event_totals = {name: int(np.asarray(getattr(report.cycles, name)).sum()) for name in CYCLE_EVENT_FIELDS}
+    event_totals = {name: int(as_numpy(getattr(report.cycles, name)).sum()) for name in CYCLE_EVENT_FIELDS}
     return {"pass": bool(gate4_pass), "cycles": cycle_results, "event_totals": event_totals}
 
 
@@ -251,11 +218,10 @@ def run_gates(args: argparse.Namespace) -> dict:
     started = time.perf_counter()
     stacked = _stack_cells(grid, chem, args.seeds)
     if args.fluid_flow:
-        stacked = jax.jit(jax.vmap(lambda cells: enable_flow(cells, chem)))(stacked)
-    keys = jax.random.split(jax.random.PRNGKey(0), args.seeds)
-    leaves = _chem_leaves(chem)
-    conserved, gate1_s = _run_gate1(stacked, leaves, chem, keys, gate1_ticks)
-    report, rec, timings = _run_health_recovery(stacked, leaves, chem, keys, n_windows, args.window_ticks)
+        stacked = enable_flow(stacked, chem)
+    keys = rng.split(rng.key(0), args.seeds)
+    conserved, gate1_s = _run_gate1(stacked, chem, keys, gate1_ticks)
+    report, rec, timings = _run_health_recovery(stacked, chem, keys, n_windows, args.window_ticks)
     timings = {"gate1_s": gate1_s, **timings, "total_s": time.perf_counter() - started}
     gate2, settle = _gate2_block(report, args, n_windows)
     gates = {
@@ -310,7 +276,8 @@ def _print_table(result: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Run the gates, print the table, and write JSON unless `--no-write`."""
     args = parse_args(argv)
-    result = run_gates(args)
+    with torch.device(args.device):
+        result = run_gates(args)
     _print_table(result)
     if not args.no_write:
         args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -10,10 +10,12 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
-import jax.numpy as jnp
+import torch
 
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, EnvironmentMix
@@ -25,9 +27,8 @@ from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     format_ablation_table,
     run_vision_ablation,
 )
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome
-from sim.cells import Config
-from sim.chemistry import compile_catalog
 
 # Used when neither a flag nor the checkpoint gives the setting.
 _WORLD_DEFAULTS = {
@@ -64,6 +65,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--vision-range", type=int, help="ray length in cells when --vision-rays is set")
     parser.add_argument("--eat-cost", type=float, help="override BodyConfig.eat_cost energy cost")
     parser.add_argument("--modes", nargs="+", choices=ABLATION_MODES, default=list(ABLATION_MODES))
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if args.vision_range is not None and args.vision_range < 1:
         parser.error("--vision-range must be 1 or more")
@@ -78,7 +80,7 @@ def _load_target(args: argparse.Namespace):
         brain = ReactiveForager(vision_rays=bool(args.vision_rays))
         return brain, brain.default_params(), BodyConfig(), {}
     if args.scripted == "random":
-        return RandomAgent(), jnp.zeros((), jnp.float32), BodyConfig(), {}
+        return RandomAgent(), torch.zeros((), dtype=torch.float32), BodyConfig(), {}
     saved = load_saved_genome(args.genome)
     return make_brain(saved.brain), saved.genome, saved.body, saved.arguments
 
@@ -107,6 +109,11 @@ def _resolve(args: argparse.Namespace, saved: dict, body: BodyConfig) -> argpars
 def main(argv: list[str] | None = None) -> int:
     """Run the requested vision ablations and print the formatted table."""
     args = _parse_args(argv)
+    with torch.device(args.device):
+        return _execute(args)
+
+
+def _execute(args: argparse.Namespace) -> int:
     chem = compile_catalog()
     brain, genome, body, saved = _load_target(args)
     args = _resolve(args, saved, body)

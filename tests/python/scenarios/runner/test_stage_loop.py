@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.scenarios.runner import stage_runner
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
@@ -36,9 +37,9 @@ class _Writer:
 def _genomes(outputs=1):
     neurons = 2 + outputs
     return {
-        "tag": np.arange(4.0),
-        "node_mask": np.ones((4, neurons)),
-        "conn_mask": np.ones((4, neurons, neurons + 1)),
+        "tag": torch.arange(4.0),
+        "node_mask": torch.ones((4, neurons)),
+        "conn_mask": torch.ones((4, neurons, neurons + 1)),
     }
 
 

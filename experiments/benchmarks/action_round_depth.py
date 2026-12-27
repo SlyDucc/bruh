@@ -6,8 +6,7 @@ from a move, an aim, and a push of one cell each for both bodies, plus
 one cell for the sound bins of two cells. A body can resolve in
 round `r` when every conflicting body earlier in the drawn order
 resolved before round `r`. The round count is the longest such chain.
-The sequential loop in `matter/agents/actions.py` runs one iteration
-for each body instead.
+The comparison assumes one iteration per body for sequential resolution.
 """
 
 import argparse

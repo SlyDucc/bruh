@@ -9,9 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-import jax
-import jaxlib
 import pytest
+import torch
 
 from evolutionary_neural_networks.brains.genome_io import load_archive
 from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
@@ -103,13 +102,12 @@ def test_capture_environment_preserves_command_arguments(monkeypatch):
     result = run_manifest.capture_run_environment(["--out-dir", "path with spaces"])
     assert result["commit"] == "revision" and result["dirty"] is False
     assert result["command"][-2:] == ["--out-dir", "path with spaces"]
-    assert result["python_version"] and result["jax_version"] and result["numpy_version"]
+    assert result["python_version"] and result["torch_version"] and result["numpy_version"]
     assert result["devices"][0]["platform"]
     assert result["devices"][0]["kind"]
 
 
-def test_replay_settings_survive_interruption_and_stay_out_of_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("XLA_FLAGS", "--xla_dump_to=/private/path")
+def test_replay_settings_survive_interruption_and_stay_out_of_config(tmp_path):
     args = argparse.Namespace(grid=[8, 8, 8], no_write=False, out_dir=tmp_path)
     config = matter_brain_config()
     writer = result_writer.FileResultWriter(args, "stage1")
@@ -118,16 +116,17 @@ def test_replay_settings_survive_interruption_and_stay_out_of_config(tmp_path, m
     metadata = load_archive(tmp_path / "best_genome.npz")[2]
     replay = metadata["replay"]
     assert "replay" not in metadata["arguments"]
-    assert replay["schema"] == 1 and replay["backend"] == jax.default_backend()
-    assert replay["device_kinds"] == [device.device_kind for device in jax.devices()]
-    assert replay["jaxlib"] == jaxlib.__version__ and replay["jax"] == jax.__version__
-    assert replay["jit"] is not jax.config.jax_disable_jit and replay["x64"] == jax.config.x64_enabled
-    assert replay["prng"] == jax.config.jax_default_prng_impl
-    assert replay["threefry_partitionable"] == jax.config.jax_threefry_partitionable
-    assert replay["matmul_precision"] == jax.config.jax_default_matmul_precision
-    assert len(replay["xla_flags_sha256"]) == 64 and "/private" not in json.dumps(replay)
-    monkeypatch.delenv("XLA_FLAGS")
-    assert run_manifest.capture_replay()["xla_flags_sha256"] != replay["xla_flags_sha256"]
+    assert replay["schema"] == 2 and replay["backend"] == torch.get_default_device().type
+    assert replay["device"] == str(torch.empty(0).device)
+    assert replay["device_kinds"][0]
+    assert replay["torch"] == torch.__version__
+    assert replay["dtype"] == str(torch.get_default_dtype())
+    assert replay["threads"] == torch.get_num_threads()
+    assert replay["deterministic"] == torch.are_deterministic_algorithms_enabled()
+    assert replay["matmul_precision"] == torch.get_float32_matmul_precision()
+    if replay["backend"] == "cpu":
+        assert replay["growing_rollout"] == "eager"
+    assert run_manifest.native.replay_settings().items() <= replay.items()
     writer.save_final({}, {}, config, {"gen": 1}, {"kind": "population"})
     for name in ("last_genome.npz", "population.npz"):
         assert load_archive(tmp_path / name)[2]["replay"] == replay
@@ -143,7 +142,9 @@ def test_resume_warns_only_about_changed_settings():
         warnings.simplefilter("error")
         run_manifest.check_replay(None, current)
         run_manifest.check_replay(json.loads(json.dumps(current)), current)
-    with pytest.warns(UserWarning, match="backend, jit"):
-        run_manifest.check_replay({**current, "backend": "other", "jit": not current["jit"]}, current)
+    with pytest.warns(UserWarning, match="backend, deterministic"):
+        run_manifest.check_replay(
+            {**current, "backend": "other", "deterministic": not current["deterministic"]}, current
+        )
     with pytest.warns(UserWarning, match="schema"):
-        run_manifest.check_replay({"schema": 42}, current)
+        run_manifest.check_replay({"schema": 1}, current)

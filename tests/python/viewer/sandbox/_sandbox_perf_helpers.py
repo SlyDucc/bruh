@@ -1,4 +1,4 @@
-"""Shared helpers for the sandbox perf/recompile test files (no tests live here)."""
+"""Shared helpers for the sandbox performance test files (no tests live here)."""
 
 import dataclasses
 import json
@@ -9,13 +9,13 @@ import time
 import urllib.error
 import urllib.request
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.agents.bodies import Bodies
 from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
@@ -36,7 +36,7 @@ MIXED_KINDS = (
 
 
 def _expected_device() -> str:
-    return "gpu" if jax.default_backend() in ("gpu", "cuda", "rocm") else "cpu"
+    return "gpu" if torch.get_default_device().type == "cuda" else "cpu"
 
 
 def _make_sim(
@@ -47,17 +47,8 @@ def _make_sim(
     num_agents: int = 8,
     physics_ticks: int = 4,
     max_tps: float = 10.0,
-    warmup: bool | None = None,
     chem=None,
 ) -> SandboxSimulation:
-    """Build a SandboxSimulation; `warmup=None` leaves the contract default in place.
-
-    Pass the session `chem` fixture where available: the default rebuilds the catalog with ~40
-    eager jnp ops per fresh sim, which dominated cold compile counts.
-    """
-    kwargs: dict = {}
-    if warmup is not None:
-        kwargs["warmup"] = warmup
     return SandboxSimulation(
         SandboxSimConfig(
             size_x=size[0],
@@ -68,7 +59,6 @@ def _make_sim(
             physics_ticks=physics_ticks,
             max_tps=max_tps,
             preset=preset,
-            **kwargs,
         ),
         chem=chem,
     )
@@ -80,23 +70,9 @@ def _assert_status_contract(status: dict, *, device: str | None = None) -> None:
     physics_ticks = status.get("physics_ticks")
     assert isinstance(physics_ticks, int) and not isinstance(physics_ticks, bool)
     assert 1 <= physics_ticks <= 16, f"physics_ticks out of range: {physics_ticks!r}"
-    assert status.get("compile_state") in ("idle", "warming", "compiling", "ready"), status.get("compile_state")
-    assert isinstance(status.get("compile_label"), str)
-    elapsed = status.get("compile_elapsed_s")
-    assert isinstance(elapsed, (int, float)) and not isinstance(elapsed, bool) and elapsed >= 0
-    if status["compile_state"] in ("idle", "ready"):
-        assert float(elapsed) == 0.0, "compile_elapsed_s must be 0.0 when idle/ready"
-    compile_count = status.get("compile_count")
-    assert isinstance(compile_count, int) and not isinstance(compile_count, bool) and compile_count >= 0
     last_step = status.get("last_step_ms")
     assert isinstance(last_step, (int, float)) and not isinstance(last_step, bool) and last_step >= 0
     assert round(float(last_step), 1) == float(last_step), "last_step_ms must be rounded to 1 decimal"
-
-
-def _compile_count(sim) -> int:
-    status = sim.status()
-    assert "compile_count" in status, "status() missing compile_count"
-    return int(status["compile_count"])
 
 
 def _p95_ms(values: list[float]) -> float:
@@ -139,11 +115,7 @@ def _reset(sim, seed: int = SEED) -> None:
 
 def _bits(arr) -> np.ndarray:
     """Raw bits of a field array so bfloat16 values compare bit-for-bit."""
-    values = np.asarray(arr)
-    try:
-        return values.view(np.uint16)
-    except (TypeError, ValueError):
-        return np.asarray(values, dtype=np.float32).view(np.uint32)
+    return arr.contiguous().view(torch.uint8).cpu().numpy()
 
 
 def _assert_cells_equal(first: Cells, second: Cells) -> None:
@@ -166,8 +138,8 @@ def _assert_bodies_equal(first: Bodies, second: Bodies) -> None:
         np.testing.assert_array_equal(_bits(first_value), _bits(second_value), err_msg=field.name)
 
 
-def _manual_reference(sim, steps: int, canonical_run_tick):
-    """Cells/key/tick after `steps` steps, computed with the session `canonical_run_tick`.
+def _manual_reference(sim, steps: int):
+    """Cells/key/tick after `steps` steps, computed with individual Sim ticks.
 
     Each step splits ``rng`` into 3 and physics consumes the third key for ``physics_ticks`` ticks from the current
     tick. Valid only when the sim runs every pass at `DEFAULT_PASS_RATES` (asserted from its public ``status()``).
@@ -183,9 +155,9 @@ def _manual_reference(sim, steps: int, canonical_run_tick):
     cells, key, tick = sim._state._cells, sim._state._rng_key, int(status["tick"])
     n_ticks = int(status["physics_ticks"])
     for _ in range(steps):
-        key, _, phys_key = jax.random.split(key, 3)
+        key, _, phys_key = rng.split(key, 3)
         for offset in range(n_ticks):
-            cells = canonical_run_tick(cells, phys_key, jnp.asarray(tick + offset, jnp.int32))
+            cells = run_tick(cells, sim._state.chem, phys_key, tick + offset, rates=DEFAULT_PASS_RATES)
         tick += n_ticks
     return cells, key, tick
 

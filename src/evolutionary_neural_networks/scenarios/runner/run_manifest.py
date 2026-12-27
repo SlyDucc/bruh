@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import subprocess
 import sys
 import warnings
 from pathlib import Path
 
-import jax
-import jaxlib
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.brains.io import BrainConfig
-from sim import native
+from evolutionary_neural_networks.matter import native
+from evolutionary_neural_networks.matter.world.rollout import growing_rollout_backend
 
 
 def _git_state() -> tuple[str | None, bool | None]:
@@ -37,20 +36,20 @@ def _git_state() -> tuple[str | None, bool | None]:
 
 
 def capture_replay() -> dict:
-    """Keep the tracing settings with a checkpoint even if the run stops before its summary."""
+    """Record the numerical settings with each checkpoint even if the run stops before its summary."""
+    device = torch.empty(0).device
+    kind = torch.cuda.get_device_name(device) if device.type == "cuda" else platform.machine()
     return {
-        "schema": 1,
-        "backend": jax.default_backend(),
-        "device_kinds": [device.device_kind for device in jax.devices()],
-        "jax": jax.__version__,
-        "jaxlib": jaxlib.__version__,
-        "jit": not jax.config.jax_disable_jit,
-        "x64": jax.config.x64_enabled,
-        "prng": jax.config.jax_default_prng_impl,
-        "threefry_partitionable": jax.config.jax_threefry_partitionable,
-        "matmul_precision": jax.config.jax_default_matmul_precision,
-        # The flags can include private paths. Compare the text without putting it in shared checkpoints.
-        "xla_flags_sha256": hashlib.sha256(os.fsencode(os.environ.get("XLA_FLAGS", ""))).hexdigest(),
+        "schema": 2,
+        "backend": device.type,
+        "device": str(device),
+        "device_kinds": [kind],
+        "torch": torch.__version__,
+        "dtype": str(torch.get_default_dtype()),
+        "threads": torch.get_num_threads(),
+        "deterministic": torch.are_deterministic_algorithms_enabled(),
+        "matmul_precision": torch.get_float32_matmul_precision(),
+        "growing_rollout": growing_rollout_backend(device),
         **native.replay_settings(),
     }
 
@@ -70,17 +69,16 @@ def check_replay(saved: dict | None, current: dict) -> None:
 def capture_run_environment(argv: list[str] | None = None) -> dict:
     """Capture provenance before a run writes output; retain argument boundaries."""
     commit, dirty = _git_state()
+    replay = capture_replay()
     command = list(sys.orig_argv) if argv is None else [sys.executable, sys.argv[0], *argv]
     return {
         "commit": commit,
         "dirty": dirty,
         "python_version": platform.python_version(),
-        "jax_version": jax.__version__,
+        "torch_version": torch.__version__,
         "numpy_version": np.__version__,
-        "replay": capture_replay(),
-        "devices": [
-            {"id": str(device), "platform": device.platform, "kind": device.device_kind} for device in jax.devices()
-        ],
+        "replay": replay,
+        "devices": [{"id": replay["device"], "platform": replay["backend"], "kind": replay["device_kinds"][0]}],
         "command": command,
     }
 

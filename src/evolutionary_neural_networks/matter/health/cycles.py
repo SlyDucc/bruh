@@ -2,32 +2,32 @@
 
 from __future__ import annotations
 
-import flax.struct
-import jax
-import jax.numpy as jnp
+import torch
+from torch import Tensor
 
-from sim.cells import Cells
-from sim.chemistry import Chemistry
+from evolutionary_neural_networks.matter.cells import Cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import TensorRecord, tensor_record, tree_map
 
 from .metrics import HealthMasks
 
 
-@flax.struct.dataclass
-class CycleCounts:
+@tensor_record
+class CycleCounts(TensorRecord):
     """Accumulated cycle event counts over a running total.
 
-    Every field is an `int32` scalar. Use `add` to fold the events of
+    Each field holds an `int32` count per world. Use `add` to fold the events of
     one tick into a running total.
     """
 
-    evap: jax.Array | int = 0
-    condense: jax.Array | int = 0
-    ignitions: jax.Array | int = 0
-    burnouts: jax.Array | int = 0
-    post_fire_growth: jax.Array | int = 0
-    sprouts: jax.Array | int = 0
-    seed_emits: jax.Array | int = 0
-    maturations: jax.Array | int = 0
+    evap: Tensor | int = 0
+    condense: Tensor | int = 0
+    ignitions: Tensor | int = 0
+    burnouts: Tensor | int = 0
+    post_fire_growth: Tensor | int = 0
+    sprouts: Tensor | int = 0
+    seed_emits: Tensor | int = 0
+    maturations: Tensor | int = 0
 
     def add(self, other: CycleCounts) -> CycleCounts:
         """Return the fieldwise sum of this total and one tick of events."""
@@ -47,28 +47,19 @@ class CycleCounts:
         return self.add(other)
 
 
-def _zero_counts() -> CycleCounts:
-    """Return a fresh zero total with `int32` arrays for use as scan carry."""
-    return CycleCounts(
-        evap=jnp.zeros((), jnp.int32),
-        condense=jnp.zeros((), jnp.int32),
-        ignitions=jnp.zeros((), jnp.int32),
-        burnouts=jnp.zeros((), jnp.int32),
-        post_fire_growth=jnp.zeros((), jnp.int32),
-        sprouts=jnp.zeros((), jnp.int32),
-        seed_emits=jnp.zeros((), jnp.int32),
-        maturations=jnp.zeros((), jnp.int32),
-    )
+def _zero_counts(material: Tensor) -> CycleCounts:
+    """Return a fresh zero total for each world."""
+    return tree_map(lambda _: material.new_zeros(material.shape[:-3], dtype=torch.int32), CycleCounts())
 
 
-def _interior(arr: jax.Array) -> jax.Array:
-    """Return all but the outer shell of a 3-D grid field."""
-    return arr[1:-1, 1:-1, 1:-1]
+def _interior(arr: Tensor) -> Tensor:
+    """Return all but the outer shell of each grid."""
+    return arr[..., 1:-1, 1:-1, 1:-1]
 
 
-def _sum(mask: jax.Array) -> jax.Array:
-    """Return a boolean grid sum as an `int32` scalar."""
-    return jnp.sum(mask).astype(jnp.int32)
+def _sum(mask: Tensor) -> Tensor:
+    """Count matches per world."""
+    return mask.sum(dim=(-3, -2, -1), dtype=torch.int32)
 
 
 def detect_tick_cycles(
@@ -77,77 +68,61 @@ def detect_tick_cycles(
     chem: Chemistry,
     masks: HealthMasks,
     counts: CycleCounts,
-    burnout_seen: jax.Array,
-) -> tuple[CycleCounts, jax.Array]:
+    burnout_seen: Tensor,
+) -> tuple[CycleCounts, Tensor]:
     """Fold one tick transition into a running total of cycle events.
 
-    Signature note: the brief fixes the event definitions and the
-    carried `burnout_seen` flag but no exact signature, so this takes
-    `(prev_cells, next_cells, chem, masks, counts, burnout_seen)` and
-    returns `(counts_out, burnout_seen_out)`. New edible growth counts
-    only when a burnout was already seen or happens on this tick.
+    Count new edible growth from the first burnout onward, including the tick when it happens.
     """
-    prev = _interior(prev_cells.material)
-    nxt = _interior(next_cells.material)
+    prev = _interior(prev_cells.material).long()
+    nxt = _interior(next_cells.material).long()
     prev_burn = _interior(prev_cells.burn)
     next_burn = _interior(next_cells.burn)
     deltas, seen = _count_transition(prev, nxt, prev_burn, next_burn, masks, chem, burnout_seen)
-    return counts.add(deltas), seen.astype(jnp.bool_)
+    return counts.add(deltas), seen
 
 
 def _count_transition(prev, nxt, prev_burn, next_burn, masks, chem, burnout_seen):
     """Return `(deltas, burnout_seen_out)` for one interior material transition."""
-    vapor_before = _sum(masks.condense_vapor[prev])
-    vapor_after = _sum(masks.condense_vapor[nxt])
-    liquid_before = _sum(masks.evap_liquid[prev])
-    liquid_after = _sum(masks.evap_liquid[nxt])
-    direct_evap = _sum(masks.evap_liquid[prev] & masks.condense_vapor[nxt])
-    direct_condense = _sum(masks.condense_vapor[prev] & masks.evap_liquid[nxt])
-    evap = jnp.maximum(direct_evap, jnp.maximum(vapor_after - vapor_before, 0))
-    condense = jnp.maximum(
-        direct_condense, jnp.maximum(jnp.minimum(vapor_before - vapor_after, liquid_after - liquid_before), 0)
-    )
-    direct_ign = _sum(masks.combustible[prev] & (prev_burn == 0) & (next_burn > 0))
-    net_ign = jnp.maximum(
-        _sum(masks.combustible[nxt] & (next_burn > 0)) - _sum(masks.combustible[prev] & (prev_burn > 0)), 0
-    )
-    ignitions = jnp.maximum(direct_ign, net_ign)
-    direct_burnouts = _sum((prev_burn > 0) & (next_burn == 0) & masks.burn_product[nxt])
-    net_burnouts = jnp.maximum(
-        jnp.minimum(
-            _sum(prev_burn > 0) - _sum(next_burn > 0), _sum(masks.burn_product[nxt]) - _sum(masks.burn_product[prev])
-        ),
-        0,
-    )
-    burnouts = jnp.maximum(direct_burnouts, net_burnouts)
-    seen = jnp.asarray(burnout_seen, dtype=jnp.bool_) | (burnouts > 0)
-    growth = jnp.where(seen, _sum(~masks.edible[prev] & masks.edible[nxt]), jnp.zeros((), jnp.int32))
+    was_vapor, vapor = masks.condense_vapor[prev], masks.condense_vapor[nxt]
+    was_liquid, liquid = masks.evap_liquid[prev], masks.evap_liquid[nxt]
+    vapor_change = _sum(vapor) - _sum(was_vapor)
+    liquid_change = _sum(liquid) - _sum(was_liquid)
+    evap = torch.maximum(_sum(was_liquid & vapor), vapor_change)
+    condense = torch.maximum(_sum(was_vapor & liquid), torch.minimum(-vapor_change, liquid_change))
+
+    was_burning, burning = prev_burn > 0, next_burn > 0
+    combustible = masks.combustible[prev]
+    direct_ign = _sum(combustible & ~was_burning & burning)
+    net_ign = _sum(masks.combustible[nxt] & burning) - _sum(combustible & was_burning)
+    product = masks.burn_product[nxt]
+    direct_burnouts = _sum(was_burning & ~burning & product)
+    net_burnouts = torch.minimum(_sum(was_burning) - _sum(burning), _sum(product) - _sum(masks.burn_product[prev]))
+    burnouts = torch.maximum(direct_burnouts, net_burnouts)
+    seen = burnout_seen | (burnouts > 0)
+
+    sprouter, grower = masks.sprouter[nxt], masks.grower[nxt]
+    was_sprouter = masks.sprouter[prev]
     deltas = CycleCounts(
-        evap=evap.astype(jnp.int32),
-        condense=condense.astype(jnp.int32),
-        ignitions=ignitions,
+        evap=evap,
+        condense=condense,
+        ignitions=torch.maximum(direct_ign, net_ign),
         burnouts=burnouts,
-        post_fire_growth=growth.astype(jnp.int32),
-        sprouts=jnp.maximum(
-            _sum(masks.sprouter[prev] & masks.grower[nxt]),
-            jnp.maximum(_sum(masks.grower[nxt]) - _sum(masks.grower[prev]), 0),
-        ),
-        seed_emits=jnp.maximum(
-            _sum(masks.empty[prev] & masks.sprouter[nxt]),
-            jnp.maximum(_sum(masks.sprouter[nxt]) - _sum(masks.sprouter[prev]), 0),
-        ),
+        post_fire_growth=torch.where(seen, _sum(~masks.edible[prev] & masks.edible[nxt]), 0),
+        sprouts=torch.maximum(_sum(was_sprouter & grower), _sum(grower) - _sum(masks.grower[prev])),
+        seed_emits=torch.maximum(_sum(masks.empty[prev] & sprouter), _sum(sprouter) - _sum(was_sprouter)),
         maturations=_sum(masks.aging_edible[prev] & (nxt == chem.age_into[prev])),
     )
     return deltas, seen
 
 
-def cycles_complete(counts: CycleCounts) -> dict[str, jax.Array]:
+def cycles_complete(counts: CycleCounts) -> dict[str, Tensor]:
     """Return whether each counted cycle produced every stage at least once.
 
-    Keys are the three cycle names. Values are boolean scalars.
+    Keys are the three cycle names. Values are booleans per world.
     """
     return {
-        "water": jnp.asarray((counts.evap > 0) & (counts.condense > 0)),
-        "fire": jnp.asarray((counts.ignitions > 0) & (counts.burnouts > 0) & (counts.post_fire_growth > 0)),
-        "plant": jnp.asarray((counts.sprouts > 0) & (counts.seed_emits > 0) & (counts.maturations > 0)),
+        "water": torch.as_tensor((counts.evap > 0) & (counts.condense > 0)),
+        "fire": torch.as_tensor((counts.ignitions > 0) & (counts.burnouts > 0) & (counts.post_fire_growth > 0)),
+        "plant": torch.as_tensor((counts.sprouts > 0) & (counts.seed_emits > 0) & (counts.maturations > 0)),
     }

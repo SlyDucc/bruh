@@ -12,17 +12,18 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-import jax
 import numpy as np
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.registry import make_brain, network_size
+from evolutionary_neural_networks.tensors import tree_leaves
 
 MAY_DIFFER = ("architecture", "inherit_decay", "seed", "out_dir")
 
 
 def _numbers(tree) -> int:
-    return sum(int(np.size(leaf)) for leaf in jax.tree.leaves(tree))
+    return sum(leaf.numel() for leaf in tree_leaves(tree))
 
 
 def load_run(folder: Path, metric: str) -> dict:
@@ -47,7 +48,7 @@ def load_run(folder: Path, metric: str) -> dict:
         "genome": _numbers(genome),
         "connections": int(connections),
         "hidden": int(hidden),
-        "state": _numbers(jax.eval_shape(lambda: brain.initialize_carry(jax.random.PRNGKey(0), None))),
+        "state": _numbers(brain.initialize_carry(rng.key(0), None)),
         "settings": {
             **settings,
             "stage": meta["stage"],

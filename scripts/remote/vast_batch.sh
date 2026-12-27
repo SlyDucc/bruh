@@ -6,7 +6,7 @@
 #
 # BATCH_FILE: one shell command per line (blank lines and lines starting with # are skipped). Each command runs
 # in ~/repo on the box, in its own tmux session, at the same time as the others. Each gets
-# XLA_PYTHON_CLIENT_MEM_FRACTION = 0.9 / (number of commands). Write outputs under runs/.
+# a PyTorch allocation limit of 0.9 / (number of commands). Use --device cuda and write outputs under runs/.
 #
 # --with PATH adds a file or folder (for example a run folder to score, or an untracked script) to the upload.
 #
@@ -14,7 +14,7 @@
 # - Picks the cheapest verified 5080 with reliability >= 0.97 and price <= --max-dph ($/h, all costs included).
 # - Refuses to start when (spent so far in the ledger) + max-hours * price is more than --budget.
 # - Stops the batch at --max-hours, copies runs/ back, and always destroys the box on exit (also on errors,
-#   Ctrl+C and a closed terminal). Copies runs/ back every poll, so a lost box loses at most one poll interval of results.
+#   Ctrl+C and a closed terminal). Copies runs/ back on every poll to keep intermediate results.
 # - Adds a row with the real hours and cost to the ledger, and creates the ledger when it is missing.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -41,7 +41,7 @@ mapfile -t cmds < <(grep -vE '^\s*(#|$)' "$batch")
 n=${#cmds[@]}
 [[ $n -gt 0 ]] || { echo "no commands in $batch" >&2; exit 2; }
 tag="$(basename "$batch" .txt)"
-mem=$(python3 -c "print(round(0.9 / $n, 2))")
+mem=$(python3 -c "print(0.9 / $n)")
 
 spent=0
 if [[ -f "$ledger" ]]; then
@@ -57,9 +57,9 @@ EOF
 )
 fi
 
-offer_json=$(vastai search offers \
-    "gpu_name=RTX_5080 num_gpus=1 rentable=true verified=true reliability>=0.97 dph<=$max_dph disk_space>=$disk cuda_vers>=12.8" \
-    -o 'dph+' --storage "$disk" --raw)
+criteria="gpu_name=RTX_5080 num_gpus=1 rentable=true verified=true reliability>=0.97"
+criteria+=" dph<=$max_dph disk_space>=$disk cuda_vers>=12.9"
+offer_json=$(vastai search offers "$criteria" -o 'dph+' --storage "$disk" --raw)
 read -r offer dph where < <(python3 -c '
 import json, sys
 o = json.loads(sys.argv[1])
@@ -143,7 +143,7 @@ create_box() {
     if [[ ! -e "$work/asked-$label" ]]; then
         : > "$work/asked-$label" || return 1
         # One try only: a retry after a lost answer gets a refusal, although the first try rented the box.
-        out=$(limit 180 vastai --retry 1 create instance "$1" --image nvidia/cuda:12.8.1-devel-ubuntu24.04 \
+        out=$(limit 180 vastai --retry 1 create instance "$1" --image nvidia/cuda:12.9.1-devel-ubuntu24.04 \
             --disk "$disk" --ssh --direct --label "$label" --raw \
             --onstart-cmd "apt-get update && apt-get install -y $packages" \
             < /dev/null 2> "$work/error")
@@ -270,7 +270,9 @@ for line in "${offers[@]}"; do
     host="" port=""
     for _ in {1..32}; do
         vastai show instance "$instance" --raw > "$work/info" 2>/dev/null || true
-        python3 -c '
+        # Keep polling a slow GPU host without starting Python again for identical replies.
+        if ! cmp -s "$work/info" "$work/seen-$label"; then
+            python3 -c '
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -284,6 +286,8 @@ ports = (d.get("ports") or {}).get("22/tcp") or []
 port = ports[0]["HostPort"] if ports else d.get("ssh_port") or "-"
 print(d.get("actual_status") or "unknown", str(host).strip(), port)
 ' "$work/info" > "$work/state"
+            mv "$work/info" "$work/seen-$label"
+        fi
         read -r status host port < "$work/state"
         [[ "$status" == failed ]] && break
         [[ "$status" == running && "$host" != - ]] && break
@@ -311,7 +315,8 @@ remote "tar xzf ~/$(basename "$tarball") && cd ~/repo && scripts/remote/setup.sh
 for i in "${!cmds[@]}"; do
     # Each `%q` protects the text from one shell: the one in tmux, then the one that ssh starts.
     log="runs/$tag-j$i.log"
-    session="export XLA_PYTHON_CLIENT_MEM_FRACTION=$mem; bash -c $(printf '%q' "${cmds[$i]}") > $log 2>&1; "
+    session="export PYTORCH_ALLOC_CONF=per_process_memory_fraction:$mem; "
+    session+="bash -c $(printf '%q' "${cmds[$i]}") > $log 2>&1; "
     session+="echo EXIT \$? >> $log; touch runs/.$tag-done-j$i"
     remote "cd ~/repo && mkdir -p runs && tmux new -d -s j$i $(printf '%q' "$session")"
 done

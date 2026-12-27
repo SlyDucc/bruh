@@ -1,9 +1,9 @@
 """Check ADR 0020 motion across sandbox edits, snapshots, undo and scene imports."""
 
-import jax
-import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks.tensors import tree_leaves
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
 pytestmark = pytest.mark.xdist_group("world")
@@ -11,9 +11,9 @@ pytestmark = pytest.mark.xdist_group("world")
 
 def _same(sim, expected):
     actual = sim._state._cells
-    assert jax.tree.structure(actual) == jax.tree.structure(expected)
-    for left, right in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
-        np.testing.assert_array_equal(left, right)
+    assert type(actual) is type(expected)
+    for left, right in zip(tree_leaves(actual), tree_leaves(expected), strict=True):
+        torch.testing.assert_close(left, right, atol=0, rtol=0)
 
 
 def test_flow_undo_snapshot_and_import(chem):

@@ -1,12 +1,13 @@
 """Check that sandbox failures report a traceback and preserve the fallback path."""
 
 import logging
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+import torch
 from _sandbox_perf_helpers import _make_sim
 
+from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.viewer.device import select_viewer_device
 
 
@@ -19,34 +20,29 @@ def _assert_warning(caplog, message, error):
 
 def test_gpu_probe_failure_selects_cpu(caplog):
     error = RuntimeError("probe failed")
-    device, _, updates = select_viewer_device(sandbox=True, gpu=False, cpu=False, env={}, probe=Mock(side_effect=error))
+    device, _ = select_viewer_device(
+        sandbox=True, gpu=False, cpu=False, cuda_available=lambda: True, probe=Mock(side_effect=error)
+    )
     assert device == "cpu"
-    assert updates["JAX_PLATFORMS"] == "cpu"
     _assert_warning(caplog, "GPU probe failed", error)
-
-
-def test_warmup_failure_resets_compile_state(chem, caplog, monkeypatch):
-    sim = _make_sim(num_agents=0, chem=chem)
-    error = RuntimeError("compile failed")
-    monkeypatch.setattr(sim._runner, "_get_physics_fn", Mock(side_effect=error))
-    sim._runner.warm_up()
-    assert sim.status()["compile_state"] == "idle"
-    _assert_warning(caplog, "physics warmup failed", error)
 
 
 def test_failed_batch_warns_once_and_uses_individual_slots(chem, caplog):
     sim = _make_sim(num_agents=0, chem=chem)
     state, brains = sim._state, sim._brains
     error = RuntimeError("batch failed")
-    key = ("random", object)
-    brains._vmap_fns[key] = Mock(side_effect=error)
-    brains._fns[key] = Mock(return_value=(SimpleNamespace(logits=np.ones(13)), 0))
+
+    class Brain:
+        def apply(self, params, carry, obs):
+            return BrainAction(logits=torch.ones(13)), carry
+
+    brains._batch = Mock(side_effect=error)
     for slot in (0, 1):
-        state._brains[slot] = (object(), 0, 0)
+        state._brains[slot] = (Brain(), {}, torch.tensor(0))
     alive = np.arange(state._capacity) < 2
-    inputs = np.zeros(state._capacity)
+    inputs = [torch.zeros((state._capacity, *shape)) for shape in ((54, 10), (16,), (10,))]
     for _ in range(2):
-        logits = brains.logits(alive, inputs, inputs, inputs)
-        np.testing.assert_array_equal(logits[:2], np.ones((2, 13)))
-    brains._vmap_fns[key].assert_called_once()
+        logits = brains.logits(alive, *inputs)
+        assert torch.equal(logits[:2], torch.ones((2, 13)))
+    brains._batch.assert_called_once()
     _assert_warning(caplog, "batched brain step failed", error)

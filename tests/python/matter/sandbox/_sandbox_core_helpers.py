@@ -4,14 +4,16 @@ import dataclasses
 import io
 import json
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.sandbox import Scene, empty_bodies
+from evolutionary_neural_networks.matter.step import run_tick
+from evolutionary_neural_networks.tensors import as_numpy
 
 SIZE = 8
 CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
@@ -32,21 +34,13 @@ BODIES_FIELDS = (
 )
 
 
-PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
-
-
-def _step_scene_canonical(scene, canonical_pass_jits, n_ticks: int):
-    """Step `scene` via canonical pass jits, replicating `step_scene_ticks` filtering and `run_tick` rules."""
-    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
-    rates = [int(r) for r in scene.pass_rates] + [1] * len(PASS_NAMES)
-    on = scene.pass_enabled
-    enabled = [(n, rates[i]) for i, n in enumerate(PASS_NAMES) if i >= len(on) or on[i]]
-    cells, start = scene.cells, int(scene.tick)
+def _step_scene_canonical(scene, chem, n_ticks: int):
+    """Repeat one-tick calls with the mixed scene's enabled passes and its implicit moisture default."""
+    cells, start = scene.cells, scene.tick
+    passes = ("move", "support", "heat", "fire", "fields", "moisture")
+    rates = (1, 8, 2, 2, 2, 1)
     for tick in range(start, start + n_ticks):
-        for idx, (name, rate) in enumerate(enabled):
-            if tick % rate == 0:
-                key_i = jax.random.fold_in(key, jnp.asarray(tick * 16 + idx, jnp.int32))
-                cells = canonical_pass_jits[name](cells, key_i, jnp.asarray((tick // rate) % 8, jnp.int32))
+        cells = run_tick(cells, chem, scene.rng_key, tick, passes=passes, rates=rates)
     return dataclasses.replace(scene, cells=cells, tick=start + n_ticks)
 
 
@@ -57,12 +51,12 @@ def _id(chem: Chemistry, name: str) -> int:
 
 def _empty_id(chem: Chemistry) -> int:
     """Return the first material id tagged empty in the catalog."""
-    return int(np.argmax(np.array(chem.empty)))
+    return int(np.argmax(as_numpy(chem.empty)))
 
 
 def _bf16(value: float) -> float:
     """Return a float rounded through bfloat16, as cells store it."""
-    return float(np.array(jnp.asarray(value, jnp.bfloat16), dtype=np.float32))
+    return float(torch.tensor(value, dtype=torch.bfloat16))
 
 
 def _modified(
@@ -77,10 +71,10 @@ def _modified(
 ) -> object:
     """Return initial cells with named materials and fields placed."""
     cells = initial_cells(Config(size, size, size), chem)
-    material = np.array(cells.material)
+    material = as_numpy(cells.material).copy()
     for coord, name in (materials or {}).items():
         material[coord] = _id(chem, name)
-    temp = np.array(cells.temp, dtype=np.float32)
+    temp = as_numpy(cells.temp).copy()
     for coord, value in (temps or {}).items():
         temp[coord] = value
     charge = np.zeros(material.shape, dtype=np.int8)
@@ -96,18 +90,18 @@ def _modified(
     for coord, value in (lights or {}).items():
         light[coord] = value
     return cells.replace(
-        material=jnp.asarray(material, dtype=jnp.uint8),
-        temp=jnp.asarray(temp, dtype=jnp.bfloat16),
-        charge=jnp.asarray(charge, dtype=jnp.int8),
-        burn=jnp.asarray(burn, dtype=jnp.uint8),
-        age=jnp.asarray(age, dtype=jnp.uint8),
-        light=jnp.asarray(light, dtype=jnp.bfloat16),
+        material=torch.as_tensor(material, dtype=torch.uint8),
+        temp=torch.as_tensor(temp, dtype=torch.bfloat16),
+        charge=torch.as_tensor(charge, dtype=torch.int8),
+        burn=torch.as_tensor(burn, dtype=torch.uint8),
+        age=torch.as_tensor(age, dtype=torch.uint8),
+        light=torch.as_tensor(light, dtype=torch.bfloat16),
     )
 
 
 def _snap(cells) -> dict:
     """Return numpy copies of every Cells field, for purity checks."""
-    return {field: np.array(getattr(cells, field)) for field in CELLS_FIELDS}
+    return {field: as_numpy(getattr(cells, field)).copy() for field in CELLS_FIELDS}
 
 
 def _assert_cells_bit_equal(left, right) -> None:
@@ -116,15 +110,12 @@ def _assert_cells_bit_equal(left, right) -> None:
         a, b = getattr(left, field), getattr(right, field)
         assert a.shape == b.shape, field
         assert a.dtype == b.dtype, field
-        if str(a.dtype) == "bfloat16":
-            np.testing.assert_array_equal(np.asarray(a).view(np.uint16), np.asarray(b).view(np.uint16))
-        else:
-            np.testing.assert_array_equal(np.array(a), np.array(b))
+        assert torch.equal(a.view(torch.uint8), b.view(torch.uint8)), field
 
 
 def _assert_cells_unchanged(cells, snap: dict) -> None:
     for field in CELLS_FIELDS:
-        np.testing.assert_array_equal(np.array(getattr(cells, field)), snap[field])
+        np.testing.assert_array_equal(as_numpy(getattr(cells, field)).copy(), snap[field])
 
 
 def _assert_bodies_bit_equal(left, right) -> None:
@@ -133,10 +124,7 @@ def _assert_bodies_bit_equal(left, right) -> None:
         a, b = getattr(left, field), getattr(right, field)
         assert a.shape == b.shape, field
         assert a.dtype == b.dtype, field
-        if str(a.dtype) == "bfloat16":
-            np.testing.assert_array_equal(np.asarray(a).view(np.uint16), np.asarray(b).view(np.uint16))
-        else:
-            np.testing.assert_array_equal(np.array(a), np.array(b))
+        assert torch.equal(a.view(torch.uint8), b.view(torch.uint8)), field
 
 
 def _brush_cells(center: tuple, radius: int, shape_name: str, size: int, include_shell: bool) -> set:
@@ -161,7 +149,7 @@ def _ray_grid(chem: Chemistry, size: int = SIZE, placements: dict | None = None)
     material = np.full((size, size, size), _empty_id(chem), dtype=np.uint8)
     for coord, name in (placements or {}).items():
         material[coord] = _id(chem, name)
-    return material, np.array(chem.empty)
+    return material, as_numpy(chem.empty)
 
 
 def _assert_hit(hit, coord: tuple, normal: tuple, adjacent, kind: str) -> None:
@@ -189,27 +177,27 @@ def _mixed_scene(chem: Chemistry) -> Scene:
     sound = np.zeros(cells.sound.shape, dtype=np.float32)
     sound[2, 1, 2] = 2.25
     cells = cells.replace(
-        odor=jnp.asarray(odor, dtype=jnp.bfloat16),
-        sound=jnp.asarray(sound, dtype=jnp.bfloat16),
+        odor=torch.as_tensor(odor, dtype=torch.bfloat16),
+        sound=torch.as_tensor(sound, dtype=torch.bfloat16),
     )
     cfg = BodyConfig()
     bodies = empty_bodies(2, cfg)
     assert bodies.pos.shape == (2, 3) and bodies.alive.shape == (2,)
-    assert not bool(np.any(np.array(bodies.alive)))
+    assert not bool(np.any(as_numpy(bodies.alive)))
     bodies = bodies.replace(
-        pos=jnp.asarray([[3, 4, 3], [5, 5, 5]], dtype=jnp.int32),
-        facing=jnp.asarray([1, 2], dtype=jnp.int32),
-        energy=jnp.asarray([88.5, 42.25], dtype=jnp.float32),
-        health=jnp.asarray([77.5, 3.25], dtype=jnp.float32),
-        body_temp=jnp.asarray([21.5, -3.25], dtype=jnp.float32),
-        grounded=jnp.asarray([True, False]),
-        inv_mat=jnp.asarray([[_id(chem, "water")], [_id(chem, "rock")]], dtype=jnp.uint8),
-        inv_temp=jnp.asarray([[33.5], [-10.5]], dtype=jnp.bfloat16),
-        inv_age=jnp.asarray([[4], [9]], dtype=jnp.uint8),
-        inv_burn=jnp.asarray([[2], [1]], dtype=jnp.uint8),
-        inv_moisture=jnp.asarray([[7], [0]], dtype=jnp.uint8),
-        inv_has=jnp.asarray([[True], [False]]),
-        alive=jnp.asarray([True, False]),
+        pos=torch.as_tensor([[3, 4, 3], [5, 5, 5]], dtype=torch.int32),
+        facing=torch.as_tensor([1, 2], dtype=torch.int32),
+        energy=torch.as_tensor([88.5, 42.25], dtype=torch.float32),
+        health=torch.as_tensor([77.5, 3.25], dtype=torch.float32),
+        body_temp=torch.as_tensor([21.5, -3.25], dtype=torch.float32),
+        grounded=torch.as_tensor([True, False]),
+        inv_mat=torch.as_tensor([[_id(chem, "water")], [_id(chem, "rock")]], dtype=torch.uint8),
+        inv_temp=torch.as_tensor([[33.5], [-10.5]], dtype=torch.bfloat16),
+        inv_age=torch.as_tensor([[4], [9]], dtype=torch.uint8),
+        inv_burn=torch.as_tensor([[2], [1]], dtype=torch.uint8),
+        inv_moisture=torch.as_tensor([[7], [0]], dtype=torch.uint8),
+        inv_has=torch.as_tensor([[True], [False]]),
+        alive=torch.as_tensor([True, False]),
     )
     return Scene(
         cells=cells,
@@ -221,7 +209,7 @@ def _mixed_scene(chem: Chemistry) -> Scene:
         pass_rates=(1, 8, 2, 2, 2, 2, 8, 2),
         agent_kinds=("random", "fixed"),
         physics_ticks=4,
-        rng_key=jax.random.PRNGKey(12345),
+        rng_key=rng.key(12345),
         preset="contract_test",
     )
 
@@ -241,7 +229,7 @@ def _assert_scene_equal(left, right) -> None:
     if left.rng_key is None or right.rng_key is None:
         assert left.rng_key is None and right.rng_key is None
     else:
-        np.testing.assert_array_equal(np.array(left.rng_key), np.array(right.rng_key))
+        assert torch.equal(left.rng_key, right.rng_key)
 
 
 def _npz_dict(payload: bytes) -> dict:

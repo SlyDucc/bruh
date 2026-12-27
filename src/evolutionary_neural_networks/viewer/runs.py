@@ -206,10 +206,9 @@ class Runs:
             smoke = "--smoke" in argv
             # Placeholder name until the first checkpoint; `catalog` then uses the folder that `discover` finds.
             name = str(output) + (stage.smoke_suffix if smoke else "")
-            env = dict(os.environ, JAX_PLATFORMS=device, XLA_PYTHON_CLIENT_PREALLOCATE="false")
             with (folder / "train.log").open("xb") as log:
                 proc = subprocess.Popen(
-                    argv + ["--out-dir", str(output)], stdout=log, stderr=subprocess.STDOUT, env=env
+                    argv + ["--device", device, "--out-dir", str(output)], stdout=log, stderr=subprocess.STDOUT
                 )
             gens = stage.smoke["gens"] if smoke else cmd["gens"]
             item = dict(id=name, stage=stage.id, state="running", seed=cmd["seed"], gens=gens)

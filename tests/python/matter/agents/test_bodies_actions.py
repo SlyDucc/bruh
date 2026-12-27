@@ -1,38 +1,29 @@
-"""Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7).
+"""Check body configuration, placement, health and feedback after Sim resolves commands."""
 
-Grids are 8 by 8 by 8, so interior coordinates run from 1 to 6.
-Logit vectors are built by name from a spec dict. The interact
-choice sets logits 7..12 to -1 with 1 at the chosen index. Leaving
-the choice out keeps all six at zero, which ties to none.
-"""
-
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
-from _bodies_helpers import NONE, _bodies, _cells, _logits, _mid, _pos, _run
+import torch
+from _bodies_helpers import CFG, NONE, _bodies, _cells, _logits, _mid, _pos, _run
 
-from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS
-from evolutionary_neural_networks.matter.agents.bodies import (
+from evolutionary_neural_networks.matter.agents import (
+    N_ACTIONS,
     BodyConfig,
-    apply_body_effects,
+    compute_grounded,
     is_passable,
+    learning_signal,
+    n_actions_for,
     occupancy_mask,
-    resolve_burial,
+    scalar_inputs_for,
+    sense_all,
+    signal_array,
+    signal_channels_for,
+    signal_width,
 )
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.world import environment, settle_step
+from evolutionary_neural_networks.tensors import tree_stack
 
-pytestmark = pytest.mark.xdist_group("passes")
-
-
-def _effects_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return body effects jitted once. Zero extra damage stays the test premise."""
-    return jax.jit(lambda b, c, eb, hb, ex: apply_body_effects(b, c, chem, cfg, eb, hb, ex, jnp.zeros_like(hb)))
-
-
-def _f32(values) -> jax.Array:
-    """Return one float32 array built in numpy and transferred once."""
-    return jnp.asarray(np.array(values, dtype=np.float32))
+AWAY = (3, 3, 3)
 
 
 def test_config_defaults() -> None:
@@ -47,51 +38,35 @@ def test_config_defaults() -> None:
 
 
 def test_passable_and_occupancy(chem: Chemistry) -> None:
-    """Liquid and gas pass; living bodies mark the occupancy mask only.
-
-    One local jit compiles both subject calls once instead of
-    eager op-per-call.
-    """
     bodies = _bodies([(2, 2, 2), (4, 4, 4), (0, 0, 0)], alive=[True, False, False])
-    run_both = jax.jit(lambda m: (is_passable(m, chem), occupancy_mask(bodies, (8, 8, 8))))
-    mats = np.array([_mid(chem, n) for n in ("water", "rock", "air", "sand")], dtype=np.uint8)
-    passable, mask = run_both(jnp.asarray(mats))
-    assert [bool(v) for v in np.array(passable)] == [True, False, True, False]
-    mask = np.array(mask)
+    mats = torch.tensor([_mid(chem, n) for n in ("water", "rock", "air", "sand")], dtype=torch.uint8)
+    assert is_passable(mats, chem).tolist() == [True, False, True, False]
+    mask = occupancy_mask(bodies, (8, 8, 8))
     assert mask[2, 2, 2] and not mask[4, 4, 4] and not mask[0, 0, 0]
 
 
-def test_gravity_fall_land_and_blocked_move(chem: Chemistry, canonical_pass_jits) -> None:
-    """A body falls onto rock, grounds, and cannot enter rock.
-
-    Uses the canonical 8 cube so the session apply-actions jit compiles once for both parts. Grounding is asserted on
-    the jit step output; `compute_grounded` runs inside that jit.
-    """
+def test_gravity_fall_land_and_blocked_move(chem: Chemistry) -> None:
+    """A body falls onto rock, grounds, and cannot enter rock."""
     cells = _cells(chem, {(3, 1, 3): "rock"}, size=8)
     bodies = _bodies([(3, 4, 3)])
     logits = _logits([{}], choices=[NONE])
     for want_y in (3, 2):
-        cells, bodies, _ = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
+        cells, bodies, _ = _run(cells, bodies, logits, chem)
         assert _pos(bodies, 0) == (3, want_y, 3)
     assert bool(bodies.grounded[0])
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock"}, size=8)
     bodies = _bodies([(2, 2, 3)])
-    _, bodies, expected = _run(
-        cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
-    )
+    _, bodies, expected = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
     assert _pos(bodies, 0) == (2, 2, 3)
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 
 
-def test_climb_ledge_and_jump_in_place(chem: Chemistry, canonical_pass_jits) -> None:
-    """Jump plus forward climbs a ledge; jump alone rises one cell.
-
-    Fast sibling of the slow step-up curriculum gate in tests/python/test_step_up.py.
-    """
+def test_climb_ledge_and_jump_in_place(chem: Chemistry) -> None:
+    """Jump plus forward climbs a ledge. Jump alone rises one cell."""
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (5, 1, 5): "rock"})
     bodies = _bodies([(2, 2, 3), (5, 2, 5)])
     logits = _logits([{"move_forward": 1.0, "jump_climb": 1.0}, {"jump_climb": 1.0}], [NONE, NONE])
-    _, bodies, _ = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
+    _, bodies, _ = _run(cells, bodies, logits, chem)
     assert _pos(bodies, 0) == (3, 3, 3)
     assert _pos(bodies, 1) == (5, 3, 5)
     # A two-high wall is not climbable in one jump: the forward cell at
@@ -103,28 +78,25 @@ def test_climb_ledge_and_jump_in_place(chem: Chemistry, canonical_pass_jits) -> 
         bodies,
         _logits([{"move_forward": 1.0, "jump_climb": 1.0}], [NONE]),
         chem,
-        runner=canonical_pass_jits["apply_actions"],
     )
     assert _pos(bodies, 0)[0] == 2
 
 
-def test_wade_in_liquid(chem: Chemistry, canonical_pass_jits) -> None:
+def test_wade_in_liquid(chem: Chemistry) -> None:
     """A body in water is grounded and moves through water cells."""
     cells = _cells(chem, {(3, 1, 3): "water", (3, 2, 3): "water", (4, 2, 3): "water"})
     bodies = _bodies([(3, 2, 3)])
-    _, bodies, _ = _run(
-        cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
-    )
+    _, bodies, _ = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
     assert _pos(bodies, 0) == (4, 2, 3)
     assert bool(bodies.grounded[0])
 
 
-def test_turn_and_side_move(chem: Chemistry, canonical_pass_jits) -> None:
+def test_turn_and_side_move(chem: Chemistry) -> None:
     cfg = BodyConfig()
     cells = _cells(chem, {(2, 1, 2): "rock", (4, 1, 4): "rock"})
     bodies = _bodies([(2, 2, 2), (4, 2, 4)], facing=[0, 1])
     logits = _logits([{"turn": 1.0, "move_forward": 1.0}, {"move_side": 1.0}], [NONE, NONE])
-    _, bodies, expected = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
+    _, bodies, expected = _run(cells, bodies, logits, chem)
     assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 3)
     assert _pos(bodies, 1) == (3, 2, 4)
     assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.move_cost + cfg.turn_cost)
@@ -132,9 +104,7 @@ def test_turn_and_side_move(chem: Chemistry, canonical_pass_jits) -> None:
     # Turn-only: position holds and expected step cost includes turn_cost.
     cells = _cells(chem, {(2, 1, 2): "rock"})
     bodies = _bodies([(2, 2, 2)], facing=[0])
-    _, bodies, expected = _run(
-        cells, bodies, _logits([{"turn": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
-    )
+    _, bodies, expected = _run(cells, bodies, _logits([{"turn": 1.0}], [NONE]), chem)
     assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 2)
     assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.turn_cost)
 
@@ -146,53 +116,49 @@ def test_burial_nudge_and_crush(chem: Chemistry) -> None:
         {(2, 1, 2): "rock", (2, 2, 2): "sand", (5, 1, 5): "rock", (5, 2, 5): "sand", (5, 3, 5): "sand"},
     )
     bodies = _bodies([(2, 2, 2), (5, 2, 5)])
-    run_burial = jax.jit(lambda b, c: resolve_burial(b, c, chem, BodyConfig()))
-    bodies, crush = run_burial(bodies, cells)
-    assert _pos(bodies, 0) == (2, 3, 2) and float(crush[0]) == 0.0
-    assert _pos(bodies, 1) == (5, 2, 5) and float(crush[1]) == 15.0
-    assert bool(bodies.grounded[0])
+
+    after = environment.settle(bodies, cells, chem, CFG)
+    crush = bodies.health - after.health
+    assert _pos(after, 0) == (2, 3, 2) and float(crush[0]) == 0.0
+    assert _pos(after, 1) == (5, 2, 5) and float(crush[1]) == 15.0
+    assert bool(after.grounded[0])
 
 
 def test_contact_burn_thermal_starve_damage(chem: Chemistry) -> None:
-    """Neighbor damage, burning, heat, and starvation each harm by formula.
-
-    Effects run through `_effects_jit` (one compile)
-    instead of the eager `_effects` helper.
-    """
+    """Neighbor damage, burning, heat, and starvation each harm by formula."""
     cells = _cells(
         chem,
         {
             (2, 1, 2): "rock",
             (3, 2, 2): "fire",
             (2, 1, 5): "rock",
-            (2, 2, 5): "rock",
             (5, 1, 2): "rock",
-            (5, 2, 2): "rock",
             (5, 1, 5): "rock",
         },
         temps={(5, 2, 2): 300.0},
         burns={(2, 2, 5): 3},
     )
     bodies = _bodies([(2, 2, 2), (2, 2, 5), (5, 2, 2), (5, 2, 5)], energy=[100.0, 100.0, 100.0, 0.0])
-    bodies, reward = _effects_jit(chem, BodyConfig())(
-        bodies, cells, _f32([100.0, 100.0, 100.0, 0.0]), _f32([100.0] * 4), _f32([0.0] * 4)
-    )
+
+    bodies, reward = settle_step(bodies, cells, chem, BodyConfig(), bodies.energy, bodies.health, torch.zeros(4))
     assert [float(v) for v in bodies.health] == pytest.approx([95.0, 92.0, 96.6, 96.0])
     assert float(bodies.body_temp[2]) == pytest.approx(62.0)
     assert [float(v) for v in reward] == pytest.approx([-5.0, -8.0, -3.4, -4.0], abs=1e-3)
 
 
 def test_oxygen_and_drowning(chem):
-    from evolutionary_neural_networks.matter.agents.senses import sense_all
-
     cfg = BodyConfig()
     deep = _cells(chem, {(2, 2, 2): "water", (2, 3, 2): "water", (4, 2, 2): "water"})
     shallow = _cells(chem, {(2, 2, 2): "water"})
-    bodies = _bodies([(2, 2, 2), (4, 2, 2)]).replace(oxygen=jnp.ones(2))
-    zeros = jnp.zeros(2)
-    effects = jax.jit(lambda b, c: apply_body_effects(b, c, chem, cfg, b.energy, b.health, zeros, zeros)[0])
+    bodies = _bodies([(2, 2, 2), (4, 2, 2)]).replace(oxygen=torch.ones(2))
+    zeros = torch.zeros(2)
+
+    def effects(b, c):
+        return environment.settle(b, c, chem, cfg)
+
     top = _cells(chem, {(2, 7, 2): "water"})
-    at_surface = bodies.replace(pos=bodies.pos.at[0, 1].set(7), oxygen=zeros)
+    at_surface = bodies.replace(pos=bodies.pos.clone(), oxygen=zeros)
+    at_surface.pos[0, 1] = 7
     assert effects(at_surface, top).oxygen[0] == 1 / 8
     for _ in range(31):
         bodies = effects(bodies, deep)
@@ -208,3 +174,101 @@ def test_oxygen_and_drowning(chem):
         bodies = effects(bodies, deep)
     np.testing.assert_array_equal(bodies.alive, [False, True])
     assert effects(bodies, shallow).oxygen[0] == 0
+
+
+@pytest.mark.parametrize("channels,actions,scalars", [(0, 13, 16), (1, 13, 19), (3, 15, 21)])
+def test_signal_shapes_and_legacy_stores(channels, actions, scalars):
+    cfg = BodyConfig(signal_channels=channels)
+    assert n_actions_for(cfg) == actions
+    assert scalar_inputs_for(cfg) == scalars
+    assert signal_channels_for(scalars) == channels
+    bodies = tree_stack([_bodies([(1, 1, 1)]), _bodies([(2, 2, 2)])])
+    blank = signal_array(bodies, cfg)
+    assert blank.shape == (2, 1, signal_width(cfg)) and not blank.any()
+    assert signal_width(cfg) == max(1, channels)
+    assert bodies.oxygen_fraction().eq(1).all()
+    stored = torch.tensor([[[1, 2]], [[3, 4]]], dtype=torch.bfloat16)
+    adjusted = signal_array(bodies.replace(signal=stored), cfg)
+    expected = torch.tensor([[[1.0, 2.0, 0.0]], [[3.0, 4.0, 0.0]]])
+    torch.testing.assert_close(adjusted, expected[..., : signal_width(cfg)])
+
+
+def test_feedback_ignores_dead_bodies_and_refunds_expected_costs():
+    before = torch.tensor([[100.0, 100.0, 100.0]])
+    cost = torch.tensor([[1.0, 1.0, 1.0]])
+    energy = torch.tensor([[99.0, 109.0, 0.0]])
+    health = torch.tensor([[100.0, 96.0, 0.0]])
+    alive = torch.tensor([[True, True, False]])
+    feedback = learning_signal(alive, energy, health, before, before, cost, BodyConfig(health_m_weight=0.5))
+    torch.testing.assert_close(feedback, torch.tensor([[0.0, 8.0, 0.0]]))
+
+
+def _harm(chem, cells, bodies, config=CFG):
+    return settle_step(bodies, cells, chem, config, bodies.energy, bodies.health, torch.zeros_like(bodies.energy))
+
+
+def test_fire_harms_from_every_side_once(chem) -> None:
+    sides = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+    fires = [tuple(p + s for p, s in zip(AWAY, side, strict=True)) for side in sides]
+    bodies = _bodies([AWAY], energy=[50.0])
+    for fire in fires:
+        assert float(_harm(chem, _cells(chem, {fire: "fire"}), bodies)[0].health[0]) == 95, fire
+    cells = _cells(chem, dict.fromkeys(fires, "fire"), burns={AWAY: 1})
+    assert float(_harm(chem, cells, bodies, BodyConfig(fire_damage=7.0))[0].health[0]) == 100 - 5 - 7
+
+
+def test_limits_of_energy_health_and_temperature(chem) -> None:
+    """The bodies are well fed, hungry, over both limits, out of energy, cold, and dead."""
+    bodies = _bodies(
+        [(1 + i, 1, 1) for i in range(6)],
+        energy=[80.0, 70.0, 170.0, -3.0, 50.0, 170.0],
+        health=[50.0, 50.0, 100.0, 50.0, 50.0, 30.0],
+        temps=[20.0, 20.0, 20.0, 20.0, -20.0, 90.0],
+        alive=[True] * 5 + [False],
+    )
+    after, reward = _harm(chem, _cells(chem), bodies)
+    cold = 0.85 * -20 + 0.15 * 20
+    chill = CFG.temp_harm_rate * (CFG.temp_comfort_lo - cold)
+    np.testing.assert_allclose(after.energy, [80, 70, 150, 0, 50, 170])
+    np.testing.assert_allclose(after.health, [50.5, 50, 100, 46, 50 - chill, 30], rtol=1e-6)
+    np.testing.assert_allclose(after.body_temp, [20, 20, 20, 20, cold, 90], rtol=1e-6)
+    np.testing.assert_allclose(reward, [0.5, 0, -20, 3 - 4, -chill, 0], rtol=1e-5)
+    np.testing.assert_array_equal(after.alive, [True] * 5 + [False])
+
+
+def test_a_body_breathes_with_only_its_airway_under_water(chem) -> None:
+    bodies = _bodies([AWAY]).replace(oxygen=torch.tensor([0.5]))
+    after, _ = _harm(chem, _cells(chem, {(3, 4, 3): "water"}), bodies)
+    assert float(after.oxygen[0]) == 0.5 + CFG.oxygen_recovery
+
+
+def test_burial_under_a_body_and_under_the_top(chem) -> None:
+    """A buried body stays and takes damage below another body and below the top shell. A dead one is left alone."""
+    cells = _cells(chem, {(2, 2, 2): "sand", (4, 6, 4): "sand", (6, 2, 6): "sand"})
+    cells.material[:, 7] = 0  # Air in the top shell.
+    bodies = _bodies([(2, 2, 2), (2, 3, 2), (4, 6, 4), (6, 2, 6)], alive=[True, True, True, False])
+    after, _ = _harm(chem, cells, bodies)
+    crush = bodies.health - after.health
+    np.testing.assert_array_equal(after.pos, bodies.pos)
+    np.testing.assert_allclose(crush, [CFG.crush_damage, 0, CFG.crush_damage, 0])
+
+
+def test_support_and_occupancy_count_only_living_bodies(chem) -> None:
+    """The bodies stand on a living body, stand on a dead one, float in water, and hang in the air."""
+    cells = _cells(chem, {(5, 4, 5): "water"})
+    spots = [(2, 4, 2), (2, 3, 2), (4, 4, 4), (4, 3, 4), (5, 4, 5), (1, 4, 1)]
+    bodies = _bodies(spots, alive=[True, True, True, False, True, True])
+    grounded = compute_grounded(bodies, cells, chem)
+    assert np.asarray(grounded)[[0, 2, 4, 5]].tolist() == [True, False, True, False]
+    shared = _bodies([AWAY, AWAY], alive=[True, False])
+    assert bool(occupancy_mask(shared, (8, 8, 8))[AWAY])
+
+
+def test_grounded_and_occupancy_keep_world_axes(chem):
+    spots = [(1, 2, 3), (1, 3, 3), (1, 4, 3), (4, 1, 4)]
+    bodies = tree_stack([_bodies(spots), _bodies(spots, alive=[False, True, False, True])])
+    cells = tree_stack([_cells(chem), _cells(chem, {(1, 1, 3): "rock"})])
+    mask = occupancy_mask(bodies, cells.material.shape)
+    assert mask.shape == cells.material.shape
+    assert mask.sum((1, 2, 3)).tolist() == [4, 2]
+    assert compute_grounded(bodies, cells, chem).tolist() == [[False, True, True, True], [True, False, True, True]]

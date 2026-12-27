@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from _pytest_plugins.jax_cache import ROOT, worker_id
+ROOT = Path(__file__).resolve().parents[3]
 
 REPORT_PATH = ROOT / ".cache" / "test-durations.json"
 
@@ -18,7 +18,7 @@ _violations: list[str] = []
 
 def _report_path() -> Path:
     """Return this process's duration report path (per-worker under xdist)."""
-    worker = worker_id()
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "")
     return REPORT_PATH.with_name(f"test-durations-{worker}.json") if worker else REPORT_PATH
 
 

@@ -50,9 +50,7 @@ export function createControlState(initialStatus = null) {
     if (action === "pause") { next.paused = true; next.status = "paused"; }
     else if (action === "resume") {
       next.paused = false;
-      const compiled = next.compiled !== undefined ? Boolean(next.compiled)
-        : next.compile_state !== "warming" && next.compile_state !== "compiling";
-      next.status = compiled ? "running" : "compiling";
+      next.status = "running";
     } else if (action === "reset") { next.step = 0; next.tick = 0; }
     else if (action === "set") {
       for (const key of ["max_tps", "steps_per_tick", "physics_ticks"])

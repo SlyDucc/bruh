@@ -1,21 +1,18 @@
-"""Pytest wiring for Python tests: JAX setup, slow-mark filtering, and internal plugins."""
-
-from __future__ import annotations
+"""Configure slow-test filtering, worker thread counts and duration reporting."""
 
 import os
 
 import pytest
-from _pytest_plugins.jax_cache import CACHE_DIR, ROOT, setup_jax_environment
 
-setup_jax_environment()
+# Separate worker processes already supply parallelism in the test suite.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ["ENN_RUN_INDEX"] = os.devnull  # Test runs must not appear in the viewer of this checkout.
 
 pytest_plugins = [
     "_pytest_plugins.duration_gate",
     "_pytest_plugins.session_worlds",
 ]
-
-__all__ = ["CACHE_DIR", "ROOT", "pytest_plugins"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

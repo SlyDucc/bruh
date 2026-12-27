@@ -1,7 +1,7 @@
 """The stage runner refuses to save a best checkpoint with masked-off output neurons."""
 
-import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.scenarios.runner.stage_runner import _save_checkpoint, dead_outputs
 
@@ -9,7 +9,7 @@ H_MAX, N_OUT = 4, 13
 
 
 def _genome(dead: tuple[int, ...] = ()) -> dict:
-    mask = np.ones(H_MAX + N_OUT, np.float32)
+    mask = torch.ones(H_MAX + N_OUT)
     for i in dead:
         mask[H_MAX + i] = 0.0
     return {"node_mask": mask}

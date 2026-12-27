@@ -1,0 +1,132 @@
+// Record learning signals between native action resolution and the first physics tick.
+#pragma once
+
+#include "adapter.h"
+#include "events.h"
+
+namespace bruh {
+
+struct Feedback {
+  sim::Environment env;
+  sim::ReadFrame input;
+  sim::Frame output, snapshot;
+  const float* motion;
+  const uint8_t* interaction;
+  float *cost, *food;
+  bool world_energy, world_toxicity;
+  Events events;
+  sim::Key* physics_keys;
+
+  SIM_HD void finish_agent(int w, int agent) const {
+    const size_t i = static_cast<size_t>(w) * env.agents + agent;
+    const auto& b = output.bodies;
+    const int eaten = -static_cast<int>(b.health[i]) - 1;
+    const auto base = static_cast<size_t>(w) * env.chem.kinds;
+    const float gain = eaten < 0 ? 0.f : env.tables.energy[(world_energy ? base : 0) + eaten];
+    const float poison = eaten < 0 ? 0.f : env.tables.toxicity[(world_toxicity ? base : 0) + eaten];
+    cost[i] = -b.energy[i];
+    food[i] = poison <= 0.f && gain > 0.f ? gain : 0.f;
+    b.energy[i] = (input.bodies.energy[i] + gain) - cost[i];
+    b.health[i] = input.bodies.health[i] + (eaten < 0 ? 0.f : -poison);
+    if (events.dig && env.agents == 1) single_event(env, input, output, w, motion, interaction, events);
+    if (snapshot.bodies.pos) {
+      const auto src = b.world(w, env.agents, env.body);
+      const auto dst = snapshot.bodies.world(w, env.agents, env.body);
+      sim::agents::copy_body(src.read(), dst, env.body, agent);
+    }
+  }
+};
+
+template <class Backend>
+struct Observe : Backend {
+  Feedback feedback;
+
+  void finish(const sim::Key* keys) const {
+    const Feedback f = feedback;
+    const auto grid = f.env.grid;
+    if (f.snapshot.cells.material) sim::agents::copy_cells(*this, grid, f.output.cells.read(), f.snapshot.cells);
+    this->each("measure actions", grid.worlds, f.env.agents, [=] SIM_DEVICE(int w, int agent) {
+      if (f.physics_keys && agent == 0) f.physics_keys[w] = keys[w];
+      f.finish_agent(w, agent);
+    });
+  }
+
+  void run(const sim::Batch& batch, const sim::Schedule& schedule, std::span<std::byte> workspace) const {
+    finish(batch.keys);
+    Backend::run(batch, schedule, workspace);
+  }
+};
+
+template <class Backend>
+void training_step(const Backend& backend, const Settings& settings, Buffers buffers, const int* options) {
+  auto env = settings.environment();
+  const int ticks = options[0];
+  const bool actions_only = options[1], snapshot = options[2], events = options[3];
+  const size_t worlds = env.grid.worlds, rows = worlds * env.agents;
+  auto input = buffers.frame(env).read();
+  const auto actions = buffers.actions(env);
+  const auto output = buffers.frame(env);
+  const sim::StepOptions clock{{buffers.take<int32_t>(worlds), worlds}};
+  const auto bytes = sim::environment_bytes(env);
+  const std::span workspace{buffers.take<std::byte>(bytes), bytes};
+  auto* cost = buffers.take<float>(rows);
+  auto* food = buffers.take<float>(rows);
+  Feedback f{env,
+             input,
+             output,
+             {},
+             actions.motion.data(),
+             actions.interaction.data(),
+             cost,
+             food,
+             settings.energy != 0,
+             settings.toxicity != 0,
+             {},
+             nullptr};
+
+  // Sim adds the meal's energy, subtracts costs and subtracts toxicity before testing either
+  // reserve. Zero baselines expose exact costs and a one-based food ID even at full energy.
+  // Compare the restored frame against public step in tests/python/matter/test_native.py.
+  input.bodies.energy = cost;
+  input.bodies.health = food;
+  env.tables.energy = buffers.take<float>(env.chem.kinds);
+  env.tables.toxicity = buffers.take<float>(env.chem.kinds);
+  if (actions_only) f.physics_keys = buffers.take<sim::Key>(worlds);
+  if (snapshot) {
+    f.snapshot.cells = buffers.cells(env);
+    f.snapshot.bodies = buffers.bodies(env);
+  }
+  if (events) {
+    f.events = {buffers.take<uint8_t>(rows), buffers.take<uint8_t>(rows), buffers.take<int32_t>(rows),
+                buffers.take<int32_t>(rows), buffers.take<int32_t>(rows), buffers.take<uint8_t>(rows),
+                buffers.take<uint8_t>(rows)};
+  }
+  buffers.finish();
+  const Observe<Backend> exec{backend, f};
+  if (events && env.agents > 1) {
+    const auto ws = sim::agents::check_step(env, f.input, actions, output, ticks, workspace, clock);
+    trace_events(backend, f.env, f.input, output,
+                 {f.events, f.motion, f.interaction, actions.signal.data(), ws.scratch});
+  }
+  if (actions_only) {
+    const auto ws = sim::agents::check_step(env, input, actions, output, ticks, workspace, clock);
+    sim::agents::act(exec, env, input, actions, output, ticks, ws);
+    exec.finish(ws.physics_keys);
+    return;
+  }
+  sim::agents::step_batch(exec, env, input, actions, output, ticks, workspace, clock);
+}
+
+template <class Backend>
+void settle(const Backend& backend, const Settings& settings, Buffers buffers) {
+  const auto env = settings.environment();
+  sim::Frame frame{buffers.cells(env), buffers.bodies(env)};
+  const auto bytes = sim::environment_bytes(env);
+  auto* scratch = reinterpret_cast<sim::agents::AgentScratch*>(buffers.take<std::byte>(bytes));
+  buffers.finish();
+  backend.each("settle bodies", env.grid.worlds, 1, [=] SIM_DEVICE(int w, int) {
+    sim::agents::settle(sim::agents::world(env, frame, w), scratch + static_cast<size_t>(w) * env.agents);
+  });
+}
+
+}  // namespace bruh

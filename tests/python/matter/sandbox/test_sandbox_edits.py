@@ -1,8 +1,8 @@
 """Contract tests for headless sandbox edits: paint, erase, box, heat, charge, batch, shell safety."""
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _sandbox_core_helpers import (
     CELLS_FIELDS,
     SIZE,
@@ -17,7 +17,7 @@ from _sandbox_core_helpers import (
 )
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.fluids.flow import enable_flow
+from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.sandbox import (
     MAX_BRUSH_RADIUS,
     TEMP_MAX,
@@ -25,6 +25,7 @@ from evolutionary_neural_networks.matter.sandbox import (
     apply_edit,
     edits,
 )
+from evolutionary_neural_networks.tensors import as_numpy
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -75,7 +76,7 @@ def test_apply_edit_paint_cube_and_sphere_brush_footprints(chem: Chemistry) -> N
             brush = _brush_cells(center, radius, shape_name, SIZE, include_shell=False)
             for cell in brush:
                 expected[cell] = clay
-            np.testing.assert_array_equal(np.array(out.material), expected)
+            np.testing.assert_array_equal(as_numpy(out.material), expected)
             for cell in brush:
                 assert float(out.temp[cell]) == _bf16(float(chem.start_temp[clay]))
     # Spot-check the sphere-versus-cube corner difference at r=2.
@@ -128,7 +129,7 @@ def test_apply_edit_box_volume_and_empty_material(chem: Chemistry) -> None:
         _assert_cells_unchanged(cells, snap)
         expected = np.array(snap["material"])
         expected[2:5, 2:6, 2:4] = rock
-        np.testing.assert_array_equal(np.array(out.material), expected)
+        np.testing.assert_array_equal(as_numpy(out.material), expected)
     # Box with material None (or omitted) erases the volume to empty.
     cells = _modified(chem, materials={(3, 3, 3): "rock"})
     out = apply_edit(
@@ -227,7 +228,7 @@ def test_apply_edit_shell_guard_default_and_include_shell(chem: Chemistry) -> No
     expected = np.array(snap["material"])
     for cell in _brush_cells((1, 3, 3), 1, "cube", SIZE, include_shell=False):
         expected[cell] = rock
-    np.testing.assert_array_equal(np.array(out.material), expected)
+    np.testing.assert_array_equal(as_numpy(out.material), expected)
     assert int(out.material[0, 3, 3]) == int(cells.material[0, 3, 3])
     out = apply_edit(
         cells,
@@ -245,7 +246,7 @@ def test_apply_edit_shell_guard_default_and_include_shell(chem: Chemistry) -> No
     )
     assert int(out.material[0, 3, 3]) == rock
     out = apply_edit(cells, {"op": "paint", "x": 0, "y": 3, "z": 3, "material": rock}, chem)
-    np.testing.assert_array_equal(np.array(out.material), snap["material"])
+    np.testing.assert_array_equal(as_numpy(out.material), snap["material"])
     out = apply_edit(
         cells,
         {"op": "paint", "x": 0, "y": 3, "z": 3, "material": rock, "include_shell": True},
@@ -348,20 +349,20 @@ def test_single_field_edits_share_untouched_arrays(chem: Chemistry) -> None:
 def test_an_edit_stops_the_flow_around_it(chem: Chemistry, edit: dict) -> None:
     cells = enable_flow(_modified(chem), chem)
     cells = cells.replace(
-        velocity_m_s=jnp.ones_like(cells.velocity_m_s), dig_progress=jnp.full_like(cells.dig_progress, 2)
+        velocity_m_s=torch.ones_like(cells.velocity_m_s), dig_progress=torch.full_like(cells.dig_progress, 2)
     )
     change = {"material": _id(chem, "rock")} if edit["op"] == "paint" else {"temp": 500.0}
     out = apply_edit(cells, edit | change, chem)
     assert int(out.dig_progress[3, 3, 3]) == (0 if edit["op"] == "paint" else 2)
-    assert not np.any(out.velocity_m_s[:, 3, 3, 3]) and float(out.velocity_m_s[0, 2, 3, 3]) == 0
-    assert np.all(out.velocity_m_s[:, 6, 6, 6] == 1)
+    assert not out.velocity_m_s[:, 3, 3, 3].any() and float(out.velocity_m_s[0, 2, 3, 3]) == 0
+    assert (out.velocity_m_s[:, 6, 6, 6] == 1).all()
 
 
 def test_box_over_the_whole_grid_keeps_the_shell(chem: Chemistry) -> None:
     corners = {f"{axis}{end}": end * (SIZE - 1) for axis in "xyz" for end in (0, 1)}
     cells = _modified(chem)
-    out = np.array(apply_edit(cells, {"op": "box", "material": _id(chem, "clay"), **corners}, chem).material)
+    out = as_numpy(apply_edit(cells, {"op": "box", "material": _id(chem, "clay"), **corners}, chem).material)
     inside = (slice(1, -1),) * 3
     assert np.all(out[inside] == _id(chem, "clay"))
-    out[inside] = np.asarray(cells.material)[inside]
-    np.testing.assert_array_equal(out, cells.material)
+    out[inside] = as_numpy(cells.material)[inside]
+    np.testing.assert_array_equal(out, as_numpy(cells.material))

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.schema.base import POWDER, SOLID
+from evolutionary_neural_networks.matter.chemistry import POWDER, SOLID
 from evolutionary_neural_networks.scenarios.environments import EXTRA_FOODS, EnvironmentMix, add_extra_food
 
 

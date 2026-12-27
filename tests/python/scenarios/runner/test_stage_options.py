@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import torch
 
 from evolutionary_neural_networks.scenarios.evaluation import building, foraging, stage2
 from evolutionary_neural_networks.scenarios.runner import stage_cli
@@ -100,3 +101,31 @@ def test_a_population_starts_only_where_it_fits(monkeypatch):
         start("--resume-population", "stage1", outputs)
     with pytest.raises(ValueError, match="output count"):
         start("--init-population", "comm", outputs + 1)
+
+
+@pytest.mark.parametrize("name", ["stage1", "stage2", "stage3", "stage4", "stage4_stepup", "comm"])
+def test_all_stages_take_the_same_device_option(name):
+    parse = _script(name).parse_args
+    assert parse([]).device == str(torch.get_default_device())
+    for value in ("cpu", "cuda", "cuda:1"):
+        assert parse(["--device", value]).device == value
+    for value in ("gpu", "meta", "cpu:1", "cuda:-1"):
+        with pytest.raises(SystemExit):
+            parse(["--device", value])
+
+
+def test_device_selection_covers_loading_and_execution_without_leaking(monkeypatch):
+    module = _script("stage1")
+    devices = []
+
+    def record_device(*args):
+        devices.append(torch.empty(0).device.type)
+
+    monkeypatch.setattr(stage_cli.RunOptions, "population", property(record_device))
+    monkeypatch.setattr(stage_cli, "_record_brain_options", lambda options, args: args)
+    monkeypatch.setattr(stage_cli, "FileResultWriter", record_device)
+    monkeypatch.setattr(stage_cli, "run_stage", record_device)
+    with torch.device("meta"):
+        module.main(["--device", "cpu"])
+        assert torch.empty(0).device.type == "meta"
+    assert devices == ["cpu", "cpu", "cpu"]

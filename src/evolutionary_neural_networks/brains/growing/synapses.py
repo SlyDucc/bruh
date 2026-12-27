@@ -5,7 +5,7 @@ Slot brains keep synapses in a list (`synapses_list.py`). Other brains use a ful
 
 from __future__ import annotations
 
-import jax.numpy as jnp
+import torch
 
 from evolutionary_neural_networks.brains.growing.config import (
     hash_uniform,
@@ -16,7 +16,7 @@ from evolutionary_neural_networks.brains.growing.synapses_list import prune_list
 from evolutionary_neural_networks.brains.plasticity import W_MAX, decay_weights
 
 
-def _setup_synapses(brain, genome: dict, carry: dict, started: jnp.ndarray, node_mask_b: jnp.ndarray) -> dict:
+def _setup_synapses(brain, genome: dict, carry: dict, started: torch.Tensor, node_mask_b: torch.Tensor) -> dict:
     """Previous synapse state for one step, in list form for slot brains and dense form otherwise."""
     if brain.slots:
         return setup_list(brain, genome, carry, started, node_mask_b)
@@ -31,7 +31,7 @@ def _update_synapses(brain, genome, carry, started, prep: dict, rigl: dict, horm
             mod = mod[prep["dst"], 0]
         delta = horm["eta_eff"] * mod * prep["e_prev"]
         kept = decay_weights(prep["w_prev"], decay, prep["w_inherited"])
-        w = jnp.clip(kept + delta, -W_MAX, W_MAX)
+        w = torch.clamp(kept + delta, -W_MAX, W_MAX)
         return {**prep, "w": w * prep["on_f"]}
     if brain.slots:
         return update_list(brain, genome, carry, started, prep, rigl, horm, decay, jump_bits)
@@ -41,37 +41,35 @@ def _update_synapses(brain, genome, carry, started, prep: dict, rigl: dict, horm
 def _apply_oja_homeostasis(brain, genome: dict, carry, started, syn: dict, pc: dict, state, eta_eff, jump_bits) -> dict:
     """Oja shrinkage on active connections, then ADR 0004 slow homeostasis on hidden weights when PC is on."""
     w, lvl = syn["w"], syn["lvl"]
-    oja_f = jnp.maximum(genome["oja"], 0.0)
+    oja_f = genome["oja"].clamp_min(0.0)
     if brain.slots and not brain.levels:
-        w = w * jnp.clip(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[syn["dst"]]
+        w = w * torch.clamp(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[syn["dst"]]
     elif brain.slots:
-        shrink = jnp.clip(eta_eff * oja_f * state**2, 0.0, 1.0)[syn["dst"]]
+        shrink = torch.clamp(eta_eff * oja_f * state**2, 0.0, 1.0)[syn["dst"]]
         lvl = lvl + stochastic_round(-lvl * shrink, hash_uniform(jump_bits, syn["slot_idx"], 2))
-        lvl = jnp.clip(lvl, -float(brain.levels), float(brain.levels)) * syn["on_f"]
+        lvl = torch.clamp(lvl, -float(brain.levels), float(brain.levels)) * syn["on_f"]
     elif brain.levels:
-        shrink = jnp.clip(eta_eff * oja_f * state**2, 0.0, 1.0)[:, None]
+        shrink = torch.clamp(eta_eff * oja_f * state**2, 0.0, 1.0)[:, None]
         lvl = lvl + stochastic_round(-lvl * shrink, hash_uniform(jump_bits, syn["slot_idx"], 2))
-        lvl = jnp.clip(lvl, -float(brain.levels), float(brain.levels)) * syn["conn_mask"]
+        lvl = torch.clamp(lvl, -float(brain.levels), float(brain.levels)) * syn["conn_mask"]
         w = lvl * syn["unit_col"]
     else:
-        w = w * jnp.clip(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[:, None] * syn["conn_mask"]
+        w = w * torch.clamp(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[:, None] * syn["conn_mask"]
     out = {**syn, "w": w, "lvl": lvl, "pc_h_act": None, "pc_x_hat": None}
     if brain.predictive:
         # ADR 0004 step 6 (Wang et al., 2026): slow homeostatic scaling on hidden weights toward target_act.
-        pc_h_act = jnp.where(
+        pc_h_act = torch.where(
             started,
             0.95 * carry["pc_h_act"] + 0.05 * (state[: brain.h_max] ** 2),
             carry["pc_h_act"],
         )
-        homeo_scale = jnp.where(
+        homeo_scale = torch.where(
             started,
-            jnp.clip(1.0 + pc["eta_homeo"] * (pc["target_act"] - pc_h_act), 0.95, 1.05),
+            torch.clamp(1.0 + pc["eta_homeo"] * (pc["target_act"] - pc_h_act), 0.95, 1.05),
             1.0,
         )
-        w_homeo = (
-            w.at[: brain.h_max, :].set(jnp.clip(w[: brain.h_max, :] * homeo_scale[:, None], -W_MAX, W_MAX))
-            * syn["conn_mask"]
-        )
+        hidden = torch.clamp(w[: brain.h_max] * homeo_scale[:, None], -W_MAX, W_MAX)
+        w_homeo = torch.cat((hidden, w[brain.h_max :])) * syn["conn_mask"]
         out.update({"w": w_homeo, "pc_h_act": pc_h_act, "pc_x_hat": pc["pc_P"] @ state})
     return out
 

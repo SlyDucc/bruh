@@ -15,7 +15,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from sim.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "docs" / "reference" / "matter-materials.md"
@@ -46,8 +46,8 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
     ("viscosity", "catalog value, no unit in the schema", "Liquid sideways spread chance falls as viscosity rises."),
     ("hardness", "catalog value, no unit in the schema", "Eat and dig checks compare this value with agent limits."),
     ("dig_steps", "actions per cell", "Number of successful dig actions to break a cell."),
-    ("dig_energy", "energy per cell", "Total energy for all dig actions on a cell."),
-    ("dig_cost", "energy per action", "The compiler divides dig_energy by dig_steps."),
+    ("dig_energy", "energy per cell", "Total energy per cell, calculated as dig_steps times dig_cost."),
+    ("dig_cost", "energy per action", "Sim charges this cost for each successful dig action."),
     ("edible", "true or false", "Agents can eat this material. Toxic food can cause harm."),
     ("submerges", "true or false", "The agent uses oxygen when this material covers its body and airway."),
     ("span", "cells, integer", "Support distance limit for a solid. Distance over span means unsupported."),
@@ -63,9 +63,12 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
         "Break turns the cell into break_into, so break needs a break_into product.",
     ),
     ("start_temp", "degrees Celsius", "Initial cell temperature for this material."),
-    ("conductivity", "watts per meter per kelvin", "Thermal conductivity in the catalog."),
     ("heat_capacity", "joules per kilogram per kelvin", "Heat capacity per unit mass. The catalog default is 1000."),
-    ("transparency", "fraction, 0 to 1", "Light transmission fraction for the cell. The compiler clamps the value."),
+    (
+        "transparency",
+        "fraction, 0 to 1",
+        "Light transmission fraction for the cell. A value of 1 transmits all the light.",
+    ),
     (
         "diffusivity",
         "square meters per second",
@@ -75,7 +78,7 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
     ("high_into", "material name or none (-1)", "Product at the temp_high bound."),
     ("temp_low", "degrees Celsius or -inf", "Heat pass transforms the cell when temperature goes under this bound."),
     ("low_into", "material name or none (-1)", "Product at the temp_low bound."),
-    ("flammability", "chance per tick, 0 to 1", "Compiled per-tick chance from the catalog rate per second."),
+    ("flammability", "chance per tick, 0 to 1", "Ignition chance for one fire pass."),
     (
         "burn_ticks",
         "fire pass runs, integer",
@@ -97,26 +100,23 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
     ("damage", "catalog value, no unit in the schema", "Contact harm from a cell of this material."),
     ("carryable", "true or false", "Pickup action can carry cells of this material."),
     ("water_capacity", "fraction, 0 to 1", "Maximum moisture fraction this material can store."),
-    ("water_wicking", "dimensionless conductance", "Capillary moisture diffusion rate between porous neighbors."),
     ("water_source", "true or false", "Marks liquid water sources that wet adjacent porous cells."),
     ("evap_rate", "fraction per tick", "Surface drying step per moisture pass next to empty gas."),
-    ("empty", "true or false", "True when catalog tags include empty. Air is the empty material."),
-    ("spread_chance", "chance per tick, 0 to 1", "Compiled sideways spread chance from viscosity for liquids."),
+    ("empty", "true or false", "True for an empty site such as air."),
+    ("spread_chance", "chance per tick, 0 to 1", "Chance to spread sideways during block movement."),
     ("a", "material name", "First reaction input in the compiled slot."),
     ("b", "material name", "Second reaction input in the compiled slot."),
     ("slot", "integer index", "Reaction slot index for the ordered input pair."),
-    ("prod_a", "material name or none (-1)", "Product for the first input. The catalog validator needs a name."),
-    ("prod_b", "material name or none (-1)", "Product for the second input. The catalog validator needs a name."),
-    ("chance", "chance per tick, 0 to 1", "Compiled per-tick reaction chance from the catalog rate per second."),
+    ("prod_a", "material name or none (-1)", "Product for the first input. A missing product has id -1."),
+    ("prod_b", "material name or none (-1)", "Product for the second input. A missing product has id -1."),
+    ("chance", "chance per tick, 0 to 1", "Reaction chance for one pair of cells."),
     ("temp_lo", "degrees Celsius or -inf", "Reaction needs cell temperature at this bound or higher."),
     ("temp_hi", "degrees Celsius or inf", "Reaction needs cell temperature at this bound or lower."),
     ("charged_req", "any, false, or true", "Charge requirement code: -1 any, 0 false, 1 true."),
     ("burning_req", "any, false, or true", "Burning requirement code: -1 any, 0 false, 1 true."),
-    ("one_way", "true or false", "True lists one direction only. False marks a two-way listed reaction."),
-    ("mirror_ok", "true or false", "True marks a compiled mirror slot. The reaction table omits mirror slots."),
     ("emit_product", "material name or none (-1)", "Emit rule product for this material and slot."),
     ("emit_dir", "up, down, any, or self", "Emit direction from the source cell."),
-    ("emit_chance", "chance per tick, 0 to 1", "Compiled per-tick emit chance from the catalog rate per second."),
+    ("emit_chance", "chance per tick, 0 to 1", "Emit chance for one life pass."),
     (
         "emit_need",
         "material name, any, or none (-1)",
@@ -140,8 +140,8 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
     ),
     ("emit_temp_lo", "degrees Celsius or -inf", "Emit rule needs cell temperature at this bound or higher."),
     ("emit_temp_hi", "degrees Celsius or inf", "Emit rule needs cell temperature at this bound or lower."),
-    ("tick_s", "seconds per tick", "Compile tick length for rate to chance conversion."),
-    ("cell_size_m", "meters per cell", "Compile cell size."),
+    ("tick_s", "seconds per tick", "Tick length for rate to chance conversion."),
+    ("cell_size_m", "meters per cell", "Length of a cell edge."),
     ("heat_speedup", "dimensionless factor", "Heat diffusion speed factor for the heat pass."),
     ("geo_temp", "degrees Celsius", "Geothermal source temperature for the heat pass."),
     ("sky_temp", "degrees Celsius", "Sky source temperature for the heat pass."),
@@ -163,18 +163,18 @@ def _front_matter(chem, reactions, emits, transforms) -> list[str]:
         "  - materials",
         "generated:",
         "  by: human+agent",
-        '  at: "2026-12-15T00:00:00Z"',
-        'stale_after: "2027-06-15"',
+        '  at: "2026-12-27T00:00:00Z"',
+        'stale_after: "2027-06-27"',
         "---",
         "",
         "# Matter materials: compiled catalog reference",
         "",
         "Do not edit this file by hand.",
         "Use `.venv/bin/python scripts/gen_matter_reference.py` to regenerate this file.",
-        "The generator reads the installed `sim` catalog with `compile_catalog`.",
+        "The generator reads the native Sim tables with `compile_catalog`.",
         "Numbers in this file come from the compiled catalog only.",
         "",
-        f"This file lists {len(chem.names)} materials, {len(reactions)} listed reactions, "
+        f"This file lists {len(chem.names)} materials, {len(reactions)} reaction slots, "
         f"{len(emits)} emit rules, and {len(transforms)} transforms.",
         "",
         "## Materials",
@@ -206,9 +206,7 @@ def _reactions_lines(reactions: list[tuple[str, ...]]) -> list[str]:
         "## Reactions",
         "",
         "Each row lists one compiled slot with chance greater than zero.",
-        "The table omits mirror slots for two-way reactions.",
-        "A slot with `mirror_ok` true is a mirror copy.",
-        "`one_way` false marks a two-way listed reaction.",
+        "Input order matters. A reaction that works in both directions has a row for each direction.",
         "Reaction slots carry no emit amounts.",
         "Emit rules live in the emit rules table.",
         "",
@@ -226,7 +224,6 @@ def _reactions_lines(reactions: list[tuple[str, ...]]) -> list[str]:
                 "temp_hi",
                 "charged_req",
                 "burning_req",
-                "one_way",
             ),
             reactions,
         )
@@ -267,13 +264,13 @@ def _transforms_lines(transforms: list[tuple[str, ...]]) -> list[str]:
 
 
 def _scalars_table(chem) -> list[str]:
-    """Return the compile parameters table lines."""
+    """Return the scalar values in the native Sim catalog."""
     scalars = (
-        ("tick_s", _tables._float(chem.tick_s.tolist())),
-        ("cell_size_m", _tables._float(chem.cell_size_m.tolist())),
-        ("heat_speedup", _tables._float(chem.heat_speedup.tolist())),
-        ("geo_temp", _tables._float(chem.geo_temp.tolist())),
-        ("sky_temp", _tables._float(chem.sky_temp.tolist())),
+        ("tick_s", _tables._float(chem.tick_s.item())),
+        ("cell_size_m", _tables._float(chem.cell_size_m.item())),
+        ("heat_speedup", _tables._float(chem.heat_speedup.item())),
+        ("geo_temp", _tables._float(chem.geo_temp.item())),
+        ("sky_temp", _tables._float(chem.sky_temp.item())),
     )
     return _tables._table(("parameter", "value"), scalars)
 
@@ -290,7 +287,7 @@ def render() -> str:
     lines.extend(_reactions_lines(reactions))
     lines.extend(_emits_lines(emits))
     lines.extend(_transforms_lines(transforms))
-    lines.extend(["", "## Compile parameters", ""])
+    lines.extend(["", "## Catalog parameters", ""])
     lines.extend(_scalars_table(chem))
     lines.append("")
     return "\n".join(lines)

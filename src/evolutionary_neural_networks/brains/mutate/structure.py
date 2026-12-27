@@ -1,13 +1,12 @@
-"""Structural edits of one `GrowingBrain` genome: add or delete a connection, a neuron, or a retina channel.
-
-Each edit takes a probability and returns a new genome, so it works under `jax.vmap` and `jax.jit`.
-"""
+"""Add or remove connections, neurons and retina channels in one growing genome without editing its parent."""
 
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
+import math
 
+import torch
+
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.config import (
     _HORMONE_NODE_KEYS,
     NEW_CONN_STD,
@@ -18,191 +17,159 @@ from evolutionary_neural_networks.brains.io import N_ACTIONS
 from evolutionary_neural_networks.brains.plasticity import OJA_START, W_MAX
 
 
+def _pick(key, eligible):
+    """Draw a flat index uniformly among eligible slots. The caller handles the empty case."""
+    return randomness.categorical(key, torch.where(eligible.flatten(), 0.0, -1e9))
+
+
+def _edit_edges(matrix, indices, values, enabled):
+    """Scatter into a fresh matrix so batched children can share the same parent."""
+    flat = matrix.flatten()
+    indices = indices.reshape(-1)
+    replacements = torch.where(enabled, values, flat.gather(0, indices))
+    return flat.scatter(0, indices, replacements.to(flat.dtype)).view_as(matrix)
+
+
 def add_connection(rng, params: dict, p_add: float, n_spatial: int = 54) -> dict:
-    """With probability `p_add`, activates one random inactive valid connection with a tiny weight."""
-    k_do, k_pick, k_w = jax.random.split(rng, 3)
-    node = params["node_mask"]
-    conn = params["conn_mask"]
-    w0 = params["w0"]
-    m, n_nodes = conn.shape
-    n_in = n_nodes - m
+    """With probability `p_add`, activate one random inactive valid connection with a tiny weight."""
+    k_do, k_pick, k_w = randomness.split(rng, 3)
+    node, conn = params["node_mask"], params["conn_mask"]
+    n_in = conn.shape[1] - conn.shape[0]
     eligible = _valid_pair_mask(node, n_in, ret_mask=params.get("ret_mask"), n_spatial=n_spatial) & (conn < 0.5)
-    flat_el = eligible.reshape(-1)
-    has_any = flat_el.any()
-    do_it = jax.random.bernoulli(k_do, jnp.clip(p_add, 0.0, 1.0)) & has_any
-    logits = jnp.where(flat_el, 0.0, -1e9)
-    idx = jax.random.categorical(k_pick, logits)
-    dst, src = idx // n_nodes, idx % n_nodes
-    new_w = NEW_CONN_STD * jax.random.normal(k_w, ())
-    conn_new = conn.at[dst, src].set(jnp.where(do_it, 1.0, conn[dst, src]))
-    w0_new = w0.at[dst, src].set(jnp.where(do_it, new_w, w0[dst, src]))
-    return {**params, "conn_mask": conn_new, "w0": w0_new}
+    enabled = randomness.bernoulli(k_do, p_add) & eligible.any()
+    idx = _pick(k_pick, eligible)
+    return {
+        **params,
+        "conn_mask": _edit_edges(conn, idx, 1.0, enabled),
+        "w0": _edit_edges(params["w0"], idx, NEW_CONN_STD * randomness.normal(k_w), enabled),
+    }
 
 
 def del_connection(rng, params: dict, p_del: float) -> dict:
-    """With probability `p_del`, deactivates one random active connection (keeps at least 1 active)."""
-    k_do, k_pick = jax.random.split(rng, 2)
-    conn = params["conn_mask"]
-    w0 = params["w0"]
-    _, n_nodes = conn.shape
-    active = conn > 0.5
-    flat_act = active.reshape(-1)
-    can_del = flat_act.sum() > 1
-    do_it = jax.random.bernoulli(k_do, jnp.clip(p_del, 0.0, 1.0)) & can_del
-    logits = jnp.where(flat_act, 0.0, -1e9)
-    idx = jax.random.categorical(k_pick, logits)
-    dst, src = idx // n_nodes, idx % n_nodes
-    conn_new = conn.at[dst, src].set(jnp.where(do_it, 0.0, conn[dst, src]))
-    w0_new = w0.at[dst, src].set(jnp.where(do_it, 0.0, w0[dst, src]))
-    return {**params, "conn_mask": conn_new, "w0": w0_new}
+    """With probability `p_del`, remove one random active connection unless it is the last."""
+    k_do, k_pick = randomness.split(rng)
+    active = params["conn_mask"] > 0.5
+    enabled = randomness.bernoulli(k_do, p_del) & (active.sum() > 1)
+    idx = _pick(k_pick, active)
+    return {
+        **params,
+        "conn_mask": _edit_edges(params["conn_mask"], idx, 0.0, enabled),
+        "w0": _edit_edges(params["w0"], idx, 0.0, enabled),
+    }
+
+
+def _clear_receptors(params, selected):
+    return {
+        name: torch.where(selected, 0.0, params[name])
+        for name in (*_HORMONE_NODE_KEYS, "stdp_f", "rule_offset")
+        if name in params
+    }
 
 
 def add_neuron(rng, params: dict, p_add: float, n_out: int = N_ACTIONS) -> dict:
-    """With probability `p_add`, splits a random active connection A->B into A->h_new->B (function-preserving)."""
-    k_do, k_pick = jax.random.split(rng, 2)
-    node = params["node_mask"]
-    conn = params["conn_mask"]
-    w0 = params["w0"]
+    """With probability `p_add`, split one active connection through a fresh hidden neuron."""
+    k_do, k_pick = randomness.split(rng)
+    node, conn, w0 = params["node_mask"], params["conn_mask"], params["w0"]
     m, n_nodes = conn.shape
     n_in = n_nodes - m
     h_max = m - n_out
     if h_max <= 0:
         return params
     free = node[:h_max] < 0.5
-    has_free = free.any()
-    h_new = jnp.argmax(free)
-    flat_act = (conn > 0.5).reshape(-1)
-    has_conn = flat_act.any()
-    do_it = jax.random.bernoulli(k_do, jnp.clip(p_add, 0.0, 1.0)) & has_free & has_conn
-
-    idx = jax.random.categorical(k_pick, jnp.where(flat_act, 0.0, -1e9))
+    h = free.int().argmax()
+    active = conn > 0.5
+    enabled = randomness.bernoulli(k_do, p_add) & free.any() & active.any()
+    selected = enabled & (torch.arange(m, device=node.device) == h)
+    idx = _pick(k_pick, active)
     dst, src = idx // n_nodes, idx % n_nodes
-    w_old = w0[dst, src]
-    # Small linear-regime gain alpha >= 0.25 so tanh(alpha * u) * (w_old / alpha) approximates w_old * u.
-    alpha = jnp.maximum(0.25, jnp.abs(w_old) / W_MAX)
-    w_in = alpha
-    w_out = jnp.clip(w_old / alpha, -W_MAX, W_MAX)
+    edges = torch.stack((idx, h * n_nodes + src, dst * n_nodes + n_in + h))
 
-    node_new = node.at[h_new].set(jnp.where(do_it, 1.0, node[h_new]))
-    conn_split = conn.at[dst, src].set(0.0).at[h_new, src].set(1.0).at[dst, n_in + h_new].set(1.0)
-    w0_split = w0.at[dst, src].set(0.0).at[h_new, src].set(w_in).at[dst, n_in + h_new].set(w_out)
-    retain_split = params["retain"].at[h_new].set(0.0)
-    abcde_split = params["abcde"].at[:, h_new].set(0.0)
-    oja_split = params["oja"].at[h_new].set(OJA_START)
+    # In the linear part of tanh, the two new weights should have the strength of the old link.
+    old = w0.flatten().gather(0, idx)
+    gain = (old.abs() / W_MAX).clamp_min(0.25)
+    weights = torch.stack((torch.zeros_like(old), gain, (old / gain).clamp(-W_MAX, W_MAX)))
     out = {
         **params,
-        "node_mask": node_new,
-        "conn_mask": jnp.where(do_it, conn_split, conn),
-        "w0": jnp.where(do_it, w0_split, w0),
-        "retain": jnp.where(do_it, retain_split, params["retain"]),
-        "abcde": jnp.where(do_it, abcde_split, params["abcde"]),
-        "oja": jnp.where(do_it, oja_split, params["oja"]),
+        **_clear_receptors(params, selected),
+        "node_mask": torch.where(selected, 1.0, node),
+        "conn_mask": _edit_edges(conn, edges, (edges != idx).to(conn.dtype), enabled),
+        "w0": _edit_edges(w0, edges, weights, enabled),
+        "retain": torch.where(selected, 0.0, params["retain"]),
+        "abcde": torch.where(selected, 0.0, params["abcde"]),
+        "oja": torch.where(selected, OJA_START, params["oja"]),
     }
-    for hk in _HORMONE_NODE_KEYS:
-        if hk in out:
-            out[hk] = jnp.where(do_it, out[hk].at[:, h_new].set(0.0), out[hk])
-    if "stdp_f" in out:
-        out["stdp_f"] = jnp.where(do_it, out["stdp_f"].at[h_new].set(0.0), out["stdp_f"])
-    if "rule_offset" in out:
-        out["rule_offset"] = jnp.where(do_it, out["rule_offset"].at[..., h_new].set(0.0), out["rule_offset"])
     if "log_unit" in out:
-        # A free slot's unit drifts under mutation while unused; a new neuron starts from the fresh unit.
-        fresh = out["log_unit"].at[h_new].set(jnp.log(UNIT_START))
-        out["log_unit"] = jnp.where(do_it, fresh, out["log_unit"])
+        # Mutation can change this value while the slot is unused.
+        out["log_unit"] = torch.where(selected, math.log(UNIT_START), out["log_unit"])
     return out
 
 
 def del_neuron(rng, params: dict, p_del: float, n_out: int = N_ACTIONS) -> dict:
-    """With probability `p_del`, removes a random active hidden neuron and its incident connections."""
-    k_do, k_pick = jax.random.split(rng, 2)
-    node = params["node_mask"]
-    conn = params["conn_mask"]
-    w0 = params["w0"]
+    """With probability `p_del`, remove a random active hidden neuron and its incident connections."""
+    k_do, k_pick = randomness.split(rng)
+    node, conn = params["node_mask"], params["conn_mask"]
     m, n_nodes = conn.shape
     n_in = n_nodes - m
     h_max = m - n_out
     if h_max <= 0:
         return params
-    act_h = node[:h_max] > 0.5
-    has_h = act_h.any()
-    h_del = jax.random.categorical(k_pick, jnp.where(act_h, 0.0, -1e9))
-    # Only delete if at least one active connection remains outside the deleted neuron's row/column.
-    row_mask = jnp.arange(m)[:, None] != h_del
-    col_mask = jnp.arange(n_nodes)[None, :] != (n_in + h_del)
-    keep_conn = row_mask & col_mask
-    remaining = (conn * keep_conn).sum()
-    do_it = jax.random.bernoulli(k_do, jnp.clip(p_del, 0.0, 1.0)) & has_h & (remaining >= 1.0)
-    node_new = node.at[h_del].set(jnp.where(do_it, 0.0, node[h_del]))
-    conn_new = jnp.where(do_it, conn * keep_conn, conn)
-    w0_new = jnp.where(do_it, w0 * keep_conn, w0)
-    out = {**params, "node_mask": node_new, "conn_mask": conn_new, "w0": w0_new}
-    for hk in _HORMONE_NODE_KEYS:
-        if hk in out:
-            out[hk] = jnp.where(do_it, out[hk].at[:, h_del].set(0.0), out[hk])
-    if "stdp_f" in out:
-        out["stdp_f"] = jnp.where(do_it, out["stdp_f"].at[h_del].set(0.0), out["stdp_f"])
-    if "rule_offset" in out:
-        out["rule_offset"] = jnp.where(do_it, out["rule_offset"].at[..., h_del].set(0.0), out["rule_offset"])
-    return out
+    active = node[:h_max] > 0.5
+    h = _pick(k_pick, active)
+    row = torch.arange(m, device=node.device) == h
+    column = torch.arange(n_nodes, device=node.device) == (n_in + h)
+    incident = row[:, None] | column
+    remaining = (conn * ~incident).sum()
+    enabled = randomness.bernoulli(k_do, p_del) & active.any() & (remaining >= 1.0)
+    return {
+        **params,
+        **_clear_receptors(params, enabled & row),
+        "node_mask": torch.where(enabled & row, 0.0, node),
+        "conn_mask": torch.where(enabled & incident, 0.0, conn),
+        "w0": torch.where(enabled & incident, 0.0, params["w0"]),
+    }
 
 
 def add_retina_channel(rng, params: dict, p_add: float, n_spatial: int = 54) -> dict:
-    """With probability `p_add`, activates one inactive retinal channel and wires one initial synapse from it."""
+    """With probability `p_add`, activate one retinal channel and wire one initial synapse from it."""
     if "ret_mask" not in params:
         return params
-    k_do, k_w, k_a, k_b, k_sp, k_dst, k_cw = jax.random.split(rng, 7)
+    k_do, k_w, k_a, k_b, k_sp, k_dst, k_cw = randomness.split(rng, 7)
     rmask = params["ret_mask"]
-    c_ret = int(rmask.shape[0])
+    channels = rmask.shape[0]
     free = rmask < 0.5
-    c_new = jnp.argmax(free)
-    do_it = jax.random.bernoulli(k_do, jnp.clip(p_add, 0.0, 1.0)) & free.any()
-    c_cell = params["ret_w0"].shape[0]
-    new_col = 0.3 * jax.random.normal(k_w, (c_cell,), jnp.float32)
-    sp_idx = jax.random.randint(k_sp, (), 0, n_spatial)
-    src = sp_idx * c_ret + c_new
-    dst = jax.random.categorical(k_dst, jnp.where(params["node_mask"] > 0.5, 0.0, -1e9))
-    new_conn_w = NEW_CONN_STD * jax.random.normal(k_cw, ())
-    conn = params["conn_mask"]
-    w0 = params["w0"]
+    channel = free.int().argmax()
+    enabled = randomness.bernoulli(k_do, p_add) & free.any()
+    selected = enabled & (torch.arange(channels, device=rmask.device) == channel)
+    new_col = 0.3 * randomness.normal(k_w, (params["ret_w0"].shape[0], 1))
+    src = randomness.randint(k_sp, (), 0, n_spatial) * channels + channel
+    dst = _pick(k_dst, params["node_mask"] > 0.5)
+    idx = dst * params["conn_mask"].shape[1] + src
     return {
         **params,
-        "ret_mask": rmask.at[c_new].set(jnp.where(do_it, 1.0, rmask[c_new])),
-        "ret_w0": jnp.where(do_it, params["ret_w0"].at[:, c_new].set(new_col), params["ret_w0"]),
-        "ret_a": params["ret_a"]
-        .at[c_new]
-        .set(jnp.where(do_it, 0.3 * jax.random.normal(k_a, ()), params["ret_a"][c_new])),
-        "ret_b": params["ret_b"]
-        .at[c_new]
-        .set(jnp.where(do_it, 0.3 * jax.random.normal(k_b, ()), params["ret_b"][c_new])),
-        "ret_log_eta": params["ret_log_eta"]
-        .at[c_new]
-        .set(jnp.where(do_it, jnp.log(0.2), params["ret_log_eta"][c_new])),
-        "ret_logit_trace": params["ret_logit_trace"]
-        .at[c_new]
-        .set(jnp.where(do_it, -2.0, params["ret_logit_trace"][c_new])),
-        "ret_log_decay": params["ret_log_decay"]
-        .at[c_new]
-        .set(jnp.where(do_it, jnp.log(0.005), params["ret_log_decay"][c_new])),
-        "conn_mask": conn.at[dst, src].set(jnp.where(do_it, 1.0, conn[dst, src])),
-        "w0": w0.at[dst, src].set(jnp.where(do_it, new_conn_w, w0[dst, src])),
+        "ret_mask": torch.where(selected, 1.0, rmask),
+        "ret_w0": torch.where(selected, new_col, params["ret_w0"]),
+        "ret_a": torch.where(selected, 0.3 * randomness.normal(k_a), params["ret_a"]),
+        "ret_b": torch.where(selected, 0.3 * randomness.normal(k_b), params["ret_b"]),
+        "ret_log_eta": torch.where(selected, math.log(0.2), params["ret_log_eta"]),
+        "ret_logit_trace": torch.where(selected, -2.0, params["ret_logit_trace"]),
+        "ret_log_decay": torch.where(selected, math.log(0.005), params["ret_log_decay"]),
+        "conn_mask": _edit_edges(params["conn_mask"], idx, 1.0, enabled),
+        "w0": _edit_edges(params["w0"], idx, NEW_CONN_STD * randomness.normal(k_cw), enabled),
     }
 
 
 def del_retina_channel(rng, params: dict, p_del: float, n_spatial: int = 54) -> dict:
-    """With probability `p_del`, deactivates one unused active retinal channel (keeps at least 1 active)."""
+    """With probability `p_del`, remove one unused active retinal channel unless it is the last."""
     if "ret_mask" not in params:
         return params
-    k_do, k_pick = jax.random.split(rng, 2)
+    k_do, k_pick = randomness.split(rng)
     rmask = params["ret_mask"]
-    act = rmask > 0.5
-    c_ret = int(rmask.shape[0])
-    n_sp_in = n_spatial * c_ret
-    m, _n_nodes = params["conn_mask"].shape
-    ch_syn = (params["conn_mask"][:, :n_sp_in].reshape(m, n_spatial, c_ret) > 0.5).sum(axis=(0, 1))
-    unused = act & (ch_syn == 0)
-    c_del = jax.random.categorical(k_pick, jnp.where(unused, 0.0, -1e9))
-    do_it = jax.random.bernoulli(k_do, jnp.clip(p_del, 0.0, 1.0)) & (act.sum() > 1) & unused.any()
-    return {
-        **params,
-        "ret_mask": rmask.at[c_del].set(jnp.where(do_it, 0.0, rmask[c_del])),
-    }
+    active = rmask > 0.5
+    channels = rmask.shape[0]
+    conn = params["conn_mask"][:, : n_spatial * channels]
+    used = (conn.reshape(-1, channels) > 0.5).any(dim=0)
+    unused = active & ~used
+    channel = _pick(k_pick, unused)
+    enabled = randomness.bernoulli(k_do, p_del) & (active.sum() > 1) & unused.any()
+    selected = enabled & (torch.arange(channels, device=rmask.device) == channel)
+    return {**params, "ret_mask": torch.where(selected, 0.0, rmask)}

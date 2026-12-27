@@ -2,29 +2,17 @@
 
 The scenario is an 8 by 8 by 8 grid of mostly air with a rock block and a few water cells, all at 20 degrees. No cell
 burns, no material emits, and no pair of placed materials reacts, so no pass can change a material count. The
-geothermal bottom row warms the lowest shell to 30 degrees, far from the water phase thresholds at 0 and 100. The
-default passes run eagerly and under `jax.jit` and must give bit-equal results.
+geothermal bottom row warms the lowest shell to 30 degrees, far from the water phase thresholds at 0 and 100. A
+single native call and separate ticks must give bit-equal results.
 """
 
-import time
-
-import jax
-import jax.numpy as jnp
-import numpy as np
 import pytest
+import torch
 
-from evolutionary_neural_networks.matter.biology.life import life_pass
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.chemistry.fire import fire_pass
-from evolutionary_neural_networks.matter.chemistry.react import react_pass
-from evolutionary_neural_networks.matter.physics.charge import charge_pass
-from evolutionary_neural_networks.matter.physics.heat import heat_pass
-from evolutionary_neural_networks.matter.physics.moisture import moisture_pass
-from evolutionary_neural_networks.matter.physics.move import move_pass
-from evolutionary_neural_networks.matter.physics.support import support_pass
-from evolutionary_neural_networks.matter.signals.fields import fields_pass
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
 
 _FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound", "moisture")
 
@@ -38,7 +26,7 @@ def chem() -> Chemistry:
 def _initial(chem: Chemistry) -> Cells:
     """Return an 8 by 8 by 8 world: air, a rock block, and water at 20 degrees."""
     cells = initial_cells(Config(8, 8, 8), chem)
-    material = np.array(cells.material)
+    material = cells.material.clone()
     rock = chem.names.index("rock")
     water = chem.names.index("water")
     for x in (2, 3):
@@ -49,108 +37,54 @@ def _initial(chem: Chemistry) -> Cells:
     material[5, 3, 5] = water
     material[5, 2, 5] = water
     return cells.replace(
-        material=jnp.asarray(material, dtype=jnp.uint8),
-        temp=jnp.full_like(cells.temp, 20.0),
+        material=material,
+        temp=torch.full_like(cells.temp, 20.0),
     )
 
 
 def _count(cells: Cells, chem: Chemistry, name: str) -> int:
     """Return how many cells hold the named material."""
-    return int((np.array(cells.material) == chem.names.index(name)).sum())
+    return int((cells.material == chem.names.index(name)).sum())
 
 
-@pytest.mark.slow
 def test_default_passes_wire(chem: Chemistry) -> None:
-    """All default passes conserve counts, stay finite, and match under jit."""
-    assert DEFAULT_PASSES == (
-        move_pass,
-        support_pass,
-        react_pass,
-        heat_pass,
-        fire_pass,
-        charge_pass,
-        life_pass,
-        fields_pass,
-        moisture_pass,
-    )
+    """The native default passes conserve counts and keep the fields finite."""
+    assert DEFAULT_PASSES == ("move", "support", "react", "heat", "fire", "charge", "life", "fields", "moisture")
     cells = _initial(chem)
-    key = jax.random.PRNGKey(7)
+    key = rng.key(7)
     eager = run_ticks(cells, chem, key, 0, 8)
     for name in ("bedrock", "air", "rock", "water"):
         assert _count(eager, chem, name) == _count(cells, chem, name)
     for field in ("temp", "odor", "sound"):
-        assert bool(jnp.all(jnp.isfinite(getattr(eager, field).astype(jnp.float32))))
-    jit_fn = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=DEFAULT_PASSES))
-    jit_first = jit_fn(cells, key)
-    jit_second = jit_fn(cells, key)
-    for field in _FIELDS:
-        expected = np.array(getattr(eager, field))
-        np.testing.assert_array_equal(np.array(getattr(jit_first, field)), expected)
-        np.testing.assert_array_equal(np.array(getattr(jit_second, field)), expected)
+        assert bool(torch.all(torch.isfinite(getattr(eager, field).to(torch.float32))))
+    for _ in range(2):
+        replayed = run_ticks(cells, chem, key, 0, 8, passes=DEFAULT_PASSES)
+        for field in _FIELDS:
+            assert torch.equal(getattr(replayed, field), getattr(eager, field)), field
 
 
-def _compile_seconds(fn, *args) -> tuple[float, float]:
-    """Return lowering seconds and total compile seconds for one jit graph."""
-    started = time.perf_counter()
-    lowered = jax.jit(fn).lower(*args)
-    lowered_at = time.perf_counter()
-    lowered.compile()
-    return lowered_at - started, time.perf_counter() - started
-
-
-@pytest.mark.slow
-def test_compile_lowering_stays_flat(chem: Chemistry) -> None:
-    """Lowering stays flat in the tick count for the scan and fori paths.
-
-    Only lowering (about 0.35 seconds per graph) and the flatness of the full compile in the tick count are asserted.
-    The full 7-pass compile takes about 16 seconds on a CPU host, so the 10 second full-compile bar is not asserted
-    here.
-    """
+@pytest.mark.parametrize("count", [2, 8, 16])
+def test_tick_range_accepts_nonzero_start(chem: Chemistry, count: int) -> None:
     cells = _initial(chem)
-    key = jax.random.PRNGKey(7)
-
-    def fori_fn(c, k, n):
-        return run_ticks(c, chem, k, 0, n, passes=DEFAULT_PASSES)
-
-    def make_scan(n_ticks: int):
-        """Return a jitted scan over the default passes for one tick count."""
-
-        def scan_fn(c, k):
-            return run_ticks(c, chem, k, 0, n_ticks, passes=DEFAULT_PASSES)
-
-        return scan_fn
-
-    lower_fori, _ = _compile_seconds(fori_fn, cells, key, jnp.asarray(8, jnp.int32))
-    lower_two, total_two = _compile_seconds(make_scan(2), cells, key)
-    lower_sixteen, total_sixteen = _compile_seconds(make_scan(16), cells, key)
-    assert lower_fori < 3.0
-    assert lower_two < 3.0
-    assert lower_sixteen < 3.0
-    assert total_sixteen <= max(1.5 * total_two, total_two + 1.5)
+    key = rng.key(7)
+    expected = cells
+    for tick in range(5, 5 + count):
+        expected = run_tick(expected, chem, key, tick, rates=DEFAULT_PASS_RATES)
+    actual = run_ticks(cells, chem, key, 5, count, rates=DEFAULT_PASS_RATES)
+    for field in _FIELDS:
+        assert torch.equal(getattr(actual, field), getattr(expected, field)), field
 
 
-@pytest.mark.slow
 def test_pass_rates_schedule(chem: Chemistry) -> None:
-    """The default rates run life and moisture once in 8 ticks and match under jit.
-
-    Material counts stay exact. The same key gives the same
-    world bit for bit, in eager calls and under `jax.jit`. The
-    life pass has rate 8, so it runs only on tick 0. Age starts
-    at 0, so the maximum age after 8 ticks is 1. With all rates
-    equal to 1, the maximum age is 8.
-    """
+    """Default rates run life once in eight ticks, with repeatable results."""
     assert DEFAULT_PASS_RATES == (1, 1, 2, 2, 2, 2, 8, 2, 8)
     assert len(DEFAULT_PASS_RATES) == len(DEFAULT_PASSES)
     cells = _initial(chem)
-    key = jax.random.PRNGKey(7)
+    key = rng.key(7)
     eager = run_ticks(cells, chem, key, 0, 8, rates=DEFAULT_PASS_RATES)
     again = run_ticks(cells, chem, key, 0, 8, rates=DEFAULT_PASS_RATES)
     for name in ("bedrock", "air", "rock", "water"):
         assert _count(eager, chem, name) == _count(cells, chem, name)
-    assert int(np.array(eager.age).max()) == 1
-    jit_fn = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=DEFAULT_PASSES, rates=DEFAULT_PASS_RATES))
-    jitted = jit_fn(cells, key)
+    assert int(eager.age.max()) == 1
     for field in _FIELDS:
-        expected = np.array(getattr(eager, field))
-        np.testing.assert_array_equal(np.array(getattr(again, field)), expected)
-        np.testing.assert_array_equal(np.array(getattr(jitted, field)), expected)
+        assert torch.equal(getattr(eager, field), getattr(again, field)), field

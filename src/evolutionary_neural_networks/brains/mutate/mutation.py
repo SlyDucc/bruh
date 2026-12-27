@@ -5,9 +5,7 @@ The hook reads the output count from `BrainConfig.n_outputs`, so structural edit
 
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
-
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.config import enforce_masks
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.brains.mutate.effect import effect_scale
@@ -21,17 +19,35 @@ from evolutionary_neural_networks.brains.mutate.structure import (
 )
 
 
+def _disabled(rate):
+    """Skip fixed zero-rate operations without inspecting per-child rates inside vmap."""
+    return isinstance(rate, (int, float)) and rate == 0
+
+
 def _extra_connections(params, add_key, del_key, p_add, p_del, n_out, n_spatial):
     """Scale expected edits by active hidden count, with one baseline trial per 64 neurons."""
     hidden = params["node_mask"][:-n_out]
     count = (hidden > 0.5).sum()
 
-    def extra(i, genome):
-        fraction = jnp.clip((count - 64 * i) / 64.0, 0.0, 1.0)
-        genome = add_connection(jax.random.fold_in(add_key, i), genome, p_add * fraction, n_spatial)
-        return del_connection(jax.random.fold_in(del_key, i), genome, p_del * fraction)
+    for i in range(1, (hidden.numel() + 63) // 64):
+        fraction = ((count - 64 * i) / 64.0).clamp(0.0, 1.0)
+        if not _disabled(p_add):
+            params = add_connection(randomness.fold_in(add_key, i), params, p_add * fraction, n_spatial)
+        if not _disabled(p_del):
+            params = del_connection(randomness.fold_in(del_key, i), params, p_del * fraction)
+    return params
 
-    return jax.lax.fori_loop(1, (hidden.size + 63) // 64, extra, params)
+
+def perturb(key, genome: dict, std: float, frozen: tuple[str, ...], limit) -> dict:
+    """Add Gaussian noise in archive order so each gene gets the same draw before and after saving."""
+    if _disabled(std) and limit is None:
+        return genome
+    names = [name for name in sorted(genome) if name not in frozen]
+    keys = randomness.split(key, len(names))
+    noise = {name: std * randomness.normal(k, genome[name].shape) for name, k in zip(names, keys, strict=True)}
+    scale = 1.0 if limit is None else limit(genome, noise)
+    updated = {name: (genome[name] + scale * noise[name]).to(genome[name].dtype) for name in names}
+    return {**genome, **updated}
 
 
 def mutate_growing(
@@ -52,36 +68,29 @@ def mutate_growing(
 ) -> dict:
     """Mutates a single `growing` genome: continuous Gaussian noise plus structural connection/neuron mutations.
 
-    Binary masks (`conn_mask`, `node_mask`, `ret_mask`) are never given Gaussian noise; they change only through
-    structural mutations. Works cleanly under `jax.vmap` and `jax.jit`. `noise_scale(params, noise)` can shrink the
-    noise of one child (see `effect.py`). It never touches the structural edits.
+    Only structural edits change binary masks (`conn_mask`, `node_mask`, `ret_mask`).
+    The optional `noise_scale(params, noise)` shrinks one child's noise independently of structural edits.
     """
-    k_cont, k_add_c, k_del_c, k_add_n, k_del_n, k_add_r, k_del_r = jax.random.split(rng, 7)
+    k_cont, k_add_c, k_del_c, k_add_n, k_del_n, k_add_r, k_del_r = randomness.split(rng, 7)
     mask_keys = ("conn_mask", "node_mask", "ret_mask")
-    cont = {k: v for k, v in params.items() if k not in mask_keys}
-    leaves, treedef = jax.tree.flatten(cont)
-    keys = jax.random.split(k_cont, len(leaves))
-    noise = [jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
-    if noise_scale is not None:
-        scale = noise_scale(params, jax.tree.unflatten(treedef, noise))
-        noise = [n * scale for n in noise]
-    noisy = [x + n for x, n in zip(leaves, noise, strict=True)]
-    out = {**jax.tree.unflatten(treedef, noisy), **{k: params[k] for k in mask_keys if k in params}}
+    out = perturb(k_cont, params, std, mask_keys, noise_scale)
     out = enforce_masks(out, n_out=n_out, n_spatial=n_spatial)
-    out = add_retina_channel(k_add_r, out, p_add_retina, n_spatial=n_spatial)
-    out = del_retina_channel(k_del_r, out, p_del_retina, n_spatial=n_spatial)
-    out = add_connection(k_add_c, out, p_add_conn, n_spatial=n_spatial)
-    out = del_connection(k_del_c, out, p_del_conn)
-    if scale_connections and out["node_mask"].size - n_out > 64:
+    if not _disabled(p_add_retina):
+        out = add_retina_channel(k_add_r, out, p_add_retina, n_spatial=n_spatial)
+    if not _disabled(p_del_retina):
+        out = del_retina_channel(k_del_r, out, p_del_retina, n_spatial=n_spatial)
+    if not _disabled(p_add_conn):
+        out = add_connection(k_add_c, out, p_add_conn, n_spatial=n_spatial)
+    if not _disabled(p_del_conn):
+        out = del_connection(k_del_c, out, p_del_conn)
+    if scale_connections and out["node_mask"].numel() - n_out > 64:
         out = _extra_connections(out, k_add_c, k_del_c, p_add_conn, p_del_conn, n_out, n_spatial)
-    out = add_neuron(k_add_n, out, p_add_neuron, n_out=n_out)
-    out = del_neuron(k_del_n, out, p_del_neuron, n_out=n_out)
+    if not _disabled(p_add_neuron):
+        out = add_neuron(k_add_n, out, p_add_neuron, n_out=n_out)
+    if not _disabled(p_del_neuron):
+        out = del_neuron(k_del_n, out, p_del_neuron, n_out=n_out)
     # Keep inactive weights at 0 so newly activated connections always start fresh.
-    out = {**out, "w0": out["w0"] * out["conn_mask"]}
-    if jax.config.x64_enabled:
-        # Keep the noise draws in full precision, then restore each field's checkpoint dtype.
-        out = jax.tree.map(lambda parent, child: child.astype(parent.dtype), params, out)
-    return out
+    return {**out, "w0": out["w0"] * out["conn_mask"]}
 
 
 def growing_mutator(config: BrainConfig, *, scale_connections: bool = False, effect: float = 0.0, probe=None):

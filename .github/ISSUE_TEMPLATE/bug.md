@@ -22,7 +22,7 @@ labels: bug
 ```
 
 - **Commit:** <!-- git rev-parse --short HEAD -->
-- **Platform:** <!-- CPU or GPU; JAX_PLATFORMS value -->
+- **Platform:** <!-- CPU or GPU, PyTorch version and device -->
 
 ## Doc conflict
 

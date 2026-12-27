@@ -245,7 +245,7 @@ def test_view3d_framing_mail135() -> None:
 
 
 def _sample_wire_payload() -> dict:
-    """Build a minimal host-encoded snapshot payload without running JAX physics."""
+    """Build a minimal host-encoded snapshot payload without stepping the world."""
     shape = (4, 4, 4)
     coarse = (2, 2, 2)
     cells = Cells(

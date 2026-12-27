@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import jax
 import numpy as np
 
 from evolutionary_neural_networks.brains.registry import network_size
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.selection import top_genomes
 from evolutionary_neural_networks.scenarios.stage_common import grouped
+from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
 __all__ = [
     "FINALIST_PLACEMENT_OFFSET",
@@ -56,7 +56,7 @@ def stage1_score_matrix(food: np.ndarray, alive: np.ndarray, hidden: np.ndarray,
     alive_term = alive_m / float(args.steps) if food_w == 0.0 else alive_m
     scores = food_w * food_m + surv_w * alive_term
     if neuron_cost > 0.0:
-        scores = scores - neuron_cost * np.asarray(hidden, dtype=np.float64).reshape(1, pop)
+        scores = scores - neuron_cost * as_numpy(hidden, dtype=np.float64).reshape(1, pop)
     return scores
 
 
@@ -64,11 +64,11 @@ def placed_subset(ctx, gen: int, genomes, indices: np.ndarray, pairs):
     """Evaluate a genome subset with shuffled group placement and spawn slot order."""
     args = ctx.args
     n = len(indices)
-    subset = jax.tree.map(lambda x: x[indices], genomes)
     placement_seed = args.seed + FINALIST_PLACEMENT_OFFSET
     order = population_order(placement_seed, gen, n)
     slots = [slot_order(placement_seed, gen, seed, args.agents_per_world) for seed, _key in pairs]
-    placed = jax.tree.map(lambda x: x[order], subset)
+    assigned = indices[order]
+    placed = tree_map(lambda x: x[assigned], genomes)
     food, alive = ctx.evaluator.episode(
         ctx.brain, grouped(placed, n // args.agents_per_world, args.agents_per_world), pairs, slot_orders=slots
     )
@@ -92,7 +92,7 @@ def run_stage1_paired(ctx, genomes, food, alive):
     """Update the cumulative paired-SE gate directly from a single full-population rollout."""
     args = ctx.args
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
-    hidden_arr = np.asarray(hidden, dtype=np.float64).reshape(-1)
+    hidden_arr = as_numpy(hidden, dtype=np.float64).reshape(-1)
     scores = stage1_score_matrix(food, alive, hidden_arr, args)
     food_m = np.asarray(food, dtype=np.float64).reshape(scores.shape)
     surv_m = np.asarray(alive, dtype=np.float64).reshape(scores.shape) / float(args.steps)
@@ -115,7 +115,7 @@ def run_stage1_race(ctx, gen: int, genomes, fin_pairs, screen_food, screen_alive
     """Run Stage B fresh-world finalist evaluation and update the cumulative paired-SE gate."""
     args = ctx.args
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
-    hidden_arr = np.asarray(hidden, dtype=np.float64).reshape(-1)
+    hidden_arr = as_numpy(hidden, dtype=np.float64).reshape(-1)
     screen_scores = stage1_score_matrix(screen_food, screen_alive, hidden_arr, args)
     screen_mean = screen_scores.mean(axis=0)
     n_challengers = args.finalists - args.elites

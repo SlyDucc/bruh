@@ -2,16 +2,17 @@
 
 from dataclasses import dataclass, replace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
+from torch.utils._pytree import tree_leaves_with_path
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
 from evolutionary_neural_networks.brains.growing import add_input_rules
 from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
-from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves
 
 
 @dataclass(frozen=True)
@@ -27,7 +28,7 @@ def population_state(gen, index, fitness, selection) -> dict:
         "kind": "population",
         "gen": gen,
         "champion_index": int(index),
-        "fitness": np.asarray(fitness, dtype=np.float32).tolist(),
+        "fitness": as_numpy(fitness, dtype=np.float32).tolist(),
         "memory": selection.snapshot(),
     }
 
@@ -90,6 +91,7 @@ def _check_resume(state, config, args):
         raise ValueError("Invalid population selection state")
     ignored = {
         "smoke",
+        "device",
         "init_genome",
         "init_population",
         "resume_population",
@@ -123,13 +125,16 @@ def load_population(path, args) -> Population:
         raise ValueError("Set --pop to the saved population size")
     if args.resume_population is not None:
         _check_resume(state, config, args)
-    expected = jax.eval_shape(lambda: random_population(make_brain(config), args.pop, 0))
-    if jax.tree.structure(expected) != jax.tree.structure(genomes):
+    # The archive sorts its keys, while a new brain can create them in any order.
+    expected = dict(tree_leaves_with_path(make_brain(config).init(rng.key(0), None, None)))
+    actual = dict(tree_leaves_with_path(genomes))
+    if actual.keys() != expected.keys():
         raise ValueError("Population leaves do not match the saved brain")
-    for arr, ref in zip(jax.tree.leaves(genomes), jax.tree.leaves(expected), strict=True):
-        if arr.shape != ref.shape or arr.dtype != ref.dtype:
+    for name, ref in expected.items():
+        arr = actual[name]
+        if arr.shape != (args.pop, *ref.shape) or arr.dtype != ref.dtype:
             raise ValueError("Invalid population leaf shape or dtype")
-    if "node_mask" in genomes and not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
+    if "node_mask" in genomes and not (genomes["node_mask"][:, -config.n_outputs :] > 0.5).all():
         raise ValueError("Population has masked output neurons")
     genomes, config = with_brain_options(args, genomes, config)
     assert genomes is not None
@@ -146,11 +151,9 @@ class Evolution:
         if self.saved is not None:
             selection.restore(self.saved.state["memory"], args.pop)
 
-        @jax.jit
-        def evolve(genomes, fitness, key):
-            return evolve_with_elites(genomes, fitness, key, args.elites, args.mut_std, mutate_fn=mutate_fn)
-
-        self._evolve = evolve
+        self.elites = args.elites
+        self.mut_std = args.mut_std
+        self.mutate = mutate_fn
 
     def start(self, genomes):
         if self.saved is None:
@@ -160,7 +163,9 @@ class Evolution:
         return gen + 1, self.advance(gen, self.saved.genomes, state["fitness"])
 
     def advance(self, gen, genomes, scores):
-        key = jax.random.PRNGKey(self.seed + 555_000 + gen)
-        children, elite_idx = self._evolve(genomes, jnp.asarray(scores, jnp.float32), key)
+        device = tree_leaves(genomes)[0].device
+        key = rng.key(self.seed + 555_000 + gen, device=device)
+        fitness = torch.as_tensor(scores, dtype=torch.float32, device=device)
+        children, elite_idx = evolve_with_elites(genomes, fitness, key, self.elites, self.mut_std, self.mutate)
         self.selection.advance(elite_idx)
         return children

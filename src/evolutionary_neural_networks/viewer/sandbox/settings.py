@@ -3,8 +3,6 @@
 import pathlib
 from dataclasses import dataclass
 
-from sim.chemistry import DEFAULT_CATALOG_DIR
-
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_PHYSICS_TICKS = 4
 DEFAULT_STEPS_PER_TICK = 1
@@ -28,8 +26,6 @@ class SandboxSimConfig:
     seed: int = 42
     steps_per_tick: int = DEFAULT_STEPS_PER_TICK
     max_tps: float = DEFAULT_MAX_TPS
-    catalog_dir: pathlib.Path = DEFAULT_CATALOG_DIR
     genome_path: pathlib.Path | None = None
     preset: str | None = "empty"
-    warmup: bool = False
     fluid_flow: bool | None = None

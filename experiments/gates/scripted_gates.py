@@ -9,10 +9,8 @@ times the food of either baseline on the depth task. Gate C needs
 the adaptive forager to eat at least 1.5 times the fixed forager
 after the mid-life chemistry flip.
 
-Use `--smoke` for a tiny CPU check. Run with the package on
-`PYTHONPATH`, for example `PYTHONPATH=src python
-experiments/gates/scripted_gates.py --smoke`. The script prints a
-gate table and writes strict JSON to
+Run `.venv/bin/python experiments/gates/scripted_gates.py --smoke` for a small CPU check.
+The script prints a gate table and writes strict JSON to
 `experiments/results/matter_scripted_gates.json`.
 """
 
@@ -23,11 +21,13 @@ import json
 import pathlib
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.agents.senses import sense_all
+from evolutionary_neural_networks.matter.cells import Cells, Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     ChainAgent,
@@ -40,6 +40,7 @@ from evolutionary_neural_networks.matter.scripted.scoring import _liquid_mask, _
 from evolutionary_neural_networks.matter.scripted.steering import _aim_choice
 from evolutionary_neural_networks.matter.world import WorldConfig, advance_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     batched_params,
     build_adaptation_task,
@@ -53,8 +54,7 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     phase_chems,
     post_shift_food,
 )
-from sim.cells import Cells, Config
-from sim.chemistry import compile_catalog
+from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_scripted_gates.json"
 REACH_GRID = Config(12, 10, 12)
@@ -79,6 +79,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, short rollouts, small grids")
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if args.smoke:
         args.seeds, args.lives_a1 = 2, 4
@@ -101,17 +102,17 @@ def _verdict(passed: bool) -> str:
 
 
 def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
-    """Jitted ChainAgent rollout recording per-step phase, action, and terrace counts."""
+    """Return a ChainAgent rollout recording per-step phase, action, and terrace counts."""
     genomes = batched_params(agent.default_params(), int(cfg.max_agents))
-    berm = jnp.asarray(meta["berm"], jnp.int32)
+    berm = torch.as_tensor(meta["berm"], dtype=torch.int32)
     x0, x1, z0, z1, y = (int(v) for v in meta["terrace"])
     clay_id = material_id(chem, "clay")
     water_id = material_id(chem, "water")
     seed_id = material_id(chem, "seed")
     plant_id = material_id(chem, "plant")
 
-    def scan_body(state, offset):
-        next_state, _, logits, _ = advance_world(state, genomes, chem, agent, cfg)
+    def trace_step(state):
+        next_state, _, logits, _ = advance_world(state, genomes, chem, agent, cfg, snapshot=False)
         near_cells = sense_all(state.cells, state.bodies, chem, cfg.body)[0][0, :27]
         mat = next_state.cells.material
         region = mat[x0:x1, y, z0:z1]
@@ -121,14 +122,14 @@ def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
             "facing": next_state.bodies.facing[0],
             "phase": carry["phase"][0],
             "timer": carry["timer"][0],
-            "dug": carry["dug"][0] if "dug" in carry else jnp.zeros((), jnp.bool_),
+            "dug": carry["dug"][0] if "dug" in carry else torch.zeros((), dtype=torch.bool),
             "inv_has": next_state.bodies.inv_has[0, 0],
-            "liquid_near": jnp.any(_liquid_mask(near_cells)),
+            "liquid_near": torch.any(_liquid_mask(near_cells)),
             "place_hit": _aim_choice(_place_scores(near_cells), 0.5)[0],
-            "choice": jnp.argmax(logits[0, 7:13]),
+            "choice": torch.argmax(logits[0, 7:13]),
             "pitch": logits[0, 4],
             "yaw": logits[0, 5],
-            "berm_changed": jnp.any(mat[berm[:, 0], berm[:, 1], berm[:, 2]] != clay_id),
+            "berm_changed": torch.any(mat[berm[:, 0], berm[:, 1], berm[:, 2]] != clay_id),
             "water_cnt": (region == water_id).sum(),
             "seed_cnt": (region == seed_id).sum(),
             "plant_cnt": (region == plant_id).sum(),
@@ -136,10 +137,13 @@ def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
         return next_state, hist
 
     def run(state):
-        _final, hist = jax.lax.scan(scan_body, state, jnp.arange(n_steps, dtype=jnp.int32), unroll=1)
-        return hist
+        history = []
+        for _ in range(n_steps):
+            state, row = trace_step(state)
+            history.append(row)
+        return tree_stack(history)
 
-    return jax.jit(run)
+    return run
 
 
 def find_failing_seeds(chem, cfg, grid, seeds: int, steps: int) -> list[tuple[int, dict, Cells, np.ndarray, dict]]:
@@ -149,9 +153,9 @@ def find_failing_seeds(chem, cfg, grid, seeds: int, steps: int) -> list[tuple[in
     found: dict[str, tuple] = {}
     for seed in range(seeds):
         cells, spawn, meta = build_depth_task(grid, chem, seed)
-        state = init_state(cells, spawn, chem, agent, cfg, jax.random.PRNGKey(2000 + seed))
+        state = init_state(cells, spawn, chem, agent, cfg, rng.key(2000 + seed))
         hist, _final = classify(state)
-        parts = chain_parts(hist, np.asarray(cells.material), meta, chem)
+        parts = chain_parts(hist, as_numpy(cells.material), meta, chem)
         if not parts["water_in_terrace"]:
             found.setdefault("water_missing", (seed, parts, cells, spawn, meta))
         elif not parts["seed_placed"]:
@@ -164,7 +168,7 @@ def find_failing_seeds(chem, cfg, grid, seeds: int, steps: int) -> list[tuple[in
 def print_chain_trace(hist: dict, seed: int, parts: dict) -> None:
     """Print transition steps plus every 15th step for one traced seed."""
     print(f"A2 trace seed {seed}: parts={parts}")
-    a = {name: np.asarray(value) for name, value in hist.items()}
+    a = {name: as_numpy(value) for name, value in hist.items()}
     cols = ("phase", "dug", "inv_has", "berm_changed")
     prev = None
     for step in range(len(a["phase"])):
@@ -197,9 +201,8 @@ def run_trace_failing(chem, args, grid) -> int:
         key = (meta["terrace"], tuple(meta["berm"][0]))
         if key not in trace_fns:
             trace_fns[key] = make_chain_trace_fn(agent, cfg, chem, steps, meta)
-        state = init_state(cells, spawn, chem, agent, cfg, jax.random.PRNGKey(2000 + seed))
+        state = init_state(cells, spawn, chem, agent, cfg, rng.key(2000 + seed))
         hist = trace_fns[key](state)
-        jax.block_until_ready(hist["phase"])
         print_chain_trace(hist, seed, parts)
     return 0
 
@@ -212,9 +215,9 @@ def run_gate_a1(chem, lives: int, steps: int, fluid_flow=False) -> dict:
     hits: set[str] = set()
     for seed in range(lives):
         cells, spawn = build_reachable_task(REACH_GRID, chem, seed)
-        state = init_state(cells, spawn, chem, agent, cfg, jax.random.PRNGKey(1000 + seed))
+        state = init_state(cells, spawn, chem, agent, cfg, rng.key(1000 + seed))
         hist, _final = trace(state)
-        found = interaction_detectors(hist, np.asarray(cells.material), np.asarray(cells.sound), chem)
+        found = interaction_detectors(hist, as_numpy(cells.material), as_numpy(cells.sound), chem)
         hits.update(name for name, seen in found.items() if seen)
     return {
         "detectors_hit": len(hits),
@@ -237,12 +240,11 @@ def run_depth(chem, seeds: int, steps: int, grid: Config, fluid_flow=False) -> d
     link_counts: dict[str, int] = {}
     for seed in range(seeds):
         cells, spawn, meta = build_depth_task(grid, chem, seed)
-        initial = np.asarray(cells.material)
+        initial = as_numpy(cells.material)
         for name, agent in agents.items():
-            state = init_state(cells, spawn, chem, agent, cfg, jax.random.PRNGKey(2000 + seed))
+            state = init_state(cells, spawn, chem, agent, cfg, rng.key(2000 + seed))
             hist, _final = traces[name](state)
-            jax.block_until_ready(hist["food"])
-            foods[name].append(np.asarray(hist["food"], dtype=np.float64)[:, 0])
+            foods[name].append(as_numpy(hist["food"], dtype=np.float64)[:, 0])
             if name in ("chain", "random"):
                 parts = chain_parts(_rows(hist, min(300, steps)), initial, meta, chem)
                 if name == "chain":
@@ -277,10 +279,9 @@ def run_adaptation(chem, seeds: int, steps: int, shift: int, grid: Config, fluid
         rows = []
         for seed in range(seeds):
             cells, spawn = build_adaptation_task(grid, chem, seed)
-            state = init_state(cells, spawn, chem1, agent, cfg, jax.random.PRNGKey(3000 + seed))
+            state = init_state(cells, spawn, chem1, agent, cfg, rng.key(3000 + seed))
             hist, _final = trace(state)
-            jax.block_until_ready(hist["food"])
-            rows.append(np.asarray(hist["food"], dtype=np.float64)[:, 0])
+            rows.append(as_numpy(hist["food"], dtype=np.float64)[:, 0])
         result[f"{name}_post_shift_food"] = post_shift_food(np.stack(rows), shift)
         result[f"{name}_total_food"] = mean_food(np.stack(rows))
     result["pass"] = bool(
@@ -346,6 +347,11 @@ def _summary(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> dict:
 def main(argv: list[str] | None = None) -> int:
     """Run all Slice 8 gates, print the table, and write the JSON summary."""
     args = parse_args(argv)
+    with torch.device(args.device):
+        return _execute(args)
+
+
+def _execute(args: argparse.Namespace) -> int:
     chem = compile_catalog()
     depth_grid = Config(12, 8, 12) if args.smoke else Config(16, 12, 16)
     adapt_grid = Config(12, 8, 12) if args.smoke else Config(16, 10, 16)

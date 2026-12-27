@@ -7,53 +7,52 @@ import warnings
 from dataclasses import dataclass, fields
 from typing import Any
 
-import flax.struct
-import jax
-import jax.numpy as jnp
+import torch
+
+from evolutionary_neural_networks.tensors import TensorRecord, tensor_record, tree_map
 
 ARCHITECTURES = ("growing", "gru", "gru_memory", "lstm", "transformer")
 N_ACTIONS = 13  # 7 senses/aims/signal + 6 interact choices (none, eat, pick up, place, dig, push)
 
 
-@flax.struct.dataclass
-class BrainObs:
+@tensor_record
+class BrainObs(TensorRecord):
     """One matter observation: sensed material channels, scalar senses, and the modulator inputs."""
 
-    spatial: jax.Array  # (K_cells, C_cell) normalized material property channels per sensed voxel
-    scalar: jax.Array  # (K_scalar,) body senses including oxygen fraction
-    aim_features: jax.Array  # (C_cell,) property channels of the aimed voxel (local trace cell)
-    reward_delta: jax.Array  # () net energy and health change from the last step, supplied by the world
-    born: jax.Array  # () True on the birth step
+    spatial: torch.Tensor  # (K_cells, C_cell) normalized material property channels per sensed voxel
+    scalar: torch.Tensor  # (K_scalar,) body senses including oxygen fraction
+    aim_features: torch.Tensor  # (C_cell,) property channels of the aimed voxel (local trace cell)
+    reward_delta: torch.Tensor  # () net energy and health change from the last step, supplied by the world
+    born: torch.Tensor  # () True on the birth step
 
     @classmethod
-    def zeros(cls, config: BrainConfig) -> BrainObs:
+    def zeros(cls, config: BrainConfig, *, device=None) -> BrainObs:
         """Build a single observation for initialization, including any vocal inputs."""
         return cls(
-            spatial=jnp.zeros((config.spatial_cells, config.spatial_channels), jnp.float32),
-            scalar=jnp.zeros((config.scalar_inputs,), jnp.float32),
-            aim_features=jnp.zeros((config.spatial_channels,), jnp.float32),
-            reward_delta=jnp.zeros((), jnp.float32),
-            born=jnp.zeros((), jnp.bool_),
+            spatial=torch.zeros((config.spatial_cells, config.spatial_channels), dtype=torch.float32, device=device),
+            scalar=torch.zeros((config.scalar_inputs,), dtype=torch.float32, device=device),
+            aim_features=torch.zeros((config.spatial_channels,), dtype=torch.float32, device=device),
+            reward_delta=torch.zeros((), dtype=torch.float32, device=device),
+            born=torch.zeros((), dtype=torch.bool, device=device),
         )
 
 
-@flax.struct.dataclass
-class BrainAction:
+@tensor_record
+class BrainAction(TensorRecord):
     """One matter action: `n_outputs` logits in (-1, 1) from `tanh`."""
 
-    logits: jax.Array  # (N_out,)
+    logits: torch.Tensor  # (N_out,)
 
 
-def brain_result(logits: jax.Array, carry, updated):
-    """Keep motor outputs and recurrent state at their declared precision when JAX enables 64-bit math."""
-    if jax.config.x64_enabled:
-        # Random draws can promote a float32 update to float64. A scan needs matching carry types on every step.
+def brain_result(logits: torch.Tensor, carry, updated):
+    """Keep action logits and floating-point state at their declared precision."""
+    if logits.dtype == torch.float64:
+
         def restore(old, new):
-            return new.astype(jnp.float32) if old.dtype == jnp.float32 and new.dtype == jnp.float64 else new
+            return new.float() if old.dtype == torch.float32 and new.dtype == torch.float64 else new
 
-        updated = jax.tree.map(restore, carry, updated)
-        if logits.dtype == jnp.float64:
-            logits = logits.astype(jnp.float32)
+        updated = tree_map(restore, carry, updated)
+        logits = logits.float()
     return BrainAction(logits=logits), updated
 
 

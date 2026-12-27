@@ -11,7 +11,7 @@ runs:
       run: |
         uv lock --check
         uv build
-        uv export --locked --no-dev --no-emit-project --no-hashes -o /tmp/constraints.txt
+        uv export --locked --extra cpu --no-dev --no-emit-project --no-hashes -o /tmp/constraints.txt
         uv venv /tmp/wheel-venv --python 3.12
-        uv pip install --python /tmp/wheel-venv/bin/python -c /tmp/constraints.txt dist/*.whl
+        uv pip install --torch-backend cpu --python /tmp/wheel-venv/bin/python -c /tmp/constraints.txt dist/*.whl
         (cd /tmp && /tmp/wheel-venv/bin/python "$GITHUB_WORKSPACE/scripts/check_sim_install.py")

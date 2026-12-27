@@ -1,198 +1,137 @@
-"""Slow GPU bar tests for the exact step-speed changes.
-
-These tests hold the in-loop GPU latency bars for `support_pass`, the
-4-tick physics step, and the full Gate-5 `run_steps` rollout. They run
-only with `--runslow` on a GPU backend and skip otherwise. The fast
-bit-exactness contract tests live in `test_step_speed.py` and `test_tick_speed.py`.
-"""
+"""Enforce the support, four-tick physics and full Gate 5 rollout latency limits on CUDA."""
 
 import statistics
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.native import cuda_available
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
+from evolutionary_neural_networks.scenarios.stage_common import grouped, random_population
+from evolutionary_neural_networks.tensors import tree_leaves, tree_stack
+from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+
+pytestmark = pytest.mark.slow
 
 
 @pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
-
-
-def _reference_static_steps(state, genomes, chem, brain, cfg, n_steps: int, rate_start_tick: int):
-    """Reference rollout: a plain scan calling `step_world` with a traced schedule (runtime conds)."""
-    rate_start = jnp.asarray(rate_start_tick, jnp.int32)
-
-    def body(carry, offset):
-        sched = rate_start + offset * jnp.asarray(cfg.physics_ticks, jnp.int32)
-        next_state, metrics = step_world(carry, genomes, chem, brain, cfg, rate_tick=sched)
-        return next_state, metrics
-
-    return jax.lax.scan(body, state, jnp.arange(n_steps, dtype=jnp.int32), unroll=1)
-
-
-def _require_gpu() -> None:
-    """Skip unless the default JAX backend is a GPU."""
-    backend = jax.default_backend()
-    if backend != "gpu":
-        pytest.skip(f"step-speed GPU bars need a GPU backend; default backend is {backend!r}")
-
-
-def _compile_seconds(jitted_fn, args) -> float:
-    """Return wall seconds for `lower().compile()` of one jitted function (compile-time report)."""
-    start = time.perf_counter()
-    jitted_fn.lower(*args).compile()
-    return time.perf_counter() - start
-
-
-def _median_seconds(jitted_fn, args, reps: int = 5):
-    """Warm up once, then return (median wall seconds, last output) over `reps` timed calls."""
-    output = jitted_fn(*args)
-    jax.block_until_ready(output)
-    samples = []
-    for _ in range(reps):
-        start = time.perf_counter()
-        output = jitted_fn(*args)
-        jax.block_until_ready(output)
-        samples.append(time.perf_counter() - start)
-    return statistics.median(samples), output
-
-
-@pytest.fixture(scope="module")
-def gate5(chem: Chemistry):
-    """Return (states, genomes, brain, cfg) at Gate-5 size: 64 worlds x 16 agents, 32x16x32, k=4.
-
-    Skips on non-GPU backends before building anything heavy. States are
-    seeded demo worlds stacked over the world axis, as in the Gate-5
-    speed experiment; genomes are independent random GrowingBrain genomes.
-    """
-    _require_gpu()
-    from evolutionary_neural_networks.brains.growing import GrowingBrain
-    from evolutionary_neural_networks.brains.io import matter_brain_config
-    from evolutionary_neural_networks.scenarios.stage_common import random_population
-    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
-
+def gate5():
+    """Start the same 64 worlds and 1,024 brains for all timing samples."""
+    if not cuda_available():
+        pytest.skip("Gate 5 latency checks require a GPU and a CUDA build of Sim")
     worlds, agents = 64, 16
-    brain = GrowingBrain(matter_brain_config())
     cfg = WorldConfig(grid=Config(32, 16, 32), max_agents=agents, physics_ticks=4)
-    states = []
-    for world in range(worlds):
-        seed = 1000 + world
-        cells, candidates = build_demo_cells(cfg.grid, chem, seed)
-        spawn_pos = None
-        if candidates is not None and len(candidates) >= agents:
-            picks = np.rint(np.linspace(0, len(candidates) - 1, agents)).astype(int)
-            spawn_pos = candidates[picks]
-        states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn_pos=spawn_pos, cells=cells))
-    stacked = jax.tree.map(lambda *leaves: jnp.stack(leaves), *states)
-    flat_genomes = random_population(brain, worlds * agents, 0)
-    genomes = jax.tree.map(lambda x: x.reshape((worlds, agents) + x.shape[1:]), flat_genomes)
-    return stacked, genomes, brain, cfg
+    with torch.device("cuda"):
+        chem = compile_catalog()
+        brain = GrowingBrain(matter_brain_config())
+        states = []
+        for seed in range(1000, 1000 + worlds):
+            cells, candidates = build_demo_cells(cfg.grid, chem, seed)
+            spawn = None
+            if candidates is not None and len(candidates) >= agents:
+                picks = np.rint(np.linspace(0, len(candidates) - 1, agents)).astype(int)
+                spawn = candidates[picks]
+            states.append(init_world(cfg, chem, brain, rng.key(seed), spawn_pos=spawn, cells=cells))
+        genomes = grouped(random_population(brain, worlds * agents, 0), worlds, agents)
+        yield tree_stack(states), genomes, chem, brain, cfg
 
 
-@pytest.mark.slow
-def test_gpu_inloop_support_and_physics_bars(chem, gate5) -> None:
-    """In-loop GPU bars: support <= 0.10 ms/tick and 4-tick physics <= 5.0 ms/step at 64 worlds.
-
-    All timing happens inside one jit (`fori_loop` over 50 calls, median
-    of 5 reps). Compile seconds for both functions are reported in the
-    assert messages (a report, not a bar here; see the bench script for
-    the >50% growth flag). The physics body unrolls the 4 ticks with a
-    static per-tick schedule (`rate_tick` as a Python int offset), which
-    is the static path after the schedule change.
-    """
-    from evolutionary_neural_networks.matter.physics.support import support_pass
-
-    stacked, _genomes, _brain, cfg = gate5
-    worlds = int(stacked.cells.material.shape[0])
-    cells = stacked.cells
-    key = jax.random.PRNGKey(0)
-    loop_calls = 50
-
-    def support_body(index, carry):
-        keys = jax.random.split(jax.random.fold_in(key, index), worlds)
-        return jax.vmap(lambda c, k: support_pass(c, chem, k, index % 8))(carry, keys)
-
-    support_fn = jax.jit(lambda c: jax.lax.fori_loop(0, loop_calls, support_body, c))
-    support_compile_s = _compile_seconds(support_fn, (cells,))
-    support_s, _out = _median_seconds(support_fn, (cells,), reps=5)
-    support_ms = support_s * 1000.0 / loop_calls
-    assert support_ms <= 0.10, (
-        f"support_pass in-loop is {support_ms:.4f} ms/tick at {worlds} worlds "
-        f"(bar <= 0.10 ms/tick; compile {support_compile_s:.2f}s; backend gpu)"
-    )
-
-    ticks = int(cfg.physics_ticks)
-
-    def physics_body(index, carry):
-        keys = jax.random.split(jax.random.fold_in(key, index), worlds)
-        out = carry
-        for offset in range(ticks):
-            tick = index * ticks + offset
-            out = jax.vmap(
-                lambda c, k, off=offset, tk=tick: run_tick(c, chem, k, tk, rates=DEFAULT_PASS_RATES, rate_tick=off)
-            )(out, keys)
-        return out
-
-    physics_fn = jax.jit(lambda c: jax.lax.fori_loop(0, loop_calls, physics_body, c))
-    physics_compile_s = _compile_seconds(physics_fn, (cells,))
-    physics_s, _out = _median_seconds(physics_fn, (cells,), reps=5)
-    physics_ms = physics_s * 1000.0 / loop_calls
-    assert physics_ms <= 5.0, (
-        f"physics ({ticks} ticks/step, static schedule) in-loop is {physics_ms:.4f} ms/step at {worlds} worlds "
-        f"(bar <= 5.0 ms/step; compile {physics_compile_s:.2f}s; backend gpu)"
-    )
-    print(
-        f"support {support_ms:.4f} ms/tick (compile {support_compile_s:.2f}s); "
-        f"physics {physics_ms:.4f} ms/step (compile {physics_compile_s:.2f}s)"
-    )
+def _measure(functions, count):
+    """Warm up and alternate execution order so each path sees comparable GPU load."""
+    samples = {name: [] for name in functions}
+    outputs = {name: function() for name, function in functions.items()}
+    torch.cuda.synchronize()
+    for rep in range(5):
+        for name in reversed(functions) if rep % 2 else functions:
+            start = time.perf_counter()
+            outputs[name] = functions[name]()
+            torch.cuda.synchronize()
+            samples[name].append((time.perf_counter() - start) * 1000 / count)
+    medians = {name: statistics.median(times) for name, times in samples.items()}
+    for name, times in samples.items():
+        print(f"{name} median {medians[name]:.4f} ms, n={len(times)}, range {min(times):.4f} to {max(times):.4f}")
+    return medians, outputs
 
 
-@pytest.mark.slow
-def test_gpu_gate5_run_steps_at_least_25pct_faster(chem, gate5) -> None:
-    """End-to-end Gate-5 bar: full 100-step run_steps is >= 25% faster than the runtime-cond reference.
+def _capture_loop(run):
+    """Time the entire dependent loop on the device and compare every field to an eager run."""
+    graph = torch.cuda.CUDAGraph()
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        expected = run()
+    torch.cuda.current_stream().wait_stream(stream)
+    start = time.perf_counter()
+    with torch.cuda.graph(graph, stream=stream):
+        result = run()
+    graph.replay()
+    torch.cuda.synchronize()
+    print(f"capture and first replay {time.perf_counter() - start:.3f} s")
+    for actual, reference in zip(tree_leaves(result), tree_leaves(expected), strict=True):
+        assert torch.equal(actual, reference)
 
-    64 worlds x 16 agents, 32x16x32, k=4, 100 steps in one jit, both
-    paths timed in the same process (median of 3 reps). Both ms/step
-    numbers, the speedup, and both compile seconds are in the assert
-    message. Final materials must also match bit for bit.
-    """
-    stacked, genomes, brain, cfg = gate5
+    def replay():
+        graph.replay()
+        return result
+
+    return replay
+
+
+@pytest.mark.parametrize(("scope", "limit_ms"), [("support", 0.10), ("physics", 5.0)])
+def test_gpu_inloop_support_and_physics_bars(gate5, scope, limit_ms) -> None:
+    states, _, chem, _, cfg = gate5
+    worlds = len(states.key)
+    count = 50
+    key = rng.key(0)
+
+    def run():
+        cells = states.cells
+        for index in range(count):
+            keys = rng.split(rng.fold_in(key, index), worlds)
+            if scope == "support":
+                cells = run_ticks(cells, chem, keys, index % 8, 1, passes=("support",))
+            else:
+                ticks = cfg.physics_ticks
+                cells = run_ticks(cells, chem, keys, index * ticks, ticks, rates=DEFAULT_PASS_RATES, rate_tick=0)
+        return cells
+
+    medians, outputs = _measure({scope: _capture_loop(run)}, count)
+    assert outputs[scope].material.is_cuda
+    assert medians[scope] <= limit_ms, f"{scope} at {worlds} worlds exceeded {limit_ms} ms"
+
+
+def test_gpu_gate5_run_steps_at_least_25pct_faster(gate5) -> None:
+    """Compare a full rollout with repeated batched steps driven by a device clock."""
+    states, genomes, chem, brain, cfg = gate5
     steps = 100
 
-    def new_rollout(state, genome):
-        return jax.vmap(lambda s, g: run_steps(s, g, chem, brain, cfg, steps, rate_start_tick=0))(state, genome)
+    def rollout():
+        return run_steps(states, genomes, chem, brain, cfg, steps, rate_start_tick=0)
 
-    def ref_rollout(state, genome):
-        return jax.vmap(lambda s, g: _reference_static_steps(s, g, chem, brain, cfg, steps, 0))(state, genome)
+    def reference():
+        state, rows = states, []
+        for _ in range(steps):
+            state, metrics = step_world(state, genomes, chem, brain, cfg, rate_tick=state.tick)
+            rows.append(metrics)
+        return state, tree_stack(rows, dim=1)
 
-    new_fn = jax.jit(new_rollout)
-    ref_fn = jax.jit(ref_rollout)
-    new_compile_s = _compile_seconds(new_fn, (stacked, genomes))
-    ref_compile_s = _compile_seconds(ref_fn, (stacked, genomes))
-    ref_s, ref_out = _median_seconds(ref_fn, (stacked, genomes), reps=3)
-    new_s, new_out = _median_seconds(new_fn, (stacked, genomes), reps=3)
-    new_ms = new_s * 1000.0 / steps
-    ref_ms = ref_s * 1000.0 / steps
-    speedup_pct = (ref_ms - new_ms) * 100.0 / ref_ms if ref_ms > 0 else 0.0
-    np.testing.assert_array_equal(
-        np.asarray(new_out[0].cells.material),
-        np.asarray(ref_out[0].cells.material),
-        err_msg=f"gate5 final materials differ (new {new_ms:.3f} ms/step vs ref {ref_ms:.3f} ms/step)",
-    )
-    assert new_ms <= 0.75 * ref_ms, (
-        f"gate5 run_steps {steps} steps: new {new_ms:.3f} ms/step vs reference {ref_ms:.3f} ms/step "
-        f"({speedup_pct:.1f}% faster, bar >= 25% faster); "
-        f"compile new {new_compile_s:.2f}s vs reference {ref_compile_s:.2f}s"
-    )
-    print(
-        f"gate5 new {new_ms:.3f} ms/step (compile {new_compile_s:.2f}s) vs "
-        f"reference {ref_ms:.3f} ms/step (compile {ref_compile_s:.2f}s): {speedup_pct:.1f}% faster"
+    medians, outputs = _measure({"reference": reference, "rollout": rollout}, steps)
+    final, metrics = outputs["rollout"]
+    assert final.cells.material.is_cuda
+    assert (final.step == states.step + steps).all()
+    assert torch.equal(final.cells.material, outputs["reference"][0].cells.material)
+    assert torch.equal(metrics["alive"], outputs["reference"][1]["alive"])
+    assert torch.equal(final.bodies.pos, outputs["reference"][0].bodies.pos)
+    torch.testing.assert_close(metrics, outputs["reference"][1], rtol=0, atol=0)
+    torch.testing.assert_close(final.brain_carry, outputs["reference"][0].brain_carry, rtol=0, atol=0)
+    assert medians["rollout"] <= 0.75 * medians["reference"], (
+        f"Gate 5 requires a 25% reduction in ms/step, got {medians}"
     )

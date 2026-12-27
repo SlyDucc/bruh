@@ -7,11 +7,11 @@ from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.scenarios.evaluation import foraging
@@ -49,9 +49,11 @@ def test_neuron_cost_tie_keeps_the_same_checkpoint_and_elite():
     config = matter_brain_config(hidden_max=1)
     nodes = config.n_outputs + 1
     genomes = {
-        "node_mask": jnp.ones((2, nodes)).at[0, 0].set(0),
-        "conn_mask": jnp.zeros((2, nodes, nodes + 1)).at[:, -1, 0].set(1),
+        "node_mask": torch.ones((2, nodes)),
+        "conn_mask": torch.zeros((2, nodes, nodes + 1)),
     }
+    genomes["node_mask"][0, 0] = 0
+    genomes["conn_mask"][:, -1, 0] = 1
     # The second genome survives two more steps and pays exactly two steps for its hidden neuron.
     alive = np.array([[[27.0], [29.0]]], dtype=np.float32)
     ctx = SimpleNamespace(brain_cfg=config)
@@ -319,7 +321,7 @@ def test_train_step_race_rotates_worlds_to_match_replay(monkeypatch):
     monkeypatch.setattr(foraging, "_placed_episode", fake_placed)
     monkeypatch.setattr(foraging, "run_stage1_race", fake_race)
     args = Namespace(seed=5, seeds=2, finalist_seeds=3, steps=20)
-    stats = {"steps_planned": 0, "steps_run": 0, "compile_s": 0.0}
+    stats = {"steps_planned": 0, "steps_run": 0}
     ctx = SimpleNamespace(args=args, evaluator=SimpleNamespace(take_stats=lambda: stats), paired_race=object())
     foraging.train_step(ctx, gen=1, genomes=None)
     expected = train_worlds(5, 1, 2, 3, foraging.TRAIN_SEED_MOD)
@@ -330,7 +332,7 @@ def test_train_step_race_rotates_worlds_to_match_replay(monkeypatch):
 def test_evaluate_best_alive_metric_works_with_knockout(monkeypatch):
     class FakeEvaluator:
         def take_stats(self):
-            return {"steps_planned": 0, "steps_run": 0, "compile_s": 0.0}
+            return {"steps_planned": 0, "steps_run": 0}
 
         def episode_pair_food_alive(self, brain, plastic, knockout, pairs):
             return 12.0, 4.0, np.full((len(pairs), 1, 2), 300.0, dtype=np.float32)
@@ -346,13 +348,13 @@ def test_evaluate_best_alive_metric_works_with_knockout(monkeypatch):
         holdout_every_eval=False,
         checkpoint_metric="alive",
     )
-    single = {"node_mask": jnp.ones((2,))}
+    single = {"node_mask": torch.ones((2,))}
     ctx = SimpleNamespace(
         args=args,
         brain=None,
         evaluator=FakeEvaluator(),
         groups=2,
-        eval_pairs=[(10_000, jax.random.PRNGKey(0)), (10_001, jax.random.PRNGKey(1))],
+        eval_pairs=[(10_000, rng.key(0)), (10_001, rng.key(1))],
         holdout_pairs=(),
         random_food=2.0,
     )

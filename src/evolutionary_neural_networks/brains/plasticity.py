@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import jax.numpy as jnp
+import torch
 
 # Energy change that gives M = tanh(1) when net_dE is divided by this scale.
 M_SCALE = 8.0
@@ -13,11 +13,18 @@ RETAIN_MAX = 0.95  # largest share of a hidden neuron's last output that it keep
 OJA_START = 0.1  # the Oja strength F of fresh genomes; older genomes get 0 (off)
 
 
-def modulator_signal(carry: dict, obs) -> tuple[jnp.ndarray, jnp.ndarray]:
+def sigmoid(logit):
+    """Expose division to Inductor so a trace decays at the same rate as in an eager step."""
+    if torch.compiler.is_compiling():
+        return torch.ones_like(logit) / (1.0 + torch.exp(-logit))
+    return torch.sigmoid(logit)
+
+
+def modulator_signal(carry: dict, obs) -> tuple[torch.Tensor, torch.Tensor]:
     """`M(t)` and the started flag: reproduce signal on birth, else `tanh(reward_delta / M_SCALE)`, zero pre-start."""
-    born = jnp.asarray(obs.born, jnp.bool_)
-    started = jnp.asarray(carry["started"], jnp.bool_)
-    m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(obs.reward_delta / M_SCALE)) * started.astype(jnp.float32)
+    born = obs.born.bool()
+    started = carry["started"].bool()
+    m = torch.where(born, REPRODUCE_SIGNAL, torch.tanh(obs.reward_delta / M_SCALE)) * started.float()
     return m, started
 
 

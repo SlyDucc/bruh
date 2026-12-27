@@ -30,7 +30,6 @@ class RunControl:
         self._status = "starting"
         self._error: str | None = None
         self._generation = 0
-        self._stepped = False
         self._last_step_ms = 0.0
         self._sps = 0.0
 
@@ -74,10 +73,7 @@ class RunControl:
         """Show paused or running at once, without a wait for the loop. A final status stays."""
         with self._guard:
             if self._status not in _FINAL_STATUSES:
-                self._status = "paused" if self._paused else self._active_status()
-
-    def _active_status(self) -> str:
-        return "running" if self._stepped else "compiling"
+                self._status = "paused" if self._paused else "running"
 
     def notify_change(self) -> None:
         """Interrupt the current frame and wake the loop after a page command."""
@@ -118,7 +114,7 @@ class RunControl:
                 steps = 1
             else:
                 steps = self._steps_per_tick
-            self._status = self._active_status()
+            self._status = "running"
             return Work(self._generation, ticks, steps)
 
     def interrupted(self, generation: int) -> bool:
@@ -136,7 +132,6 @@ class RunControl:
         """Update the speed figures with one step that took `elapsed` seconds."""
         rate = 1.0 / max(elapsed, 1e-6)
         with self._guard:
-            self._stepped = True
             self._last_step_ms = round(elapsed * 1000.0, 1)
             self._sps = 0.8 * self._sps + 0.2 * rate if self._sps else rate
 

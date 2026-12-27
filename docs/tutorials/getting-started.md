@@ -8,8 +8,8 @@ tags:
   - getting-started
 generated:
   by: human+agent
-  at: "2026-12-26T04:20:00Z"
-stale_after: "2027-06-26"
+  at: "2026-12-27T00:00:00Z"
+stale_after: "2027-06-27"
 ---
 
 # Getting started
@@ -24,7 +24,7 @@ Read the files that the smoke check writes.
 ## Prerequisites
 
 - Git, Python 3.12, and `uv` on your machine.
-- CMake 3.24 or later and C17 and C++20 compilers.
+- CMake 3.24 or later and a C++20 compiler.
   The installer uses Git to fetch [Sim](https://github.com/SlyDucc/sim) and builds its CPU library.
 - Install [Vale](https://vale.sh/docs/install) only if you plan to edit documentation.
 
@@ -36,15 +36,17 @@ Clone the repository and open the repository root.
 Use the CPU for this tutorial. For an NVIDIA GPU, see [CUDA physics](../../README.md#cuda-physics).
 
 ```bash
-uv sync --locked --python 3.12 --extra dev
+uv sync --locked --python 3.12 --extra cpu --extra dev
+.venv/bin/python scripts/check_sim_install.py --device cpu
 ```
 
-For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+The install check runs a two-agent policy through the native Sim library.
+
 The commands assume Linux or WSL and the `.venv/bin/` folder.
 
 ### 2. Launch the physics sandbox
 
-Start the sandbox on port `8091` and force JAX onto the CPU:
+Start the sandbox on the CPU and use port `8091`.
 
 ```bash
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --port 8091 --cpu
@@ -64,13 +66,13 @@ Read [How to use the physics sandbox](../how-to/use-the-physics-sandbox.md) for 
 ### 3. Run a short evolution smoke check
 
 Stop the sandbox server.
-Then run the stage 1 smoke check:
+Then run the stage 1 smoke check.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --smoke
+.venv/bin/python experiments/evolve/stage1.py --smoke
 ```
 
-The `--smoke` flag runs a tiny CPU check in under 60 seconds.
+The `--smoke` flag runs a short check.
 It uses a small population, a small grid, and two generations.
 
 ### 4. Inspect the output files
@@ -88,10 +90,10 @@ The runner writes five files there.
 ### 5. Run the checks
 
 Run the tests and the linters.
-The default test suite runs on the CPU only, because bit-exact tests fail on a GPU:
+The default test suite runs on the CPU.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
+.venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 vale README.md AGENTS.md CONTRIBUTING.md docs
 ```

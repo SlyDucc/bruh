@@ -1,10 +1,10 @@
 """Check the opt-in learning rule per kind of input (`GROW_INPUT_RULES`)."""
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.genome_io import _dummy_obs, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain, add_input_rules, learning_off
 from evolutionary_neural_networks.brains.growing.config import input_groups
@@ -12,7 +12,7 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.brains.mutate.crossover import crossover_growing
 
-KEY = jax.random.PRNGKey(3)
+KEY = randomness.key(3)
 SALIENCE = dict(salience_far_heads=3, salience_near_heads=2, retina_out_channels=4)
 
 
@@ -22,18 +22,18 @@ def _life(config, genome, steps=24, *, slots=0, reward=20.0):
     genome = brain.prepare(genome)
     shape = _dummy_obs(config)
 
-    def step(carry, t):
-        noise = jax.random.uniform(jax.random.fold_in(KEY, t), shape.spatial.shape)
+    carry = brain.initialize_carry(KEY, None)
+    logits = []
+    for t in range(steps):
+        noise = randomness.uniform(randomness.fold_in(KEY, t), shape.spatial.shape)
         obs = shape.replace(
             spatial=noise,
-            scalar=jnp.sin(t + jnp.arange(shape.scalar.shape[0])),
-            reward_delta=jnp.where(t % 4 == 3, reward, 0.0),
+            scalar=torch.sin(t + torch.arange(shape.scalar.shape[0])),
+            reward_delta=torch.tensor(reward if t % 4 == 3 else 0.0),
         )
         action, carry = brain.apply(genome, carry, obs)
-        return carry, action.logits
-
-    carry, logits = jax.lax.scan(step, brain.initialize_carry(KEY, None), jnp.arange(steps))
-    return logits, carry
+        logits.append(action.logits)
+    return torch.stack(logits), carry
 
 
 def _genome(config):
@@ -44,7 +44,7 @@ def _genome(config):
 def test_sparse_learning_matches_dense(inputs):
     config = matter_brain_config(hidden_max=4, init_conns=40, input_rules=True, **inputs)
     genome = _genome(config)
-    genome["rule_offset"] = 0.5 * jax.random.normal(KEY, genome["rule_offset"].shape)
+    genome["rule_offset"] = 0.5 * randomness.normal(KEY, genome["rule_offset"].shape)
     dense, a = _life(config, genome)
     sparse, b = _life(config, genome, slots=64)
     np.testing.assert_allclose(dense, sparse, atol=1e-4)
@@ -76,16 +76,17 @@ def test_groups_match_the_senses_they_name(inputs):
     brain, genome = GrowingBrain(config), _genome(config)
     groups = np.asarray(input_groups(config))
     zero = _dummy_obs(config)
-    base = zero.replace(spatial=jax.random.uniform(KEY, zero.spatial.shape), aim_features=zero.aim_features + 0.2)
+    base = zero.replace(spatial=randomness.uniform(KEY, zero.spatial.shape), aim_features=zero.aim_features + 0.2)
 
     def moved(obs):
         pre = [brain.apply(genome, brain.initialize_carry(KEY, None), o)[1]["last_pre"] for o in (base, obs)]
         return set(groups[np.asarray(pre[0] != pre[1])])
 
-    assert moved(base.replace(spatial=base.spatial.at[27:].multiply(0.5))) == {0}
+    near_cells, far_cells = base.spatial.chunk(2)
+    assert moved(base.replace(spatial=torch.cat((near_cells, far_cells * 0.5)))) == {0}
     # Salience heads encode the aimed cell against the mean of the near cells.
     near = {1, 2} if inputs is SALIENCE else {1}
-    assert moved(base.replace(spatial=base.spatial.at[:27].multiply(0.5))) == near
+    assert moved(base.replace(spatial=torch.cat((near_cells * 0.5, far_cells)))) == near
     assert moved(base.replace(aim_features=base.aim_features + 0.3)) == ({2} if inputs is SALIENCE else set())
     assert moved(base.replace(scalar=base.scalar + 1.0)) == {3}
 
@@ -94,7 +95,7 @@ def test_an_offset_changes_only_links_from_its_group():
     config = matter_brain_config(hidden_max=4, hormones=0, input_rules=True, init_conns=200)
     genome = _genome(config)
     base = _life(config, genome, 1)[1]["e"]
-    genome["rule_offset"] = genome["rule_offset"].at[3].set(1.0)
+    genome["rule_offset"][3] = 1.0
     moved = np.abs(np.asarray(_life(config, genome, 1)[1]["e"] - base)).max(axis=0) > 0
     assert moved.any() and set(np.asarray(input_groups(config))[moved]) == {3}
 
@@ -103,7 +104,7 @@ def test_offsets_survive_widening_mutation_and_crossover():
     old = matter_brain_config(hidden_max=4, input_rules=True)
     new = matter_brain_config(hidden_max=6, input_rules=True)
     genome = _genome(old)
-    genome["rule_offset"] = jax.random.normal(KEY, genome["rule_offset"].shape)
+    genome["rule_offset"] = randomness.normal(KEY, genome["rule_offset"].shape)
     wide = upgrade_genome_io(genome, old, new, KEY)["rule_offset"]
     np.testing.assert_array_equal(wide[..., :4], genome["rule_offset"][..., :4])
     np.testing.assert_array_equal(wide[..., 6:], genome["rule_offset"][..., 4:])

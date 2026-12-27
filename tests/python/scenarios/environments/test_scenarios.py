@@ -4,18 +4,17 @@ The generator is world content in `scenarios/environments/`, so it is tested her
 on tiny and default grids. No gate script runs under pytest.
 """
 
-import jax
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog, rate_to_chance
+from evolutionary_neural_networks.matter.chemistry import LIQUID, compile_catalog, rate_to_chance
 from evolutionary_neural_networks.matter.health import measure_health
-from evolutionary_neural_networks.matter.physics.heat import heat_pass
-from evolutionary_neural_networks.matter.schema.base import LIQUID
 from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.environments.sweep_params import SweepParams, apply_sweep_params
+from evolutionary_neural_networks.tensors import as_numpy
 
 TINY_GRID = Config(12, 10, 12)
 
@@ -180,16 +179,8 @@ def test_ecosystem_wood_above_fire_and_plant_near_wood(chem) -> None:
     assert min(max(abs(px - wx), abs(pz - wz)) for px, pz in plant_cols for wx, wz in wood_cols) <= 2
 
 
-@pytest.mark.slow
 def test_pond_surface_reaches_25c_under_heat_ticks(chem) -> None:
-    """Geothermal warming lifts at least one pond surface water cell to 25 degrees.
-
-    Heat-only ticks isolate the boundary warming. An offline probe
-    on this grid reached a pond surface maximum of about 26.4 degrees
-    within 100 ticks. Marked
-    slow because the jitted heat graph on a 16 cubed grid takes
-    several seconds to compile on CPU.
-    """
+    """Heat alone warms at least one pond surface cell to 25 degrees."""
     cells = build_ecosystem_cells(Config(16, 16, 16), chem, 0)
     material0 = np.asarray(cells.material)
     water_id = material_id(chem, "water")
@@ -198,22 +189,15 @@ def test_pond_surface_reaches_25c_under_heat_ticks(chem) -> None:
     above_water[:, :-1, :] = is_water[:, 1:, :]
     surface = is_water & ~above_water
     assert surface.any()
-    run_100_ticks = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 100, passes=(heat_pass,)))
-    out = run_100_ticks(cells, jax.random.PRNGKey(0))
+    out = run_ticks(cells, chem, rng.key(0), 0, 100, passes=("heat",))
     still_water = surface & (np.asarray(out.material) == water_id)
     assert still_water.any()
-    temps = np.asarray(out.temp, dtype=np.float32)
+    temps = as_numpy(out.temp, dtype=np.float32)
     assert float(temps[still_water].max()) >= 25.0
 
 
-@pytest.mark.slow
 def test_ecosystem_rollout_ignites_overhang_wood(chem) -> None:
-    """A short rollout on the tiny grid ignites the wood over the fire pocket.
-
-    World seed 1 with run key 0 was probed offline: the motion-safe
-    detector counts 1 ignition in 60 ticks. The jitted health graph
-    takes about 26 seconds to compile on CPU, so this test is slow.
-    """
+    """A short rollout on the tiny grid ignites the wood over the fire pocket."""
     cells = build_ecosystem_cells(TINY_GRID, chem, 1)
-    report = jax.jit(lambda c, k: measure_health(c, chem, k, 1, 60))(cells, jax.random.PRNGKey(0))
+    report = measure_health(cells, chem, rng.key(0), 1, 60)
     assert int(report.cycles.ignitions) > 0
