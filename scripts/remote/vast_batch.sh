@@ -270,7 +270,9 @@ for line in "${offers[@]}"; do
     host="" port=""
     for _ in {1..32}; do
         vastai show instance "$instance" --raw > "$work/info" 2>/dev/null || true
-        python3 -c '
+        # Keep polling a slow GPU host without starting Python again for identical replies.
+        if ! cmp -s "$work/info" "$work/seen-$label"; then
+            python3 -c '
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -284,6 +286,8 @@ ports = (d.get("ports") or {}).get("22/tcp") or []
 port = ports[0]["HostPort"] if ports else d.get("ssh_port") or "-"
 print(d.get("actual_status") or "unknown", str(host).strip(), port)
 ' "$work/info" > "$work/state"
+            mv "$work/info" "$work/seen-$label"
+        fi
         read -r status host port < "$work/state"
         [[ "$status" == failed ]] && break
         [[ "$status" == running && "$host" != - ]] && break

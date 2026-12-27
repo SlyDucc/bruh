@@ -19,18 +19,21 @@ case "$1 $2" in
     "search offers") echo "criteria $3" >> {calls}; echo '{offers}' ;;
     "create instance")
         echo "image ${{*:4}}" >> {calls}
-        python3 -c "import time; time.sleep(${{CREATE_S:-0}})"
+        [[ -z "${{CREATE_S:-}}" ]] || python3 -c "import time; time.sleep($CREATE_S)"
         while [[ "$1" != --label ]]; do shift; done
         echo "label $2" >> {calls}
         [[ -n "${{CREATE:-}}" && "$CREATE" != rented ]] || echo "$2" > {box}
         [[ "${{CREATE:-}}" != refused ]] || {{ echo "Failed with error 400: no such ask" >&2; exit 1; }}
         [[ -z "${{CREATE:-}}" ]] || {{ echo "server error"; exit 1; }}
         echo '{{"new_contract": 77}}' ;;
-    "show instance") echo '{{"actual_status": "'"${{STATUS:-loading}}"'", "ssh_host": "box", "ssh_port": 22}}' ;;
+    "show instance")
+        state="${{STATUS:-loading}}"
+        if [[ "$state" == running && $(grep -c '^show instance$' {calls}) -le 2 ]]; then state=loading; fi
+        echo '{{"actual_status": "'"$state"'", "ssh_host": "box", "ssh_port": 22}}' ;;
     "show instances")
         [[ -f {box} ]] && echo "[{{\\"id\\": 77, \\"label\\": \\"$(cat {box})\\"}}]" || echo "[]" ;;
     "destroy instance")
-        python3 -c "import time; time.sleep(${{DESTROY_S:-0}})"
+        [[ -z "${{DESTROY_S:-}}" ]] || python3 -c "import time; time.sleep($DESTROY_S)"
         [[ -z "${{DESTROY:-}}" ]] || {{ echo "server error"; exit 0; }}
         mv {box} {box}.gone && echo "destroying instance 77." ;;
 esac
@@ -65,7 +68,8 @@ def box(tmp_path):
     (tmp_path / "x.tar.gz").touch()
     (tmp_path / "batch.txt").write_text("echo hi\n")
     _executable(remote / "pack.sh", f'echo "wrote {tmp_path}/x.tar.gz (1K)"\n')
-    _executable(stubs / "sleep", "exec python3 -c 'import time; time.sleep(0.05)'\n")
+    # Run every status poll without waiting. Signal tests inject delays in create or destroy.
+    (stubs / "sleep").symlink_to(shutil.which("true"))
     _executable(stubs / "vastai", VASTAI.format(calls=calls, box=tmp_path / "box", offers=OFFERS))
 
     def start(stdout=subprocess.PIPE, **env):
@@ -188,6 +192,7 @@ def test_failed_starts_try_three_offers_and_all_reach_the_ledger(box):
     assert process.returncode == 1, output
     made = calls.read_text().splitlines()
     assert made.count("create instance") == made.count("destroy instance") == 3
+    assert made.count("show instance") == 3 * 32
     assert len({line for line in made if line.startswith("label ")}) == 3
     assert ledger.read_text().count("| 77 (Test") == 3
 
@@ -219,6 +224,7 @@ def test_commands_reach_the_box_unchanged(box, tmp_path):
     process = start(STATUS="running")
     output = process.communicate(timeout=60)[0].decode()
     assert process.returncode == 0, output
+    assert calls.read_text().splitlines().count("show instance") == 3
     criteria = next(line for line in calls.read_text().splitlines() if line.startswith("criteria "))
     assert "gpu_name=RTX_5080" in criteria and "cuda_vers>=12.9" in criteria
     request = next(line for line in calls.read_text().splitlines() if line.startswith("image "))

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
+import runpy
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 MODULES = ("evolutionary_neural_networks.viewer.matter",)
@@ -69,24 +73,21 @@ def _tracked(root: Path, pattern: str) -> list[str]:
     return sorted(line.strip() for line in proc.stdout.splitlines() if line.strip())
 
 
-def _script_help(root: Path, rel: str) -> str | None:
-    """Return the help output for one script, or None when the script has no help."""
-    try:
-        return run_help(root, [sys.executable, rel, "--help"])
-    except RuntimeError:
-        return None
+def _script_help(rel: str) -> str:
+    """Run a script's argument parser with the same program name as a direct invocation."""
+    with redirect_stdout(io.StringIO()) as output:
+        try:
+            runpy.run_path(rel, run_name="__main__")
+        except SystemExit as result:
+            if result.code:
+                raise
+    return output.getvalue()
 
 
 def _python_scripts(root: Path) -> list[tuple[str, str]]:
-    """Return the help output for each tracked public Python script that has help."""
-    found: list[tuple[str, str]] = []
-    for rel in _tracked(root, "scripts/*.py"):
-        if Path(rel).name.startswith("_"):
-            continue
-        text = _script_help(root, rel)
-        if text:
-            found.append((rel, text))
-    return found
+    """Collect script help in one child process so the scripts import PyTorch only once."""
+    output = run_help(root, [sys.executable, str(Path(__file__).resolve())])
+    return [(rel, _normalize(text, root)) for rel, text in json.loads(output).items() if text]
 
 
 def _shell_summary(path: Path) -> str:
@@ -140,3 +141,9 @@ def render_cli_reference(root: Path) -> str:
         lines.extend(_fenced(f"### `{rel}`", f".venv/bin/python {rel} --help", text))
     lines.extend(["## Shell scripts", "", *_shell_table(root), ""])
     return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    scripts = _tracked(Path.cwd(), "scripts/*.py")
+    sys.argv[1:] = ["--help"]
+    print(json.dumps({path: _script_help(path) for path in scripts if not Path(path).name.startswith("_")}))
