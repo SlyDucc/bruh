@@ -15,6 +15,18 @@ from sim.chemistry import compile_catalog
 from sim.physics.charge import charge_pass
 
 
+def test_fused_oracle_preserves_small_addends_at_a_tie():
+    """The exact product is halfway between consecutive binary32 values. The addend breaks the tie."""
+    from _rounding_oracle import multiply_add
+
+    for sign in (-1, 1):
+        a = sign * (1.0 + 2.0**-23)
+        c = np.array([-2.0**-60, 0.0, 2.0**-60], np.float32) * sign
+        expected = np.array([0x3FC00001, 0x3FC00002, 0x3FC00002], np.uint32).view(np.float32) * sign
+        np.testing.assert_array_equal(multiply_add(a, 1.5, c, fused=True), expected)
+        np.testing.assert_array_equal(multiply_add(a, 1.5, c, fused=False), expected[1])
+
+
 def _charge_ties(fused):
     """Check the two signs of a charge tie, including the resulting material and charge in the water."""
     chem = compile_catalog()
