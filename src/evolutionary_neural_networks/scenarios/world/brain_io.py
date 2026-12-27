@@ -52,6 +52,22 @@ def motor_actions(logits: Tensor, alive: Tensor, body: BodyConfig) -> Actions:
     return decode_actions(logits)
 
 
+def _check_obs(obs, scalars):
+    if type(obs) is not BrainObs:
+        raise TypeError("expected BrainObs")
+    _check("spatial", obs.spatial, (SPATIAL_CELLS, SPATIAL_CHANNELS))
+    _check("scalar", obs.scalar, (scalars,))
+    _check("aim_features", obs.aim_features, (SPATIAL_CHANNELS,))
+    _check("reward_delta", obs.reward_delta, ())
+    _check("born", obs.born, (), torch.bool)
+
+
+def _check_action(action, outputs):
+    if type(action) is not BrainAction:
+        raise TypeError("expected BrainAction")
+    _check("logits", action.logits, (outputs,))
+
+
 def brain_step(brain, body: BodyConfig):
     """Return one agent's apply function with input and output checks."""
     config = getattr(brain, "config", None)
@@ -61,32 +77,69 @@ def brain_step(brain, body: BodyConfig):
     outputs = n_actions_for(body)
 
     def apply(params, carry, obs: BrainObs):
-        if type(obs) is not BrainObs:
-            raise TypeError("expected BrainObs")
-        _check("spatial", obs.spatial, (SPATIAL_CELLS, SPATIAL_CHANNELS))
-        _check("scalar", obs.scalar, (scalars,))
-        _check("aim_features", obs.aim_features, (SPATIAL_CHANNELS,))
-        _check("reward_delta", obs.reward_delta, ())
-        _check("born", obs.born, (), torch.bool)
+        _check_obs(obs, scalars)
         action, next_carry = brain.apply(params, carry, obs)
-        if type(action) is not BrainAction:
-            raise TypeError("expected BrainAction")
-        _check("logits", action.logits, (outputs,))
+        _check_action(action, outputs)
         return action, next_carry
 
     return apply
 
 
+def _check_batch(x, alive):
+    if x.shape[: alive.ndim] != alive.shape:
+        raise ValueError(f"expected world and agent dimensions {tuple(alive.shape)}, got {tuple(x.shape)}")
+
+
+def genomes_without_layer_fields(genomes, alive):
+    fixed = genomes.copy()
+    for name in ("layer_w", "layer_gate", "layer_count"):
+        if name in fixed:
+            _check_batch(fixed.pop(name), alive)
+    return fixed
+
+
+def _flat_inputs(alive, *inputs):
+    def flatten(x):
+        _check_batch(x, alive)
+        return x.flatten(0, alive.ndim - 1)
+
+    return tree_map(flatten, inputs)
+
+
 def brain_actions(brain, body, genomes, carry, obs, alive, can_act=None):
     """Map a single brain over all world and agent axes, freezing the memory of dead agents."""
 
-    def flatten(x):
-        if x.shape[: alive.ndim] != alive.shape:
-            raise ValueError(f"expected world and agent dimensions {tuple(alive.shape)}, got {tuple(x.shape)}")
-        return x.flatten(0, alive.ndim - 1)
-
-    inputs = tree_map(flatten, (genomes, carry, obs))
+    inputs = _flat_inputs(alive, genomes, carry, obs)
     actions, updated = torch.vmap(brain_step(brain, body))(*inputs)
+    return _mask_actions(actions, updated, carry, alive, can_act)
+
+
+def project_inputs(brain, body, genomes, carry, obs, alive):
+    """Project each agent's senses and previous state before mixing the hidden layers."""
+    check_brain_config(brain.config, body)
+    scalars = scalar_inputs_for(body)
+
+    def project(params, memory, senses):
+        _check_obs(senses, scalars)
+        return brain.sense(params, memory, senses)
+
+    return torch.vmap(project)(*_flat_inputs(alive, genomes, carry, obs))
+
+
+def readout_actions(brain, body, genomes, carry, signals, alive, can_act):
+    """Apply each agent's plastic readout to its mixed features."""
+    outputs = n_actions_for(body)
+
+    def readout(params, memory, features):
+        action, updated = brain.readout(params, memory, features)
+        _check_action(action, outputs)
+        return action, updated
+
+    actions, updated = torch.vmap(readout)(*_flat_inputs(alive, genomes, carry), signals)
+    return _mask_actions(actions, updated, carry, alive, can_act)
+
+
+def _mask_actions(actions, updated, carry, alive, can_act):
     acting = alive if can_act is None else alive & can_act
     logits = torch.where(acting[..., None], actions.logits.reshape(*alive.shape, -1), 0.0)
 

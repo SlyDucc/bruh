@@ -30,10 +30,12 @@ from evolutionary_neural_networks.brains.growing.config import (
     input_groups,
 )
 from evolutionary_neural_networks.brains.growing.step import (
+    _mix_layers,
     _next_carry,
     _node_masks,
     _recurrent_step,
     _rigl_params,
+    _sensory_inputs,
     _step_rng,
     _update_hormones,
     _update_predictive_coding,
@@ -311,7 +313,36 @@ class GrowingBrain:
         return packed
 
     def apply(self, genome, carry, obs):
-        """One matter step: modulator, synapse update, recurrent step, Oja/homeostasis, traces, pruning, carry."""
+        """Run one agent through the same sensory and recurrent stages as a batched rollout."""
+        signals = self.sense(genome, carry, obs)
+        if "input_w" in genome:
+            signals = self.mix_layers(genome, signals)
+        return self.readout(genome, carry, signals)
+
+    def sense(self, genome, carry, obs):
+        """Prepare the retinal state and the features that enter the hidden layers."""
+        m, started = modulator_signal(carry, obs)
+        node_mask_b, node_mask = _node_masks(self, genome, carry, started)
+        state_prev = carry["state"] * node_mask
+        retina = _update_retina(self, genome, carry, obs, started, m)
+        pre, groups = _sensory_inputs(self, genome, retina["x"], state_prev)
+        signals = {"m": m, "started": started, "nodes": node_mask_b, "mask": node_mask, "state": state_prev, "pre": pre}
+        if groups is not None:
+            signals["groups"] = groups
+        signals["retina"] = {k: v for k, v in retina.items() if v is not None and (self.predictive or k != "x")}
+        return signals
+
+    @staticmethod
+    def mix_layers(genome, signals):
+        if not genome["layer_gate"].shape[-1]:
+            return signals
+        pre, groups = _mix_layers(genome, signals["pre"], signals.get("groups"))
+        if groups is None:
+            return {**signals, "pre": pre}
+        return {**signals, "pre": pre, "groups": groups}
+
+    def readout(self, genome, carry, signals):
+        """Apply the plastic readout, update traces and return the next carry."""
         eta = torch.exp(genome["log_eta"])
         trace = sigmoid(genome["logit_trace"])
         decay = torch.clamp(torch.exp(genome["log_decay"]), 0.0, 1.0)
@@ -319,27 +350,23 @@ class GrowingBrain:
         retain = torch.clamp(genome["retain"], 0.0, RETAIN_MAX)
         retain[self.h_max :] = 0.0
 
-        # 1. The world supplies the exact net reward and birth flag: M(t) is 0 on an ordinary step, positive
-        #    for a gain, negative for a loss, and REPRODUCE_SIGNAL on a birth step.
-        m, started = modulator_signal(carry, obs)
-        node_mask_b, node_mask = _node_masks(self, genome, carry, started)
+        m, started = signals["m"], signals["started"]
+        node_mask_b, node_mask = signals["nodes"], signals["mask"]
+        state_prev, retina = signals["state"], signals["retina"]
         prep = _setup_synapses(self, genome, carry, started, node_mask_b)
         rigl = _rigl_params(genome) if self.lifetime_rigl else {}
-        state_prev = carry["state"] * node_mask
         horm = _update_hormones(self, genome, carry, started, m, state_prev, eta, noise)
 
-        # 2. Initialize masks and weights from genome on step 0, then apply Stage 3 RigL growth and Hebbian update.
         rng, k_n, jump_bits = _step_rng(self, carry["rng"])
         syn = _update_synapses(self, genome, carry, started, prep, rigl, horm, decay, jump_bits)
 
-        # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
-        retina = _update_retina(self, genome, carry, obs, started, m)
         pc = _update_predictive_coding(
-            self, genome, carry, started, retina["x"], state_prev, node_mask, syn["w"], syn["conn_mask"]
+            self, genome, carry, started, retina.get("x"), state_prev, node_mask, syn["w"], syn["conn_mask"]
         )
-        rec = _recurrent_step(self, genome, retina["x"], state_prev, pc["w"], horm, node_mask, retain, syn, k_n)
+        rec = _recurrent_step(
+            self, genome, signals["pre"], signals.get("groups"), state_prev, pc["w"], horm, node_mask, retain, syn, k_n
+        )
 
-        # 4. Oja shrinkage and homeostasis, 5. eligibility traces, 6. Stage 3 pruning.
         syn = _apply_oja_homeostasis(
             self, genome, carry, started, {**syn, "w": pc["w"]}, pc, rec["state"], horm["eta_eff"], jump_bits
         )

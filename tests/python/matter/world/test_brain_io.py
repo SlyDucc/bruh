@@ -8,6 +8,7 @@ import torch
 from _schedule_helpers import _assert_same_tree
 
 from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import (
     ARCHITECTURES,
     BrainAction,
@@ -111,23 +112,122 @@ def test_incompatible_inputs_fail_before_the_brain_runs():
         apply(torch.zeros(13, dtype=torch.int32), None, obs)
 
 
-def test_cuda_rollouts_reuse_isolated_policies_after_growth(monkeypatch, request):
-    def compile_policy(fn, *, options, isolate_recompiles=False):
-        assert fn is brain_actions
-        assert isolate_recompiles
-        policy_id = object()
-        return lambda *args: policy_id
+@pytest.fixture
+def select_cuda_policy(monkeypatch, request):
+    cached = rollout._cuda_policy
+    cached.cache_clear()
+    request.addfinalizer(cached.cache_clear)
+
+    def capture(*key):
+        return lambda *args: cached(*key)
 
     monkeypatch.setattr(rollout, "_can_compile_cuda", lambda: True)
-    monkeypatch.setattr(torch.compiler, "compile", compile_policy)
-    rollout._cuda_policy.cache_clear()
-    request.addfinalizer(rollout._cuda_policy.cache_clear)
+    monkeypatch.setattr(rollout, "_cuda_policy", capture)
     alive = SimpleNamespace(is_cuda=True)
+
+    def select(brain, mask=None):
+        return rollout.rollout_actions(brain, BodyConfig(), None, None, None, alive, mask)
+
+    return select
+
+
+def test_cuda_rollouts_reuse_isolated_policies_after_growth(monkeypatch, select_cuda_policy):
+    def compile_policy(fn, *, options, isolate_recompiles=False):
+        assert isolate_recompiles
+        return lambda *args: fn(*args)
+
+    monkeypatch.setattr(torch.compiler, "compile", compile_policy)
 
     def policy(*, slots=0, mask=None, **settings):
         brain = make_brain(matter_brain_config(**settings), float_slots=slots)
-        return rollout.rollout_actions(brain, BodyConfig(), None, None, None, alive, mask)
+        return select_cuda_policy(brain, mask)
 
     original = policy()
-    assert len({original, policy(hidden_max=128), policy(residual_layers=2), policy(slots=64), policy(mask=alive)}) == 5
+    assert policy(residual_layers=2) is original
+    direct = policy(projection_width=0)
+    assert len({original, policy(hidden_max=128), policy(slots=64), policy(mask=True), direct}) == 5
+    assert policy(projection_width=0, residual_layers=2) is not direct
     assert policy() is original
+
+
+def _projected_inputs(alive, depth):
+    brain = make_brain(matter_brain_config(projection_width=8, residual_layers=depth, retina=False, hormones=0))
+    key = rng.key(4)
+    obs = BrainObs.zeros(brain.config).replace(reward_delta=torch.tensor(3.0))
+    obs.spatial.fill_(0.5)
+    carry = brain.initialize_carry(key, None)
+    genome = brain.init(key, carry, obs)
+    genome["layer_gate"].fill_(0.75)
+    genome["layer_w"] *= torch.arange(2, depth + 1)[:, None, None]
+    genomes, carry, obs = tree_map(lambda x: x.expand(*alive.shape, *x.shape).clone(), (genome, carry, obs))
+    genomes["layer_count"][0, 0] = 1
+    genomes["layer_gate"][1, 0] = 0
+    return brain, genomes, carry, obs
+
+
+@pytest.mark.parametrize("field", ["layer_w", "layer_gate", "layer_count"])
+@pytest.mark.parametrize("depth", [1, 2])
+def test_projected_policy_rejects_swapped_world_and_agent_axes(monkeypatch, select_cuda_policy, field, depth):
+    monkeypatch.setattr(torch.compiler, "compile", lambda fn, **kwargs: fn)
+    alive = torch.ones(2, 3, dtype=torch.bool)
+    brain, genomes, carry, obs = _projected_inputs(alive, depth)
+    genomes[field] = genomes[field].transpose(0, 1)
+    policy = select_cuda_policy(brain)
+    with pytest.raises(ValueError, match="world and agent dimensions"):
+        policy(brain, BodyConfig(), genomes, carry, obs, alive)
+
+
+@pytest.mark.parametrize("apply_only", [True, False])
+def test_cuda_policy_respects_custom_apply(monkeypatch, select_cuda_policy, apply_only):
+    class CustomBrain(GrowingBrain):
+        def apply(self, genome, carry, obs):
+            return BrainAction(obs.scalar[:13]), carry
+
+    monkeypatch.setattr(torch.compiler, "compile", lambda fn, **kwargs: fn)
+    alive = torch.ones(2, 3, dtype=torch.bool)
+    brain, genomes, carry, obs = _projected_inputs(alive, depth=2)
+    obs.scalar.fill_(0.25)
+    custom = CustomBrain(brain.config)
+    if apply_only:
+        custom = SimpleNamespace(config=brain.config, apply=custom.apply)
+    policy = select_cuda_policy(custom)
+    actual = policy(custom, BodyConfig(), genomes, carry, obs, alive)
+    _assert_same_tree(actual, (obs.scalar[..., :13], carry), "custom apply")
+
+
+def test_projected_depth_reuses_compiled_graphs_and_matches_eager(monkeypatch, select_cuda_policy):
+    graphs = []
+    calls = []
+
+    def backend(graph, inputs):
+        graphs.append(graph)
+
+        def run(*args):
+            calls.append(graph)
+            return graph.forward(*args)
+
+        return run
+
+    def compile_policy(fn, *, options, isolate_recompiles):
+        return torch.compile(fn, backend=backend, fullgraph=True, isolate_recompiles=isolate_recompiles)
+
+    monkeypatch.setattr(torch.compiler, "compile", compile_policy)
+    alive = torch.tensor([[True, True], [True, False]])
+    can_act = torch.tensor([[True, True], [False, True]])
+    counts = []
+    for depth in (1, 2, 4, 1):
+        brain, genomes, carry, obs = _projected_inputs(alive, depth)
+        policy = select_cuda_policy(brain, can_act)
+        for step in range(2):
+            args = brain, BodyConfig(), genomes, carry, obs, alive, can_act
+            expected = brain_actions(*args)
+            calls.clear()
+            actual = policy(*args)
+            assert calls, f"eager fallback at depth {depth}"
+            _assert_same_tree(actual, expected, f"depth {depth}, step {step}")
+            carry = actual[1]
+        if depth > 1:
+            assert not torch.equal(actual[0][0, 0], actual[0][0, 1])
+        counts.append(len(graphs))
+    assert counts[0] > 0
+    assert counts == [counts[0]] * len(counts)

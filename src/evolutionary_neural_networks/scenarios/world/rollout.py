@@ -3,7 +3,7 @@
 import os
 import sysconfig
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from importlib.util import find_spec
 from pathlib import Path
@@ -15,11 +15,11 @@ from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
 
-from .brain_io import brain_actions
+from .brain_io import brain_actions, genomes_without_layer_fields, project_inputs, readout_actions
 from .state import WorldConfig, WorldState
 from .step import step_world
 
-_BLOCK_STEPS = 4
+_BLOCK_STEPS = 2
 _MIN_REPLAY_STEPS = 64
 _capture_lock = Lock()
 
@@ -36,14 +36,31 @@ def _can_compile_cuda() -> bool:
 
 
 @cache
-def _cuda_policy(config: BrainConfig, slots: int, masked: bool):
+def _projected_layout(config: BrainConfig) -> BrainConfig:
+    return replace(config, residual_layers=1)
+
+
+@cache
+def _cuda_policy(config: BrainConfig, slots: int, masked: bool, split: bool):
     """Keep batch-size recompilations local to each growing brain layout and action mask mode."""
     options = {
         "emulate_precision_casts": True,
         "eager_numerics.division_rounding": True,
         "eager_numerics.disable_ftz": True,
     }
-    return torch.compiler.compile(brain_actions, options=options, isolate_recompiles=True)
+    if not split:
+        return torch.compiler.compile(brain_actions, options=options, isolate_recompiles=True)
+
+    project = torch.compiler.compile(project_inputs, options=options, isolate_recompiles=True)
+    readout = torch.compiler.compile(readout_actions, options=options, isolate_recompiles=True)
+
+    def projected(brain, body, genomes, carry, obs, alive, can_act=None):
+        fixed = genomes_without_layer_fields(genomes, alive)
+        signals = project(brain, body, fixed, carry, obs, alive)
+        signals = brain.mix_layers(genomes, signals)
+        return readout(brain, body, fixed, carry, signals, alive, can_act)
+
+    return projected
 
 
 def growing_rollout_backend(device: torch.device) -> str:
@@ -60,7 +77,9 @@ def rollout_actions(brain, body, genomes, carry, obs, alive, can_act=None):
     """Use one policy for regular rollouts, paired worlds and the corresponding vision controls."""
     policy = brain_actions
     if alive.is_cuda and _growing(brain) and _can_compile_cuda():
-        policy = _cuda_policy(brain.config, getattr(brain, "slots", 0), can_act is not None)
+        split = bool(brain.config.projection_width) and "mix_layers" in vars(type(brain))
+        layout = _projected_layout(brain.config) if split else brain.config
+        policy = _cuda_policy(layout, getattr(brain, "slots", 0), can_act is not None, split)
     return policy(brain, body, genomes, carry, obs, alive, can_act)
 
 
