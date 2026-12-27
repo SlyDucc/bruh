@@ -159,6 +159,7 @@ class RunOptions:
     architecture: str | None = None
     inherit_decay: bool | None = None
     input_rules: bool | None = None
+    residual_layers: int | None = None
     mutation_effect: float = 0.0
     color_periods: int = 8
     meal_rest: int = 0

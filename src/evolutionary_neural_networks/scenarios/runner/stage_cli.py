@@ -145,6 +145,11 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
         "(default: as in the starting file, else off)",
     )
     parser.add_argument(
+        "--residual-layers",
+        type=int,
+        help="gated residual layers at the start (default: as in the starting file, else 2 for the growing brain)",
+    )
+    parser.add_argument(
         "--mutation-effect",
         type=float,
         default=0.0,
@@ -153,7 +158,9 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
 
 
 def check_brain_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Stop with a usage error when the mutation effect limit is not a finite number of 0 or more."""
+    """Stop with a usage error when the mutation effect limit or the layer count is out of range."""
+    if args.residual_layers is not None and args.residual_layers < 0:
+        parser.error("--residual-layers must be 0 or more")
     if not math.isfinite(args.mutation_effect) or args.mutation_effect < 0.0:
         parser.error("--mutation-effect must be finite and 0 or more")
 

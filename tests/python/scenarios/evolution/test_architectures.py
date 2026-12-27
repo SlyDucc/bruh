@@ -118,6 +118,11 @@ def test_comparison_treats_inherited_decay_as_another_brain(tmp_path):
         runs_.append(compare.load_run(folder, "food"))
     assert [run["brain"] for run in runs_] == ["growing", "growing --inherit-decay"]
     compare.check_fair(runs_)
+    summary["manifest"]["config"]["arguments"]["residual_layers"] = 0
+    (folder / "summary.json").write_text(json.dumps(summary))
+    shallow = compare.load_run(folder, "food")
+    assert shallow["brain"] == "growing --inherit-decay --residual-layers 0"
+    compare.check_fair([runs_[0], shallow])
 
 
 def test_comparison_refuses_unequal_runs():

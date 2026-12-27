@@ -113,6 +113,15 @@ def test_brain_option_flags_reach_the_run_options(name, option):
         assert getattr(parse(["--smoke", *flags]), option.replace("-", "_")) is value
 
 
+@pytest.mark.parametrize("name", ["stage1", "stage2"])
+def test_layer_count_reaches_the_run_options(name):
+    parse = _load_script(name).parse_args
+    assert parse(["--smoke"]).residual_layers is None
+    assert parse(["--smoke", "--residual-layers", "0"]).residual_layers == 0
+    with pytest.raises(SystemExit):
+        parse(["--smoke", "--residual-layers", "-1"])
+
+
 @pytest.mark.parametrize("option", ["inherit_decay", "input_rules"])
 @pytest.mark.parametrize(("asked", "recorded"), [(None, True), (False, False), (True, True)])
 def test_records_hold_the_brain_options_in_use(tmp_path, monkeypatch, option, asked, recorded):

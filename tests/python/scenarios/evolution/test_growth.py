@@ -94,8 +94,10 @@ def test_growth_resume_and_checkpoint_layout_from_a_zero_layer_genome(tmp_path):
     assert row["sparse_slots"] >= row["synapses_max"]
 
 
-def test_restart_after_growth_reproduces_inherited_and_mutated_layers(tmp_path):
+@pytest.mark.parametrize("asked", [None, 2])
+def test_restart_after_growth_reproduces_inherited_and_mutated_layers(tmp_path, asked):
     args = RunOptions(pop=4, seed=9, gens=4, elites=1, mut_std=0.05, eval_every=1, auto_grow=True, growth_patience=1)
+    args = replace(args, residual_layers=asked)
     (whole, cfg, _), _ = _run(tmp_path / "whole", args)
     (saved, before, _), _ = _run(tmp_path / "first", replace(args, gens=3))
     resume = replace(args, resume_population=tmp_path / "first" / "population.npz")
