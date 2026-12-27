@@ -368,6 +368,18 @@ def test_careful_forager_turns_at_a_gap_and_walks_on_solid_floor() -> None:
         assert float(beside.logits[2]) == 0.0
 
 
+def test_blind_patrol_walks_and_bites_ahead_then_bites_to_the_right() -> None:
+    agent = BlindForager(patrol=True)
+    carry = agent.initialize_carry(rng.key(0), None)
+    for step in range(180):
+        action, carry = agent.apply({}, carry, _obs())
+        turn, fwd, side, jump, pitch, yaw = action.logits[:6].tolist()
+        stands = step % 2 == 1
+        assert (fwd > 0.0, yaw > 0.0, turn > 0.0) == (not stands, stands, step in (89, 179))
+        assert min(turn, fwd, yaw) == side == jump == pitch == 0.0
+        assert int(action.logits[7:13].argmax()) == 1  # eat
+
+
 @pytest.mark.parametrize("patrol", [False, True])
 def test_blind_forager_ignores_every_sense(patrol) -> None:
     agent = BlindForager(patrol=patrol)
