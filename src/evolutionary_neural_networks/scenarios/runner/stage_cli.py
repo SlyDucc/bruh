@@ -8,6 +8,7 @@ from pathlib import Path
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.scenarios.evolution.population import BRAIN_OPTIONS, stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
+from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_replay, check_replay
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageSpec, run_stage
 
 
@@ -24,7 +25,10 @@ def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -
             raise ValueError("Population output count does not match this stage")
         if options.resume_population and saved.state.get("stage") != spec.name:
             raise ValueError("Resume a population in its original stage")
-    return run_stage(spec, options, FileResultWriter(_record_brain_options(options, args), spec.name, argv))
+    writer = FileResultWriter(_record_brain_options(options, args), spec.name, argv)
+    if saved is not None and options.resume_population:
+        check_replay(saved.state.get("replay"), writer.environment.get("replay") or capture_replay())
+    return run_stage(spec, options, writer)
 
 
 def _record_brain_options(options: RunOptions, args: argparse.Namespace) -> argparse.Namespace:

@@ -70,7 +70,12 @@ class FileResultWriter:
         if self.directory is not None:
             if hasattr(self.args, "grid"):
                 arguments = complete_run_manifest(self.environment, self.args, config)["config"]["arguments"]
-                metadata = {**metadata, "stage": self.stage, "arguments": arguments}
+                metadata = {
+                    **metadata,
+                    "stage": self.stage,
+                    "arguments": arguments,
+                    "replay": self.environment["replay"],
+                }
             # A reader or stop request can arrive while NumPy writes the new archive.
             with TemporaryDirectory(dir=self.directory) as tmp:
                 path = save_genome(Path(tmp) / "checkpoint.npz", genome, config, metadata)

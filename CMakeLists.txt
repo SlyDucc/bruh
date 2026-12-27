@@ -46,6 +46,16 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 add_library(enn_physics SHARED bindings/sim/ffi.cpp bindings/sim/environment.cpp)
+# A local FetchContent override can differ from the requested pin or have no Git metadata.
+execute_process(COMMAND git rev-parse --show-prefix WORKING_DIRECTORY "${sim_SOURCE_DIR}"
+  OUTPUT_VARIABLE sim_prefix OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE sim_git ERROR_QUIET)
+if(sim_git EQUAL 0 AND sim_prefix STREQUAL "")
+  execute_process(COMMAND git describe --always --abbrev=40 --dirty --exclude "*"
+    WORKING_DIRECTORY "${sim_SOURCE_DIR}" OUTPUT_VARIABLE sim_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(sim_commit MATCHES "^[0-9a-f]+(-dirty)?$")
+    set_source_files_properties(bindings/sim/ffi.cpp PROPERTIES COMPILE_DEFINITIONS "SIM_SOURCE_ID=\"${sim_commit}\"")
+  endif()
+endif()
 target_include_directories(enn_physics SYSTEM PRIVATE "${xla_include}")
 target_link_libraries(enn_physics PRIVATE sim::sim bruh_senses)
 target_compile_options(enn_physics PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)

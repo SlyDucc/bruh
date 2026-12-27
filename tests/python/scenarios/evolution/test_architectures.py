@@ -17,7 +17,7 @@ from evolutionary_neural_networks.viewer import runs
 from evolutionary_neural_networks.viewer.replay import Replay
 
 ROOT = Path(__file__).resolve().parents[4]
-STATE = {"commit": "a", "dirty": False, "devices": [{"kind": "cpu"}]}
+STATE = {"commit": "a", "dirty": False, "devices": [{"kind": "cpu"}], "replay": {"schema": 1}}
 
 
 def _script(path):

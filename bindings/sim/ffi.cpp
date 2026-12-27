@@ -8,6 +8,14 @@
 
 using binding::Options;
 
+extern "C" const char* sim_source_id() {
+#ifdef SIM_SOURCE_ID
+  return SIM_SOURCE_ID;
+#else
+  return nullptr;
+#endif
+}
+
 extern "C" const char* sim_tables() {
 #define SIM_TABLE(type, name, shape) #name " "
   return

@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-26T21:18:30Z"
+  at: "2026-12-27T00:29:25Z"
 stale_after: "2027-06-15"
 ---
 
@@ -420,6 +420,20 @@ A completed run contains six files.
 The runner updates `best_genome.npz` only when the score improves.
 It writes the other two archives at the end of the generation loop.
 An interrupted run can have a best genome without a final population.
+
+Each archive has a `replay` record in its metadata. See also `manifest.replay` in `summary.json`.
+It records the JAX devices, versions, precision, random key settings, and JIT mode before setup.
+Keep the original `XLA_FLAGS` with the run. The record stores only their SHA-256 hash.
+These settings do not change the hash of the training arguments and brain configuration.
+
+Under `libraries`, compare the SHA-256 hash of each registered CPU and CUDA library.
+The Sim revision comes from its Git checkout at build configuration time. A missing revision is unknown.
+Registration alone cannot tell you which calls used a library.
+
+The `multiply_add` field gives the default for native operations that use the arithmetic option.
+Body temperature and thermal damage use separate rounding on both devices.
+When you resume a population, the runner warns about different settings and continues.
+For older archives without a record, use the original environment if you have it.
 
 To watch a run, start the viewer from the same checkout and open **Training**.
 See [Training controls](../reference/http-apis.md#training-controls).
