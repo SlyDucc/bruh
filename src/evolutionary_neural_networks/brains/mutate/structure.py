@@ -101,6 +101,10 @@ def add_neuron(rng, params: dict, p_add: float, n_out: int = N_ACTIONS) -> dict:
     if "log_unit" in out:
         # Mutation can change this value while the slot is unused.
         out["log_unit"] = torch.where(selected, math.log(UNIT_START), out["log_unit"])
+    if "layer_w" in out:
+        # An unused slot keeps mutating here too, and a deleted neuron leaves its weights behind.
+        fresh = torch.eye(m, dtype=out["layer_w"].dtype, device=node.device)
+        out["layer_w"] = torch.where(selected | selected[:, None], fresh, out["layer_w"])
     return out
 
 

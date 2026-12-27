@@ -111,7 +111,11 @@ def test_added_neuron_splits_one_link_and_starts_fresh():
             np.testing.assert_allclose(child[name][..., slot], value, rtol=1e-6, err_msg=name)
             others = np.delete(np.arange(H + OUT), slot)
             np.testing.assert_array_equal(child[name][..., others], genome[name][..., others], err_msg=name)
-        assert _changed(genome, child) == {*expected, "conn_mask", "w0"}
+        layers = genome["layer_w"].clone()
+        layers[:, slot], layers[:, :, slot] = 0.0, 0.0
+        layers[:, slot, slot] = 1.0
+        np.testing.assert_array_equal(child["layer_w"], layers)
+        assert _changed(genome, child) == {*expected, "conn_mask", "w0", "layer_w"}
     assert 0.25 in gains and len(gains) > 1
     full = _genome(config, hidden=(1, 1, 1, 1))
     assert not any(_changed(full, child) for child in _children(lambda k, g: add_neuron(k, g, 1.0, OUT), full))
