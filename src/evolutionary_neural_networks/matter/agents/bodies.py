@@ -234,15 +234,16 @@ def apply_body_effects(
         contact = jnp.maximum(contact, damage_at(*off))
     burning = jnp.where(cells.burn[x, y, z] > 0, jnp.float32(cfg.fire_damage), jnp.float32(0.0))
     contact = contact + burning + extra_damage
-    new_temp = 0.85 * bodies.body_temp + 0.15 * cells.temp[x, y, z].astype(jnp.float32)
-    excess = jnp.maximum(jnp.maximum(cfg.temp_comfort_lo - new_temp, new_temp - cfg.temp_comfort_hi), 0.0)
-    oxygen, drowning = _breathe(bodies, cells, chem, cfg)
-    harm = (
-        contact
-        + cfg.temp_harm_rate * excess
-        + drowning
-        + jnp.where(bodies.energy <= 0.0, jnp.float32(cfg.starve_damage), jnp.float32(0.0))
+    # Round each product before adding it, as in Sim (test_thermal_replay.py).
+    retained, absorbed = jax.lax.optimization_barrier(
+        (0.85 * bodies.body_temp, 0.15 * cells.temp[x, y, z].astype(jnp.float32))
     )
+    new_temp = retained + absorbed
+    excess = jnp.maximum(jnp.maximum(cfg.temp_comfort_lo - new_temp, new_temp - cfg.temp_comfort_hi), 0.0)
+    thermal_damage = jax.lax.optimization_barrier(cfg.temp_harm_rate * excess)
+    oxygen, drowning = _breathe(bodies, cells, chem, cfg)
+    starvation = jnp.where(bodies.energy <= 0.0, jnp.float32(cfg.starve_damage), jnp.float32(0.0))
+    harm = contact + thermal_damage + drowning + starvation
     heal = jnp.where((harm == 0.0) & (bodies.energy > 0.5 * cfg.max_energy), jnp.float32(cfg.heal_rate), 0.0)
     new_health = jnp.clip(bodies.health - harm + heal, 0.0, cfg.max_health)
     new_energy = jnp.clip(bodies.energy, 0.0, cfg.max_energy)
