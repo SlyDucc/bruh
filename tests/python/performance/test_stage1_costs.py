@@ -1,7 +1,6 @@
 """Check Stage 1 scheduling, allocation accounting and reusable batches (issue 278)."""
 
 import runpy
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -73,7 +72,7 @@ def test_check_rejects_missing_work_and_cost_overruns():
     ids=["growing", "gru", "list"],
 )
 def test_fresh_brains_with_equal_config_replay_the_population(settings):
-    config = replace(matter_brain_config(hidden_max=2), **settings)
+    config = matter_brain_config(hidden_max=2, **settings)
     first, other, replay = [tree_leaves(random_population(make_brain(config), 2, seed)) for seed in (7, 8, 7)]
     assert all(torch.equal(a, b) for a, b in zip(first, replay, strict=True))
     assert any(not torch.equal(a, b) for a, b in zip(first, other, strict=True))

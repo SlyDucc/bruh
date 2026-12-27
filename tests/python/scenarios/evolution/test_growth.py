@@ -12,6 +12,7 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.config import config_for_genome
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate.structure import add_connection
 from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity, checked_list_metrics
@@ -56,7 +57,9 @@ def _run(path, args):
     return load_archive(path / "population.npz"), changes
 
 
-def test_growth_resume_and_checkpoint_layout(tmp_path):
+def test_growth_resume_and_checkpoint_layout_from_a_zero_layer_genome(tmp_path):
+    config = matter_brain_config(hidden_max=4, residual_layers=0)
+    genome = GrowingBrain(config).init(rng.key(0), None, None)
     args = RunOptions(
         pop=4,
         seed=9,
@@ -68,14 +71,17 @@ def test_growth_resume_and_checkpoint_layout(tmp_path):
         growth_patience=2,
         sparse_synapses=True,
         scale_connections=True,
+        init_genome=save_genome(tmp_path / "initial.npz", genome, config),
     )
     (whole, cfg, _), brains = _run(tmp_path / "whole", args)
-    assert [b.h_max for b in brains] == [4, 6]
+    assert [(b.h_max, b.config.residual_layers) for b in brains] == [(4, 0), (6, 2)]
     (old, old_cfg, meta), _ = _run(tmp_path / "first", replace(args, gens=2))
     assert old_cfg.hidden_max == 4 and meta["capacity_streak"] == 2
-    resume = replace(args, resume_population=tmp_path / "first" / "population.npz")
+    resume = replace(args, init_genome=None, resume_population=tmp_path / "first" / "population.npz")
     (continued, new_cfg, state), _ = _run(tmp_path / "continued", resume)
     assert cfg == new_cfg and cfg.hidden_max == 6 and state["capacity_streak"] == 0
+    assert config_for_genome(cfg, old) == old_cfg
+    assert config_for_genome(old_cfg, continued) == cfg
     assert load_genome(tmp_path / "whole" / "best_genome.npz")[1] == cfg
     assert load_genome(tmp_path / "continued" / "last_genome.npz")[1] == cfg
     for k in whole:
@@ -84,7 +90,38 @@ def test_growth_resume_and_checkpoint_layout(tmp_path):
     assert torch.equal(old["w0"].flip(0)[:, 4:, : brains[0].n_in], whole["w0"][:, 6:, : brains[0].n_in])
     row = json.loads((tmp_path / "continued" / "history.jsonl").read_text())
     assert row["expanded_from"] == 4 and row["hidden_capacity"] == 6
+    assert row["residual_layers"] == 2
     assert row["sparse_slots"] >= row["synapses_max"]
+
+
+def test_restart_after_growth_reproduces_inherited_and_mutated_layers(tmp_path):
+    args = RunOptions(pop=4, seed=9, gens=4, elites=1, mut_std=0.05, eval_every=1, auto_grow=True, growth_patience=1)
+    (whole, cfg, _), _ = _run(tmp_path / "whole", args)
+    (saved, before, _), _ = _run(tmp_path / "first", replace(args, gens=3))
+    resume = replace(args, resume_population=tmp_path / "first" / "population.npz")
+    (continued, after, _), _ = _run(tmp_path / "continued", resume)
+    assert cfg == before == after and cfg.residual_layers == 4
+    assert saved["layer_gate"][-1].count_nonzero() == 4
+    for name in ("layer_gate", "layer_w"):
+        assert torch.equal(continued[name][0], saved[name][-1])
+        assert all(not torch.equal(child, saved[name][-1]) for child in continued[name][1:])
+        assert torch.equal(continued[name], whole[name])
+
+
+def test_each_widening_adds_two_layers():
+    args = RunOptions(pop=2, seed=9, gens=3, elites=1, mut_std=0.05, eval_every=1, auto_grow=True, growth_patience=1)
+    config = matter_brain_config(hidden_max=3)
+    genomes = stage_context(args, GrowingBrain(config), config, None).genomes
+    changes = []
+    capacity = Capacity(args, config, changes.append)
+    for width, layers in [(3, 2), (5, 4), (8, 6)]:
+        genomes = capacity.prepare(genomes)
+        row = dict(hidden_near_cap_frac=1.0, synapses_mean=16)
+        capacity.observe(row)
+        assert (row["hidden_capacity"], row["residual_layers"]) == (width, layers)
+        assert genomes["layer_gate"].shape == (args.pop, layers)
+        assert genomes["layer_w"].shape == (args.pop, layers, width + config.n_outputs, width + config.n_outputs)
+    assert [brain.config.residual_layers for brain in changes] == [4, 6]
 
 
 def test_dip_resets_streak_and_sparse_slots_grow():
@@ -99,6 +136,7 @@ def test_dip_resets_streak_and_sparse_slots_grow():
     assert cap.streak == 1
     g["conn_mask"][1, -1, :32] = 1.0
     cap.prepare(g)
+    assert all(brain.config.residual_layers == 2 for brain in changes)
     assert changes[-1].slots > changes[0].slots
     assert changes[-1].slots >= int(g["conn_mask"].sum(axis=(1, 2)).max())
 

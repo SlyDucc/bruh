@@ -25,7 +25,7 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
     n_in = n_nodes - m
     h_max = m - n_out
 
-    k_h, k_o, k_io, k_sc, k_hrm, k_ret = randomness.split(rng, 6)
+    k_h, k_o, k_io, k_sc, k_hrm, k_ret, k_layer = randomness.split(rng, 7)
     take_h = (
         randomness.bernoulli(k_h, 0.5, (h_max,)) if h_max > 0 else torch.empty(0, dtype=torch.bool, device=rng.device)
     )
@@ -48,7 +48,12 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
     if "hormone_logit_decay" in p1_clean:
         take_hrm = randomness.bernoulli(k_hrm, 0.5, p1_clean["hormone_logit_decay"].shape)
     take_ret = randomness.bernoulli(k_ret, 0.5)
+    layer_masks = {}
+    if "layer_gate" in p1_clean:
+        take_layer = randomness.bernoulli(k_layer, 0.5, p1_clean["layer_gate"].shape)
+        layer_masks = {"layer_gate": take_layer, "layer_w": take_layer[:, None, None]}
 
+    node_keys = ("node_mask", "retain", "oja", "stdp_f", "log_unit", "abcde", "rule_offset")
     scalar_keys = [k for k, v in p1_clean.items() if v.ndim == 0]
     sc_keys = randomness.split(k_sc, max(len(scalar_keys), 1))
     child = {}
@@ -58,15 +63,15 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
         v1, v2 = p1_clean[k], p2_clean[k]
         if k in ("conn_mask", "w0"):
             child[k] = torch.where(take_edge, v2, v1)
-        elif k in ("node_mask", "retain", "oja", "stdp_f", "log_unit"):
-            child[k] = torch.where(take_m, v2, v1)
-        elif k in ("abcde", "rule_offset") or k in _HORMONE_NODE_KEYS:
+        elif k in node_keys or k in _HORMONE_NODE_KEYS:
             child[k] = torch.where(take_m, v2, v1)
         elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
             child[k] = torch.where(take_hrm, v2, v1)
         elif k.startswith("sal_") or (k.startswith("ret_") and v1.ndim > 0):
             # Genes with one value per retina channel stay with the filter of that channel.
             child[k] = torch.where(take_ret, v2, v1)
+        elif k in layer_masks:
+            child[k] = torch.where(layer_masks[k], v2, v1)
         elif v1.ndim == 0:
             coin = randomness.bernoulli(sc_keys[sc_idx], 0.5)
             sc_idx += 1
@@ -89,6 +94,7 @@ def crossover_growing(
 
     - Structural compatibility gate: computes Jaccard overlap of active `conn_mask` entries; if below
       `overlap_min`, falls back to an asexual copy of `p1` so incompatible topologies do not scramble.
+    - Each residual matrix and its gate come from one parent, chosen independently at each depth.
     - Global plasticity/growth scalars: independent uniform 50/50 choice per scalar key.
     - Hidden neurons (`0..H_max-1`): swapped atomically per slot `h` — `node_mask[h]`, `abcde[:, h]`,
       `retain[h]`, `oja[h]`, the entire incoming row `[h, :]`, and the outgoing motor column `[H_max:, n_in + h]`

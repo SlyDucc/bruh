@@ -2,8 +2,8 @@
 
 Fixed shapes for `torch.vmap`: `N_in` inputs (spatial channels through the plastic retina when
 `GROW_RETINA` is on, else flattened, plus scalar senses), `H_max` hidden slots starting inactive, and
-always-active outputs. All computational nodes read the full node vector through one weight matrix and
-update once per step. The masks gate activity, updates, and noise. Each connection uses
+always-active outputs. Optional inherited residual layers transform the recurrent drive within a single
+state update. The masks gate activity, updates, and noise. Each recurrent connection uses
 three-factor Hebbian plasticity with eligibility traces, decay, and Oja shrinkage (see `brains/plasticity.py`
 and the stage helpers in `step.py` and `synapses.py`). Hebbian RigL growth/pruning during life
 sprouts inactive synapses whose causal score `pre * post * M(t)` exceeds `exp(log_theta_grow)` and prunes
@@ -205,6 +205,9 @@ class GrowingBrain:
             "log_prune_thresh": w0.new_full((), math.log(0.02)),
             "log_prune_steps": w0.new_full((), math.log(40.0)),
         }
+        if layers := self.config.residual_layers:
+            params["layer_w"] = torch.diag_embed(w0.new_ones((layers, self.m)))
+            params["layer_gate"] = w0.new_zeros((layers,))
         if self.levels:
             # Unit size of each target neuron: weight = level * unit. `w0` stays the float starting value.
             params["log_unit"] = w0.new_full((self.m,), math.log(UNIT_START))
@@ -320,7 +323,7 @@ class GrowingBrain:
         pc = _update_predictive_coding(
             self, genome, carry, started, retina["x"], state_prev, node_mask, syn["w"], syn["conn_mask"]
         )
-        rec = _recurrent_step(self, retina["x"], state_prev, pc["w"], horm, node_mask, retain, syn, k_n)
+        rec = _recurrent_step(self, genome, retina["x"], state_prev, pc["w"], horm, node_mask, retain, syn, k_n)
 
         # 4. Oja shrinkage and homeostasis, 5. eligibility traces, 6. Stage 3 pruning.
         syn = _apply_oja_homeostasis(

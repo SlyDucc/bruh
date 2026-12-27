@@ -101,6 +101,7 @@ def _init_brain(name: str, seed: int = 3):
         n_outputs=13,
         GROW_HIDDEN_MAX=4,
         GROW_INIT_CONNS=4,
+        GROW_RESIDUAL_LAYERS=0,
         **VARIANTS[name],
     )
     brain = GrowingBrain(cfg)

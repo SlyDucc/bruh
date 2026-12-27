@@ -91,6 +91,7 @@ class BrainConfig:
     mut_del_neuron: float = 0.04
     mut_add_retina: float = 0.04
     mut_del_retina: float = 0.04
+    residual_layers: int = 0
 
     def __post_init__(self):
         if self.brain_io != "matter":
@@ -174,6 +175,7 @@ class BrainConfig:
 
 # Options that change how `GrowingBrain` works, so asking for one with another brain is a mistake.
 _GROWING_ONLY = (
+    "residual_layers",
     "inherit_decay",
     "input_rules",
     "retina_evolve",
@@ -224,4 +226,6 @@ def matter_brain_config(
         retina=True,
     )
     values.update({_FIELDS.get(key, key): value for key, value in overrides.items()})
+    if values.get("architecture", BrainConfig.architecture) == "growing":
+        values.setdefault("residual_layers", 2)
     return BrainConfig(**values)

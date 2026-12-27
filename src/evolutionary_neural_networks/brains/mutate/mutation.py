@@ -39,10 +39,10 @@ def _extra_connections(params, add_key, del_key, p_add, p_del, n_out, n_spatial)
 
 
 def perturb(key, genome: dict, std: float, frozen: tuple[str, ...], limit) -> dict:
-    """Add Gaussian noise in archive order so each gene gets the same draw before and after saving."""
+    """Draw noise in archive order, with residual genes last to preserve the original genes' random streams."""
     if _disabled(std) and limit is None:
         return genome
-    names = [name for name in sorted(genome) if name not in frozen]
+    names = sorted(genome.keys() - frozen, key=lambda name: (name in ("layer_gate", "layer_w"), name))
     keys = randomness.split(key, len(names))
     noise = {name: std * randomness.normal(k, genome[name].shape) for name, k in zip(names, keys, strict=True)}
     scale = 1.0 if limit is None else limit(genome, noise)

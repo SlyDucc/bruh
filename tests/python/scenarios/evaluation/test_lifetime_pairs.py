@@ -177,8 +177,31 @@ def test_first_scores_cover_every_landscape_equally(run_seed):
     assert np.bincount(firsts).tolist() == [2] * 5
 
 
+def test_holdout_uses_the_saved_depth_then_restores_the_last_rollout(setup, monkeypatch):
+    args = _options(grid=(20, 10, 20), agents_per_world=2, holdout_seeds=3, auto_grow=True)
+    ctx = setup[0](args)
+    ctx.args = args
+    earlier = GrowingBrain(matter_brain_config(hidden_max=6, residual_layers=2))
+    last = GrowingBrain(matter_brain_config(hidden_max=9, residual_layers=4))
+    ctx.capacity.rebuild(last)
+    scored = []
+
+    def measure(ctx, genomes, seeds, keys):
+        scored.append((ctx.run[1].config.residual_layers, genomes["layer_gate"].shape[-1]))
+        return None, {}
+
+    monkeypatch.setattr(lifetime, "measure", measure)
+    best = earlier.init(rng.key(1), None, None)
+    result = StageResult({}, {}, 0, last.init(rng.key(2), None, None), best_single=best, best_meta={})
+    lifetime.finalize(ctx, result, None)
+    assert scored == [(4, 4), (2, 2)]
+    assert ctx.brain.config == ctx.run[1].config == last.config
+
+
 def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
-    small, grown = (GrowingBrain(matter_brain_config(hidden_max=size), float_slots=64) for size in (4, 6))
+    small, grown = (
+        GrowingBrain(matter_brain_config(hidden_max=size, residual_layers=0), float_slots=64) for size in (4, 6)
+    )
     ctx = SimpleNamespace(args=_options(agents_per_world=2, holdout_seeds=3), brain=grown)
     rebuilt = []
     ctx.capacity = SimpleNamespace(rebuild=lambda brain: rebuilt.append((brain.config, brain.slots)))

@@ -25,25 +25,30 @@ _capture_lock = Lock()
 
 
 @cache
-def _cuda_policy():
-    """Fuse the repeated weight and eligibility updates while leaving Sim on the calling CUDA stream."""
+def _can_compile_cuda() -> bool:
     if os.getenv("TORCH_COMPILE_DISABLE") == "1" or os.getenv("TORCHDYNAMO_DISABLE") == "1":
-        return brain_actions
+        return False
     includes = [sysconfig.get_path("include"), *os.getenv("CPATH", "").split(os.pathsep)]
     if find_spec("triton") is None or not any(p and (Path(p) / "Python.h").is_file() for p in includes):
         warnings.warn("CUDA brain compilation needs Triton and Python headers. Using eager PyTorch.", stacklevel=2)
-        return brain_actions
+        return False
+    return True
+
+
+@cache
+def _cuda_policy(config: BrainConfig, slots: int, masked: bool):
+    """Keep batch-size recompilations local to each growing brain layout and action mask mode."""
     options = {
         "emulate_precision_casts": True,
         "eager_numerics.division_rounding": True,
         "eager_numerics.disable_ftz": True,
     }
-    return torch.compile(brain_actions, options=options)
+    return torch.compiler.compile(brain_actions, options=options, isolate_recompiles=True)
 
 
 def growing_rollout_backend(device: torch.device) -> str:
     """Name the numerical path requested for batched growing brains in the replay record."""
-    return "inductor" if device.type == "cuda" and _cuda_policy() is not brain_actions else "eager"
+    return "inductor" if device.type == "cuda" and _can_compile_cuda() else "eager"
 
 
 def _growing(brain) -> bool:
@@ -53,7 +58,9 @@ def _growing(brain) -> bool:
 
 def rollout_actions(brain, body, genomes, carry, obs, alive, can_act=None):
     """Use one policy for regular rollouts, paired worlds and the corresponding vision controls."""
-    policy = _cuda_policy() if alive.is_cuda and _growing(brain) else brain_actions
+    policy = brain_actions
+    if alive.is_cuda and _growing(brain) and _can_compile_cuda():
+        policy = _cuda_policy(brain.config, getattr(brain, "slots", 0), can_act is not None)
     return policy(brain, body, genomes, carry, obs, alive, can_act)
 
 
@@ -77,7 +84,7 @@ def _can_replay(state: WorldState, genomes, brain, n_steps: int) -> bool:
         return False
     if not vars(type(brain)).get("supports_cuda_graphs", False) or not _growing(brain):
         return False
-    if _cuda_policy() is brain_actions:
+    if not _can_compile_cuda():
         return False
     with torch.cuda.device(state.tick.device):
         if torch.cuda.is_current_stream_capturing():

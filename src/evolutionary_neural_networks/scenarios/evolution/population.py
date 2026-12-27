@@ -44,6 +44,8 @@ def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None,
     asked = {name: getattr(args, name, None) for name in BRAIN_OPTIONS}
     if genomes is not None and asked["architecture"] not in (None, config.architecture):
         raise ValueError(f"A {config.architecture} genome cannot start a run with a {asked['architecture']} brain")
+    if genomes is None and asked["architecture"] not in (None, "growing"):
+        asked["residual_layers"] = 0
     config = replace(config, **{name: value for name, value in asked.items() if value is not None})
     if genomes is not None and config.input_rules:
         genomes = add_input_rules(genomes)

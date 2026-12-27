@@ -60,7 +60,7 @@ def test_missing_and_corrupt_files(tmp_path: Path) -> None:
 def test_genome_refuses_arrays_that_require_pickling(tmp_path: Path) -> None:
     path = tmp_path / "invalid.npz"
     with pytest.raises(ValueError, match="pickling"):
-        save_genome(path, {"gene": np.array([None], dtype=object)}, matter_brain_config())
+        save_genome(path, {"gene": np.array([None], dtype=object)}, matter_brain_config(residual_layers=0))
     assert not path.exists()
 
 
@@ -99,7 +99,7 @@ def test_parse_args_genome() -> None:
 @pytest.fixture
 def legacy_checkpoint(tmp_path):
     """Write the original sparse metadata without the lifetime switch."""
-    cfg = matter_brain_config(hidden_max=8)
+    cfg = matter_brain_config(hidden_max=8, residual_layers=0)
     genome = _genome(cfg)
     saved = {"GROW_HIDDEN_MAX": 8, "GROW_SOCIAL": True}
     path = tmp_path / "legacy.npz"
@@ -166,10 +166,11 @@ def test_batched_mutation_and_widening_preserve_each_parent() -> None:
     torch.testing.assert_close(batch, tree_stack(parents), rtol=0, atol=0)
 
 
-def test_upgrade_genome_io_grows_hidden_max_preserving_rollout() -> None:
+@pytest.mark.parametrize("depth", [0, 2])
+def test_upgrade_genome_io_grows_hidden_max_preserving_rollout(depth) -> None:
     """Widening a brain with active hidden neurons and hormones preserves logits within float32 tolerance."""
-    old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=12)
-    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=16, GROW_INIT_CONNS=12)
+    old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, hidden_max=4, init_conns=12, residual_layers=depth)
+    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, hidden_max=16, init_conns=12, residual_layers=depth)
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
     genome = _genome(old_cfg)
@@ -181,6 +182,9 @@ def test_upgrade_genome_io_grows_hidden_max_preserving_rollout() -> None:
     genome["hormone_emit"] = 0.2 * randomness.normal(randomness.key(10), genome["hormone_emit"].shape)
     genome["hormone_rec_bias"] = 0.2 * randomness.normal(randomness.key(11), genome["hormone_rec_bias"].shape)
     genome["log_noise"] = torch.as_tensor(-torch.inf, dtype=torch.float32)
+    if depth:
+        genome["layer_w"] = 0.2 * randomness.normal(randomness.key(12), genome["layer_w"].shape)
+        genome["layer_gate"] = torch.tensor([0.75, -0.5])
 
     upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, randomness.key(7))
     assert upgraded["node_mask"].shape == (16 + 14,)

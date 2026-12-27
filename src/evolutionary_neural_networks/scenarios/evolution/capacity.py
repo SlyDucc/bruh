@@ -21,8 +21,12 @@ def checked_list_metrics(genomes, h_max: int, n_out: int, slots: int) -> dict:
 
 
 def widen(genomes, config):
-    """Move outputs and their wiring together, leaving the new hidden slots dormant."""
-    wider = replace(config, hidden_max=max(1, math.ceil(config.hidden_max * 1.5)))
+    """Grow width and depth together, leaving new hidden slots and residual layers dormant."""
+    wider = replace(
+        config,
+        hidden_max=max(1, math.ceil(config.hidden_max * 1.5)),
+        residual_layers=config.residual_layers + 2,
+    )
     key = rng.key(0, device=genomes["node_mask"].device)
     upgrade = torch.vmap(lambda g: upgrade_genome_io(g, config, wider, key))
     return upgrade(genomes), wider
@@ -69,6 +73,7 @@ class Capacity:
         neurons = self.config.hidden_max + self.config.n_outputs
         row.update(
             hidden_capacity=self.config.hidden_max,
+            residual_layers=self.config.residual_layers,
             expanded_from=self.previous if self.previous != self.config.hidden_max else None,
             capacity_streak=self.streak,
             sparse_slots=self.slots,

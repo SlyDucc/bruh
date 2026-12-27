@@ -105,6 +105,14 @@
   "tests/python/scenarios/evaluation/test_stage3_eval.py",
 ]
 0036 = []
+0037 = [
+  "src/evolutionary_neural_networks/brains/io.py", "src/evolutionary_neural_networks/brains/genome_io.py",
+  "src/evolutionary_neural_networks/brains/growing", "src/evolutionary_neural_networks/brains/mutate",
+  "src/evolutionary_neural_networks/scenarios/evolution/capacity.py", "experiments/evolve/stage2.py",
+  "src/evolutionary_neural_networks/scenarios/evaluation/lifetime.py",
+  "tests/python/brains", "tests/python/scenarios/evaluation/test_lifetime_pairs.py",
+  "tests/python/scenarios/evolution/test_growth.py",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

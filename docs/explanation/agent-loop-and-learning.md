@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
+  at: "2026-12-27T06:08:00Z"
 stale_after: "2027-06-27"
 ---
 
@@ -167,7 +167,7 @@ The default brain uses a shared 10 × 2 matrix to read each of 54 spatial cells.
 These 108 visual values and 16 scalar readings give the brain 124 current inputs.
 With the retina off, the brain reads all 540 spatial values and the 16 scalar readings.
 
-Each row of the weight matrix `w` computes the next value of one hidden node or output.
+Each row of the weight matrix `w` computes the drive for one hidden node or output.
 Each column supplies either a current input or a node value from the previous step.
 This lets a node read its own previous value.
 
@@ -180,8 +180,41 @@ This lets a node read its own previous value.
 The 13 outputs give six motion and aim values, one signal, and six scores for the interaction choice.
 The eligibility trace has the same shape as `w`.
 The initial population starts with 16 active input-to-output connections and no active hidden nodes per brain.
-All outputs stay active. Evolution changes `node_mask` and `conn_mask` without resizing the arrays.
-Hebbian learning can change the active weights and the shared retinal weights during a life.
+All outputs stay active. Mutation changes `node_mask` and `conn_mask` within the current capacity.
+Hebbian learning can change the active recurrent weights and the shared retinal weights during a life.
+
+### How the brain grows in depth
+
+A new growing brain starts with two residual layers by default.
+In lifetime runs, `experiments/evolve/stage2.py` uses `--auto-grow` to widen the matrices and add two more layers.
+With 124 sensory inputs and 13 action outputs, the first two expansions give these shapes.
+
+| Hidden slots | Recurrent matrix `w` | Residual layers | Matrix per layer | Total residual weights |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 77 × 201 | 2 | 77 × 77 | 11,858 |
+| 96 | 109 × 233 | 4 | 109 × 109 | 47,524 |
+| 144 | 157 × 281 | 6 | 157 × 157 | 147,894 |
+
+At the first expansion, the 13 output rows and columns move from indices 64 through 76 to indices 96 through 108.
+Both original layers keep the weights between those outputs and the original hidden slots.
+
+The recurrent matrix reads the senses and the previous state.
+Each residual layer reads only the current drive `h` for the hidden slots and outputs.
+With matrix `W` and gate `g`, the layer adds `g * tanh(W @ h)` to `h`.
+The brain masks inactive slots between layers so they cannot relay signals.
+Hormone gain, bias, exploration noise, and the final `tanh` follow the last layer.
+
+`BrainConfig.residual_layers` stores the layer count `L` under `GROW_RESIDUAL_LAYERS` in checkpoints.
+Checkpoints without this field load with zero layers. For `L > 0`, the genome has two top-level arrays.
+With `m` hidden slots and outputs combined, `layer_w` has shape `(L, m, m)` and `layer_gate` has shape `(L,)`.
+
+Each new matrix starts as an identity and its gate starts at zero.
+At fixed width, the zero gate preserves the parent's computation.
+Moving the outputs during expansion can change which noise samples they receive.
+
+Gaussian mutation changes the matrices and gates. Crossover takes each matrix and its gate from the same parent.
+The layers stay fixed during a life and add no recurrent steps or Hebbian updates.
+[Proposed ADR 0037](../adr/0037-grow-residual-layers.md) explains how expansion preserves earlier layers.
 
 ## Other brains for comparison
 
