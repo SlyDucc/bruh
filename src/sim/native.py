@@ -67,6 +67,11 @@ class _Flag(IntFlag):
 
 
 _reference = ContextVar("reference", default=os.environ.get("SIM_BACKEND") == "jax")
+# Read once because JAX caches the flags in each compiled call (test_cpu_replay_in_a_fresh_process).
+_CPU_ROUNDING = os.environ.get("SIM_CPU_ROUNDING", "separate")
+if _CPU_ROUNDING not in ("separate", "fused"):
+    raise ValueError(f"SIM_CPU_ROUNDING must be 'separate' or 'fused', got {_CPU_ROUNDING!r}")
+
 _library = None
 _cuda_library = None
 _tables = ()
@@ -167,16 +172,9 @@ def replay_settings() -> dict:
     }
 
 
-@cache
-def _cpu_fuses_multiply_add() -> bool:
-    """Check the active XLA compiler once. Its target can differ from the host CPU."""
-    with jax.ensure_compile_time_eval():
-        # With a rounded product, -1 + 0.15f * 10 is exactly 0.5. A fused operation gives the next float above it.
-        charge = np.full(16, -1, np.float32)
-        delta = np.full(16, 10, np.float32)
-        probe = jax.jit(lambda q, factor, change: jnp.rint(q + factor * change))
-        result = probe(charge, np.float32(0.15), delta)
-        return bool(np.asarray(result)[0])
+def fused_cpu_replay() -> bool:
+    """Use a single rounding for configurable multiply-adds only on explicit CPU replay."""
+    return _CPU_ROUNDING == "fused" and jax.default_backend() == "cpu" and not using_reference()
 
 
 def enabled(cells, chem, key):
@@ -354,7 +352,7 @@ def _state_flags(cells, column, direct):
         flags |= _Flag.DIRECT
     if jax.config.x64_enabled:
         flags |= _Flag.X64_DRAWS
-    if jax.default_backend() == "cpu" and (jax.config.jax_disable_jit or not _cpu_fuses_multiply_add()):
+    if not fused_cpu_replay():
         flags |= _Flag.SEPARATE_ROUNDING
     return flags
 

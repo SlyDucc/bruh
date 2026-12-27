@@ -33,17 +33,13 @@ def _apply_signal(cells, bodies, cfg, i, x, y, z, logits_i, alive_i, *, prior_co
         bodies = bodies.replace(signal=bodies.signal.at[i].set(stored))
         rate = jnp.float32(cfg.signal_cost)
         strength = jnp.abs(stored).sum(axis=-1)
-        # The native call can split XLA's fused multiply-add. Match the original CPU
-        # rounding for reductions and masked actions (test_vocal_cost_matches_replay).
-        if (
-            (channels > 1 or active is not None)
-            and not native.using_reference()
-            and jax.default_backend() == "cpu"
-            and not jax.config.jax_disable_jit
-            and native._cpu_fuses_multiply_add()
-        ):
+        if native.using_reference():
+            return cells, bodies, prior_cost + rate * strength
+        # Sim uses the arithmetic option for reductions and masked actions (test_vocal_cost_matches_replay).
+        if (channels > 1 or active is not None) and native.fused_cpu_replay():
             return cells, bodies, jax.lax.fma(rate, strength, jnp.float32(prior_cost))
-        return cells, bodies, prior_cost + rate * strength
+        cost, vocal_cost = jax.lax.optimization_barrier((jnp.float32(prior_cost), rate * strength))
+        return cells, bodies, cost + vocal_cost
     signal = logits_i[..., 6]
     cond = alive_i & jnp.bool_(cfg.allow_signal) & (jnp.abs(signal) > 0.2)
     cells = _add_sound(cells, x, y, z, jnp.abs(signal) * jnp.float32(cfg.signal_amp), cond, active=active)

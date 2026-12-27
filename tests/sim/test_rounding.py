@@ -21,7 +21,9 @@ def _charge_ties(fused):
     cells = initial_cells(Config(4, 4, 4), chem)
     metal, water = chem.names.index("metal"), chem.names.index("water")
     pair = (slice(1, 3), 1, 1)
-    material = jnp.full_like(cells.material, chem.names.index("rock")).at[pair].set(jnp.array([metal, water], jnp.uint8))
+    material = (
+        jnp.full_like(cells.material, chem.names.index("rock")).at[pair].set(jnp.array([metal, water], jnp.uint8))
+    )
     cells = cells.replace(material=material)
     expected = chem.names.index("chargedmetal") if fused else metal
 

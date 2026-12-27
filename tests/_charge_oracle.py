@@ -4,12 +4,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from _heat_oracle import heat_result
+from _rounding_oracle import expect_fused, multiply_add
 
 from sim import native
 from sim.step import run_tick
 
 
-def _charge_result(cells, chem, *, fused):
+def charge_result(cells, chem, *, fused):
     """Add each conducting face once and apply equal and opposite deltas to its endpoints."""
     material = np.asarray(cells.material)
     conducts = np.asarray(chem.conducts, bool)[material]
@@ -26,8 +27,7 @@ def _charge_result(cells, chem, *, fused):
 
     factor = min(np.float32(3) * np.float32(chem.tick_s), np.float32(1 / 6))
     # A binary32 coefficient times a six-face integer delta fits exactly in binary64.
-    transfer = delta.astype(np.float64 if fused else np.float32) * factor
-    value = (charge + transfer).astype(np.float32)
+    value = multiply_add(delta, factor, charge, fused=fused)
     rounded = np.clip(np.rint(value), -127, 127).astype(np.int8)
     product = np.asarray(chem.charged_into)[material]
     change = (rounded != 0) & (product >= 0)
@@ -35,15 +35,6 @@ def _charge_result(cells, chem, *, fused):
         material=np.where(change, product, material).astype(np.uint8),
         charge=np.where(change, np.int8(0), rounded),
     ).clear_changed_sites(cells.material)
-
-
-def _native_fuses():
-    """Check ordinary CPU arithmetic independently of the binding's rounding flag."""
-    if jax.default_backend() != "cpu":
-        return False
-    probe = jax.jit(lambda charge, delta: charge + jnp.float32(0.15) * delta)
-    result = float(probe(np.float32(1), np.float32(-10)))
-    return result < -0.5
 
 
 def _archive_fuses(reference, cells, keys, ticks, chem):
@@ -68,11 +59,8 @@ def charge_expectations(chem, passes, reference, cells, keys, ticks):
         with native.reference():
             prefix = jax.vmap(lambda c, k, t: run_tick(c, chem, k, t, passes=passes[:-1]))
             archived_before = jax.jit(prefix)(cells, keys, ticks)
-        if jax.default_backend() == "cpu":
-            native_before = archived_before
-        else:
-            native_before = heat_result(chem, passes[:-1], cells, keys, ticks)
-    expected = _charge_result(native_before, chem, fused=_native_fuses())
+        native_before = heat_result(chem, passes[:-1], cells, keys, ticks)
+    expected = charge_result(native_before, chem, fused=expect_fused())
     archive_fused = _archive_fuses(reference, cells, keys, ticks, chem)
-    archive = _charge_result(archived_before, chem, fused=archive_fused)
+    archive = charge_result(archived_before, chem, fused=archive_fused)
     return expected, archive

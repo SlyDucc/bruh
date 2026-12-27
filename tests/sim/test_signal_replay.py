@@ -3,6 +3,8 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
+from _rounding_oracle import archive_fuses, expect_fused, multiply_add
 
 from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.scripted import RandomAgent
@@ -29,13 +31,49 @@ def test_vocal_cost_matches_replay():
 
         return jax.jit(lambda s, x: jax.lax.scan(advance, s, x))(state, scores)[1]
 
+    def check(result, fused):
+        bodies, food, feedback, acted, costs, _ = result
+        prior = np.full((2, 2), body.life_cost, np.float32)
+        prior[0, 0] += np.float32(body.move_cost)
+        strength = np.abs(scores[:, :, [6, 13]]).sum(axis=-1)
+        expected = multiply_add(body.signal_cost, strength, prior, fused=fused)
+        energy = np.empty_like(expected)
+        before = np.full(2, body.initial_energy, np.float32)
+        for tick in range(2):
+            energy[tick] = before - expected[tick]
+            np.testing.assert_array_equal(feedback[tick], (energy[tick] - before) + expected[tick])
+            before = energy[tick]
+        np.testing.assert_array_equal(costs, expected)
+        np.testing.assert_array_equal(acted.energy, energy)
+        np.testing.assert_array_equal(bodies.energy, energy)
+        np.testing.assert_array_equal(food, 0)
+
     with native.reference():
-        _, expected_food, expected_feedback, _, expected_costs, _ = replay()
-    bodies, food, feedback, acted, costs, _ = replay()
-    np.testing.assert_array_equal(acted.energy, bodies.energy)
-    np.testing.assert_array_equal(costs, expected_costs)
-    np.testing.assert_array_equal(food, expected_food)
-    np.testing.assert_array_equal(feedback, expected_feedback)
+        check(replay(), archive_fuses())
+    check(replay(), expect_fused())
+
+
+@pytest.mark.parametrize(("channels", "parallel"), [(0, False), (1, False), (1, True), (2, True)])
+def test_signal_rounding_matches_the_native_action(channels, parallel):
+    """Only reductions and masked signals use the replay option in the native action."""
+    chem = compile_catalog()
+    body = BodyConfig(initial_energy=1.0, signal_channels=channels, parallel_actions=parallel)
+    cfg = WorldConfig(Config(6, 6, 6), body=body, max_agents=2, physics_ticks=1)
+    state = init_world(cfg, chem, RandomAgent(), jax.random.key(55))
+    scores = np.zeros((2, 13 + max(0, channels - 1)), np.float32)
+    scores[:, 6] = 0.200053
+
+    def step(s, x):
+        return resolve_step(s, x, s.brain_carry, chem, cfg, record_events=True)
+
+    lowered = jax.jit(step).lower(state, scores)
+    assert "@sim_step" in lowered.as_text()
+    after, _, (_, acted, costs, _) = lowered.compile()(state, scores)
+    fused = expect_fused() and (channels > 1 or (channels == 1 and parallel))
+    expected = multiply_add(body.signal_cost, scores[:, 6], body.life_cost, fused=fused)
+    np.testing.assert_array_equal(costs, expected)
+    np.testing.assert_array_equal(acted.energy, np.float32(1.0) - expected)
+    np.testing.assert_array_equal(after.bodies.energy, acted.energy)
 
 
 def _hear(chem, calls, capacity, *, allow_hear=True):
