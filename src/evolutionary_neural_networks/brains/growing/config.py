@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 import operator
+from dataclasses import replace
 
 import torch
 
-from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 
 NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
 GROW_SAMPLE_FLOOR = 0.05  # added to |activity| when drawing candidates, so quiet nodes can still be picked
@@ -189,6 +190,15 @@ def upgrade_genome(params: dict) -> dict:
         out["log_prune_thresh"] = torch.full_like(eta, -torch.inf, dtype=torch.float32)
         out["log_prune_steps"] = torch.full_like(eta, math.log(40.0), dtype=torch.float32)
     return out
+
+
+def config_for_genome(config: BrainConfig, params: dict) -> BrainConfig:
+    """Recover a growing genome's dimensions when it comes from a different generation."""
+    return replace(
+        config,
+        hidden_max=params["node_mask"].shape[-1] - config.n_outputs,
+        residual_layers=params["layer_gate"].shape[-1] if "layer_gate" in params else 0,
+    )
 
 
 def network_size(params: dict, n_out: int = N_ACTIONS) -> tuple[torch.Tensor, torch.Tensor]:

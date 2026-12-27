@@ -82,6 +82,14 @@ def test_effect_limit_follows_a_widened_genome():
     tree_map(np.testing.assert_array_equal, from_old, from_new)
 
 
+def test_effect_limit_shrinks_gate_noise_after_growth():
+    config = matter_brain_config(hidden_max=4, init_conns=100)
+    limit = effect_scale(config, _probe(config), 0.001)
+    grown = matter_brain_config(hidden_max=6, init_conns=100, residual_layers=2)
+    genome = upgrade_genome_io(_genome(config), config, grown, KEY)
+    assert 0 < limit(genome, {"layer_gate": torch.ones(2)}) < 1
+
+
 def test_effect_limit_needs_a_probe():
     with pytest.raises(ValueError, match="probe"):
         growing_mutator(matter_brain_config(), effect=0.1)

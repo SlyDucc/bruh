@@ -78,7 +78,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="classic runs the original single shift and learning-off comparison",
     )
     p.add_argument(
-        "--auto-grow", action="store_true", help="add 50%% hidden slots after 80%% of agents reach 90%% occupancy"
+        "--auto-grow",
+        action="store_true",
+        help="add 50%% more hidden slots and two residual layers after 80%% of agents reach 90%% occupancy",
     )
     p.add_argument("--growth-patience", type=int, default=10, help="consecutive saturated generations before growth")
     p.add_argument(

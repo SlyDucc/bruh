@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from operator import itemgetter
 
 import torch
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.config import config_for_genome
 from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.tensors import tree_map
 
@@ -25,8 +25,7 @@ def effect_scale(config: BrainConfig, probe, target: float):
     """
 
     def brain_of(params):
-        # Auto growth widens the genome during a run, so the width comes from the genome.
-        return GrowingBrain(replace(config, hidden_max=params["node_mask"].shape[-1] - config.n_outputs))
+        return GrowingBrain(config_for_genome(config, params))
 
     return noise_scale(brain_of, probe, target)
 

@@ -6,6 +6,7 @@ from dataclasses import replace
 import numpy as np
 import torch
 
+from evolutionary_neural_networks.brains.growing.config import config_for_genome
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.brains.sequence import memory_off
@@ -201,7 +202,7 @@ def finalize(ctx, result, writer):
     last = ctx.brain
     config = last.config
     if config.architecture == "growing":
-        config = replace(config, hidden_max=result.best_single["node_mask"].shape[-1] - config.n_outputs)
+        config = config_for_genome(config, result.best_single)
     best = make_brain(config, float_slots=result.best_meta.get("float_slots", 0))
     changed = (best.config, best.slots) != (last.config, last.slots)
     if changed:  # The brain grew after this checkpoint.
@@ -243,7 +244,8 @@ def build_summary(ctx, result, started):
 def format_row(row):
     growth = ""
     if "hidden_capacity" in row:
-        growth = f" hidden={row['hidden_mean']:.1f}/{row['hidden_capacity']} slots={row['sparse_slots']}"
+        growth = f" hidden={row['hidden_mean']:.1f}/{row['hidden_capacity']}"
+        growth += f" layers={row['residual_layers']} slots={row['sparse_slots']}"
     return (
         f"gen {row['gen']} memory={row['memory_score']:.3f} forage={row['forage_alive_frac']:.3f}"
         f" coverage={row['paired_coverage']:.3f} fitness={row['fitness_mean']:.3f}{growth}"
