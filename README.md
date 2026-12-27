@@ -46,6 +46,10 @@ The [replay tests](tests/sim) check the state, the actions, and the sensors.
 They compare a full native step with separate action, physics, and body updates.
 Run the same world alone and in a batch to check that other worlds cannot change its state.
 
+By default, Sim rounds the product to `float32` before addition on both devices.
+To replay a CPU run that used fused arithmetic, set `SIM_CPU_ROUNDING=fused` before starting Python.
+The [replay record](docs/how-to/run-matter-evolution-stages.md#read-the-result-files) gives the checkpoint setting.
+
 To use a local Sim checkout, add these options to the install command.
 Replace `/path/to/sim` with the full path to the checkout.
 

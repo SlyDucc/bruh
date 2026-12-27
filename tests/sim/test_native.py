@@ -7,9 +7,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from _charge_oracle import charge_expectations
-from _column_oracle import column_motion
+from _charge_oracle import charge_expectations, charge_result
+from _column_oracle import column_motion, column_pressure
 from _heat_oracle import heat_result
+from _rounding_oracle import archive_fuses, expect_fused
 from _sim_replay import SPLIT_PASSES
 
 from sim.cells import Config, initial_cells
@@ -219,7 +220,13 @@ def test_nested_batches_and_catalog(chem):
 
     args = keys, jnp.array([0.01, 0.05], dtype=jnp.float32)
     candidate, reference = paired(jax.vmap(jax.vmap(simulate, (0, None))), *args)
-    compare(candidate(*args), reference(*args), "seed=2 nested batch with per-world chemistry")
+
+    def expected(fused):
+        rows = [charge_result(cells, chem.replace(tick_s=dt), fused=fused) for dt in args[1]]
+        return jax.tree.map(lambda *xs: np.repeat(np.stack(xs)[:, None], keys.shape[1], axis=1), *rows)
+
+    compare(candidate(*args), expected(expect_fused()), "seed=2 nested batch with per-world chemistry")
+    compare(reference(*args), expected(archive_fuses()), "seed=2 archive with per-world chemistry")
 
 
 @pytest.mark.parametrize(("steps", "saturation"), [(0, 0.8), (1, 1.25), (12, 0.35)])
@@ -311,9 +318,6 @@ def test_heat_and_charge_rounding(chem):
             context = f"seed=47 index={index} passes={len(passes)}"
             if passes[-1] is DEFAULT_PASSES[5]:
                 expected, archived = charge_expectations(chem, passes, reference, *args)
-            elif jax.default_backend() == "cpu":
-                compare(candidate(*args), reference(*args), context)
-                continue
             else:
                 expected = heat_result(chem, passes, *args)
                 archived = heat_result(chem, passes, *args, archived=True)
@@ -377,7 +381,8 @@ def test_column_history(chem):
     inputs = world(chem)
     start, reference_start = paired(lambda c: initial_column_flow(c, chem), inputs)
     motion = start(inputs)
-    compare(motion, reference_start(inputs), "seed=85 initial column")
+    expected = reference_start(inputs).replace(pressure_pa=column_pressure(inputs, chem))
+    compare(motion, expected, "seed=85 initial column")
     rng = np.random.default_rng(843)
     shape = motion.velocity_m_s.shape
     motion = motion.replace(
@@ -390,8 +395,8 @@ def test_column_history(chem):
 
     candidate, reference = paired(step, inputs, motion)
     for t in range(8):
-        expected, archived = reference(inputs, motion)
-        previous = column_motion(inputs, chem, motion, archived)
+        expected, _ = reference(inputs, motion)
+        previous = column_motion(inputs, chem, motion, expected)
         inputs, motion = candidate(inputs, motion)
         compare(inputs, expected, f"seed=843 column tick={t}")
         compare(motion, previous, f"seed=843 column tick={t}")
@@ -426,7 +431,7 @@ def test_column_pressure_support(chem):
     compare(moved, before, f"seed={seed} before column")
     assert expected[1].velocity_m_s.ravel()[46] < 0
     assert actual[1].velocity_m_s.ravel()[46] < 0
-    expected = expected[0], column_motion(before, chem, motion, expected[1])
+    expected = expected[0], column_motion(before, chem, motion, expected[0])
     for a, b in zip(actual, expected, strict=True):
         compare(a, b, f"seed={seed} column gas head")
 

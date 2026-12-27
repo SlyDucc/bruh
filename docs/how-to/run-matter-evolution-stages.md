@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-27T00:29:25Z"
+  at: "2026-12-27T01:03:57Z"
 stale_after: "2027-06-15"
 ---
 
@@ -431,9 +431,17 @@ The Sim revision comes from its Git checkout at build configuration time. A miss
 Registration alone cannot tell you which calls used a library.
 
 The `multiply_add` field gives the default for native operations that use the arithmetic option.
-Body temperature and thermal damage use separate rounding on both devices.
+By default, the CPU and CUDA round the product to `float32` before addition.
+This can change charge, heat, fluid motion, wet material colors and vocal costs in older CPU replays.
+
+To request the older fused CPU arithmetic, set `SIM_CPU_ROUNDING=fused` before you start Python.
+Use `SIM_CPU_ROUNDING=separate` or unset the variable for the default.
+Sim reads the option at import time. The option applies with JIT on or off.
+CUDA always uses separate rounding for these operations.
+Body temperature and thermal damage always use separate rounding on both devices.
+
 When you resume a population, the runner warns about different settings and continues.
-For older archives without a record, use the original environment if you have it.
+For exact replay of an older archive, keep the original code, library and environment.
 
 To watch a run, start the viewer from the same checkout and open **Training**.
 See [Training controls](../reference/http-apis.md#training-controls).

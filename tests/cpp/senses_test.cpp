@@ -256,9 +256,10 @@ bool buffers() {
   return std::ranges::all_of(std::span(f.spatial).first(kSpatial), [](float value) { return value == 0.f; });
 }
 
-// FNV-1a over the three JAX 0.12.1 CPU sense_all outputs in row-major order.
-uint64_t replay(bool rays, int worlds) {
+// FNV-1a over spatial, scalar and aim readings in row-major order.
+uint64_t replay(bool rays, int worlds, bool fused = false) {
   Fixture f(worlds);
+  if (fused) f.env.chem.contract = true;
   for (int i = 0; i < kSites; ++i) {
     f.cells.material[i] = i % 13 == 0 ? 1 : (i % 7 == 0 ? 2 : 0);
     f.cells.moisture[i] = static_cast<uint8_t>(i);
@@ -301,8 +302,14 @@ int main() {
     return 1;
   }
   for (int worlds : {1, 2}) {
-    if (replay(false, worlds) != 0x8a3c7f9430693fd6ULL || replay(true, worlds) != 0x43d1436340fc001cULL) {
-      std::cerr << "JAX sensor replay failed for batch size " << worlds << '\n';
+    // JAX sense_all with 256 precomputed float32 shades (test_wet_soil_color_uses_the_same_rounding_as_physics).
+    if (replay(false, worlds) != 0x7196889a68a77836ULL || replay(true, worlds) != 0xf965077bdc8b4acdULL) {
+      std::cerr << "Separate sensor replay failed for batch size " << worlds << '\n';
+      return 1;
+    }
+    // Original JAX 0.12.1 CPU replay with fused wetness arithmetic.
+    if (replay(false, worlds, true) != 0x8a3c7f9430693fd6ULL || replay(true, worlds, true) != 0x43d1436340fc001cULL) {
+      std::cerr << "Fused sensor replay failed for batch size " << worlds << '\n';
       return 1;
     }
   }

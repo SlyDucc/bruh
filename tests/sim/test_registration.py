@@ -106,11 +106,8 @@ def test_unregistered_device_has_no_native_policy(monkeypatch):
     assert native.replay_settings() == {"libraries": {}, "reference": False, "multiply_add": None}
 
 
-@pytest.mark.skipif(jax.default_backend() != "cpu", reason="CPU tracing policy")
-@pytest.mark.parametrize("fuses", [False, True])
-def test_replay_describes_the_cpu_option_actually_sent_to_sim(monkeypatch, fuses):
-    monkeypatch.setattr(native, "_cpu_fuses_multiply_add", lambda: fuses)
-    with jax.disable_jit(False):
-        assert native.replay_settings()["multiply_add"] == ("fused" if fuses else "separate")
-    with jax.disable_jit():
-        assert native.replay_settings()["multiply_add"] == "separate"
+@pytest.mark.skipif(jax.default_backend() != "gpu", reason="CUDA tracing policy")
+def test_cpu_replay_request_leaves_cuda_rounding_unchanged(monkeypatch):
+    monkeypatch.setattr(native, "_CPU_ROUNDING", "fused")
+    assert native.replay_settings()["multiply_add"] == "separate"
+    assert not native.fused_cpu_replay()
