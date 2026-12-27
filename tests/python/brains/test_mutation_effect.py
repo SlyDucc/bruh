@@ -83,7 +83,7 @@ def test_effect_limit_follows_a_widened_genome():
 
 
 def test_effect_limit_shrinks_gate_noise_after_growth():
-    config = matter_brain_config(hidden_max=4, init_conns=100)
+    config = matter_brain_config(hidden_max=4, init_conns=100, residual_layers=0)
     limit = effect_scale(config, _probe(config), 0.001)
     grown = matter_brain_config(hidden_max=6, init_conns=100, residual_layers=2)
     genome = upgrade_genome_io(_genome(config), config, grown, KEY)

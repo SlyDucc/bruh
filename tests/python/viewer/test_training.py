@@ -79,7 +79,8 @@ def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
     args = Namespace(out_dir=tmp_path, no_write=False, grid=[8, 8, 8], seed=4, gens=10, seeds=2, fluid_flow=True)
     writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
-    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
+    config = matter_brain_config(residual_layers=0)
+    writer.save_checkpoint({"weights": np.ones(1)}, config, {"gen": 0})
     writer.append_row({"gen": 1, "fitness_best": 2.5})
     with writer.history.open("a") as stream:
         stream.write('{"gen":2')
@@ -89,7 +90,7 @@ def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
     assert item["options"]["grid"] == args.grid
     monkeypatch.setattr(result_writer, "save_genome", Mock(side_effect=InterruptedError))
     with pytest.raises(InterruptedError):
-        writer.save_checkpoint({}, matter_brain_config(), {"gen": 2})
+        writer.save_checkpoint({}, config, {"gen": 2})
     assert runs.discover([tmp_path])[str(tmp_path)] == item
 
 
@@ -260,7 +261,7 @@ def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
     args = Namespace(out_dir=folder, no_write=False, grid=[8, 8, 8], seed=1, gens=4, seeds=2, fluid_flow=False)
     writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
-    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
+    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(residual_layers=0), {"gen": 0})
     catalog = manager.catalog()
     assert list(catalog) == [str(folder)] and catalog[str(folder)]["state"] == "running"
     assert manager.cancel(str(folder))["state"] == "stopping"

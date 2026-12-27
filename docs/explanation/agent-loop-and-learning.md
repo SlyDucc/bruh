@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
+  at: "2026-12-27T06:08:00Z"
 stale_after: "2027-06-27"
 ---
 
@@ -185,18 +185,18 @@ Hebbian learning can change the active recurrent weights and the shared retinal 
 
 ### How the brain grows in depth
 
-In lifetime runs, `experiments/evolve/stage2.py` adds two residual layers each time `--auto-grow` widens the brain.
+A new growing brain starts with two residual layers by default.
+In lifetime runs, `experiments/evolve/stage2.py` uses `--auto-grow` to widen the matrices and add two more layers.
 With 124 sensory inputs and 13 action outputs, the first two expansions give these shapes.
 
-| Hidden slots | Recurrent matrix `w` | Residual layers | Matrix per layer |
-| ---: | ---: | ---: | ---: |
-| 64 | 77 × 201 | 0 | None |
-| 96 | 109 × 233 | 2 | 109 × 109 |
-| 144 | 157 × 281 | 4 | 157 × 157 |
+| Hidden slots | Recurrent matrix `w` | Residual layers | Matrix per layer | Total residual weights |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 77 × 201 | 2 | 77 × 77 | 11,858 |
+| 96 | 109 × 233 | 4 | 109 × 109 | 47,524 |
+| 144 | 157 × 281 | 6 | 157 × 157 | 147,894 |
 
-The first pair adds 23,762 weights and two gates per genome.
-At the next expansion, the 13 output rows and columns move from indices 96 through 108 to indices 144 through 156.
-Both earlier layers keep the weights between those outputs and the original hidden slots.
+At the first expansion, the 13 output rows and columns move from indices 64 through 76 to indices 96 through 108.
+Both original layers keep the weights between those outputs and the original hidden slots.
 
 The recurrent matrix reads the senses and the previous state.
 Each residual layer reads only the current drive `h` for the hidden slots and outputs.
@@ -205,7 +205,7 @@ The brain masks inactive slots between layers so they cannot relay signals.
 Hormone gain, bias, exploration noise, and the final `tanh` follow the last layer.
 
 `BrainConfig.residual_layers` stores the layer count `L` under `GROW_RESIDUAL_LAYERS` in checkpoints.
-Older genomes default to zero layers. For `L > 0`, the genome has two top-level arrays.
+Checkpoints without this field load with zero layers. For `L > 0`, the genome has two top-level arrays.
 With `m` hidden slots and outputs combined, `layer_w` has shape `(L, m, m)` and `layer_gate` has shape `(L,)`.
 
 Each new matrix starts as an identity and its gate starts at zero.

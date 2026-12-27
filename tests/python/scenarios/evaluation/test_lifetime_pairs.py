@@ -199,7 +199,9 @@ def test_holdout_uses_the_saved_depth_then_restores_the_last_rollout(setup, monk
 
 
 def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
-    small, grown = (GrowingBrain(matter_brain_config(hidden_max=size), float_slots=64) for size in (4, 6))
+    small, grown = (
+        GrowingBrain(matter_brain_config(hidden_max=size, residual_layers=0), float_slots=64) for size in (4, 6)
+    )
     ctx = SimpleNamespace(args=_options(agents_per_world=2, holdout_seeds=3), brain=grown)
     rebuilt = []
     ctx.capacity = SimpleNamespace(rebuild=lambda brain: rebuilt.append((brain.config, brain.slots)))

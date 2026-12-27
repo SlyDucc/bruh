@@ -32,9 +32,13 @@ The matter world reads brain settings from `matter_brain_config`.
 `BrainConfig` in `brains/io.py` is a frozen dataclass that holds every brain setting.
 `GrowingBrain` in `brains/growing/brain.py` takes one `BrainConfig`.
 A field that you leave out uses the `BrainConfig` default.
+`BrainConfig.from_dict` and `to_dict` map the fields to the saved keys.
+
 `matter_brain_config` in `brains/io.py` builds the matter settings.
 It accepts the saved keys as overrides, so older experiment scripts still work.
-`BrainConfig.from_dict` and `to_dict` map the fields to the saved keys.
+New growing brains start with two
+[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth).
+Comparison brains and checkpoints that predate residual layers use zero.
 
 <!-- generated:begin brain-config -->
 
@@ -65,7 +69,7 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
 | `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | Chance per child to add one retina channel |
 | `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | Chance per child to delete one retina channel |
-| `residual_layers` | `GROW_RESIDUAL_LAYERS` | 0 | 0 | Number of gated residual layers in each decision |
+| `residual_layers` | `GROW_RESIDUAL_LAYERS` | 2 | 0 | Number of gated residual layers in each decision |
 
 <!-- generated:end brain-config -->
 

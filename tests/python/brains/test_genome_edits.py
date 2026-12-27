@@ -307,6 +307,8 @@ def test_widening_moves_every_gene_of_the_outputs():
         elif name in ("w0", "conn_mask"):
             np.testing.assert_array_equal(child[name][np.ix_(nodes, sources)], gene, err_msg=name)
             assert np.count_nonzero(child[name]) == np.count_nonzero(gene)
+        elif name == "layer_w":
+            np.testing.assert_array_equal(child[name][:, nodes[:, None], nodes], gene, err_msg=name)
         else:
             np.testing.assert_array_equal(child[name], gene, err_msg=name)
 
@@ -350,7 +352,7 @@ def test_widening_refuses_layouts_that_would_rewire_the_senses(base, change, mes
 
 
 def test_nested_leaves_empty_files_and_populations(tmp_path):
-    config = _config()
+    config = _config(residual_layers=0)
     nested = {"w0": np.ones(2), "syn": {"src": np.arange(3), "dst": np.arange(4)}}
     loaded = load_genome(save_genome(tmp_path / "nested.npz", nested, config))[0]
     tree_map(np.testing.assert_array_equal, loaded, nested)

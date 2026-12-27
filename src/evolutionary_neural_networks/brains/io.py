@@ -226,4 +226,6 @@ def matter_brain_config(
         retina=True,
     )
     values.update({_FIELDS.get(key, key): value for key, value in overrides.items()})
+    if values.get("architecture", BrainConfig.architecture) == "growing":
+        values.setdefault("residual_layers", 2)
     return BrainConfig(**values)

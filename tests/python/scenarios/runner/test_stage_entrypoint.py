@@ -51,7 +51,7 @@ def _synthetic_spec():
     def setup(args):
         return SimpleNamespace(
             args=args,
-            brain_cfg=matter_brain_config(),
+            brain_cfg=matter_brain_config(residual_layers=0),
             mutate=None,
             genomes={"node_mask": torch.ones((1, 2)), "conn_mask": torch.ones((1, 2, 3))},
             h_max=1,
@@ -94,7 +94,7 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     assert summary["seed"] == 7 and summary["best_gen"] == 0
     assert summary["manifest"]["commit"] == "abc"
     assert summary["manifest"]["config"]["arguments"]["seed"] == 7
-    assert summary["manifest"]["config"]["brain"] == matter_brain_config().to_dict()
+    assert summary["manifest"]["config"]["brain"] == matter_brain_config(residual_layers=0).to_dict()
 
     with pytest.raises(FileExistsError, match="--out-dir"):
         run_stage(spec, ["--out-dir", str(run_dir), "--seed", "8"])
@@ -117,7 +117,7 @@ def test_brain_option_flags_reach_the_run_options(name, option):
 @pytest.mark.parametrize(("asked", "recorded"), [(None, True), (False, False), (True, True)])
 def test_records_hold_the_brain_options_in_use(tmp_path, monkeypatch, option, asked, recorded):
     monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: {})
-    config = matter_brain_config(hidden_max=1, **{option: True})
+    config = matter_brain_config(hidden_max=1, residual_layers=0, **{option: True})
     start = save_genome(tmp_path / "start.npz", {"w0": torch.zeros(1), "node_mask": torch.ones(14)}, config)
     parse, spec = _synthetic_spec()
     args = parse(["--out-dir", str(tmp_path / "run")])

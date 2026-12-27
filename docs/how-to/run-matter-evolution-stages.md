@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
+  at: "2026-12-27T06:08:00Z"
 stale_after: "2027-06-27"
 ---
 
@@ -311,13 +311,17 @@ The lifetime task keeps learning on and reports `stage2_pass` as `null`.
 Use `--curriculum classic` for the original single change and its learning-off comparison.
 Only that task uses `--pre-weight` and `--survival-weight` in Stage 2.
 
+A new `growing` brain starts with 64 hidden slots and two
+[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth) by default.
+Each layer starts with an identity matrix and a zero gate, even without `--auto-grow`.
+
 For a Stage 2 lifetime run, you can add these options separately or together.
 
 - `--auto-grow` increases hidden neuron capacity by 50% when at least 80% of agents use at least 90% of their slots
   for 10 consecutive generations. Set `--growth-patience` to change the generation count.
-  The next generation gets the extra slots and two
-  [residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth).
-  New slots stay inactive until mutation adds neurons. Each new layer starts with a zero gate.
+  The next generation gets the extra slots and two more layers.
+  The first expansion from the default gives 96 slots and four layers.
+  New slots stay inactive until mutation adds neurons.
 - `--scale-connections` increases connection mutations when more than 64 hidden neurons are active.
   At 96 active neurons, a child gets a second addition and deletion trial at half the usual probabilities.
   At 128, both trials use the full probabilities.
@@ -329,7 +333,8 @@ In `history.jsonl`, check `hidden_capacity` and `residual_layers` for the width 
 After growth, `expanded_from` gives the previous width.
 The field `capacity_streak` counts consecutive generations that meet the occupancy threshold.
 Use the same options with `--resume-population` to keep the growth counter.
-If you resume an older population with `--auto-grow`, it gets its first pair of layers at the next expansion.
+Populations that predate residual layers resume with zero layers.
+With `--auto-grow`, they get their first pair at the next expansion.
 
 Check `sparse_slots`, `synapse_density`, and `generation_s` as the brain grows.
 Residual layers stay dense even with `--sparse-synapses`. Large networks can exhaust device memory.

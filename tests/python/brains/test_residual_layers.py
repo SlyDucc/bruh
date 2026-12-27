@@ -12,7 +12,7 @@ from evolutionary_neural_networks.tensors import tree_stack
 
 
 def test_residual_layer_config_round_trip_and_legacy_default():
-    config = matter_brain_config(GROW_RESIDUAL_LAYERS=2)
+    config = matter_brain_config()
     saved = config.to_dict()
     assert config.residual_layers == saved["GROW_RESIDUAL_LAYERS"] == 2
     assert BrainConfig.from_dict(saved) == config
@@ -26,10 +26,18 @@ def test_residual_layer_config_round_trip_and_legacy_default():
         replace(config, architecture="gru")
 
 
+def test_matter_layer_defaults_respect_architecture_and_explicit_depth():
+    assert matter_brain_config(GROW_ARCHITECTURE="gru").residual_layers == 0
+    assert matter_brain_config(GROW_RESIDUAL_LAYERS=0).residual_layers == 0
+    assert matter_brain_config(residual_layers=3).residual_layers == 3
+    with pytest.raises(ValueError):
+        matter_brain_config(architecture="gru", residual_layers=2)
+
+
 def test_closed_layers_preserve_genes_actions_and_learning():
     config = matter_brain_config(hidden_max=3, n_outputs=2)
-    base = GrowingBrain(config)
-    layered = GrowingBrain(replace(config, residual_layers=2))
+    base = GrowingBrain(replace(config, residual_layers=0))
+    layered = GrowingBrain(config)
     key = randomness.key(31)
     obs = BrainObs.zeros(config)
     obs = obs.replace(spatial=torch.ones_like(obs.spatial), scalar=torch.ones_like(obs.scalar))

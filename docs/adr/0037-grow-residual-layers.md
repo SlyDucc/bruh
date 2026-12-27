@@ -1,14 +1,14 @@
 ---
 type: ADR
 title: "0037: Grow two residual layers with each increase in width"
-description: "Adds two gated layers to the growing brain each time Stage 2 increases its hidden capacity."
+description: "Starts the growing brain with two residual layers and adds two each time Stage 2 increases its width."
 status: proposed
 tags:
   - architecture
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-27T05:36:00Z"
+  at: "2026-12-27T06:08:00Z"
 sources:
   - id: design-issue
     title: "Design issue 451"
@@ -25,14 +25,17 @@ stale_after: "2027-06-27"
 
 [Issue 451](https://github.com/SlyDucc/bruh/issues/451) records the original question
 `could two indentity matrices be added once the brain gets big enough`.
+The follow-up request was `also default to 2 layers so it can stay even`.
 
 More hidden slots give the brain more values to remember.
 The goal is to let evolution add transformations within one decision without changing how often the brain learns.
 
 ## Decision
 
-In Stage 2 lifetime runs, append two residual layers each time `--auto-grow` widens the growing brain.
-Keep the same occupancy threshold and patience. Start with zero layers by default.
+Start new growing brains in matter mode with two residual layers by default.
+Keep explicit layer counts. Load checkpoints that predate residual layers with zero layers.
+In Stage 2 lifetime runs, append two layers each time `--auto-grow` widens the growing brain.
+Keep the same occupancy threshold and patience.
 
 Each new layer has its own identity matrix `W` and a scalar gate `g` that starts at zero.
 Apply `h = h + g * tanh(W @ h)` to the recurrent drive in layer order.
