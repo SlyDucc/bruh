@@ -22,40 +22,55 @@ def _options(**changes):
 
 @pytest.fixture
 def paired(monkeypatch):
-    """Return a context whose rollout reports its inputs: genome + 100 * first rule + 1000 * second start."""
+    """Record each rollout batch and encode its seed, schedule and genome in the choices."""
     plans = {
-        3: (np.array([0, 1]), np.array([True, False]), np.zeros((2, 2, 3))),
-        5: (np.array([0, 2]), np.array([False, False]), np.zeros((2, 2, 3))),
+        3: (np.array([0, 1]), np.array([True, False]), np.full((2, 2, 3), 3)),
+        5: (np.array([0, 2]), np.array([False, False]), np.full((2, 2, 3), 5)),
     }
     monkeypatch.setattr(lifetime, "build_stage2_cells", lambda grid, chem, seed, agents: ({"seed": seed}, np.zeros(3)))
     monkeypatch.setattr(lifetime, "build_batched_states", lambda *args: jnp.repeat(args[3]["seed"], args[6]))
     monkeypatch.setattr(lifetime, "schedule", lambda seed, periods, steps: plans[seed])
     alive = np.ones((2 * len(SEEDS) * GROUPS, AGENTS), bool)
+    batches = []
 
     def run(states, genomes, starts, rules, colors):
+        offset = sum(len(batch[0]) for batch in batches)
+        batches.append((states, genomes, starts, rules, colors))
         np.testing.assert_array_equal(starts[:, 1], np.where(states == 3, 1, 2))
+        np.testing.assert_array_equal(colors[:, 0, 0, 0], states)
         value = genomes + 100 * rules[:, :1] + 1000 * starts[:, 1:] + 10_000 * states[:, None]
-        return jnp.repeat(value[:, None], STEPS, axis=1), alive
+        return value[:, None] + jnp.arange(STEPS)[:, None], alive[offset : offset + len(states)]
 
     args = _options(steps=STEPS, agents_per_world=AGENTS, color_periods=2)
-    return SimpleNamespace(args=args, cfg=SimpleNamespace(grid=None), chem=None, brain=None, run=run), alive
+    ctx = SimpleNamespace(args=args, cfg=SimpleNamespace(grid=None), chem=None, brain=None, run=run)
+    return ctx, alive, batches
 
 
-def test_pairs_differ_only_in_the_hidden_rule(paired):
-    ctx, _alive = paired
+@pytest.mark.parametrize(("limit", "widths"), [(128, [12]), (8, [8, 4])])
+def test_pairs_differ_only_in_the_hidden_rule(paired, monkeypatch, limit, widths):
+    ctx, _alive, batches = paired
+    monkeypatch.setattr(lifetime, "MAX_WORLDS", limit)
     genomes = np.arange(GROUPS * AGENTS).reshape(GROUPS, AGENTS)
     choices, starts = lifetime.paired_choices(ctx, genomes, SEEDS, [jnp.zeros(2)] * 2)
+    assert [len(batch[0]) for batch in batches] == widths
+    for states, genes, boundaries, rules, colors in batches:
+        for values in (states, genes, boundaries, colors):
+            np.testing.assert_array_equal(*np.split(values, 2))
+        first, second = np.split(rules, 2)
+        np.testing.assert_array_equal(first, ~second)
     np.testing.assert_array_equal(starts, [[0, 1], [0, 2]])
     assert choices.shape == (2, 2, GROUPS, STEPS, AGENTS)
     for rule_set, first_rules in enumerate(([1, 0], [0, 1])):
         for index, seed in enumerate(SEEDS):
             expected = genomes + 100 * first_rules[index] + 1000 * (index + 1) + 10_000 * seed
-            np.testing.assert_array_equal(choices[rule_set, index], np.repeat(expected[:, None], STEPS, axis=1))
+            np.testing.assert_array_equal(choices[rule_set, index], expected[:, None] + np.arange(STEPS)[:, None])
 
 
-def test_a_lost_agent_stops_the_run(paired):
-    ctx, alive = paired
-    alive[4, 1] = False
+@pytest.mark.parametrize("lost_row", [0, 4, 8, 10], ids=["full", "full-inverted", "tail", "tail-inverted"])
+def test_a_lost_agent_stops_the_run(paired, monkeypatch, lost_row):
+    ctx, alive, _batches = paired
+    monkeypatch.setattr(lifetime, "MAX_WORLDS", 8)
+    alive[lost_row, 1] = False
     with pytest.raises(RuntimeError, match="lost an agent"):
         lifetime.paired_choices(ctx, np.zeros((GROUPS, AGENTS)), SEEDS, [jnp.zeros(2)] * 2)
 
