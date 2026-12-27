@@ -1,27 +1,20 @@
 """Tests for limited vision occlusion, line of sight, and turning reveal."""
 
 import math
+from itertools import product
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
-from _senses_helpers import CFG, NEAR_AHEAD, _bodies, _los_probe_scenes, _lv_sense, _lv_world, _mid
+import torch
+from _bodies_helpers import CFG, NEAR_AHEAD, _bodies, _cells, _los_probe_scenes, _lv_sense, _lv_world, _mid
 
-from evolutionary_neural_networks.matter.agents.senses import sense_all
+from evolutionary_neural_networks.matter.agents import los, sense_all
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-
-pytestmark = pytest.mark.xdist_group("passes")
-
-
-@pytest.fixture(scope="module")
-def sense_los(chem: Chemistry):
-    """Return sense_all jitted once for the 12-cube LOS scenes (containing grid)."""
-    return jax.jit(lambda c, b: sense_all(c, b, chem, CFG))
+from evolutionary_neural_networks.tensors import tree_stack, updated
 
 
-def test_limited_vision_wall_occludes_fruit(chem: Chemistry, canonical_pass_jits) -> None:
+def test_limited_vision_wall_occludes_fruit(chem: Chemistry) -> None:
     """A rock between eye and fruit hides visual channels only.
 
     Odor and sound set behind the rock pass through unchanged, a
@@ -29,23 +22,21 @@ def test_limited_vision_wall_occludes_fruit(chem: Chemistry, canonical_pass_jits
     behind glass keeps it.
     """
     rock_wall = {(10, 3, 8): "rock", (11, 3, 8): "fruit"}
-    absent = _lv_sense(chem, {(10, 3, 8): "rock"}, runner=canonical_pass_jits["sense_all"])
-    occluded = _lv_sense(chem, rock_wall, runner=canonical_pass_jits["sense_all"])
+    absent = _lv_sense(chem, {(10, 3, 8): "rock"})
+    occluded = _lv_sense(chem, rock_wall)
     far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding both wall and fruit cells
     for ch in (0, 1, 2, 3, 4, 6):
         np.testing.assert_allclose(
             np.asarray(occluded[0][0, far_idx, ch]), np.asarray(absent[0][0, far_idx, ch]), atol=1e-6
         )
-    glass_wall = _lv_sense(chem, {(10, 3, 8): "glass", (11, 3, 8): "fruit"}, runner=canonical_pass_jits["sense_all"])
+    glass_wall = _lv_sense(chem, {(10, 3, 8): "glass", (11, 3, 8): "fruit"})
     assert float(np.asarray(glass_wall[0][0, far_idx, 0])) != float(np.asarray(absent[0][0, far_idx, 0]))
 
     def with_signals(edits, bodies):
         cells = _lv_world(chem, edits)
-        cells = cells.replace(
-            odor=cells.odor.at[5, 1, 4].set(jnp.bfloat16(3.0)),
-            sound=cells.sound.at[5, 1, 4].set(jnp.bfloat16(3.0)),
-        )
-        return np.asarray(canonical_pass_jits["sense_all"](cells, bodies)[0][0])
+        cells.odor[5, 1, 4] = 3.0
+        cells.sound[5, 1, 4] = 3.0
+        return np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])
 
     one_body = _bodies([(8, 3, 8)], facing=[0])
     rock_sig = with_signals({(10, 3, 8): "rock", (11, 3, 8): "fruit"}, one_body)
@@ -60,33 +51,31 @@ def test_limited_vision_wall_occludes_fruit(chem: Chemistry, canonical_pass_jits
     assert float(glass_pres[far_idx, 9]) != 0.0
 
 
-def test_los_blocks_straight_ahead_blocker(chem: Chemistry, canonical_pass_jits) -> None:
+def test_los_blocks_straight_ahead_blocker(chem: Chemistry) -> None:
     far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rock and fruit cells
-    rock_only = _lv_sense(chem, {(9, 3, 8): "rock"}, runner=canonical_pass_jits["sense_all"])
-    blocked = _lv_sense(chem, {(9, 3, 8): "rock", (10, 4, 8): "fruit"}, runner=canonical_pass_jits["sense_all"])
+    rock_only = _lv_sense(chem, {(9, 3, 8): "rock"})
+    blocked = _lv_sense(chem, {(9, 3, 8): "rock", (10, 4, 8): "fruit"})
     for ch in (0, 1, 2, 3, 4, 6):
         np.testing.assert_allclose(
             np.asarray(blocked[0][0, far_idx, ch]), np.asarray(rock_only[0][0, far_idx, ch]), atol=1e-6
         )
-    visible = _lv_sense(chem, {(10, 4, 8): "fruit"}, runner=canonical_pass_jits["sense_all"])
-    air_only = _lv_sense(chem, {}, runner=canonical_pass_jits["sense_all"])
+    visible = _lv_sense(chem, {(10, 4, 8): "fruit"})
+    air_only = _lv_sense(chem, {})
     assert float(np.asarray(visible[0][0, far_idx, 0])) != float(np.asarray(air_only[0][0, far_idx, 0]))
 
 
-def test_los_blocks_corner_seam_leak(chem: Chemistry, canonical_pass_jits) -> None:
+def test_los_blocks_corner_seam_leak(chem: Chemistry) -> None:
     far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rocks and fruit cells
     pair = {(9, 4, 8): "rock", (9, 3, 9): "rock"}
-    # Baseline seals the fruit cell with opaque rock instead of air: fruit is
-    # itself opaque, so an air baseline would let pooled cells behind the
-    # fruit cell show through and change the block for a second reason.
-    pair_only = _lv_sense(chem, {**pair, (10, 4, 9): "rock"}, runner=canonical_pass_jits["sense_all"])
-    sealed = _lv_sense(chem, {**pair, (10, 4, 9): "fruit"}, runner=canonical_pass_jits["sense_all"])
+    # Fruit and rock are both opaque, so the same cells behind them contribute to the pool.
+    pair_only = _lv_sense(chem, {**pair, (10, 4, 9): "rock"})
+    sealed = _lv_sense(chem, {**pair, (10, 4, 9): "fruit"})
     for ch in (0, 1, 2, 3, 4, 6):
         np.testing.assert_allclose(
             np.asarray(sealed[0][0, far_idx, ch]), np.asarray(pair_only[0][0, far_idx, ch]), atol=1e-6
         )
-    single_only = _lv_sense(chem, {(9, 4, 8): "rock"}, runner=canonical_pass_jits["sense_all"])
-    single_open = _lv_sense(chem, {(9, 4, 8): "rock", (10, 4, 9): "fruit"}, runner=canonical_pass_jits["sense_all"])
+    single_only = _lv_sense(chem, {(9, 4, 8): "rock"})
+    single_open = _lv_sense(chem, {(9, 4, 8): "rock", (10, 4, 9): "fruit"})
     assert float(np.asarray(single_open[0][0, far_idx, 0])) != float(np.asarray(single_only[0][0, far_idx, 0]))
     wall = {(9, y, z): "rock" for y in range(2, 7) for z in range(4, 13)}
     fruits = {
@@ -99,8 +88,8 @@ def test_los_blocks_corner_seam_leak(chem: Chemistry, canonical_pass_jits) -> No
         (11, 2, 6): "fruit",
         (12, 4, 11): "fruit",
     }
-    wall_only = np.asarray(_lv_sense(chem, wall, runner=canonical_pass_jits["sense_all"])[0][0])
-    wall_fruit = np.asarray(_lv_sense(chem, {**wall, **fruits}, runner=canonical_pass_jits["sense_all"])[0][0])
+    wall_only = np.asarray(_lv_sense(chem, wall)[0][0])
+    wall_fruit = np.asarray(_lv_sense(chem, {**wall, **fruits})[0][0])
     np.testing.assert_array_equal(wall_fruit, wall_only)
 
 
@@ -127,16 +116,13 @@ _DELTAS = (
 )
 
 
-def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry, canonical_pass_jits, sense_los) -> None:
-    """Floor ahead stays visible over the stance cell; LOS reverses on sampled deltas.
+def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry) -> None:
+    """The floor ahead stays visible and sight lines reverse on sampled deltas.
 
-    The sampled deltas cover every axis, sign, near and far cells, diagonals, and blocker cases; the LOS tables
-    themselves are covered exactly by the reference tests in test_senses.py.
+    The sampled deltas cover every axis, sign, near and far cells, diagonals, and blocker cases.
     """
-    on_floor = _lv_sense(chem, {}, runner=canonical_pass_jits["sense_all"])
-    no_floor = _lv_sense(
-        chem, {(9, 2, 8): "air", (9, 2, 9): "air", (9, 2, 7): "air"}, runner=canonical_pass_jits["sense_all"]
-    )
+    on_floor = _lv_sense(chem, {})
+    no_floor = _lv_sense(chem, {(9, 2, 8): "air", (9, 2, 9): "air", (9, 2, 7): "air"})
     for idx in (19, 20, 18):
         assert float(np.asarray(on_floor[0][0, idx, 0])) != float(np.asarray(no_floor[0][0, idx, 0]))
     mismatches = []
@@ -148,7 +134,7 @@ def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry, canonic
                 int(math.copysign(math.floor(abs(delta[c]) / steps + 0.5), delta[c])) if delta[c] else 0
                 for c in range(3)
             )
-        forward, reversed_seen = _los_probe_scenes(chem, delta, blocker, runner=sense_los)
+        forward, reversed_seen = _los_probe_scenes(chem, delta, blocker)
         if forward != reversed_seen:
             mismatches.append((delta, blocker))
     assert mismatches == []
@@ -158,32 +144,22 @@ def test_limited_vision_transparency_threshold_reads_chem(chem: Chemistry) -> No
     glass_id = chem.names.index("glass")
     rock_id = chem.names.index("rock")
     fruit_world = {(11, 3, 8): "fruit"}
-    chem_glass_opaque = chem.replace(transparency=chem.transparency.at[glass_id].set(0.0))
-    blocked = _lv_sense(
-        chem, {(10, 3, 8): "glass", **fruit_world}, runner=jax.jit(lambda c, b: sense_all(c, b, chem_glass_opaque, CFG))
-    )
-    absent = _lv_sense(
-        chem, {(10, 3, 8): "glass"}, runner=jax.jit(lambda c, b: sense_all(c, b, chem_glass_opaque, CFG))
-    )
+    chem_glass_opaque = chem.replace(transparency=updated(chem.transparency, glass_id, 0.25))
+    blocked = _lv_sense(chem_glass_opaque, {(10, 3, 8): "glass", **fruit_world})
+    absent = _lv_sense(chem_glass_opaque, {(10, 3, 8): "glass"})
     np.testing.assert_allclose(np.asarray(blocked[0][0, 40, 0]), np.asarray(absent[0][0, 40, 0]), atol=1e-6)
-    chem_rock_clear = chem.replace(transparency=chem.transparency.at[rock_id].set(0.9))
-    through = _lv_sense(
-        chem, {(10, 3, 8): "rock", **fruit_world}, runner=jax.jit(lambda c, b: sense_all(c, b, chem_rock_clear, CFG))
-    )
-    absent_rock = _lv_sense(
-        chem, {(10, 3, 8): "rock"}, runner=jax.jit(lambda c, b: sense_all(c, b, chem_rock_clear, CFG))
-    )
+    chem_rock_clear = chem.replace(transparency=updated(chem.transparency, rock_id, 0.9))
+    through = _lv_sense(chem_rock_clear, {(10, 3, 8): "rock", **fruit_world})
+    absent_rock = _lv_sense(chem_rock_clear, {(10, 3, 8): "rock"})
     assert float(np.asarray(through[0][0, 40, 0])) != float(np.asarray(absent_rock[0][0, 40, 0]))
 
 
-def test_limited_vision_behind_and_touch(chem: Chemistry, canonical_pass_jits) -> None:
+def test_limited_vision_behind_and_touch(chem: Chemistry) -> None:
     cells = _lv_world(chem, {(7, 3, 8): "fruit", (6, 3, 8): "fruit"})
-    cells = cells.replace(
-        temp=cells.temp.at[7, 3, 8].set(jnp.bfloat16(60.0)),
-        odor=cells.odor.at[3, 1, 4].set(jnp.bfloat16(3.0)),
-    )
+    cells.temp[7, 3, 8] = 60.0
+    cells.odor[3, 1, 4] = 3.0
     bodies = _bodies([(8, 3, 8), (7, 3, 8)], facing=[0, 0])
-    spatial = np.asarray(canonical_pass_jits["sense_all"](cells, bodies)[0][0])
+    spatial = np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])
     behind_touch = spatial[4]  # near (f,u,r)=(1,4,4): fruit df=-1
     for ch in (0, 1, 2, 3, 4, 6):
         assert behind_touch[ch] == 0.0
@@ -194,9 +170,9 @@ def test_limited_vision_behind_and_touch(chem: Chemistry, canonical_pass_jits) -
     assert spatial[31, 7] != 0.0  # odor at far block (0,1,1) is unmasked
 
 
-def test_limited_vision_aim_always_visible(chem: Chemistry, canonical_pass_jits) -> None:
+def test_limited_vision_aim_always_visible(chem: Chemistry) -> None:
     edits = {(9, 3, 8): "fruit", (9, 4, 8): "rock", (9, 2, 8): "rock", (9, 3, 7): "rock", (9, 3, 9): "rock"}
-    _spatial, _scalar, aim = _lv_sense(chem, edits, runner=canonical_pass_jits["sense_all"])
+    _spatial, _scalar, aim = _lv_sense(chem, edits)
     fruit_rgb = np.asarray(chem.color[chem.names.index("fruit")], dtype=np.float32) / 255.0
     np.testing.assert_allclose(np.asarray(aim[0, :3]), fruit_rgb, atol=1e-6)
 
@@ -209,13 +185,13 @@ def test_senses_names_no_material(chem: Chemistry) -> None:
         assert f"'{name}'" not in source
 
 
-def _sense_at(chem: Chemistry, edits, facing: int, runner):
+def _sense_at(chem: Chemistry, edits, facing: int):
     """Return the first body spatial sense at one facing, with no world steps."""
     bodies = _bodies([(8, 3, 8)], facing=[facing])
-    return np.asarray(_lv_sense(chem, edits, bodies=bodies, runner=runner)[0][0])
+    return np.asarray(_lv_sense(chem, edits, bodies=bodies)[0][0])
 
 
-def test_turn_reveals_cell_directly_behind(chem: Chemistry, canonical_pass_jits) -> None:
+def test_turn_reveals_cell_directly_behind(chem: Chemistry) -> None:
     """Fruit behind hides at facing 0 and reads ahead at facing 2.
 
     The encoder is called at each facing
@@ -224,21 +200,58 @@ def test_turn_reveals_cell_directly_behind(chem: Chemistry, canonical_pass_jits)
     """
     edits = {(7, 3, 8): "fruit"}
     behind = 4  # near (f, u, r) = (1, 4, 4), the touch cell behind the eye
-    before = _sense_at(chem, edits, 0, canonical_pass_jits["sense_all"])
+    before = _sense_at(chem, edits, 0)
     for ch in (0, 1, 2, 3, 4, 6):
         assert before[behind, ch] == 0.0
-    after = _sense_at(chem, edits, 2, canonical_pass_jits["sense_all"])
+    after = _sense_at(chem, edits, 2)
     fruit_red = float(chem.color[_mid(chem, "fruit"), 0]) / 255.0
     assert float(after[NEAR_AHEAD, 0]) == pytest.approx(fruit_red, abs=1e-6)
 
 
-def test_turn_toward_side_behind_cell_reveals_it(chem: Chemistry, canonical_pass_jits) -> None:
+def test_turn_toward_side_behind_cell_reveals_it(chem: Chemistry) -> None:
     edits = {(7, 3, 9): "fruit"}
     behind_side = 5  # near (f, u, r) = (1, 4, 5): one back and one right
     ahead_side = 23  # near (f, u, r) = (3, 4, 5) at facing 1
-    before = _sense_at(chem, edits, 0, canonical_pass_jits["sense_all"])
+    before = _sense_at(chem, edits, 0)
     for ch in (0, 1, 2, 3, 4, 6):
         assert before[behind_side, ch] == 0.0
-    after = _sense_at(chem, edits, 1, canonical_pass_jits["sense_all"])
+    after = _sense_at(chem, edits, 1)
     fruit_red = float(chem.color[_mid(chem, "fruit"), 0]) / 255.0
     assert float(after[ahead_side, 0]) == pytest.approx(fruit_red, abs=1e-6)
+
+
+def test_viewer_visibility_matches_native_near_patch(chem):
+    """The viewer's unpooled sight mask should agree with the light that reaches a body."""
+    cells = _cells(chem, size=16)
+    bodies = _bodies([(6, 6, 6)])
+    cells.light.fill_(1)
+    for obstacles in ([], [(7, 6, 6)], [(7, 6, 6), (6, 7, 6)], [(7, 6, 6), (6, 7, 6), (6, 6, 7)]):
+        for coord in obstacles:
+            cells.material[coord] = _mid(chem, "rock")
+        patch = cells.material[4:13, 2:11, 2:11]
+        see = (chem.transparency[patch.long()] > 0.25).flatten()
+        see[los._EYE_FLAT] = True
+        visible = los.los_visible(see)
+        assert not visible[:2].any()
+        assert visible[2, 4, 4]
+        near = sense_all(cells, bodies, chem, CFG)[0][0, :27, 6] > 0
+        assert torch.equal(visible[1:4, 3:6, 3:6].flatten(), near)
+
+
+def test_viewer_mask_matches_every_native_pooled_cell(chem):
+    """One light per pooled region lets the 27 offsets recover visibility at every patch coordinate."""
+    cells = _cells(chem, size=16)
+    patch = cells.material[4:13, 2:11, 2:11]
+    blockers = torch.rand(patch.shape, generator=torch.Generator().manual_seed(17)) < 0.2
+    patch[blockers] = _mid(chem, "rock")
+    see = (chem.transparency[patch.long()] > 0.25).flatten()
+    see[los._EYE_FLAT] = True
+    visible = los.los_visible(see)
+    batch = tree_stack([cells] * 27)
+    lights = batch.light[:, 4:13, 2:11, 2:11]
+    for offset, (f, u, r) in enumerate(product(range(3), repeat=3)):
+        lights[offset, f::3, u::3, r::3] = 1.0
+    bodies = tree_stack([_bodies([(6, 6, 6)])] * 27)
+    pooled = sense_all(batch, bodies, chem, CFG)[0][:, 0, 27:, 6]
+    for offset, (f, u, r) in enumerate(product(range(3), repeat=3)):
+        assert torch.equal(visible[f::3, u::3, r::3].flatten(), pooled[offset] > 0)

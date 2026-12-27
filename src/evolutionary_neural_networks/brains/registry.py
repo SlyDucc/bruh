@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import jax
-
 from evolutionary_neural_networks.brains import growing
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.brains.mutate.effect import noise_scale
+from evolutionary_neural_networks.brains.mutate.mutation import perturb
 from evolutionary_neural_networks.brains.sequence import (
     FROZEN_LEAVES,
     SequenceBrain,
@@ -35,13 +34,7 @@ def make_mutator(config: BrainConfig, *, scale_connections: bool = False, effect
     limit = noise_scale(lambda _genome: brain, probe, effect) if effect else None
 
     def mutate(rng, genome, std: float):
-        # Archives and JAX pytrees sort dictionary keys. Assign the same noise to a fresh genome's fields.
-        names = [name for name in sorted(genome) if name not in FROZEN_LEAVES]
-        keys = jax.random.split(rng, len(names))
-        noise = {name: std * jax.random.normal(key, genome[name].shape) for name, key in zip(names, keys, strict=True)}
-        scale = 1.0 if limit is None else limit(genome, noise)
-        updated = {name: (genome[name] + scale * noise[name]).astype(genome[name].dtype) for name in names}
-        return {**genome, **updated}
+        return perturb(rng, genome, std, FROZEN_LEAVES, limit)
 
     return mutate
 

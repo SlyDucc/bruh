@@ -10,10 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.brains.registry import make_mutator
 from evolutionary_neural_networks.scenarios.evolution.capacity import checked_list_metrics
@@ -34,6 +34,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     init_population_from_genome,
     random_population,
 )
+from evolutionary_neural_networks.tensors import tree_map
 
 __all__ = [
     "CheckpointOutcome",
@@ -238,15 +239,13 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
     n_fresh = int(pop * float(mix_fresh_frac))
     warm = None
     if n_fresh < pop:
-        warm = init_population_from_genome(
-            init_genome, pop - n_fresh, jax.random.PRNGKey(seed + 777), mutate_fn, mut_std
-        )
+        warm = init_population_from_genome(init_genome, pop - n_fresh, rng.key(seed + 777), mutate_fn, mut_std)
     if not n_fresh:
         return warm
     fresh = random_population(brain, n_fresh, seed + 4242)
     if warm is None:
         return fresh
-    return jax.tree.map(lambda w, f: jnp.concatenate([w, f], axis=0), warm, fresh)
+    return tree_map(lambda w, f: torch.cat((w, f)), warm, fresh)
 
 
 def stage_context(
@@ -283,7 +282,7 @@ def dead_outputs(genome, n_out: int) -> int:
     # Only the growing brain has a mask.
     if "node_mask" not in genome:
         return 0
-    return int(np.sum(np.asarray(genome["node_mask"])[-n_out:] <= 0.5))
+    return int((genome["node_mask"][-n_out:] <= 0.5).sum())
 
 
 def _save_checkpoint(writer: ResultWriter, best_single, brain_cfg: BrainConfig, meta: dict, n_out: int) -> None:
@@ -340,8 +339,8 @@ class _Checkpoints:
                 result,
                 best_payload=outcome.payload,
                 best_gen=gen,
-                best_single=jax.tree.map(np.asarray, best_single),
-                best_genomes=None if genomes is None else jax.tree.map(np.asarray, genomes),
+                best_single=tree_map(torch.clone, best_single),
+                best_genomes=None if genomes is None else tree_map(torch.clone, genomes),
                 best_idx=best_idx,
                 best_meta=dict(outcome.checkpoint_meta),
             )
@@ -395,7 +394,7 @@ def run_stage_loop(
         row.update(selection_row)
         if gen % args.eval_every == 0 or gen == args.gens - 1:
             best_idx, candidate_row, identity = selection.candidate(fitness)
-            best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
+            best_single = tree_map(lambda x, i=best_idx: x[i], genomes)
             shared_idx = best_idx if args.eval_mode == "shared" else None
             outcome = evaluate_candidate(gen, best_single, genomes, identity, shared_idx)
             row.update(candidate_row)

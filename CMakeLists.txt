@@ -16,13 +16,6 @@ with open("pyproject.toml", "rb") as project:
     COMMAND_ERROR_IS_FATAL ANY
   )
 endif()
-execute_process(
-  COMMAND "${Python_EXECUTABLE}" -c "import jax; print(jax.ffi.include_dir())"
-  OUTPUT_VARIABLE xla_include
-  OUTPUT_STRIP_TRAILING_WHITESPACE
-  COMMAND_ERROR_IS_FATAL ANY
-)
-
 option(SIM_ENABLE_CUDA "Build Sim with CUDA support" OFF)
 if(SIM_ENABLE_CUDA)
   enable_language(CUDA)
@@ -35,8 +28,8 @@ FetchContent_Declare(sim
 )
 FetchContent_MakeAvailable(sim)
 
-add_library(bruh_senses STATIC bindings/sim/observe.cpp)
-target_include_directories(bruh_senses PUBLIC bindings/sim)
+add_library(bruh_senses STATIC bindings/observe.cpp)
+target_include_directories(bruh_senses PUBLIC bindings)
 target_link_libraries(bruh_senses PUBLIC sim::sim)
 target_compile_options(bruh_senses PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 set_target_properties(bruh_senses PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
@@ -45,7 +38,16 @@ if(OpenMP_CXX_FOUND)
   target_link_libraries(bruh_senses PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
-add_library(enn_physics SHARED bindings/sim/ffi.cpp bindings/sim/environment.cpp)
+# Sim exposes name-to-ID lookups. The inverse list labels the viewer palette and saved maps.
+file(READ "${sim_SOURCE_DIR}/src/catalog/catalog.inc" catalog_source)
+string(REGEX MATCH "constexpr std::string_view kNames[^;]*;" material_names "${catalog_source}")
+if(NOT material_names)
+  message(FATAL_ERROR "Cannot find the linked Sim material names")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/material_names.h" "${material_names}\n")
+
+add_library(_bruh SHARED bindings/random.cpp bindings/catalog.cpp bindings/environment.cpp bindings/feedback.cpp)
+target_include_directories(_bruh PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 # A local FetchContent override can differ from the requested pin or have no Git metadata.
 execute_process(COMMAND git rev-parse --show-prefix WORKING_DIRECTORY "${sim_SOURCE_DIR}"
   OUTPUT_VARIABLE sim_prefix OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE sim_git ERROR_QUIET)
@@ -53,24 +55,25 @@ if(sim_git EQUAL 0 AND sim_prefix STREQUAL "")
   execute_process(COMMAND git describe --always --abbrev=40 --dirty --exclude "*"
     WORKING_DIRECTORY "${sim_SOURCE_DIR}" OUTPUT_VARIABLE sim_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
   if(sim_commit MATCHES "^[0-9a-f]+(-dirty)?$")
-    set_source_files_properties(bindings/sim/ffi.cpp PROPERTIES COMPILE_DEFINITIONS "SIM_SOURCE_ID=\"${sim_commit}\"")
+    target_compile_definitions(_bruh PRIVATE "SIM_SOURCE_ID=\"${sim_commit}\"")
   endif()
 endif()
-target_include_directories(enn_physics SYSTEM PRIVATE "${xla_include}")
-target_link_libraries(enn_physics PRIVATE sim::sim bruh_senses)
-target_compile_options(enn_physics PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)
-set_target_properties(enn_physics PROPERTIES CXX_EXTENSIONS OFF)
+set_target_properties(_bruh PROPERTIES PREFIX "")
+target_link_libraries(_bruh PRIVATE sim::sim bruh_senses)
+target_compile_options(_bruh PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-ffp-contract=off>)
+set_target_properties(_bruh PROPERTIES CXX_EXTENSIONS OFF)
 if(SIM_ENABLE_CUDA)
-  target_sources(enn_physics PRIVATE bindings/sim/downhill.cu bindings/sim/observe.cu)
-  set_source_files_properties(bindings/sim/observe.cu PROPERTIES COMPILE_OPTIONS --fmad=false)
-  target_compile_options(enn_physics PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>)
-  target_compile_definitions(enn_physics PRIVATE SIM_CUDA)
-  target_include_directories(enn_physics SYSTEM PRIVATE "${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}")
-  target_link_libraries(enn_physics PRIVATE sim::cuda)
-  set_target_properties(enn_physics PROPERTIES
+  target_sources(_bruh PRIVATE bindings/observe.cu bindings/feedback.cu)
+  set_source_files_properties(bindings/observe.cu bindings/feedback.cu bindings/random.cpp
+    PROPERTIES LANGUAGE CUDA COMPILE_OPTIONS --fmad=false)
+  target_compile_options(_bruh PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>)
+  target_compile_definitions(_bruh PRIVATE SIM_CUDA)
+  target_include_directories(_bruh SYSTEM PRIVATE "${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}")
+  target_link_libraries(_bruh PRIVATE sim::cuda)
+  set_target_properties(_bruh PROPERTIES
     CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF CUDA_RUNTIME_LIBRARY Static)
 endif()
-install(TARGETS enn_physics LIBRARY DESTINATION sim)
+install(TARGETS _bruh LIBRARY DESTINATION evolutionary_neural_networks)
 
 if(NOT SKBUILD)
   include(CTest)

@@ -1,68 +1,49 @@
-"""Agent subpackage: bodies, actions, and senses for the material world.
+"""Adapt Sim body state, action dimensions and observations for brain and viewer clients."""
 
-The implementations live in the `bodies`, `actions`, `interact`, `senses`,
-and `los` submodules of this package; this module only re-exports their public
-surface, so imports from `matter.agents` keep working. The lazy
-`FWD` and `RIGHT` basis tables stay lazy through `__getattr__` below,
-so importing this package does no JAX work for them.
-"""
-
-from .actions import N_ACTIONS, apply_actions, n_actions_for
+from .actions import FWD, N_ACTIONS, RIGHT, n_actions_for
 from .bodies import (
     Bodies,
     BodyConfig,
-    apply_body_effects,
     compute_grounded,
     is_passable,
+    learning_signal,
     occupancy_mask,
-    resolve_burial,
     signal_array,
     signal_width,
 )
 from .los import PATCH_SIZE, los_visible
 from .senses import (
-    HALO,
     OPAQUE_THRESHOLD,
-    PAD_C,
     SCALAR_INPUTS,
     SPATIAL_CELLS,
     SPATIAL_CHANNELS,
-    build_property_grid,
+    material_features,
     scalar_inputs_for,
     sense_all,
+    signal_channels_for,
 )
 
 __all__ = [
-    "HALO",
+    "FWD",
     "N_ACTIONS",
     "OPAQUE_THRESHOLD",
-    "PAD_C",
     "PATCH_SIZE",
+    "RIGHT",
     "SCALAR_INPUTS",
     "SPATIAL_CELLS",
     "SPATIAL_CHANNELS",
     "Bodies",
     "BodyConfig",
-    "apply_actions",
-    "apply_body_effects",
-    "build_property_grid",
     "compute_grounded",
     "is_passable",
+    "learning_signal",
     "los_visible",
+    "material_features",
     "n_actions_for",
     "occupancy_mask",
-    "resolve_burial",
     "scalar_inputs_for",
     "sense_all",
     "signal_array",
+    "signal_channels_for",
     "signal_width",
 ]
-
-
-def __getattr__(name: str):
-    """Return the lazy `FWD` or `RIGHT` basis table from `actions`."""
-    if name in ("FWD", "RIGHT"):
-        from . import actions
-
-        return getattr(actions, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

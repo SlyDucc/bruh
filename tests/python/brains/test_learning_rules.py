@@ -2,14 +2,16 @@
 
 from dataclasses import replace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _reference_brain import ReferenceBrain
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing import GrowingBrain, enforce_masks, learning_off
+from evolutionary_neural_networks.brains.growing.config import hash_uniform
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 STEPS = 8
 REWARDS = np.asarray([30.0, 5.0, -60.0, 3.0, 0.0, 60.0, -6.0, 12.0], np.float32)
@@ -44,10 +46,28 @@ def _config(**options):
     return matter_brain_config(**{**small, **options})
 
 
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.slow)])
+def test_growth_draws_with_fused_indices(device):
+    """The signed multiplier must give the original 24-bit draws even when the compiler fuses the slot indices."""
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("Compiled growth draws require CUDA")
+
+    def draws(bits):
+        slots = torch.arange(153, device=bits.device, dtype=torch.int32)
+        return hash_uniform(bits, slots, 3)
+
+    bits = torch.tensor([321, 513], dtype=torch.int32, device=device)
+    expected = [7531804, 14275177, 4222328, 16492080, 8345936, 2800934, 8731830, 1680575]
+    values = draws(bits)
+    assert (values[:8] * 2**24).tolist() == expected
+    if device == "cuda":
+        assert torch.equal(torch.compile(draws, fullgraph=True)(bits), values)
+
+
 def _wild_genome(config, seed):
     """A genome with loops, dormant slots that still hold genes, and values on both sides of every limit."""
     rng = np.random.default_rng(seed)
-    genome = GrowingBrain(config).init(jax.random.PRNGKey(seed), None, None)
+    genome = GrowingBrain(config).init(randomness.key(seed), None, None)
     genome = {k: np.asarray(v).copy() for k, v in genome.items()}
     for name, gene in genome.items():
         if name.startswith("hormone_") or name in ("abcde", "rule_offset", "stdp_f", "ret_a", "ret_b"):
@@ -73,7 +93,7 @@ def _wild_genome(config, seed):
     genome["log_prune_thresh"], genome["log_prune_steps"] = np.log(0.4), [0.0, np.log(1.7)][seed]
     if "log_unit" in genome:
         genome["log_unit"] = rng.uniform(-2.0, 1.0, 8)
-    return {k: jnp.asarray(v, jnp.float32) for k, v in genome.items()}
+    return {k: torch.as_tensor(v, dtype=torch.float32) for k, v in genome.items()}
 
 
 def _senses(config, seed):
@@ -82,7 +102,9 @@ def _senses(config, seed):
     cells, channels = config.spatial_cells, config.spatial_channels
     scene = rng.normal(0, 0.8, (STEPS, cells, channels)) * (rng.random((STEPS, cells, 1)) > 0.2)
     scalar, aim = rng.normal(0, 0.8, (STEPS, 3)), rng.normal(0, 0.8, (STEPS, channels))
-    return BrainObs(*(jnp.asarray(x, jnp.float32) for x in (scene, scalar, aim, REWARDS)), jnp.asarray(BORN))
+    return BrainObs(
+        *(torch.as_tensor(x, dtype=torch.float32) for x in (scene, scalar, aim, REWARDS)), torch.as_tensor(BORN)
+    )
 
 
 def _as_matrix(brain, genome, carry):
@@ -122,15 +144,14 @@ def _check_life(config, genome, seed):
     senses, plains = _senses(config, seed), []
     for brain in _brains(config):
         packed = brain.prepare(genome)
-        apply = jax.jit(brain.apply)
-        carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
+        carry = brain.initialize_carry(randomness.key(0), None)
         plain = ReferenceBrain(config, genome, slots=brain.slots)
         plains.append(plain)
         for t in range(STEPS):
-            obs = jax.tree.map(lambda x, t=t: x[t], senses)
+            obs = tree_map(lambda x, t=t: x[t], senses)
             if brain.list_rigl:
                 plain.pool = _pool(carry)
-            action, carry = apply(packed, carry, obs)
+            action, carry = brain.apply(packed, carry, obs)
             np.testing.assert_allclose(action.logits, plain.step(obs, t), atol=1e-3, err_msg=f"logits at step {t}")
             actual, expected = _as_matrix(brain, packed, carry), plain.carry()
             for name, value in expected.items():
@@ -171,7 +192,7 @@ def test_a_brain_that_cannot_learn_keeps_its_wiring(case):
     """With a zero learning rate, active growth and prune genes must not change the synapses."""
     config = _config(**CASES[case])
     genome = enforce_masks(_wild_genome(config, 0), n_out=4, n_spatial=4)
-    genome["log_eta"] = jnp.asarray(-jnp.inf, jnp.float32)
+    genome["log_eta"] = torch.as_tensor(-torch.inf, dtype=torch.float32)
     born = set(ReferenceBrain(config, genome).syn)
     for plain in _check_life(config, genome, 0):
         assert set(plain.syn) == born
@@ -183,9 +204,9 @@ def test_learning_off_also_stops_predictive_coding():
 
     def weights(genome):
         brain, seen = GrowingBrain(config), []
-        apply, carry = jax.jit(brain.apply), brain.initialize_carry(jax.random.PRNGKey(0), None)
+        carry = brain.initialize_carry(randomness.key(0), None)
         for t in range(STEPS):
-            carry = apply(genome, carry, jax.tree.map(lambda x, t=t: x[t], senses))[1]
+            carry = brain.apply(genome, carry, tree_map(lambda x, t=t: x[t], senses))[1]
             seen.append(np.asarray(carry["w"]))
         return seen
 
@@ -196,20 +217,63 @@ def test_learning_off_also_stops_predictive_coding():
     assert not np.array_equal(live[-1], live[0])
 
 
-def test_x64_scan_can_grow_list_synapses():
+def test_list_growth_preserves_index_widths_with_double_defaults():
     config = _config(**CASES["list_growth"])
     brain = GrowingBrain(config)
-
-    @jax.jit
-    def grow(key, senses):
+    key = randomness.key(0)
+    original = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
         genome = brain.prepare(brain.init(key, None, None))
-        genome["log_theta_grow"] = jnp.float32(-20)
+        genome["log_theta_grow"] = torch.tensor(-20.0, dtype=torch.float32)
+        senses = _senses(config, 0)
+        carry = brain.initialize_carry(key, None)
+        initial_types = {k: v.dtype for k, v in carry.items()}
+        for t in range(STEPS):
+            obs = tree_map(lambda x, t=t: x[t], senses)
+            _, carry = brain.apply(genome, carry, obs)
+            assert {k: v.dtype for k, v in carry.items()} == initial_types
+        assert carry["syn_on"].sum() > config.init_conns
+    finally:
+        torch.set_default_dtype(original)
 
-        def step(carry, obs):
-            return brain.apply(genome, carry, obs)[1], None
 
-        final, _ = jax.lax.scan(step, brain.initialize_carry(key, None), senses)
-        return final["syn_on"].sum()
+@pytest.mark.parametrize(
+    ("case", "slots"),
+    [
+        ("hormones", 0),
+        ("salience", 32),
+        ("retina_channels", 32),
+        ("levels", 0),
+        ("lifetime_growth", 0),
+        ("list_growth", 0),
+    ],
+)
+def test_nested_batches_follow_independent_lives(case, slots):
+    """Map across worlds and agents with different seeds, sensory inputs and learning histories."""
+    config = _config(**CASES[case])
+    brain = GrowingBrain(config, float_slots=slots)
+    keys = randomness.split(randomness.key(42), 6).reshape(2, 3, 2)
+    senses = tree_stack([tree_stack([_senses(config, 3 * w + a) for a in range(3)]) for w in range(2)])
 
-    with jax.enable_x64(True):
-        assert grow(jax.random.PRNGKey(0), _senses(config, 0)) > config.init_conns
+    def start(key):
+        params = brain.init(key, None, None)
+        return brain.prepare(params), brain.initialize_carry(key, None)
+
+    def step(genome, carry, obs):
+        action, updated = brain.apply(genome, carry, obs)
+        return action.logits, updated
+
+    genomes, carries = torch.vmap(torch.vmap(start))(keys)
+    apply = torch.vmap(torch.vmap(step))
+    single = [[start(key) for key in world] for world in keys]
+    for t in range(4):
+        obs = tree_map(lambda x, t=t: x[:, :, t], senses)
+        logits, carries = apply(genomes, carries, obs)
+        for w, world in enumerate(single):
+            for a, (genome, carry) in enumerate(world):
+                one = tree_map(lambda x, w=w, a=a: x[w, a], obs)
+                expected, updated = step(genome, carry, one)
+                torch.testing.assert_close(logits[w, a], expected)
+                torch.testing.assert_close(tree_map(lambda x, w=w, a=a: x[w, a], carries), updated)
+                world[a] = genome, updated

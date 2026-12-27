@@ -17,13 +17,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import jax.numpy as jnp
 import numpy as np
+import torch
 
-from sim.biology.life import stagger_ages
-from sim.cells import Cells, Config, initial_cells
-from sim.chemistry import Chemistry
-from sim.physics.moisture import hydrate_cells
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells, stagger_ages
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.step import hydrate_cells
+from evolutionary_neural_networks.tensors import as_numpy
 
 __all__ = ["build_ecosystem_cells", "material_id"]
 
@@ -125,6 +125,16 @@ def _column_distances(targets: np.ndarray) -> np.ndarray:
         dist = nxt
 
 
+def terrain_cells(base: Cells, chem: Chemistry, material: np.ndarray, burn: np.ndarray) -> Cells:
+    """Copy the finished terrain to the world device and set each material's start temperature."""
+    ids = torch.tensor(material, device=base.material.device)
+    return base.replace(
+        material=ids,
+        temp=chem.start_temp[ids.long()].to(base.temp.dtype),
+        burn=torch.tensor(burn, device=ids.device),
+    )
+
+
 def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     """Build one seeded ecosystem world on `grid` from `chem`.
 
@@ -140,7 +150,7 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
         for name in ("air", "soil", "rock", "clay", "water", "sand", "plant", "seed", "fruit", "wood", "fire", "oil")
     }
     base = initial_cells(grid, chem)
-    material = np.asarray(base.material, dtype=np.uint8).copy()
+    material = as_numpy(base.material, dtype=np.uint8).copy()
     top_hi = max(1, grid.size_y - 4)
     top_lo = min(3, top_hi)
     t = _Terrain(
@@ -160,8 +170,7 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     wood_set = _place_wood_cluster(t, rng)
     _place_fire_pocket(t, rng, chem, wood_set)
     _place_vegetation(t, rng, wood_set)
-    temp = chem.start_temp[jnp.asarray(t.material, jnp.uint8)].astype(jnp.bfloat16)
-    built = base.replace(material=jnp.asarray(t.material, jnp.uint8), temp=temp, burn=jnp.asarray(t.burn, jnp.uint8))
+    built = terrain_cells(base, chem, t.material, t.burn)
     hydrated = hydrate_cells(built, chem, steps=16, ground_saturation=0.35, seed=int(seed))
     return stagger_ages(hydrated, chem, int(seed))
 
@@ -284,7 +293,7 @@ def _fire_spots(t: _Terrain, wood_set: set[tuple[int, int]]) -> list[tuple[int, 
 def _place_fire_pocket(t: _Terrain, rng: np.random.Generator, chem: Chemistry, wood_set: set) -> None:
     """Place fire next to the wood, ground its overhang, then oil the pond."""
     fire_cells = _pick(rng, _fire_spots(t, wood_set), 2 if t.interior_cols() >= 200 else 1)
-    fire_burn = min(int(np.asarray(chem.burn_ticks)[t.ids["fire"]]), 255)
+    fire_burn = min(int(chem.burn_ticks[t.ids["fire"]]), 255)
     cluster_set = set(wood_set)
     for x, z in fire_cells:
         y = t.surface_y(x, z)

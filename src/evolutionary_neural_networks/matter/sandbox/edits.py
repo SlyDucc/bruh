@@ -10,11 +10,11 @@ materials travel as integer ids only.
 import functools
 import math
 
-import jax.numpy as jnp
 import numpy as np
+import torch
 
-from sim.cells import Cells, FluidCells
-from sim.chemistry import Chemistry
+from evolutionary_neural_networks.matter.cells import Cells, FluidCells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 from ..flow import refresh_flow
 
@@ -114,16 +114,6 @@ def _material_field(edit: dict, chem: Chemistry) -> int:
     return value
 
 
-_EDIT_DTYPES = {
-    "material": jnp.uint8,
-    "temp": jnp.bfloat16,
-    "charge": jnp.int8,
-    "burn": jnp.uint8,
-    "age": jnp.uint8,
-    "dig_progress": jnp.uint8,
-}
-
-
 class _EditWorkspace:
     """Lazily copy only touched fields and upload them once per public edit."""
 
@@ -131,32 +121,32 @@ class _EditWorkspace:
         self.cells = cells
         self.chem = chem
         self.shape = tuple(int(size) for size in cells.material.shape)
-        self.arrays: dict[str, np.ndarray] = {}
-        self._start_temp: np.ndarray | None = None
+        self.arrays: dict[str, torch.Tensor] = {}
+        self._start_temp: torch.Tensor | None = None
         self._empty_id: int | None = None
 
-    def field(self, name: str) -> np.ndarray:
+    def field(self, name: str) -> torch.Tensor:
         if name not in self.arrays:
-            # Native dtypes keep bfloat16 rounding between sub-edits and halve integer copy sizes.
-            self.arrays[name] = np.array(getattr(self.cells, name), copy=True)
+            # Keep native dtypes so each sub-edit rounds in exactly the same way as a separate edit.
+            self.arrays[name] = getattr(self.cells, name).to("cpu", copy=True)
         return self.arrays[name]
 
-    def start_temp(self, target: int) -> np.floating:
+    def start_temp(self, target: int) -> torch.Tensor:
         if self._start_temp is None:
-            self._start_temp = np.asarray(self.chem.start_temp, dtype=np.float32)
+            self._start_temp = self.chem.start_temp.to(device="cpu", dtype=self.cells.temp.dtype)
         return self._start_temp[target]
 
     def empty_id(self) -> int:
         if self._empty_id is None:
-            self._empty_id = int(np.argmax(np.asarray(self.chem.empty)))
+            self._empty_id = int(self.chem.empty.int().argmax())
         return self._empty_id
 
 
-def _finish_cells(base: Cells, arrays: dict[str, np.ndarray]) -> Cells:
-    """Return base cells with only the touched numpy-backed fields replaced."""
+def _finish_cells(base: Cells, arrays: dict[str, torch.Tensor]) -> Cells:
+    """Return base cells with only the touched fields replaced."""
     if not arrays:
         return base
-    return base.replace(**{name: jnp.asarray(arr, _EDIT_DTYPES[name]) for name, arr in arrays.items()})
+    return base.replace(**{name: arr.to(base.material.device) for name, arr in arrays.items()})
 
 
 def _paint_region(work: _EditWorkspace, index, target: int, keep_temp: bool) -> None:
@@ -236,13 +226,12 @@ def _op_heat(work: _EditWorkspace, edit: dict) -> None:
     if selected is None:
         return
     if has_temp:
-        value = np.float32(_float_value(edit["temp"], "temp"))
-        work.field("temp")[selected] = np.clip(value, np.float32(TEMP_MIN), np.float32(TEMP_MAX))
+        value = _float_value(edit["temp"], "temp")
+        work.field("temp")[selected] = min(TEMP_MAX, max(TEMP_MIN, value))
     else:
-        delta = np.float32(_float_value(edit["delta_temp"], "delta_temp"))
+        delta = _float_value(edit["delta_temp"], "delta_temp")
         temp = work.field("temp")
-        updated = temp[selected] + delta
-        temp[selected] = np.clip(updated, np.float32(TEMP_MIN), np.float32(TEMP_MAX))
+        temp[selected] = (temp[selected].float() + delta).clamp(TEMP_MIN, TEMP_MAX).bfloat16()
 
 
 def _op_charge(work: _EditWorkspace, edit: dict) -> None:

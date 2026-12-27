@@ -6,17 +6,23 @@ viewer. Material arrays use axis order `(X, Y, Z)`. Serialized binary arrays use
 depth `z` at a time. Overlay fields keep their quantization bounds (`lo`, `hi`) in the payload.
 """
 
+from __future__ import annotations
+
 import base64
 import math
+from typing import TYPE_CHECKING
 
-import jax
 import numpy as np
+import torch
 
-from sim.cells import Cells
-from sim.chemistry import Chemistry
+from evolutionary_neural_networks.matter.cells import Cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import as_numpy
 
 from .agents.bodies import Bodies
-from .world import WorldState
+
+if TYPE_CHECKING:
+    from .world import WorldState
 
 OVERLAY_NAMES: tuple[str, ...] = ("temp", "light", "odor", "sound")
 
@@ -33,14 +39,14 @@ def palette_info(chem: Chemistry) -> dict:
     """
     return {
         "names": list(chem.names),
-        "colors": np.asarray(chem.color, dtype=np.uint8).tolist(),
-        "states": np.asarray(chem.state, dtype=np.int32).tolist(),
-        "empty": np.asarray(chem.empty, dtype=bool).tolist(),
+        "colors": as_numpy(chem.color, dtype=np.uint8).tolist(),
+        "states": as_numpy(chem.state, dtype=np.int32).tolist(),
+        "empty": as_numpy(chem.empty, dtype=bool).tolist(),
     }
 
 
 def quantize_field(
-    arr: np.ndarray, lo: float | None = None, hi: float | None = None
+    arr: np.ndarray | torch.Tensor, lo: float | None = None, hi: float | None = None
 ) -> tuple[np.ndarray, float, float]:
     """Map a numeric field linearly to uint8 values in 0..255.
 
@@ -50,7 +56,7 @@ def quantize_field(
     quantizes to zeros. Returns `(values, lo, hi)` with the shape of
     `arr`.
     """
-    values = np.asarray(arr, dtype=np.float32)
+    values = as_numpy(arr, dtype=np.float32)
     finite = np.isfinite(values)
     if lo is None or hi is None:
         finite_lo = float(values[finite].min()) if finite.any() else 0.0
@@ -77,8 +83,8 @@ def top_view(material: np.ndarray, empty_mask: np.ndarray) -> tuple[np.ndarray, 
     is all empty falls back to `y = 0`. Returns `(top_material,
     top_y)`, both `(X, Z)` uint8 arrays.
     """
-    cells = np.asarray(material, dtype=np.uint8)
-    empty = np.asarray(empty_mask, dtype=bool)
+    cells = as_numpy(material, dtype=np.uint8)
+    empty = as_numpy(empty_mask, dtype=bool)
     interior = cells[:, :-1, :] if cells.shape[1] >= 2 else cells
     non_empty = ~empty[interior]
     has = non_empty.any(axis=1)
@@ -88,9 +94,9 @@ def top_view(material: np.ndarray, empty_mask: np.ndarray) -> tuple[np.ndarray, 
     return top_material.astype(np.uint8, copy=False), top_y
 
 
-def _rounded_floats(values: np.ndarray | jax.Array) -> list[float]:
+def _rounded_floats(values: np.ndarray | torch.Tensor) -> list[float]:
     """Return finite floats rounded to 2 decimals; non-finite become 0.0."""
-    arr = np.asarray(values, dtype=np.float64)
+    arr = as_numpy(values, dtype=np.float64)
     arr = np.where(np.isfinite(arr), arr, 0.0)
     return np.round(arr, 2).tolist()
 
@@ -103,10 +109,10 @@ def encode_agents(bodies: Bodies) -> dict:
     `facing` is in 0..3 (0 = +x, 1 = +z, 2 = -x, 3 = -z). Inventory
     fields read the top filled slot, or report empty when there is no slot.
     """
-    pos = np.asarray(bodies.pos, dtype=np.int32)
+    pos = as_numpy(bodies.pos, dtype=np.int32)
     count = int(pos.shape[0])
-    inv_has_arr = np.asarray(bodies.inv_has, dtype=bool)
-    inv_mat_arr = np.asarray(bodies.inv_mat, dtype=np.int32)
+    inv_has_arr = as_numpy(bodies.inv_has, dtype=bool)
+    inv_mat_arr = as_numpy(bodies.inv_mat, dtype=np.int32)
     if inv_has_arr.ndim == 2 and inv_has_arr.shape[1] > 0:
         inv_has = inv_has_arr.any(axis=1).tolist()
         top = np.where(inv_has_arr.any(axis=1), inv_has_arr.shape[1] - 1 - np.argmax(inv_has_arr[:, ::-1], axis=1), 0)
@@ -118,16 +124,16 @@ def encode_agents(bodies: Bodies) -> dict:
         inv_count = [0] * count
     return {
         "slot": list(range(count)),
-        "alive": np.asarray(bodies.alive, dtype=bool).tolist(),
+        "alive": as_numpy(bodies.alive, dtype=bool).tolist(),
         "x": pos[:, 0].tolist(),
         "y": pos[:, 1].tolist(),
         "z": pos[:, 2].tolist(),
-        "facing": np.asarray(bodies.facing, dtype=np.int32).tolist(),
+        "facing": as_numpy(bodies.facing, dtype=np.int32).tolist(),
         "energy": _rounded_floats(bodies.energy),
         "health": _rounded_floats(bodies.health),
-        "oxygen": _rounded_floats(bodies.oxygen_fraction()),
+        "oxygen": [1.0] * count if bodies.oxygen is None else _rounded_floats(bodies.oxygen),
         "body_temp": _rounded_floats(bodies.body_temp),
-        "grounded": np.asarray(bodies.grounded, dtype=bool).tolist(),
+        "grounded": as_numpy(bodies.grounded, dtype=bool).tolist(),
         "inv_has": inv_has,
         "inv_mat": inv_mat,
         "inv_count": inv_count,
@@ -161,11 +167,11 @@ def encode_host_snapshot(step: int, tick: int, cells: Cells, bodies: Bodies, emp
     C-contiguous order and base64 encoded. Each overlay entry holds
     its `lo` and `hi` quantization bounds and the field `shape`.
     """
-    material = np.asarray(cells.material, dtype=np.uint8)
+    material = as_numpy(cells.material, dtype=np.uint8)
     top_material, top_y = top_view(material, empty_mask)
     overlays: dict[str, dict] = {}
     for name in OVERLAY_NAMES:
-        values = np.asarray(getattr(cells, name), dtype=np.float32)
+        values = as_numpy(getattr(cells, name), dtype=np.float32)
         lo, hi = _overlay_bounds(name, values)
         quantized, _, _ = quantize_field(values, lo, hi)
         overlays[name] = {
@@ -188,10 +194,7 @@ def encode_host_snapshot(step: int, tick: int, cells: Cells, bodies: Bodies, emp
 
 def encode_snapshot(state: WorldState, chem: Chemistry) -> dict:
     """Encode a `WorldState` by moving its arrays to the host first."""
-    step, tick, cells, bodies, empty_mask = jax.device_get(
-        (state.step, state.tick, state.cells, state.bodies, chem.empty)
-    )
-    return encode_host_snapshot(int(step), int(tick), cells, bodies, empty_mask)
+    return encode_host_snapshot(int(state.step), int(state.tick), state.cells, state.bodies, as_numpy(chem.empty))
 
 
 def _finite_or_none(value: float | None) -> float | None:

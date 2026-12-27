@@ -2,27 +2,28 @@
 
 Solo worlds on a rotated irrigation depth task. The basin side and berm offset vary per seed, so no blind route can be
 memorized. Material names live only here. Fitness downstream is food plus survival only; the rollout also verifies the
-causal chain dig -> flood -> plant -> sprout with traced terrace and berm masks, under one compile for all
-orientations.
+causal chain dig -> flood -> plant -> sprout with terrace and berm masks for each orientation.
 """
 
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
+from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     cells_from_material,
+    mask_at,
     rot_point,
     rotate_grid,
     rotate_mask,
     validate_square_side,
 )
-from sim.cells import Cells, Config, initial_cells
-from sim.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import as_numpy
 
 __all__ = ["build_stage3_cells", "make_stage3_rollout", "stage3_flags"]
 
@@ -49,7 +50,7 @@ def build_stage3_cells(
     zb0 = max(2, grid.size_z // 2 - 4)
     zb1 = min(grid.size_z - 3, grid.size_z // 2 + 3)
     base = initial_cells(grid, chem)
-    material = np.array(base.material)
+    material = as_numpy(base.material).copy()
     material[1:-1, 1:3, 1:-1] = material_id(chem, "soil")
     rock = material_id(chem, "rock")
     material[1 : berm_x + 1, 1:3, zb0 - 1 : zb1 + 2] = rock
@@ -101,17 +102,17 @@ def _flooded(before, after, chem, berm_mask, terrace_mask):
     water, vapor = material_id(chem, "water"), material_id(chem, "vapor")
 
     def crossed(start, end):
-        change = jnp.sum(end, axis=1, dtype=jnp.int32) - jnp.sum(start, axis=1, dtype=jnp.int32)
-        released = jnp.sum(jnp.where(terrace_mask, 0, change)) < 0
-        received = jnp.sum(jnp.where(terrace_mask, change, 0)) > 0
+        change = end.sum(dim=-2, dtype=torch.int32) - start.sum(dim=-2, dtype=torch.int32)
+        released = torch.where(terrace_mask, 0, change).sum(dim=(-2, -1)) < 0
+        received = torch.where(terrace_mask, change, 0).sum(dim=(-2, -1)) > 0
         return released & received
 
     start, end = before.material == water, after.material == water
     liquid = crossed(start, end)
     total = crossed(start | (before.material == vapor), end | (after.material == vapor))
-    row = after.material[:, 3, :]
-    opened = jnp.any(berm_mask & ((row == water) | (row == material_id(chem, "air"))))
-    arrived = jnp.any(terrace_mask & ~start[:, 3, :] & end[:, 3, :])
+    row = after.material[..., 3, :]
+    opened = (berm_mask & ((row == water) | (row == material_id(chem, "air")))).any(dim=(-2, -1))
+    arrived = (terrace_mask & ~start[..., 3, :] & end[..., 3, :]).any(dim=(-2, -1))
     return opened & liquid & total & arrived
 
 
@@ -128,21 +129,24 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     a second loose seed joins. A loose seed never gets younger, so a lower age means that a new seed took its place in
     the same step (ADR 0031).
     """
+    berm_mask = torch.as_tensor(berm_mask, device=before.material.device)
+    terrace_mask = torch.as_tensor(terrace_mask, device=before.material.device)
     dug, wet, placed, sprouted, pending = progress
     dig, place, x, y, z, original, deposited = events
     seed = material_id(chem, "seed")
     plant = material_id(chem, "plant")
     earth = (original == material_id(chem, "clay")) | (original == material_id(chem, "soil"))
-    dug = dug | jnp.any(dig & earth & (y == 3) & berm_mask[x, z])
+    dug = dug | (dig & earth & (y == 3) & mask_at(berm_mask, x, z)).any(dim=-1)
     flooded = _flooded(before, after, chem, berm_mask, terrace_mask)
     planted = place & (deposited == seed)
-    qualified = wet & jnp.any(planted & (y == 3) & terrace_mask[x, z])
+    qualified = wet & (planted & (y == 3) & mask_at(terrace_mask, x, z)).any(dim=-1)
     was_seed, is_seed = before.material == seed, after.material == seed
-    sole_seed = jnp.sum(was_seed) + jnp.sum(planted) == 1
+    grid = (-3, -2, -1)
+    sole_seed = was_seed.sum(dim=grid) + planted.sum(dim=-1) == 1
     tracked = (pending | qualified) & sole_seed
-    left = jnp.sum(is_seed)
-    grew = jnp.sum(after.material == plant) > jnp.sum(before.material == plant)
-    same = jnp.max(after.age * is_seed) >= jnp.max(before.age * was_seed)
+    left = is_seed.sum(dim=grid)
+    grew = (after.material == plant).sum(dim=grid) > (before.material == plant).sum(dim=grid)
+    same = (after.age * is_seed).amax(dim=grid) >= (before.age * was_seed).amax(dim=grid)
     sprouted = sprouted | (tracked & (left == 0) & grew)
     pending = tracked & (left == 1) & same
     return dug, wet | (dug & flooded), placed | qualified, sprouted, pending
@@ -151,36 +155,29 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
 def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
     """Return per-agent food and survival plus the six per-world irrigation flags."""
 
-    def one_world(state, genomes, berm_mask, terrace_mask):
-        def scan_body(carry, offset):
-            cur, food, alive, progress = carry
-            nxt, metrics = step_world(
-                cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks, record_events=True
+    def run(state, genomes, berm_mask, terrace_mask):
+        food = torch.zeros_like(state.bodies.alive, dtype=torch.float32)
+        alive = torch.zeros_like(food)
+        progress = (torch.zeros_like(food[..., 0], dtype=torch.bool),) * 5
+        for offset in range(int(steps)):
+            before = state.cells
+            state, metrics = step_world(
+                state,
+                genomes,
+                chem,
+                brain,
+                cfg,
+                rate_tick=offset * cfg.physics_ticks,
+                policy=rollout_actions,
+                record_events=True,
             )
             progress = stage3_flags(
-                cur.cells,
-                nxt.cells,
-                chem,
-                berm_mask,
-                terrace_mask,
-                metrics["action_events"],
-                progress,
+                before, state.cells, chem, berm_mask, terrace_mask, metrics["action_events"], progress
             )
-            food = food + metrics["food_eaten"]
-            alive = alive + metrics["alive"].astype(jnp.float32)
-            return (nxt, food, alive, progress), None
-
-        zero = jnp.zeros(state.bodies.alive.shape, jnp.float32)
-        initial = (False,) * 5
-        (_, food, alive, progress), _ = jax.lax.scan(
-            scan_body, (state, zero, zero, initial), jnp.arange(int(steps), dtype=jnp.int32), unroll=1
-        )
+            food += metrics["food_eaten"]
+            alive += metrics["alive"]
         dug, wet, placed, sprouted, _ = progress
         growth = wet & sprouted
         return food, alive, dug, wet, growth, placed, sprouted, dug & wet & placed & growth
-
-    @jax.jit
-    def run(states, genomes, berm_masks, terrace_masks):
-        return jax.vmap(one_world)(states, genomes, berm_masks, terrace_masks)
 
     return run

@@ -38,19 +38,20 @@ def test_training_viewer_offers_the_edit_methods_of_its_world():
 
 
 @pytest.mark.parametrize("stage", runs.STAGES)
-def test_job_ownership_and_cli(monkeypatch, tmp_path, stage):
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_job_ownership_and_cli(monkeypatch, tmp_path, stage, device):
     process = Mock(returncode=None)
     process.poll.return_value = None
     launch = Mock(return_value=process)
     monkeypatch.setattr(runs.subprocess, "Popen", launch)
     manager = runs.Runs(tmp_path, tmp_path / "missing")
-    cmd = dict(stage=stage, seed=12, gens=20, fluid=True, smoke=True)
+    cmd = dict(stage=stage, seed=12, gens=20, fluid=True, smoke=True, device=device)
     job = manager.launch(cmd)
     assert job["state"] == "running"
     argv = launch.call_args.args[0]
     assert Path(argv[2]).name == f"{stage}.py"
     assert "--fluid-flow" in argv and "--smoke" in argv
-    assert launch.call_args.kwargs["env"]["JAX_PLATFORMS"] == "cpu"
+    assert argv[argv.index("--device") + 1] == device
     with pytest.raises(ValueError):
         manager.launch(cmd)
     with pytest.raises(ValueError):
@@ -214,7 +215,7 @@ def test_comm_replay_runs_the_trial_transition():
     bodies = sim._carry[0].bodies
     for name in ("energy", "health"):
         assert row[f"{name}_mean"] == pytest.approx(float(getattr(bodies, name).mean()))
-    assert sim._sps > 0  # The status rounds the speed, so a slow first compile reads 0 there.
+    assert sim._sps > 0
     sim.limit = 1
     sim.unlimited = True
     sim.step_once()

@@ -2,11 +2,11 @@
 
 from dataclasses import fields
 
-import jax
-import jax.numpy as jnp
-import numpy as np
 import pytest
+import torch
+from _schedule_helpers import _assert_same_tree
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import (
     ARCHITECTURES,
     BrainAction,
@@ -15,15 +15,11 @@ from evolutionary_neural_networks.brains.io import (
     matter_brain_config,
 )
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.agents import BodyConfig, apply_actions
+from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.scripted import RandomAgent
-from evolutionary_neural_networks.matter.world import WorldConfig, act_step, init_world
-from evolutionary_neural_networks.matter.world.brain_io import (
-    brain_actions,
-    brain_step,
-    observations,
-)
+from evolutionary_neural_networks.matter.world import WorldConfig, act_step, init_world, resolve_step
+from evolutionary_neural_networks.matter.world.brain_io import brain_actions, brain_step, observations
+from evolutionary_neural_networks.tensors import tree_map
 
 
 @pytest.mark.parametrize("architecture", ARCHITECTURES)
@@ -32,40 +28,19 @@ def test_every_architecture_keeps_its_action_and_memory(architecture, channels, 
     body = BodyConfig(signal_channels=channels)
     config = matter_brain_config(architecture=architecture, scalar_inputs=scalars, n_outputs=outputs)
     brain = make_brain(config)
+    key = rng.key(4)
+    obs = BrainObs.zeros(config).replace(reward_delta=torch.tensor(3.0))
+    carry = brain.initialize_carry(key, None)
+    genome = brain.init(key, carry, obs)
 
-    def step(key):
-        obs = BrainObs.zeros(config).replace(reward_delta=jnp.float32(3))
-        carry = brain.initialize_carry(key, None)
-        genome = brain.init(key, carry, obs)
-        args = genome, carry, obs
-        return brain_step(brain, body)(*args), brain.apply(*args)
-
-    checked, direct = jax.jit(step)(jax.random.PRNGKey(4))
-    assert checked[0].logits.shape == (outputs,)
-    jax.tree.map(np.testing.assert_array_equal, checked, direct)
-
-
-@pytest.mark.parametrize("architecture", ARCHITECTURES)
-def test_x64_brain_can_repeat_steps_with_the_same_io(architecture):
-    with jax.enable_x64(True):
-        config = matter_brain_config(architecture=architecture)
-        brain = make_brain(config)
-        apply = brain_step(brain, BodyConfig())
-        obs = BrainObs.zeros(config)
-
-        def rollout(key):
-            carry = brain.initialize_carry(key, None)
-            genome = brain.init(key, carry, obs)
-
-            def step(state, _):
-                action, updated = apply(genome, state, obs)
-                return updated, action.logits
-
-            return jax.lax.scan(step, carry, None, length=2)
-
-        _, logits = jax.eval_shape(rollout, jax.random.PRNGKey(4))
-        assert logits.shape == (2, 13)
-        assert logits.dtype == jnp.float32
+    apply = brain_step(brain, body)
+    for step in range(2):
+        checked = apply(genome, carry, obs)
+        direct = brain.apply(genome, carry, obs)
+        assert checked[0].logits.shape == (outputs,)
+        assert checked[0].logits.dtype == torch.float32
+        _assert_same_tree(checked, direct, f"{architecture} step {step}")
+        carry = checked[1]
 
 
 class _Echo:
@@ -77,22 +52,24 @@ def test_batched_brain_only_receives_its_senses_and_feedback():
     assert [f.name for f in fields(BrainObs)] == ["spatial", "scalar", "aim_features", "reward_delta", "born"]
     assert [f.name for f in fields(BrainAction)] == ["logits"]
     senses = tuple(
-        jnp.arange(3 * n, dtype=jnp.float32).reshape(3, *shape)
+        torch.arange(6 * n, dtype=torch.float32).reshape(2, 3, *shape)
         for n, shape in ((540, (54, 10)), (16, (16,)), (10, (10,)))
     )
-    obs = observations(senses, jnp.array([1.0, 2.0, 3.0], jnp.float32))
-    carry = jax.tree.map(jnp.zeros_like, obs)
-    params = jnp.ones((3, 13), jnp.float32)
-    alive = jnp.array([True, True, False])
-    can_act = jnp.array([True, False, True])
+    obs = observations(senses, torch.arange(1, 7, dtype=torch.float32).reshape(2, 3))
+    carry = tree_map(torch.zeros_like, obs)
+    params = torch.arange(6 * 13, dtype=torch.float32).reshape(2, 3, 13)
+    alive = torch.tensor([[True, True, False], [True, False, True]])
+    can_act = torch.tensor([[True, False, True], [False, True, True]])
     logits, seen = brain_actions(_Echo(), BodyConfig(), params, carry, obs, alive, can_act)
-    np.testing.assert_array_equal(logits[0], params[0])
-    np.testing.assert_array_equal(logits[1:], 0)
+    assert torch.equal(logits[0, 0], params[0, 0])
+    assert torch.equal(logits[1, 2], params[1, 2])
+    assert not logits[0, 1:].any()
+    assert not logits[1, :2].any()
     for actual, expected in zip((seen.spatial, seen.scalar, seen.aim_features), senses, strict=True):
-        np.testing.assert_array_equal(actual[:2], expected[:2])
-        np.testing.assert_array_equal(actual[2], 0)
-    np.testing.assert_array_equal(seen.reward_delta, [1, 2, 0])
-    np.testing.assert_array_equal(seen.born, False)
+        assert torch.equal(actual[alive], expected[alive])
+        assert not actual[~alive].any()
+    assert seen.reward_delta.tolist() == [[1, 2, 0], [4, 0, 6]]
+    assert not seen.born.any()
 
 
 @pytest.mark.parametrize("width", [13, 15])
@@ -100,20 +77,22 @@ def test_wrong_width_is_rejected_before_motor_resolution(width):
     body = BodyConfig(signal_channels=2)
     obs = BrainObs.zeros(BrainConfig(scalar_inputs=20, n_outputs=14))
     with pytest.raises(ValueError, match="logits"):
-        jax.eval_shape(brain_step(_Echo(), body), jnp.zeros(width), None, obs)
+        brain_step(_Echo(), body)(torch.zeros(width), None, obs)
 
 
 @pytest.mark.parametrize(
-    "shape,dtype", [((1, 13), jnp.float32), ((1, 15), jnp.float32), ((2, 14), jnp.float32), ((1, 14), jnp.int32)]
+    "shape,dtype",
+    [((1, 13), torch.float32), ((1, 15), torch.float32), ((2, 14), torch.float32), ((1, 14), torch.int32)],
 )
-def test_motor_entry_points_reject_invalid_batches(chem, shape, dtype):
+def test_motor_entry_points_reject_invalid_batches(chem, canonical_logit_brain, shape, dtype):
     body = BodyConfig(signal_channels=2)
     cfg = WorldConfig(Config(4, 4, 4), body=body, max_agents=1)
-    state = init_world(cfg, chem, RandomAgent(), jax.random.PRNGKey(0))
-    logits = jnp.zeros(shape, dtype)
-    for resolve in (apply_actions, act_step):
-        with pytest.raises(ValueError, match="expected logits"):
-            resolve(state.cells, state.bodies, logits, chem, body, state.key)
+    state = init_world(cfg, chem, canonical_logit_brain, rng.key(0))
+    logits = torch.zeros(shape, dtype=dtype)
+    with pytest.raises(ValueError, match="expected logits"):
+        act_step(state.cells, state.bodies, logits, chem, body, state.key)
+    with pytest.raises(ValueError, match="expected logits"):
+        resolve_step(state, logits, state.brain_carry, chem, cfg)
 
 
 def test_incompatible_inputs_fail_before_the_brain_runs():
@@ -124,8 +103,8 @@ def test_incompatible_inputs_fail_before_the_brain_runs():
     apply = brain_step(_Echo(), BodyConfig())
     obs = BrainObs.zeros(BrainConfig())
     with pytest.raises(ValueError, match="aim_features"):
-        apply(jnp.zeros(13), None, obs.replace(aim_features=jnp.zeros(11)))
+        apply(torch.zeros(13), None, obs.replace(aim_features=torch.zeros(11)))
     with pytest.raises(ValueError, match="scalar"):
-        apply(jnp.zeros(13), None, obs.replace(scalar=obs.scalar.astype(jnp.int32)))
+        apply(torch.zeros(13), None, obs.replace(scalar=obs.scalar.int()))
     with pytest.raises(ValueError, match="logits"):
-        apply(jnp.zeros(13, jnp.int32), None, obs)
+        apply(torch.zeros(13, dtype=torch.int32), None, obs)

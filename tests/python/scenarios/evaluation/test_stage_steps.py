@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.scenarios.evaluation import building, stage2, stage3
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
@@ -53,7 +54,7 @@ def _ctx(agents=1, **options):
 
 def test_stage2_fitness_weighs_early_food_and_survival():
     ctx = _ctx(agents=2, pre_weight=0.5, survival_weight=0.01)
-    fitness, row = stage2.train_step(ctx, 3, {"tag": np.arange(4)})
+    fitness, row = stage2.train_step(ctx, 3, {"tag": torch.arange(4)})
     pre = FOOD.mean(axis=0).reshape(-1)
     np.testing.assert_allclose(fitness, 10 * pre + 0.5 * pre + 0.01 * (100 + pre))
     assert row["alive_frac"] == pytest.approx((100 + pre).mean() / 50)
@@ -65,7 +66,7 @@ def test_stage2_fitness_weighs_early_food_and_survival():
 @pytest.mark.parametrize("module", [stage3, building])
 def test_solo_stage_fitness_adds_survival_and_turns_the_worlds(module):
     ctx = _ctx(survival_weight=0.01)
-    fitness, _row = module.train_step(ctx, 3, {"tag": np.arange(4)})
+    fitness, _row = module.train_step(ctx, 3, {"tag": torch.arange(4)})
     food = SOLO_FOOD.mean(axis=0).reshape(-1)
     np.testing.assert_allclose(fitness, food + 0.01 * (100 + food))
     assert [(seed, side) for seed, side, _key in ctx.evaluator.schedules] == [(17, 0), (18, 1), (19, 2), (20, 3)]
@@ -73,7 +74,7 @@ def test_solo_stage_fitness_adds_survival_and_turns_the_worlds(module):
 
 def _evaluate(monkeypatch, module, ctx):
     monkeypatch.setattr(module, "learning_off", lambda genome: {"tag": 0 * genome["tag"]})
-    return module.evaluate_best(ctx, 3, {"tag": np.float32(7.0)}, None)
+    return module.evaluate_best(ctx, 3, {"tag": torch.tensor(7.0)}, None)
 
 
 def test_stage2_evaluation_keeps_both_phases_of_both_arms(monkeypatch):

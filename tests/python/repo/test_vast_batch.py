@@ -16,7 +16,7 @@ OFFERS = json.dumps([{"id": i, "dph_total": 0.2, "geolocation": "Test"} for i in
 VASTAI = """[[ "$1" != --retry ]] || {{ echo "retry $2" >> {calls}; shift 2; }}
 echo "$1 $2" >> {calls}
 case "$1 $2" in
-    "search offers") echo '{offers}' ;;
+    "search offers") echo "criteria $3" >> {calls}; echo '{offers}' ;;
     "create instance")
         echo "image ${{*:4}}" >> {calls}
         python3 -c "import time; time.sleep(${{CREATE_S:-0}})"
@@ -213,14 +213,34 @@ def test_commands_reach_the_box_unchanged(box, tmp_path):
         _executable(stubs / name, text.replace("{home}", str(home)))
     lines = [
         'for s in 1 2; do echo "seed $s costs \\$5 it\'s `echo ok`"; done',
-        "echo $XLA_PYTHON_CLIENT_MEM_FRACTION; exit 3",
+        "echo $PYTORCH_ALLOC_CONF; exit 3",
     ]
     (tmp_path / "batch.txt").write_text("# two runs\n" + "\n".join(lines) + "\n")
     process = start(STATUS="running")
     output = process.communicate(timeout=60)[0].decode()
     assert process.returncode == 0, output
+    criteria = next(line for line in calls.read_text().splitlines() if line.startswith("criteria "))
+    assert "gpu_name=RTX_5080" in criteria and "cuda_vers>=12.9" in criteria
     request = next(line for line in calls.read_text().splitlines() if line.startswith("image "))
-    assert "-devel-ubuntu" in request and "build-essential cmake" in request
+    assert "nvidia/cuda:12.9.1-devel-ubuntu24.04" in request and "build-essential cmake" in request
     logs = [(ledger.parent / f"batch-j{i}.log").read_text().splitlines() for i in range(2)]
     assert logs[0] == ["seed 1 costs $5 it's ok", "seed 2 costs $5 it's ok", "EXIT 0"]
-    assert logs[1] == ["0.45", "EXIT 3"]
+    assert logs[1] == ["per_process_memory_fraction:0.45", "EXIT 3"]
+
+
+def test_remote_setup_checks_the_cuda_installation(tmp_path):
+    remote = tmp_path / "scripts/remote"
+    remote.mkdir(parents=True)
+    setup = shutil.copy(REPO / "scripts/remote/setup.sh", remote)
+    stubs = tmp_path / ".venv/bin"
+    stubs.mkdir(parents=True)
+    _executable(stubs / "nvcc", "")
+    _executable(stubs / "uv", 'echo "uv $*" >> calls')
+    _executable(stubs / "python", 'echo "python $*" >> calls')
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "CUDACXX": "nvcc"}
+    subprocess.run(["bash", str(setup)], env=env, check=True)
+    install, check = (tmp_path / "calls").read_text().splitlines()
+    assert install.startswith("uv sync --locked ")
+    assert "--extra cuda" in install and "--extra dev" in install
+    assert "-Ccmake.define.SIM_ENABLE_CUDA=ON" in install
+    assert check == "python scripts/check_sim_install.py --device cuda"

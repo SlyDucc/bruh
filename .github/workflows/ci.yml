@@ -6,11 +6,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      exact:
-        description: Require exact golden replay on the current CPU
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -20,7 +15,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  JAX_PLATFORMS: cpu
   UV_PYTHON: "3.12"
 
 jobs:
@@ -72,24 +66,22 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Check optimized Stage 1 CPU costs
         run: .venv/bin/python tests/python/performance/check_stage1.py
-      - name: Check Stage 1 GPU launches
-        run: |
-          uv sync --locked --extra dev --extra gpu-count
-          .venv/bin/python tests/python/performance/check_stage1_gpu.py
+      - name: Check GPU launch accounting
+        run: .venv/bin/python -m pytest tests/python/performance/test_gpu_launches.py
 
   agent-io:
-    name: Agent I/O (JAX x64)
+    name: PyTorch agent I/O
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      JAX_ENABLE_X64: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - name: Check all brain architectures with 64-bit math
-        run: .venv/bin/python -m pytest -q -W error::FutureWarning tests/python/matter/world/test_brain_io.py
+      - name: Replay saved brain updates and check all architectures
+        run: >-
+          .venv/bin/python -m pytest -q -W error::FutureWarning tests/python/matter/world/test_brain_io.py
+          tests/python/brains/test_growing_brain_golden.py
 
   sim:
     name: Sim replay
@@ -107,32 +99,21 @@ jobs:
             -DSIM_VERIFY_CONTRACTS=ON -DCMAKE_PREFIX_PATH="$z3"
           cmake --build build/sensors --parallel 2 --target senses_test senses_proofs
           ctest --test-dir build/sensors --output-on-failure
-      - name: Check native schedules, world independence, and agent outputs
-        run: .venv/bin/python -m pytest tests/sim
-      - name: Check heat and charge rounding with AVX2
-        env:
-          XLA_FLAGS: --xla_cpu_max_isa=AVX2
-        run: .venv/bin/python -m pytest tests/sim/test_native.py::test_heat_and_charge_rounding
-      - name: Check irrigation and dam flow with and without evaporation, without a JAX archive
+      - name: Compare learning outcomes with uninstrumented Sim and check batched worlds
         run: >-
-          env -u SIM_REFERENCE .venv/bin/python -m pytest --runslow
+          .venv/bin/python -m pytest tests/python/matter/test_native.py tests/python/matter/world/test_world_batch.py
+          tests/python/scenarios/evaluation/test_lifetime_pairs.py
+      - name: Check irrigation and dam flow with and without evaporation
+        run: >-
+          .venv/bin/python -m pytest --runslow
           tests/python/matter/test_scripted.py::test_chain_agent_digs_and_floods_stage3_worlds_slow
           tests/python/scenarios/tasks/test_building.py::test_single_breach_plug_keeps_water_out_of_pit
-      - name: Check replay without fused multiply-add
-        env:
-          XLA_FLAGS: --xla_cpu_max_isa=SSE4_2
-        run: >-
-          .venv/bin/python -m pytest tests/sim/test_native.py tests/sim/test_flow.py tests/sim/test_shared_flow.py
-          -k "tick_replay or scheduled_batch or charge_rounding or pipe_motion or test_flow or test_shared_flow"
 
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      ENN_TEST_JAX_CACHE_MAX_BYTES: "1073741824"
-      ENN_GOLDEN_MODE: ${{ inputs.exact && 'exact' || 'cpu' }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup

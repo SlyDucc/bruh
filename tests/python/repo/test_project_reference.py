@@ -25,8 +25,13 @@ def test_generated_cli_reference_is_current() -> None:
     generator = _load_generator()
     rendered = generator.render_cli_reference()
     assert CLI_REFERENCE_PATH.read_bytes() == rendered.encode("utf-8")
-    for module in ("evolutionary_neural_networks.viewer.matter",):
-        assert module in rendered, module
+    for command in (
+        "evolutionary_neural_networks.viewer.matter",
+        "scripts/check_sim_install.py",
+        "scripts/gen_config_reference.py",
+        "scripts/gen_matter_reference.py",
+    ):
+        assert f"### `{command}`" in rendered, command
 
 
 def _tracked_top_level_packages() -> list[str]:

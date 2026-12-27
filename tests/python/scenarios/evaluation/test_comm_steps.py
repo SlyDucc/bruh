@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.scenarios.evaluation import comm
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult
@@ -36,7 +37,7 @@ def _ctx(good=None):
         seed=5, gens=9, eval_every=1, elites=1, mut_std=0.0, pop=3, seeds=2, survival_weight=0.1, mode="coev"
     )
     evaluator = _Evaluator(good)
-    scout = SimpleNamespace(default_params=lambda: {"tag": np.float32(0.0)})
+    scout = SimpleNamespace(default_params=lambda: {"tag": torch.tensor(0.0)})
     return SimpleNamespace(
         args=args, brain=None, evaluator=evaluator, scout_brain=scout, val_schedules=VAL, eval_schedules=EVAL
     )
@@ -44,7 +45,7 @@ def _ctx(good=None):
 
 def test_fitness_belongs_to_the_genome_and_counts_survival():
     ctx = _ctx()
-    fitness, _row = comm.train_step(ctx, 3, {"tag": np.arange(3.0)})
+    fitness, _row = comm.train_step(ctx, 3, {"tag": torch.arange(3.0)})
     np.testing.assert_array_equal(ctx.evaluator.calls[0][1]["tag"], [0, 1, 2, 0, 1, 2])
     food = np.array([1.5, 2.5, 3.5])  # Worlds 0 to 2 hold the genomes at the first seed, 3 to 5 at the second.
     np.testing.assert_allclose(fitness, food + 0.1 * 2 * food)
@@ -53,7 +54,7 @@ def test_fitness_belongs_to_the_genome_and_counts_survival():
 def test_the_food_side_alternates_between_worlds_and_generations():
     ctx = _ctx()
     for gen in (3, 4):
-        comm.train_step(ctx, gen, {"tag": np.arange(3.0)})
+        comm.train_step(ctx, gen, {"tag": torch.arange(3.0)})
     assert [[side for _seed, _turn, side, _key in call[0]] for call in ctx.evaluator.calls] == [[1, 0], [0, 1]]
 
 
@@ -65,7 +66,7 @@ def knockout(monkeypatch):
 
 def test_each_control_arm_removes_one_cause(knockout):
     ctx = _ctx(good=VAL)
-    outcome = comm.evaluate_best(ctx, 3, {"tag": np.float32(7.0)}, None)
+    outcome = comm.evaluate_best(ctx, 3, {"tag": torch.tensor(7.0)}, None)
     calls = [(float(genomes["tag"][0]), signal, hear) for _scheds, genomes, signal, hear in ctx.evaluator.calls]
     assert dict(zip(outcome.payload, calls, strict=True)) == ARMS
     assert all(call[0] is VAL for call in ctx.evaluator.calls)
@@ -75,7 +76,7 @@ def test_each_control_arm_removes_one_cause(knockout):
 @pytest.mark.parametrize("good", [VAL, EVAL])
 def test_the_final_verdict_reads_the_final_worlds(knockout, good):
     ctx = _ctx(good)
-    best = {"tag": np.float32(7.0)}
+    best = {"tag": torch.tensor(7.0)}
     arms = comm.evaluate_best(ctx, 3, best, None).payload
     result = StageResult(best_payload=arms, last_payload=arms, best_gen=3, last_best_single=best, best_single=best)
     summary, _line = comm.build_summary(ctx, result, 0.0)

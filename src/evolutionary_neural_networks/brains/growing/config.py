@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import operator
 
-import jax
-import jax.numpy as jnp
+import torch
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS
 
@@ -14,29 +14,29 @@ GROW_SAMPLE_FLOOR = 0.05  # added to |activity| when drawing candidates, so quie
 UNIT_START = 0.25  # the unit size of each neuron in fresh level genomes (level 1 = weight 0.25)
 
 
-def _fmix32(h: jnp.ndarray) -> jnp.ndarray:
+def _fmix32(h: torch.Tensor) -> torch.Tensor:
     """MurmurHash3's 32-bit finalizer: a fast, well-mixed integer hash."""
-    h = h ^ (h >> 16)
-    h = h * jnp.uint32(0x85EBCA6B)
-    h = h ^ (h >> 13)
-    h = h * jnp.uint32(0xC2B2AE35)
+    h = h.long() & 0xFFFFFFFF
+    h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF
     return h ^ (h >> 16)
 
 
-def hash_uniform(bits: jnp.ndarray, index: jnp.ndarray, salt: int) -> jnp.ndarray:
+def hash_uniform(bits: torch.Tensor, index: torch.Tensor, salt: int) -> torch.Tensor:
     """Uniform [0, 1) numbers from 2 seeded words `bits` and integer `index` (same inputs give the same numbers).
 
     The number depends only on the seed words, the salt, and the index, so the dense matrix and a synapse list that
     hash the same `dst * n_nodes + src` index draw the same numbers.
     """
-    h = index.astype(jnp.uint32) * jnp.uint32(0x9E3779B1) + bits[0] + jnp.uint32(salt) * jnp.uint32(0x632BE5AB)
+    # Inductor can fuse an arange into a signed 32-bit index. Keep the same low bits with a signed multiplier.
+    h = index.long() * (0x9E3779B1 - 2**32) + bits[0] + salt * 0x632BE5AB
     h = _fmix32(_fmix32(h) ^ bits[1])
-    return (h >> 8).astype(jnp.float32) * jnp.float32(1.0 / (1 << 24))
+    return (h >> 8).float() * (2.0**-24)
 
 
-def stochastic_round(x: jnp.ndarray, u: jnp.ndarray) -> jnp.ndarray:
+def stochastic_round(x: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
     """floor(x + u) for uniform u: rounds to a neighbouring whole number with mean exactly x."""
-    return jnp.floor(x + u)
+    return torch.floor(x + u)
 
 
 # Kinds of input that can each have their own learning rule: far sight, near sight, the aimed cell, body, and neurons.
@@ -45,7 +45,7 @@ _FAR, _NEAR, _AIM, _BODY, _NEURON = range(INPUT_GROUPS)
 _NEAR_CELLS = 27  # the 3x3x3 patch around the body comes first in `BrainObs.spatial`
 
 
-def input_groups(config) -> jnp.ndarray:
+def input_groups(config, *, device=None) -> torch.Tensor:
     """The input group of each source node `(n_nodes,)`, in the order that the brain concatenates its inputs."""
     c_ret = config.retina_out_channels
     if config.salience_far_heads or config.salience_near_heads:
@@ -56,15 +56,15 @@ def input_groups(config) -> jnp.ndarray:
         near = min(_NEAR_CELLS, config.spatial_cells)
         sizes = [(_NEAR, near * width), (_FAR, (config.spatial_cells - near) * width)]
     sizes += [(_BODY, config.scalar_inputs), (_NEURON, config.hidden_max + config.n_outputs)]
-    return jnp.concatenate([jnp.full((size,), group, jnp.int32) for group, size in sizes])
+    return torch.cat([torch.full((size,), group, dtype=torch.int32, device=device) for group, size in sizes])
 
 
 def add_input_rules(genomes: dict) -> dict:
     """Give one genome or a batch zero rule offsets, so that it learns exactly as before until mutation moves them."""
     if "rule_offset" in genomes:
         return genomes
-    *batch, m = jnp.shape(genomes["node_mask"])
-    return {**genomes, "rule_offset": jnp.zeros((*batch, INPUT_GROUPS, 5, m), jnp.float32)}
+    *batch, m = genomes["node_mask"].shape
+    return {**genomes, "rule_offset": genomes["node_mask"].new_zeros((*batch, INPUT_GROUPS, 5, m), dtype=torch.float32)}
 
 
 _HORMONE_NODE_KEYS = (
@@ -90,28 +90,30 @@ _HORMONE_ZERO_KEYS = (
 
 
 def _input_source_mask(
-    n_in: int, ret_mask: jnp.ndarray | None = None, n_spatial: int = 54, dtype=jnp.float32
-) -> jnp.ndarray:
+    n_in: int, ret_mask: torch.Tensor | None = None, n_spatial: int = 54, dtype=torch.float32, *, device=None
+) -> torch.Tensor:
     """Return `(..., n_in)` active-input mask; inactive retinal channels read 0 across all spatial cells."""
     if ret_mask is None:
-        return jnp.ones((n_in,), dtype)
+        return torch.ones((n_in,), dtype=dtype, device=device)
     c_ret = int(ret_mask.shape[-1])
     n_sp_in = n_spatial * c_ret
     n_scalar = n_in - n_sp_in
-    active = (ret_mask > 0.5).astype(dtype)
-    sp = jnp.broadcast_to(active[..., None, :], (*active.shape[:-1], n_spatial, c_ret)).reshape(
+    active = (ret_mask > 0.5).to(dtype)
+    sp = torch.broadcast_to(active[..., None, :], (*active.shape[:-1], n_spatial, c_ret)).reshape(
         (*active.shape[:-1], n_sp_in)
     )
-    sc = jnp.ones((*active.shape[:-1], n_scalar), dtype)
-    return jnp.concatenate([sp, sc], axis=-1)
+    sc = active.new_ones((*active.shape[:-1], n_scalar))
+    return torch.cat([sp, sc], dim=-1)
 
 
 def _valid_pair_mask(
-    node_mask: jnp.ndarray, n_in: int, ret_mask: jnp.ndarray | None = None, n_spatial: int = 54
-) -> jnp.ndarray:
-    """Boolean-like float mask `(M, N_in + M)` of pairs `(dst, src)` where both endpoints are active."""
-    in_mask = _input_source_mask(n_in, ret_mask=ret_mask, n_spatial=n_spatial, dtype=node_mask.dtype)
-    src_mask = jnp.concatenate([in_mask, node_mask])
+    node_mask: torch.Tensor, n_in: int, ret_mask: torch.Tensor | None = None, n_spatial: int = 54
+) -> torch.Tensor:
+    """Boolean mask `(M, N_in + M)` of pairs `(dst, src)` where both endpoints are active."""
+    in_mask = _input_source_mask(
+        n_in, ret_mask=ret_mask, n_spatial=n_spatial, dtype=node_mask.dtype, device=node_mask.device
+    )
+    src_mask = torch.cat([in_mask, node_mask])
     return (node_mask[:, None] > 0.5) & (src_mask[None, :] > 0.5)
 
 
@@ -120,7 +122,7 @@ def pc_off(params: dict) -> dict:
     out = dict(params)
     for k in ("pc_log_eta_p", "pc_log_eta_f", "pc_log_eta_q", "pc_log_decay", "pc_log_homeo"):
         if k in out:
-            out[k] = jnp.full_like(out[k], -jnp.inf)
+            out[k] = torch.full_like(out[k], -torch.inf)
     return out
 
 
@@ -129,7 +131,7 @@ def retina_off(params: dict) -> dict:
     out = dict(params)
     for k in ("ret_log_eta", "ret_log_decay"):
         if k in out:
-            out[k] = jnp.full_like(out[k], -jnp.inf)
+            out[k] = torch.full_like(out[k], -torch.inf)
     return out
 
 
@@ -141,13 +143,13 @@ def learning_off(params: dict) -> dict:
     """
     out = {
         **params,
-        "log_eta": jnp.full_like(params["log_eta"], -jnp.inf),
-        "log_decay": jnp.full_like(params["log_decay"], -jnp.inf),
+        "log_eta": torch.full_like(params["log_eta"], -torch.inf),
+        "log_decay": torch.full_like(params["log_decay"], -torch.inf),
     }
     if "log_theta_grow" in out:
-        out["log_theta_grow"] = jnp.full_like(out["log_theta_grow"], jnp.inf)
+        out["log_theta_grow"] = torch.full_like(out["log_theta_grow"], torch.inf)
     if "log_prune_thresh" in out:
-        out["log_prune_thresh"] = jnp.full_like(out["log_prune_thresh"], -jnp.inf)
+        out["log_prune_thresh"] = torch.full_like(out["log_prune_thresh"], -torch.inf)
     return stdp_off(hormones_off(retina_off(pc_off(out))))
 
 
@@ -156,7 +158,7 @@ def hormones_off(params: dict) -> dict:
     out = dict(params)
     for k in _HORMONE_ZERO_KEYS:
         if k in out:
-            out[k] = jnp.zeros_like(out[k])
+            out[k] = torch.zeros_like(out[k])
     return out
 
 
@@ -165,7 +167,7 @@ def phasic_off(params: dict) -> dict:
     out = dict(params)
     for k in ("hormone_rec_phasic_plast", "hormone_rec_phasic_bias"):
         if k in out:
-            out[k] = jnp.zeros_like(out[k])
+            out[k] = torch.zeros_like(out[k])
     return out
 
 
@@ -173,53 +175,45 @@ def stdp_off(params: dict) -> dict:
     """The genome (or batch) with the local differential Hebbian / STDP trace term (`stdp_f`) zeroed."""
     out = dict(params)
     if "stdp_f" in out:
-        out["stdp_f"] = jnp.zeros_like(out["stdp_f"])
+        out["stdp_f"] = torch.zeros_like(out["stdp_f"])
     return out
 
 
 def upgrade_genome(params: dict) -> dict:
     """Adds Stage 3 lifetime growth/pruning genes (disabled) to older Stage 2 `growing` genomes if missing."""
     out = dict(params)
-    batch = jnp.shape(params["log_eta"])
+    eta = params["log_eta"]
     if "log_theta_grow" not in out:
-        out["log_theta_grow"] = jnp.full(batch, jnp.inf, jnp.float32)
-        out["logit_grow_decay"] = jnp.full(batch, 2.0, jnp.float32)
-        out["log_prune_thresh"] = jnp.full(batch, -jnp.inf, jnp.float32)
-        out["log_prune_steps"] = jnp.full(batch, jnp.log(40.0), jnp.float32)
+        out["log_theta_grow"] = torch.full_like(eta, torch.inf, dtype=torch.float32)
+        out["logit_grow_decay"] = torch.full_like(eta, 2.0, dtype=torch.float32)
+        out["log_prune_thresh"] = torch.full_like(eta, -torch.inf, dtype=torch.float32)
+        out["log_prune_steps"] = torch.full_like(eta, math.log(40.0), dtype=torch.float32)
     return out
 
 
-def _count_masks(node_mask, conn_mask, n_out):
-    h_max = node_mask.shape[-1] - n_out
-    n_in = conn_mask.shape[-1] - node_mask.shape[-1]
-    node = (node_mask > 0.5).astype(jnp.float32)
-    src = jnp.concatenate([jnp.ones((*node.shape[:-1], n_in), jnp.float32), node], axis=-1)
-    eff_conn = (conn_mask > 0.5).astype(jnp.float32) * node[..., :, None] * src[..., None, :]
-    return eff_conn.sum(axis=(-2, -1)), node[..., :h_max].sum(axis=-1)
-
-
-_device_counts = jax.jit(_count_masks, static_argnums=2)
-
-
-def network_size(params: dict, n_out: int = N_ACTIONS) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """(active_connections, active_hidden_neurons) for a single genome or a batch (leading axis)."""
-    node, conn = params["node_mask"], params["conn_mask"]
-    counts = _device_counts if isinstance(node, jax.Array) and isinstance(conn, jax.Array) else _count_masks
-    return counts(node, conn, operator.index(n_out))
+def network_size(params: dict, n_out: int = N_ACTIONS) -> tuple[torch.Tensor, torch.Tensor]:
+    """Count active connections and hidden neurons for a single genome or a batch."""
+    node = torch.as_tensor(params["node_mask"]) > 0.5
+    conn = torch.as_tensor(params["conn_mask"]) > 0.5
+    h_max = node.shape[-1] - operator.index(n_out)
+    n_in = conn.shape[-1] - node.shape[-1]
+    src = torch.cat([node.new_ones((*node.shape[:-1], n_in)), node], dim=-1)
+    links = conn & node[..., :, None] & src[..., None, :]
+    return links.sum(dim=(-2, -1), dtype=torch.float32), node[..., :h_max].sum(dim=-1, dtype=torch.float32)
 
 
 def enforce_masks(params: dict, n_out: int = N_ACTIONS, n_spatial: int = 54) -> dict:
     """Projects `node_mask`, `ret_mask`, and `conn_mask` to valid binary `{0, 1}` masks with outputs active."""
     h_max = params["node_mask"].shape[-1] - n_out
     n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
-    node = (params["node_mask"] > 0.5).astype(jnp.float32)
-    node = node.at[..., h_max:].set(1.0)
-    ret = (params["ret_mask"] > 0.5).astype(jnp.float32) if "ret_mask" in params else None
-    in_mask = _input_source_mask(n_in, ret_mask=ret, n_spatial=n_spatial, dtype=jnp.float32)
+    node = (params["node_mask"] > 0.5).float()
+    node[..., h_max:] = 1.0
+    ret = (params["ret_mask"] > 0.5).float() if "ret_mask" in params else None
+    in_mask = _input_source_mask(n_in, ret_mask=ret, n_spatial=n_spatial, device=node.device)
     if in_mask.ndim == 1 and node.ndim > 1:
-        in_mask = jnp.broadcast_to(in_mask, (*node.shape[:-1], n_in))
-    src = jnp.concatenate([in_mask, node], axis=-1)
-    conn = ((params["conn_mask"] > 0.5) & (node[..., :, None] > 0.5) & (src[..., None, :] > 0.5)).astype(jnp.float32)
+        in_mask = torch.broadcast_to(in_mask, (*node.shape[:-1], n_in))
+    src = torch.cat([in_mask, node], dim=-1)
+    conn = ((params["conn_mask"] > 0.5) & (node[..., :, None] > 0.5) & (src[..., None, :] > 0.5)).float()
     out = {**params, "node_mask": node, "conn_mask": conn}
     if ret is not None:
         out["ret_mask"] = ret

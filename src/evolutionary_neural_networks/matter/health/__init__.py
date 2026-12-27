@@ -1,8 +1,6 @@
 """Pure health metrics and cycle detectors for the material world (ADR 0012, section 11).
 
-Every mask is derived from `Chemistry` fields alone, so the same code works for any catalog. `Chemistry` is an
-ordinary pytree argument, never a static one, so a caller can sweep compiled catalogs under one compiled function.
-Loops over ticks and windows use `jax.lax.scan` with `unroll=1`.
+Every mask comes from the catalog fields.
 
 Cycle detection reads one tick transition at a time. A transition can move matter to a neighboring cell in the
 same tick, so each count takes the larger of a direct same-cell change and the net change of the relevant material

@@ -13,19 +13,19 @@ from __future__ import annotations
 
 from typing import Any
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, hydrate_cells, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
+from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import AGENT_KINDS as AGENT_KINDS
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent as make_sandbox_agent
-from sim.cells import Cells, Config, initial_cells
-from sim.chemistry import Chemistry
-from sim.physics.moisture import hydrate_cells
-from sim.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 # Environment types from ADR 0024 that the sandbox shows as presets; "ecosystem" has its own entry.
 ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork")
@@ -56,8 +56,9 @@ class _Editor:
         self.grid = grid
         self.chem = chem
         self.base = initial_cells(grid, chem)
-        self.material = np.array(self.base.material, dtype=np.uint8)
-        self.temp = np.array(self.base.temp, dtype=np.float32)
+        self.material = as_numpy(self.base.material).copy()
+        self.temp = as_numpy(self.base.temp, dtype=np.float32).copy()
+        self.start_temp = as_numpy(chem.start_temp)
         self.burn = np.zeros(self.material.shape, dtype=np.uint8)
         self.age = np.zeros(self.material.shape, dtype=np.uint8)
         self.charge = np.zeros(self.material.shape, dtype=np.int8)
@@ -82,7 +83,7 @@ class _Editor:
             return
         mid = material_id(self.chem, name)
         self.material[x, y, z] = mid
-        self.temp[x, y, z] = float(self.chem.start_temp[mid]) if temp is None else float(temp)
+        self.temp[x, y, z] = float(self.start_temp[mid]) if temp is None else float(temp)
         self.burn[x, y, z] = burn
         self.age[x, y, z] = age
         self.charge[x, y, z] = 0
@@ -109,7 +110,7 @@ class _Editor:
             return
         mid = material_id(self.chem, name)
         self.material[xa : xb + 1, ya : yb + 1, za : zb + 1] = mid
-        fill_temp = float(self.chem.start_temp[mid]) if temp is None else float(temp)
+        fill_temp = float(self.start_temp[mid]) if temp is None else float(temp)
         slice_ = (slice(xa, xb + 1), slice(ya, yb + 1), slice(za, zb + 1))
         self.temp[slice_] = fill_temp
         self.burn[slice_] = burn
@@ -119,11 +120,11 @@ class _Editor:
     def cells(self) -> Cells:
         """Return the painted cells as a `Cells` value."""
         return self.base.replace(
-            material=jnp.asarray(self.material, dtype=jnp.uint8),
-            temp=jnp.asarray(self.temp, dtype=jnp.float32).astype(jnp.bfloat16),
-            burn=jnp.asarray(self.burn, dtype=jnp.uint8),
-            age=jnp.asarray(self.age, dtype=jnp.uint8),
-            charge=jnp.asarray(self.charge, dtype=jnp.int8),
+            material=torch.as_tensor(self.material, dtype=torch.uint8),
+            temp=torch.as_tensor(self.temp, dtype=torch.bfloat16),
+            burn=torch.as_tensor(self.burn, dtype=torch.uint8),
+            age=torch.as_tensor(self.age, dtype=torch.uint8),
+            charge=torch.as_tensor(self.charge, dtype=torch.int8),
         )
 
 
@@ -322,6 +323,6 @@ def build_preset_scene(
         pass_rates=pass_rates_for_ticks(physics_ticks),
         agent_kinds=(),
         physics_ticks=int(physics_ticks),
-        rng_key=jax.random.PRNGKey(int(seed)),
+        rng_key=rng.key(int(seed)),
         preset=name,
     )

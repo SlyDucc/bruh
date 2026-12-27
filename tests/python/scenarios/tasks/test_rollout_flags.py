@@ -1,38 +1,16 @@
-"""Check the flags and pass schedule of the stage rollouts on scripted worlds, without compiling physics."""
+"""Check the flags and pass schedule of the stage rollouts on scripted frames."""
 
 from types import SimpleNamespace
 
-import flax.struct
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.tasks import building, scripted_tasks, stage2, step_up
 
 CFG = SimpleNamespace(physics_ticks=4)
 SPOT, PLATEAU = (1, 1), (0, 0)  # `(x, z)` of the apron cell and the plateau cell
-
-
-@flax.struct.dataclass
-class _Cells:
-    material: jax.Array
-
-
-@flax.struct.dataclass
-class _Bodies:
-    pos: jax.Array
-    inv_has: jax.Array
-    alive: jax.Array | None = None
-
-
-@flax.struct.dataclass
-class _World:
-    cells: _Cells
-    bodies: _Bodies
-    step: jax.Array
-    script: tuple
 
 
 @pytest.fixture(scope="module")
@@ -42,25 +20,36 @@ def chem():
 
 def _world(material, carried, pos):
     """Return a one-world batch whose step `i` shows frame `i + 1` of the script."""
-    frames = (jnp.asarray(material, jnp.uint8), jnp.asarray(carried), jnp.asarray(pos, jnp.int32))
-    return jax.tree.map(lambda x: x[None], _frame(frames, jnp.int32(0)))
+    frames = (
+        torch.as_tensor(material, dtype=torch.uint8)[None],
+        torch.as_tensor(carried)[None],
+        torch.as_tensor(pos, dtype=torch.int32)[None],
+    )
+    return _frame(frames, 0)
 
 
 def _frame(script, step):
     material, carried, pos = script
-    bodies = _Bodies(pos=pos[step][None], inv_has=jnp.arange(4)[None] < carried[step])
-    return _World(_Cells(material[step]), bodies, step, script)
+    agents = (len(material), 1)
+    bodies = SimpleNamespace(
+        pos=pos[:, step, None],
+        inv_has=torch.arange(4)[None, None] < carried[:, step, None, None],
+        alive=torch.ones(agents, dtype=torch.bool),
+        energy=torch.ones(agents),
+    )
+    cells = SimpleNamespace(material=material[:, step])
+    return SimpleNamespace(cells=cells, bodies=bodies, step=step, script=script)
 
 
-def _scripted_step(state, genomes, chem, brain, cfg, rate_tick):
+def _scripted_step(state, genomes, chem, brain, cfg, rate_tick, *, policy):
     """Show the next frame. The food of each step is `genomes`, the meal size."""
-    return _frame(state.script, state.step + 1), {"food_eaten": genomes, "alive": jnp.ones(1, jnp.bool_)}
+    return _frame(state.script, state.step + 1), {"food_eaten": genomes, "alive": state.bodies.alive}
 
 
 def _mask(cell):
     mask = np.zeros((1, 3, 3), bool)
     mask[0][cell] = True
-    return jnp.asarray(mask)
+    return torch.as_tensor(mask)
 
 
 def _span(steps, first, last):
@@ -105,7 +94,7 @@ def test_dam_flags(chem, monkeypatch, change, expected):
     breach[0, 1, 1:] = pit[0, 2] = True
     rollout = building.make_building_rollout(chem, None, CFG, STEPS)
     state = _world(material, carried, np.zeros((STEPS + 1, 3)))
-    food, alive, *flags = rollout(state, jnp.ones((1, 1)), jnp.asarray(breach), jnp.asarray(pit))
+    food, alive, *flags = rollout(state, torch.ones((1, 1)), torch.as_tensor(breach), torch.as_tensor(pit))
     assert [int(flag[0]) for flag in flags] == list(expected)
     assert food[0, 0] == alive[0, 0] == STEPS
 
@@ -133,8 +122,27 @@ def test_step_up_flags(chem, monkeypatch, change, expected):
     pos[_span(4, *case["arrive"])] = [PLATEAU[0], case["height"], PLATEAU[1]]
     rollout = step_up.make_step_up_rollout(chem, None, CFG, 4, case["top_y"])
     state = _world(material, carried, pos)
-    _food, _alive, *flags = rollout(state, jnp.full((1, 1), case["meal"]), _mask(SPOT), _mask(PLATEAU))
+    _food, _alive, *flags = rollout(state, torch.full((1, 1), case["meal"]), _mask(SPOT), _mask(PLATEAU))
     assert [int(flag[0]) for flag in flags] == list(expected)
+
+
+def test_step_up_verification_requires_placement_reach_and_food_in_the_same_world(chem, monkeypatch):
+    monkeypatch.setattr(step_up, "step_world", _scripted_step)
+    material = torch.zeros((4, 2, 3, 8, 3), dtype=torch.uint8)
+    material[:, 1, 1, 3, 1] = chem.names.index("brick")
+    carried = torch.tensor([[1, 0], [1, 1], [1, 0], [1, 0]])
+    positions = torch.tensor([[[2, 3, 2], [0, 5, 0]]]).repeat(4, 1, 1)
+    positions[2, 1, 2] = 1
+    state = _frame((material, carried, positions), 0)
+    meals = torch.tensor([[60.0], [60.0], [60.0], [0.0]])
+    rollout = step_up.make_step_up_rollout(chem, None, CFG, 1, 5)
+    _, _, placed, standing, reached, verified = rollout(
+        state, meals, _mask(SPOT).expand(4, -1, -1), _mask(PLATEAU).expand(4, -1, -1)
+    )
+    assert placed.tolist() == [True, False, True, True]
+    assert standing.all()
+    assert reached.tolist() == [True, False, False, True]
+    assert verified.tolist() == [True, False, False, False]
 
 
 def test_step_up_fruit_never_rots(chem):
@@ -148,22 +156,22 @@ def test_step_up_fruit_never_rots(chem):
 def test_rollouts_drive_the_pass_rates_by_physics_ticks(chem, monkeypatch, task):
     module = {"building": building, "step_up": step_up, "stage2": stage2}[task]
 
-    def step(state, genomes, chem, brain, cfg, rate_tick):
-        return state, {"food_eaten": jnp.full(1, rate_tick, jnp.float32), "alive": jnp.ones(1, jnp.bool_)}
+    def step(state, genomes, chem, brain, cfg, rate_tick, *, policy):
+        return state, {"food_eaten": torch.full((1, 1), rate_tick, dtype=torch.float32), "alive": state.bodies.alive}
 
     monkeypatch.setattr(module, "step_world", step)
     state = _world(np.zeros((1, 3, 5, 3)), [0], np.zeros((1, 3)))
     if task == "stage2":
         chems = stage2.stage2_chems(chem)
-        extras, rollout = (jnp.zeros(1, jnp.int32),) * 2, stage2.make_stage2_rollout(*chems, None, CFG, 3)
-        ticks = rollout(state, jnp.zeros((1, 1)), *extras)[1]
+        extras, rollout = (torch.zeros(1, dtype=torch.int32),) * 2, stage2.make_stage2_rollout(*chems, None, CFG, 3)
+        ticks = rollout(state, torch.zeros((1, 1)), *extras)[1]
     elif task == "building":
-        ticks = building.make_building_rollout(chem, None, CFG, 3)(state, 0 * _mask(SPOT), _mask(SPOT), _mask(PLATEAU))[
-            0
-        ]
+        ticks = building.make_building_rollout(chem, None, CFG, 3)(
+            state, torch.zeros((1, 1)), _mask(SPOT), _mask(PLATEAU)
+        )[0]
     else:
         ticks = step_up.make_step_up_rollout(chem, None, CFG, 3, 5)(
-            state, 0 * _mask(SPOT), _mask(SPOT), _mask(PLATEAU)
+            state, torch.zeros((1, 1)), _mask(SPOT), _mask(PLATEAU)
         )[0]
     assert ticks[0, 0] == 0 + 4 + 8
 
@@ -184,22 +192,19 @@ def test_trace_changes_the_chemistry_at_the_shift_step(chem, monkeypatch):
     def step(state, genomes, active, agent, cfg, *, snapshot):
         assert not snapshot
         food = active.energy[chem.names.index("fruit")][None]
-        return state, food, jnp.broadcast_to(food[:, None] / 60, (1, 13)), ()
+        return state, food, torch.broadcast_to(food[:, None] / 60, (1, 13)), ()
 
     monkeypatch.setattr(scripted_tasks, "advance_world", step)
 
-    @flax.struct.dataclass
-    class State:
-        cells: jax.Array
-        bodies: _Bodies
-        brain_carry: jax.Array
-        last_reward_delta: jax.Array
-
     first, second = scripted_tasks.phase_chems(chem)
     cfg = SimpleNamespace(max_agents=1, body=None)
-    trace = scripted_tasks.make_trace_fn(object(), cfg, first, 4, {"x": jnp.zeros(1)}, chem2=second, shift_step=2)
-    body = _Bodies(jnp.zeros((1, 3), jnp.int32), jnp.zeros((1, 1), jnp.bool_), jnp.ones(1, jnp.bool_))
-    hist, _final = trace(State(jnp.zeros(1), body, jnp.zeros(1), jnp.zeros(1)))
+    trace = scripted_tasks.make_trace_fn(object(), cfg, first, 4, {"x": torch.zeros(1)}, chem2=second, shift_step=2)
+    body = SimpleNamespace(
+        pos=torch.zeros((1, 3), dtype=torch.int32),
+        inv_has=torch.zeros((1, 1), dtype=torch.bool),
+        alive=torch.ones(1, dtype=torch.bool),
+    )
+    hist, _final = trace(SimpleNamespace(bodies=body))
     np.testing.assert_array_equal(hist["food"][:, 0], [60, 60, 0, 0])
     np.testing.assert_array_equal(hist["logits"][:, 0, 0], [1, 1, 0, 0])
 

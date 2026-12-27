@@ -10,12 +10,12 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
+  at: "2026-12-27T00:00:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
     resource: ../adr/0012-material-world.md
-stale_after: "2027-06-12"
+stale_after: "2027-06-27"
 ---
 
 # HTTP APIs reference
@@ -100,8 +100,8 @@ The plain matter mode has no cell or scene routes.
 | `--genome` | none; replays one genome in every agent with its saved training settings |
 | `--training` and `--no-training` | on for `localhost` / `127.0.0.1`, off for other hosts; explicit `--training` also starts paused |
 | `--gpu` and `--cpu` | both off; the pair errors when both set |
-| `--no-warmup` | off (sandbox mode only) |
 | `--sandbox` | off; starts the physics sandbox paused |
+| `--fluid-flow` and `--no-fluid-flow` | Keep the saved solver by default. Either flag starts the sandbox. |
 | `--grid X Y Z` | none; overrides `--size` |
 | `--preset` | none; `empty` with `--sandbox` |
 | `--scene` | none; implies `--sandbox` |
@@ -228,7 +228,6 @@ It also adds mutation control actions.
 Sandbox info adds `sandbox` true, device, pass names, presets, and agent kinds.
 It adds `has_genome` for a loaded genome flag.
 Sandbox status adds device and physics ticks.
-It adds compile state, label, elapsed seconds, and count.
 It adds last step milliseconds, pass toggles, and pass rates.
 It adds undo depth, redo depth, snapshot flag, preset, and agent kinds.
 

@@ -4,49 +4,35 @@
 The default workload uses Stage 1 dimensions. For the historical Gate 5 workload,
 pass --pop 256 --agents-per-world 16 --elites 32 --steps 400 --physics-ticks 4.
 Project the time for 600 generations against the 20-minute RTX 5080 target.
-Use --parallel-actions to measure the rounds from ADR 0025.
 
-The retired training loop drove the bench arena and cannot run matter worlds.
-This script calls run_steps, reduces fitness over seeds and calls scenarios.evolution.evolve.evolve_population
-for elite selection and mutation. The brain registry supplies the selected architecture and its mutator.
-
-Episode fitness sums the stacked reward deltas and adds final energy.
-The static step count lets run_steps return the full stack without another scan.
+The measured interval includes grouping, the rollout, the mean fitness over seeds,
+selection and mutation. Episode fitness sums the reward deltas and adds final energy.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import time
-from contextlib import nullcontext
 from types import SimpleNamespace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from gate5_probes import (
-    compare_generations,
-    compile_executable,
-    emit_report,
-    flow_cost,
-    generation_stats,
-    movement_activity,
-    world_genomes,
-)
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
-from evolutionary_neural_networks.matter.agents import BodyConfig
+from evolutionary_neural_networks.matter import native
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.tensors import tree_map, tree_stack
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
-from sim import native
-from sim.cells import Config
-from sim.chemistry import compile_catalog
-from sim.step import CUDA_PASSES
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gate5.json"
 
@@ -60,7 +46,7 @@ def parse_args(argv=None):
     parser.add_argument("--seeds", type=int, default=sizes.SEEDS, help="evaluation seeds per generation")
     parser.add_argument("--steps", type=int, default=sizes.STEPS, help="agent steps per episode")
     parser.add_argument("--physics-ticks", type=int, default=sizes.PHYSICS_TICKS, help="physics ticks per step")
-    parser.add_argument("--parallel-actions", action="store_true", help="resolve independent actions in rounds")
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     parser.add_argument("--grid", nargs=3, type=int, default=list(sizes.GRID), metavar=("X", "Y", "Z"))
     parser.add_argument("--elites", type=int, default=sizes.ELITES, help="unchanged genomes kept per generation")
     parser.add_argument("--mut-std", type=float, default=0.05, help="mutation noise size")
@@ -68,16 +54,7 @@ def parse_args(argv=None):
     parser.add_argument("--target-gens", type=int, default=600, help="generation count for the projection")
     parser.add_argument("--bar-minutes", type=float, default=20.0, help="ADR 0012 RTX 5080 bar in minutes")
     parser.add_argument("--out", type=pathlib.Path, help="JSON report path")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--cuda", type=pathlib.Path, metavar="PATH", help="use the CUDA physics library at PATH")
-    parser.add_argument("--cuda-passes", nargs="+", choices=CUDA_PASSES, help="select a subset with --cuda")
-    mode.add_argument("--cuda-move", type=pathlib.Path, metavar="PATH", help="use only movement from the CUDA library")
-    parser.add_argument("--compare", action="store_true", help="check fitness and time matched JAX and CUDA runs")
-    mode.add_argument("--fluid-flow", action="store_true", help="measure the full ADR 0020 face solver")
-    mode.add_argument("--compare-move", type=int, metavar="CAPACITY", help="compare full and sparse movement")
-    mode.add_argument(
-        "--move-activity", action="store_true", help="sample movement masks on the initial population instead of timing"
-    )
+    parser.add_argument("--fluid-flow", action="store_true", help="measure the full ADR 0020 face solver")
     parser.add_argument("--no-write", action="store_true", help="print the report but do not write it")
     parser.add_argument(
         "--smoke",
@@ -85,11 +62,9 @@ def parse_args(argv=None):
         help="tiny CPU check: pop 16, 4 agents per world, 1 seed, 20 steps, 1 timed generation, 8 x 8 x 8 grid",
     )
     args = parser.parse_args(argv)
-    _resolve_cuda(parser, args)
-    if args.compare_move is not None and args.compare_move < 1:
-        parser.error("--compare-move requires a positive capacity")
     if args.out is None:
-        args.out = _report_path(args)
+        cuda = torch.device(args.device).type == "cuda"
+        args.out = DEFAULT_OUT.with_name("matter_gate5_cuda.json") if cuda else DEFAULT_OUT
         if args.architecture != "growing":
             args.out = args.out.with_stem(f"{args.out.stem}_{args.architecture}")
     if args.smoke:
@@ -111,28 +86,6 @@ def parse_args(argv=None):
     return args
 
 
-def _resolve_cuda(parser, args):
-    if args.cuda_passes and not args.cuda:
-        parser.error("--cuda-passes requires --cuda")
-    args.cuda_passes = tuple(args.cuda_passes or CUDA_PASSES) if args.cuda else ()
-    if args.cuda_move:
-        args.cuda, args.cuda_passes = args.cuda_move, ("move",)
-    if args.compare and not args.cuda:
-        parser.error("--compare requires --cuda or --cuda-move")
-
-
-def _report_path(args):
-    if args.compare:
-        return DEFAULT_OUT.with_name("matter_gate5_cuda_compare.json")
-    if args.move_activity:
-        return DEFAULT_OUT.with_name("matter_gate5_activity.json")
-    if args.compare_move is not None:
-        return DEFAULT_OUT.with_name("matter_gate5_compare.json")
-    if args.cuda is not None:
-        return DEFAULT_OUT.with_name("matter_gate5_cuda.json")
-    return DEFAULT_OUT
-
-
 def _even_picks(count: int, total: int) -> np.ndarray:
     """Return `count` evenly spaced indices into `total` candidates."""
     if count == 1:
@@ -149,15 +102,11 @@ def _initial_states(world_cfg, chem, brain, n_worlds: int, agents: int):
         spawn_pos = None
         if candidates is not None and len(candidates) >= agents:
             spawn_pos = candidates[_even_picks(agents, len(candidates))]
-        states.append(init_world(world_cfg, chem, brain, jax.random.PRNGKey(seed), spawn_pos=spawn_pos, cells=cells))
-    return jax.tree.map(lambda *leaves: jnp.stack(leaves), *states)
+        states.append(init_world(world_cfg, chem, brain, rng.key(seed), spawn_pos=spawn_pos, cells=cells))
+    return tree_stack(states)
 
 
 def _setup_run(args):
-    if args.cuda is not None:
-        from sim.cuda import register_cuda
-
-        register_cuda(args.cuda)
     groups = args.pop // args.agents_per_world
     worlds = groups * args.seeds
     chem = compile_catalog()
@@ -165,9 +114,7 @@ def _setup_run(args):
     brain = make_brain(brain_cfg)
     world_cfg = WorldConfig(
         grid=Config(*args.grid),
-        body=BodyConfig(parallel_actions=args.parallel_actions),
         fluid_flow=args.fluid_flow,
-        cuda_passes=args.cuda_passes,
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
     )
@@ -175,96 +122,126 @@ def _setup_run(args):
     states = _initial_states(world_cfg, chem, brain, worlds, args.agents_per_world)
     genomes = random_population(brain, args.pop, 0)
 
-    def evaluator(config):
-        @jax.jit
-        def eval_gen(states_, world_genomes):
-            final, stacked = jax.vmap(lambda s, g: run_steps(s, g, chem, brain, config, args.steps, rate_start_tick=0))(
-                states_, world_genomes
-            )
-            reward_sum = stacked["reward_delta"].sum(axis=1)
-            return reward_sum + final.bodies.energy
+    def eval_gen(states_, world_genomes):
+        final, stacked = run_steps(states_, world_genomes, chem, brain, world_cfg, args.steps, rate_start_tick=0)
+        return stacked["reward_delta"].sum(dim=1) + final.bodies.energy
 
-        return eval_gen
-
-    @jax.jit
     def evolve_gen(genomes_, fitness, key):
         return evolve_population(genomes_, fitness, key, args.elites, args.mut_std, mutate_fn=mutate_fn)
 
     def reduce_fitness(fitness_world):
         shaped = fitness_world.reshape(groups, args.seeds, args.agents_per_world)
-        return shaped.mean(axis=1).reshape(args.pop)
+        fitness = shaped.mean(dim=1).reshape(args.pop)
+        if not torch.isfinite(fitness).all():
+            raise ValueError("nonfinite fitness")
+        return fitness
 
     return SimpleNamespace(
-        chem=chem,
-        brain=brain,
-        config=world_cfg,
         groups=groups,
         worlds=worlds,
         states=states,
         genomes=genomes,
-        eval_gen=evaluator(world_cfg),
-        evaluator=evaluator,
+        eval_gen=eval_gen,
         evolve_gen=evolve_gen,
         reduce_fitness=reduce_fitness,
     )
 
 
+def world_genomes(genomes, groups: int, seeds: int, agents: int):
+    """Expand `(pop, ...)` genomes to `(worlds, agents, ...)` per group and seed."""
+    worlds = groups * seeds
+
+    def expand(x):
+        shaped = x.reshape(groups, agents, *x.shape[1:])
+        tiled = torch.broadcast_to(shaped[:, None], (groups, seeds, agents, *x.shape[1:]))
+        return tiled.reshape(worlds, agents, *x.shape[1:])
+
+    return tree_map(expand, genomes)
+
+
+def synchronize(device):
+    if torch.device(device).type == "cuda":
+        torch.cuda.synchronize(device)
+
+
 def _time_generation(ctx, args):
-    master, warm_key = jax.random.split(jax.random.PRNGKey(12345))
+    master = rng.key(12345)
     genomes = ctx.genomes
-    batch = world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
-    evaluate, compile_eval_s, eval_bytes = compile_executable(ctx.eval_gen, ctx.states, batch)
-    fitness_world = jax.block_until_ready(evaluate(ctx.states, batch))
-    fitness = ctx.reduce_fitness(fitness_world)
-    evolve, compile_evolve_s, evolve_bytes = compile_executable(ctx.evolve_gen, genomes, fitness, warm_key)
-    genomes = evolve(genomes, fitness, warm_key)
-    jax.block_until_ready((master, genomes))
     eval_times = []
     evolve_times = []
-    for _gen in range(args.gens):
+    synchronize(args.device)
+    for generation in range(args.gens + 1):
         start = time.perf_counter()
-        master, gen_key = jax.random.split(master)
+        master, gen_key = rng.split(master)
         batch = world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
-        fitness_world = jax.block_until_ready(evaluate(ctx.states, batch))
+        fitness_world = ctx.eval_gen(ctx.states, batch)
+        synchronize(args.device)
         evaluated = time.perf_counter()
-        genomes = evolve(genomes, ctx.reduce_fitness(fitness_world), gen_key)
-        jax.block_until_ready((master, genomes))
+        genomes = ctx.evolve_gen(genomes, ctx.reduce_fitness(fitness_world), gen_key)
+        synchronize(args.device)
         finished = time.perf_counter()
-        eval_times.append(evaluated - start)
-        evolve_times.append(finished - evaluated)
-    return compile_eval_s, compile_evolve_s, eval_times, evolve_times, {"eval": eval_bytes, "evolve": evolve_bytes}
+        if generation:
+            eval_times.append(evaluated - start)
+            evolve_times.append(finished - evaluated)
+    return eval_times, evolve_times
 
 
-def _write_report(
-    args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs, *, movement, temporary_bytes=None
-) -> dict:
-    """Build the Gate 5 report dict, print it, and write the JSON file."""
+def generation_stats(args, worlds, samples):
+    """Use the median latency for rates and the mean for the Gate 5 projection."""
+    if not np.isfinite(samples).all() or min(samples) <= 0:
+        raise ValueError("generation times must be finite and positive")
+    q1, median, q3 = map(float, np.percentile(samples, [25, 50, 75]))
+    mean = float(np.mean(samples))
+    projected = mean * args.target_gens / 60
+    world_steps = worlds * args.steps
+    return {
+        "generation_s": samples,
+        "mean_gen_s": mean,
+        "median_gen_s": median,
+        "iqr_gen_s": q3 - q1,
+        "generations_per_sec": 1 / median,
+        "world_steps_per_gen": world_steps,
+        "world_steps_per_sec": world_steps / median,
+        "projected_minutes": projected,
+        "meets_bar_on_this_device": projected <= args.bar_minutes,
+    }
+
+
+def emit_report(args, report):
+    report["architecture"] = args.architecture
+    text = json.dumps(report, indent=2, allow_nan=False)
+    print(text)
+    if not args.no_write:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text + "\n", encoding="utf-8")
+        print(f"wrote {args.out}")
+    return report
+
+
+def _write_report(args, worlds, eval_times, evolve_times) -> dict:
+    """Build and print the Gate 5 results, then save them unless --no-write was set."""
+    cuda = torch.device(args.device).type == "cuda"
     mean_eval_s = float(np.mean(eval_times))
     mean_evolve_s = float(np.mean(evolve_times))
     samples = [a + b for a, b in zip(eval_times, evolve_times, strict=True)]
     report = {
-        "device": str(jax.devices()[0]),
-        "device_kind": jax.devices()[0].device_kind,
-        "jax_version": jax.__version__,
+        "device": args.device,
+        "device_kind": torch.cuda.get_device_name(args.device) if cuda else "cpu",
+        "torch_version": torch.__version__,
+        "sim": native.replay_settings(),
         "fluid_flow": args.fluid_flow,
-        "movement_backend": movement,
-        "cuda_passes": args.cuda_passes,
-        "movement_s_base_pressure_full": costs,
-        "peak_bytes": args.peak_bytes,
-        "temporary_bytes": temporary_bytes,
+        "movement_backend": "cuda" if cuda else "cpp",
+        "peak_bytes": torch.cuda.max_memory_allocated(args.device) if cuda else None,
         "pop": args.pop,
         "agents_per_world": args.agents_per_world,
         "seeds": args.seeds,
         "steps": args.steps,
         "physics_ticks": args.physics_ticks,
-        "parallel_actions": args.parallel_actions,
         "grid": [int(size) for size in args.grid],
         "elites": args.elites,
         "mut_std": args.mut_std,
         "gens_timed": args.gens,
         "worlds": worlds,
-        "compile_eval_s": float(compile_eval_s),
-        "compile_evolve_s": float(compile_evolve_s),
         "eval_s": eval_times,
         "evolve_s": evolve_times,
         "mean_eval_s": mean_eval_s,
@@ -277,7 +254,6 @@ def _write_report(
     }
     print(f"device: {report['device']}")
     print(f"worlds: {worlds}  world_steps_per_gen: {report['world_steps_per_gen']}")
-    print(f"compile_eval_s: {report['compile_eval_s']:.3f}  compile_evolve_s: {report['compile_evolve_s']:.3f}")
     print(f"mean_eval_s: {mean_eval_s:.3f}  mean_evolve_s: {mean_evolve_s:.3f}  mean_gen_s: {report['mean_gen_s']:.3f}")
     print(f"world_steps_per_sec: {report['world_steps_per_sec']:.1f}")
     projected = report["projected_minutes"]
@@ -289,35 +265,10 @@ def _write_report(
 def main(argv=None) -> dict:
     """Run the selected benchmark and print its JSON report."""
     args = parse_args(argv)
-    partial = args.cuda and set(args.cuda_passes) != set(CUDA_PASSES)
-    with native.reference() if partial else nullcontext():
-        return _run(args)
-
-
-def _run(args) -> dict:
-    ctx = _setup_run(args)
-    if args.compare or args.compare_move is not None:
-        return compare_generations(ctx, args)
-    if args.move_activity:
-        return movement_activity(ctx, args)
-    compile_eval_s, compile_evolve_s, eval_times, evolve_times, temporary_bytes = _time_generation(ctx, args)
-    args.peak_bytes = (jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use")
-    costs = list(flow_cost(ctx)) if args.fluid_flow else None
-    movement = "cuda" if "move" in args.cuda_passes else "jax"
-    first = jax.tree.map(lambda x: x[0], ctx.states.cells)
-    if native.enabled(first, ctx.chem, ctx.states.key[0]):
-        movement = "cpp" if jax.default_backend() == "cpu" else "cuda"
-    return _write_report(
-        args,
-        ctx.worlds,
-        compile_eval_s,
-        compile_evolve_s,
-        eval_times,
-        evolve_times,
-        costs,
-        movement=movement,
-        temporary_bytes=temporary_bytes,
-    )
+    with torch.device(args.device):
+        ctx = _setup_run(args)
+        eval_times, evolve_times = _time_generation(ctx, args)
+        return _write_report(args, ctx.worlds, eval_times, evolve_times)
 
 
 if __name__ == "__main__":

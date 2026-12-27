@@ -10,13 +10,14 @@ import threading
 import urllib.error
 import urllib.request
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter import render
 from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.matter_sim import (
     MAX_SEED,
@@ -89,17 +90,17 @@ def test_demo_cells_deterministic_and_seed_sensitive(chem) -> None:
     first, _ = build_demo_cells(grid, chem, 7)
     again, _ = build_demo_cells(grid, chem, 7)
     other, _ = build_demo_cells(grid, chem, 8)
-    np.testing.assert_array_equal(np.asarray(first.material), np.asarray(again.material))
-    assert not np.array_equal(np.asarray(first.material), np.asarray(other.material))
+    np.testing.assert_array_equal(as_numpy(first.material), as_numpy(again.material))
+    assert not np.array_equal(as_numpy(first.material), as_numpy(other.material))
 
 
 def test_demo_cells_contents_and_spawns(chem) -> None:
     cells, spawns = build_demo_cells(Config(16, 10, 16), chem, 3)
-    material = np.asarray(cells.material)
+    material = as_numpy(cells.material)
     for name in ("soil", "water", "sand", "plant", "fire"):
         assert (material == chem.names.index(name)).any(), name
     assert spawns is not None and spawns.shape[1] == 3 and spawns.dtype == np.int32
-    state = np.asarray(chem.state)
+    state = as_numpy(chem.state)
     for x, y, z in spawns:
         here = int(material[x, y, z])
         assert here not in (chem.names.index("fire"), chem.names.index("water"))
@@ -112,14 +113,14 @@ def test_demo_cells_contents_and_spawns(chem) -> None:
 @pytest.mark.parametrize("shape", [(16, 10, 16), (32, 16, 32)])
 def test_demo_pond_carved_into_thick_floor(chem, shape) -> None:
     cells, _ = build_demo_cells(Config(*shape), chem, 42)
-    material = np.asarray(cells.material)
+    material = as_numpy(cells.material)
     water = chem.names.index("water")
     soil = chem.names.index("soil")
     assert (material == water).any()
     # The floor is 3 cells of soil thick away from the pond and the rock ridge.
     assert (material[1, 1:4, 5] == soil).all()
-    empty = np.asarray(chem.empty, dtype=bool)
-    state = np.asarray(chem.state)
+    empty = as_numpy(chem.empty, dtype=bool)
+    state = as_numpy(chem.state)
     liquid = render.STATE_NAMES.index("liquid")
     above = material[:, 1:, :]
     capped = (material[:, :-1, :] == water) & ~empty[above] & (state[above] != liquid)
@@ -225,10 +226,10 @@ class StubBrain:
     """Minimal brain for one tiny step: zero carry, zero logits, no genome init."""
 
     def initialize_carry(self, rng, input_shape):
-        return jnp.zeros(())
+        return torch.zeros(())
 
     def apply(self, genome, carry, obs):
-        return BrainAction(jnp.zeros((13,))), carry
+        return BrainAction(torch.zeros((13,))), carry
 
 
 @pytest.mark.parametrize("private_config", [None, {"hidden": 16}])
@@ -265,7 +266,6 @@ def test_a_command_ends_the_batch_and_each_step_click_runs_one_batch(chem, monke
     assert not sim._thread.is_alive() and queued == [0, 1, 1, 1, 0, 0, 0]
 
 
-@pytest.mark.slow  # the first jitted world step compiles for over 10 s on CPU
 def test_step_once_tiny_grid_with_stub_brain(chem) -> None:
     config = MatterSimConfig(size_x=4, size_y=4, size_z=4, num_agents=2, physics_ticks=2, seed=3)
     sim = MatterSimulation(config, chem=chem, brain=StubBrain())

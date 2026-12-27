@@ -1,8 +1,4 @@
-"""Contract tests for viewer device auto-select, JAX cache, and CLI flags.
-
-Stdlib-only by design: this module must not need jax imported to exercise
-`viewer.device`, so it also asserts that module imports neither jax nor numpy.
-"""
+"""Viewer device selection and command-line overrides."""
 
 import ast
 import pathlib
@@ -15,8 +11,6 @@ from evolutionary_neural_networks.viewer.device import (
     GPU_FREE_MARGIN_MB,
     GPU_FREE_MAX_UTIL,
     GPU_FREE_MIN_FREE_MB,
-    SANDBOX_MEM_FRACTION,
-    configure_jax_cache,
     is_gpu_free,
     select_viewer_device,
 )
@@ -32,27 +26,16 @@ def test_select_device_sandbox_auto_gpu_when_free() -> None:
     assert GPU_FREE_MARGIN_MB == 1024
     assert GPU_FREE_MIN_FREE_MB == 3000
     assert GPU_FREE_MAX_UTIL == 20
-    assert SANDBOX_MEM_FRACTION == "0.20"
     assert is_gpu_free(_free_status()) is True
     # 1.5 GB held by another job on a 12 GB card still leaves the GPU free.
     assert is_gpu_free(_free_status(memory_used_mb=1500, memory_total_mb=12000, utilization=5)) is True
     # Exactly the required free memory (max(3000, 20% of 16000 + 1024) = 4224) is free.
     assert is_gpu_free(_free_status(memory_used_mb=16000 - 4224, memory_total_mb=16000, utilization=20)) is True
-    device, reason, updates = select_viewer_device(
-        sandbox=True, gpu=False, cpu=False, env={}, probe=lambda: _free_status()
+    device, reason = select_viewer_device(
+        sandbox=True, gpu=False, cpu=False, cuda_available=lambda: True, probe=_free_status
     )
-    assert device == "gpu"
+    assert device == "cuda"
     assert "GPU" in reason
-    assert updates == {"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.20"}
-    # An already-set mem fraction is respected, not overridden.
-    device, _, updates = select_viewer_device(
-        sandbox=True,
-        gpu=False,
-        cpu=False,
-        env={"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.50"},
-        probe=lambda: _free_status(),
-    )
-    assert device == "gpu" and updates == {}
 
 
 def test_select_device_sandbox_falls_back_to_cpu_when_gpu_busy_or_missing() -> None:
@@ -66,44 +49,34 @@ def test_select_device_sandbox_falls_back_to_cpu_when_gpu_busy_or_missing() -> N
     ]
     for status in busy:
         assert is_gpu_free(status) is False
-        device, reason, updates = select_viewer_device(
-            sandbox=True, gpu=False, cpu=False, env={}, probe=lambda s=status: s
+        device, reason = select_viewer_device(
+            sandbox=True, gpu=False, cpu=False, cuda_available=lambda: True, probe=lambda s=status: s
         )
         assert device == "cpu", status
-        assert updates == {"JAX_PLATFORMS": "cpu"}, status
         assert reason
-
-
-def test_select_device_respects_flags_and_jax_platforms_env() -> None:
-    # --cpu forces cpu, --gpu forces gpu with the 0.20 VRAM cap if unset.
-    assert select_viewer_device(sandbox=False, gpu=False, cpu=True, env={})[:1] == ("cpu",)
-    cpu = select_viewer_device(sandbox=True, gpu=False, cpu=True, env={}, probe=lambda: _free_status())
-    assert cpu == ("cpu", "--cpu flag", {"JAX_PLATFORMS": "cpu"})
-    gpu = select_viewer_device(sandbox=False, gpu=True, cpu=False, env={})
-    assert gpu == ("gpu", "--gpu flag", {"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.20"})
-    gpu_set = select_viewer_device(sandbox=False, gpu=True, cpu=False, env={"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.75"})
-    assert gpu_set[0] == "gpu" and gpu_set[2] == {}
-    # Non-sandbox default opts into CPU explicitly.
-    default = select_viewer_device(sandbox=False, gpu=False, cpu=False, env={})
-    assert default == ("cpu", "default (pass --gpu to opt in)", {"JAX_PLATFORMS": "cpu"})
-    # An explicit JAX_PLATFORMS is never overridden, but a GPU chosen through it
-    # still gets the 0.20 memory cap unless the env already sets the fraction.
-    for platforms, expected, updates in (
-        ("cpu", "cpu", {}),
-        ("gpu", "gpu", {"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.20"}),
-    ):
-        got = select_viewer_device(sandbox=True, gpu=False, cpu=False, env={"JAX_PLATFORMS": platforms})
-        assert got[0] == expected and got[2] == updates, platforms
-    capped = select_viewer_device(
-        sandbox=True,
-        gpu=False,
-        cpu=False,
-        env={"JAX_PLATFORMS": "gpu", "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.50"},
+    device, reason = select_viewer_device(
+        sandbox=True, gpu=False, cpu=False, cuda_available=lambda: False, probe=_free_status
     )
-    assert capped[0] == "gpu" and capped[2] == {}
+    assert device == "cpu" and reason
+
+
+def test_device_flags_and_native_support() -> None:
+    def choose(*, sandbox=False, cpu=False, gpu=False, available=True):
+        return select_viewer_device(
+            sandbox=sandbox, gpu=gpu, cpu=cpu, cuda_available=lambda: available, probe=_free_status
+        )
+
+    assert choose()[0] == "cpu"
+    assert choose(cpu=True) == ("cpu", "--cpu flag")
+    assert choose(sandbox=True, cpu=True) == ("cpu", "--cpu flag")
+    assert choose(gpu=True) == ("cuda", "--gpu flag")
+    with pytest.raises(ValueError, match="CUDA"):
+        choose(gpu=True, available=False)
     with pytest.raises(ValueError):
-        select_viewer_device(sandbox=False, gpu=True, cpu=True, env={})
-    # device.py stays stdlib-only: no jax or numpy imports.
+        choose(gpu=True, cpu=True)
+
+
+def test_device_probe_imports_no_tensor_library():
     tree = ast.parse(pathlib.Path(device_mod.__file__).read_text())
     imported = set()
     for node in ast.walk(tree):
@@ -111,41 +84,16 @@ def test_select_device_respects_flags_and_jax_platforms_env() -> None:
             imported.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
-    assert "jax" not in imported and "numpy" not in imported
-
-
-def test_configure_jax_cache_defaults_and_opt_out(tmp_path) -> None:
-    env: dict[str, str] = {}
-    cache_dir = tmp_path / "jax"
-    result = configure_jax_cache(env, default_dir=cache_dir)
-    assert result == cache_dir
-    assert env == {
-        "JAX_COMPILATION_CACHE_DIR": str(cache_dir),
-        "JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS": "0",
-        "JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES": "-1",
-    }
-    # setdefault: pre-set values survive a second call.
-    env["JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS"] = "5"
-    assert configure_jax_cache(env, default_dir=tmp_path / "other") == cache_dir
-    assert env["JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS"] == "5"
-    # Default derivation lands under <repo_root>/.cache (or the home fallback).
-    derived = configure_jax_cache({})
-    assert derived is not None and derived.name in ("jax", "enn-jax")
-    if derived.name == "jax":
-        assert derived.parent.name == ".cache"
-    # Opt-out: nothing is set and None comes back.
-    opt_out = {"ENN_NO_JAX_CACHE": "1"}
-    assert configure_jax_cache(opt_out, default_dir=cache_dir) is None
-    assert opt_out == {"ENN_NO_JAX_CACHE": "1"}
+    assert {"torch", "numpy"}.isdisjoint(imported)
 
 
 def test_cli_parse_new_sandbox_flags(capsys) -> None:
     args = matter_cli.parse_args([])
-    assert args.cpu is False and args.physics_ticks is None and args.no_warmup is False
+    assert args.cpu is False and args.physics_ticks is None
     assert args.gpu is False and args.port == 8080
-    args = matter_cli.parse_args(["--sandbox", "--cpu", "--physics-ticks", "8", "--no-warmup"])
+    args = matter_cli.parse_args(["--sandbox", "--cpu", "--physics-ticks", "8"])
     assert args.sandbox is True and args.cpu is True
-    assert args.physics_ticks == 8 and args.no_warmup is True
+    assert args.physics_ticks == 8
     for argv in (["--gpu", "--cpu"], ["--physics-ticks", "0"], ["--physics-ticks", "17"]):
         with pytest.raises(SystemExit) as exc:
             matter_cli.parse_args(argv)

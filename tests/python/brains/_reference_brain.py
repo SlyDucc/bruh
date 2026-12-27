@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.config import hash_uniform, input_groups
 
 FAR_RAYS = [((col - 4) / 4, row - 1) for row in range(3) for col in range(9)]
@@ -58,7 +58,7 @@ class ReferenceBrain:
         if config.salience_far_heads:
             self.query = np.clip(g["sal_q_far0"], -4, 4)
             self.query_e = np.zeros_like(self.query)
-        self.key = jax.random.PRNGKey(0)
+        self.key = randomness.key(0)
         self.started = False
         self.slots = slots
         self.pool = []  # `[source, target, score]` of each candidate, taken from the carry before the step
@@ -189,7 +189,7 @@ class ReferenceBrain:
                 del self.syn[ij]
 
     def _draw(self, bits, i, j, salt):
-        return float(hash_uniform(bits, jnp.uint32(i * self.n_nodes + j), salt))
+        return float(hash_uniform(bits, torch.tensor(i * self.n_nodes + j), salt))
 
     def _learn(self, signal, eta, bits):
         """Decay each weight toward zero or its inherited value, then add signal * trace."""
@@ -224,10 +224,10 @@ class ReferenceBrain:
         """Advance one step and return the logits. `turn` is the step count that picks the candidate to review."""
         m = (1.0 if obs.born else np.tanh(float(obs.reward_delta) / 8)) * self.started
         if self.c.synapse_levels:
-            self.key, k_noise, k_jump = jax.random.split(self.key, 3)
-            bits = jax.random.bits(k_jump, (2,), jnp.uint32)
+            self.key, k_noise, k_jump = randomness.split(self.key, 3)
+            bits = randomness.bits(k_jump, (2,))
         else:
-            (self.key, k_noise), bits = jax.random.split(self.key), None
+            (self.key, k_noise), bits = randomness.split(self.key), None
         signal, gain, bias, eta, noise_std = self._signals(m)
         new = set()
         if self.c.lifetime_rigl:
@@ -236,7 +236,7 @@ class ReferenceBrain:
         before = self.state
         see = self._look if self.c.salience_far_heads or self.c.salience_near_heads else self._see
         self.pre = np.concatenate([see(obs, m), before])
-        noise = noise_std * np.asarray(jax.random.normal(k_noise, (self.m,)), np.float64) * self.node
+        noise = noise_std * np.asarray(randomness.normal(k_noise, (self.m,)), np.float64) * self.node
         drive = np.zeros(self.m)
         for (i, j), s in self.syn.items():
             drive[i] += s[0] * self.unit[i] * self.pre[j]

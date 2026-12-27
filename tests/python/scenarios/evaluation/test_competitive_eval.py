@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config
@@ -33,7 +34,7 @@ class _SharedWorldProbe:
         self.calls = []
 
     def take_stats(self):
-        return {"compile_s": 0.0, "steps_run": 0, "steps_planned": 0}
+        return {"steps_run": 0, "steps_planned": 0}
 
     def episode(self, brain, grouped_genomes, seed_keys, slot_orders=None):
         del brain
@@ -51,6 +52,14 @@ class _SharedWorldProbe:
         return np.stack(foods), np.stack(alives)
 
 
+def test_candidate_lookup_matches_all_fields_and_keeps_the_first_identical_genome():
+    genomes = {"tag": torch.tensor([3, 4, 4, 4]), "weights": torch.tensor([[2, 1], [1, 2], [2, 1], [2, 1]])}
+    target = {"weights": torch.tensor([2, 1]), "tag": torch.tensor(4)}
+    assert comp.find_candidate_index(genomes, target) == 2
+    with pytest.raises(ValueError, match="not found"):
+        comp.find_candidate_index(genomes, {**target, "tag": torch.tensor(5)})
+
+
 def test_shared_world_config_enables_parallel_actions_for_large_populations():
     base = WorldConfig(grid=Config(32, 16, 32), max_agents=4, physics_ticks=4, fluid_flow=True)
     small = comp.shared_world_config(base, pop=8)
@@ -63,7 +72,7 @@ def test_shared_world_config_enables_parallel_actions_for_large_populations():
 def test_every_genome_appears_once_shares_resources_and_restores_slot_after_shuffle():
     probe = _SharedWorldProbe(seed_pool=100.0)
     pop = 6
-    genomes = {"tag": np.array([1.0, 5.0, 2.0, 9.0, 0.0, 4.0], dtype=np.float32)}
+    genomes = {"tag": torch.tensor([1.0, 5.0, 2.0, 9.0, 0.0, 4.0])}
     seed_keys = [(10_000, 0), (10_001, 1)]
     out = comp.evaluate_shared_population(
         probe,
@@ -128,9 +137,9 @@ def test_shared_mode_evaluates_new_placements_even_when_the_candidate_is_unchang
             brain_cfg=matter_brain_config(),
             mutate_fn=lambda key, genome, std: {**genome, "tag": genome["tag"] + 10.0},
             genomes={
-                "tag": np.arange(4, dtype=np.float32),
-                "node_mask": np.ones((4, 2)),
-                "conn_mask": np.ones((4, 2, 3)),
+                "tag": torch.arange(4, dtype=torch.float32),
+                "node_mask": torch.ones((4, 2)),
+                "conn_mask": torch.ones((4, 2, 3)),
             },
             writer=writer,
             started=0.0,
@@ -163,7 +172,7 @@ def test_identical_genomes_score_the_selected_slot_on_validation_and_holdout(eve
 
     ctx = SimpleNamespace(
         args=args,
-        genomes={"node_mask": np.ones((4, 2)), "conn_mask": np.ones((4, 2, 3))},
+        genomes={"node_mask": torch.ones((4, 2)), "conn_mask": torch.ones((4, 2, 3))},
         brain=None,
         brain_cfg=None,
         h_max=1,
@@ -224,8 +233,8 @@ def test_shared_mode_evaluate_best_and_end_holdout_retain_winning_population(mon
         reactive_food=2.0,
         baseline_timings={},
     )
-    genomes = {"tag": np.array([1.0, 8.0, 2.0, 3.0], dtype=np.float32)}
-    best_single = {"tag": np.asarray(8.0, dtype=np.float32)}
+    genomes = {"tag": torch.tensor([1.0, 8.0, 2.0, 3.0])}
+    best_single = {"tag": torch.tensor(8.0)}
     outcome = foraging.evaluate_best(ctx, 1, best_single, genomes)
     assert outcome.row_updates["eval_competitive_rank"] == pytest.approx(1.0)
     assert outcome.row_updates["eval_food_knockout"] < outcome.row_updates["eval_food_plastic"]

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
 EXPERIMENTS = Path(__file__).resolve().parents[3] / "experiments"
 BAND = SimpleNamespace(settle_windows=2, activity_lo=0.1, activity_hi=0.3)
@@ -14,7 +15,6 @@ CYCLES = ("water", "fire", "plant")
 
 
 def _script(monkeypatch, path):
-    monkeypatch.syspath_prepend(str((EXPERIMENTS / path).parent))
     spec = importlib.util.spec_from_file_location(f"verdict_{Path(path).stem}", EXPERIMENTS / path)
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, module)
@@ -58,7 +58,7 @@ def test_ecosystem_rules_match_in_the_gates_and_the_sweep(monkeypatch, change, v
 @pytest.mark.parametrize("passes", [True, False])
 def test_ecosystem_gates_exit_with_the_verdict(monkeypatch, passes):
     gates = _script(monkeypatch, "gates/ecosystem_gates.py")
-    for name in ("_stack_cells", "compile_catalog", "_chem_leaves", "_print_table"):
+    for name in ("_stack_cells", "compile_catalog", "_print_table"):
         monkeypatch.setattr(gates, name, lambda *args: None)
     monkeypatch.setattr(gates, "_run_gate1", lambda *args: (np.array([True, passes]), 0.0))
     monkeypatch.setattr(gates, "_run_health_recovery", lambda *args: (None, None, {}))
@@ -72,7 +72,6 @@ def test_sweep_ranks_the_best_candidate_first(monkeypatch):
     sweep = _script(monkeypatch, "analysis/catalog_sweep.py")
     for name in ("compile_catalog", "sample_params", "build_ecosystem_cells"):
         monkeypatch.setattr(sweep, name, lambda *args: {})
-    monkeypatch.setattr(sweep, "_compile_sweep_fns", lambda *args: (None, None))
     keys = [[1, 2.0], [3, 0.5], [3, 1.0], [0, 2.0]]
     monkeypatch.setattr(sweep, "_run_candidate", lambda index, *args: {"run": index, "rank_key": keys[index]})
     args = sweep.parse_args(["--smoke"])
@@ -123,14 +122,13 @@ def test_building_gate_bar(monkeypatch, verified, food, life2, undrained, code):
     monkeypatch.setattr(gate, "_genomes", lambda *args: np.zeros(1))
     monkeypatch.setattr(gate, "run_steps", lambda *args, **kwargs: (np.zeros(1), {}))
     monkeypatch.setattr(gate, "reset_bodies", lambda *args, **kwargs: np.zeros(1))
-    monkeypatch.setattr(gate.jax, "jit", lambda run: run)
     monkeypatch.setattr(gate, "_food_total", lambda metrics: next(foods))
     assert gate.main(["--smoke", "--no-write", "--seeds", "1"]) == code
 
 
 def test_building_gate_sums_the_food_of_each_world(monkeypatch):
     gate = _script(monkeypatch, "gates/building_gate.py")
-    food = np.arange(12.0).reshape(2, 3, 2)  # (worlds, steps, agents)
+    food = torch.arange(12.0).reshape(2, 3, 2)  # (worlds, steps, agents)
     assert gate._food_total({"food_eaten": food}).tolist() == [7.5, 25.5]
 
 
@@ -196,8 +194,7 @@ def test_the_speed_gate_projects_the_target_run(monkeypatch):
     gate = _script(monkeypatch, "gates/gate5_speed.py")
     monkeypatch.setattr(gate, "emit_report", lambda args, report: report)
     args = gate.parse_args(["--gens", "2", "--target-gens", "600", "--bar-minutes", "20"])
-    args.peak_bytes = None
-    report = gate._write_report(args, 64, 9.0, 9.0, [1.0, 2.0], [0.5, 0.5], None, movement="cpp")
+    report = gate._write_report(args, 64, [1.0, 2.0], [0.5, 0.5])
     assert report["movement_backend"] == "cpp"
     assert report["projected_minutes"] == 20.0 and report["meets_bar_on_this_device"]
 
@@ -207,7 +204,7 @@ def test_the_speed_gate_averages_each_genome_over_its_seeds(monkeypatch):
     monkeypatch.setattr(gate, "_initial_states", lambda *args: None)
     monkeypatch.setattr(gate, "random_population", lambda *args: None)
     args = gate.parse_args(["--pop", "4", "--agents-per-world", "2", "--seeds", "3", "--elites", "1"])
-    worlds = np.array([[group * 100 + seed, group * 100 + 10 + seed] for group in range(2) for seed in range(3)])
+    worlds = torch.tensor([[g * 100.0 + seed, g * 100 + 10 + seed] for g in range(2) for seed in range(3)])
     np.testing.assert_array_equal(gate._setup_run(args).reduce_fitness(worlds), [1, 11, 101, 111])
 
 
@@ -219,45 +216,17 @@ def test_the_face_holdout_counts_a_gain_when_learning_helps(monkeypatch):
     assert result["mean_gain"] == pytest.approx(5 / 3)
 
 
-def test_speed_comparison_requires_a_cuda_library(monkeypatch):
+def test_speed_gate_separates_cpu_and_cuda_report_names(monkeypatch):
     gate = _script(monkeypatch, "gates/gate5_speed.py")
     with pytest.raises(SystemExit):
-        gate.parse_args(["--compare"])
-    args = gate.parse_args(["--compare", "--cuda", "physics.so", "--cuda-passes", "react", "fire"])
-    assert args.cuda_passes == ("react", "fire")
-    assert args.out.name == "matter_gate5_cuda_compare.json"
-    assert gate.parse_args(["--cuda-move", "physics.so"]).cuda_passes == ("move",)
+        gate.parse_args(["--device", "unknown"])
+    assert gate.parse_args(["--device", "cpu"]).out.name == "matter_gate5.json"
+    assert gate.parse_args(["--device", "cuda:1"]).out.name == "matter_gate5_cuda.json"
 
 
-def test_speed_comparison_checks_fitness_before_evolving(monkeypatch):
+def test_speed_gate_keeps_each_genome_with_its_seed_group(monkeypatch):
     gate = _script(monkeypatch, "gates/gate5_speed.py")
-    args = gate.parse_args(["--smoke", "--no-write", "--compare", "--cuda", "physics.so"])
-    calls = []
-
-    def evaluate(config):
-        assert config.cuda_passes == ()
-        return gate.jax.jit(lambda states, genomes: states + genomes)
-
-    def evolve(genomes, fitness, key):
-        calls.append(fitness)
-        return genomes
-
-    ctx = SimpleNamespace(
-        config=gate.WorldConfig(gate.Config(*args.grid), cuda_passes=args.cuda_passes),
-        groups=4,
-        worlds=4,
-        genomes=gate.jnp.ones(16),
-        states=gate.jnp.zeros((4, 4)),
-        evaluator=evaluate,
-        eval_gen=gate.jax.jit(lambda states, genomes: states + genomes + 1),
-        reduce_fitness=lambda scores: scores,
-        evolve_gen=evolve,
-    )
-    with pytest.raises(AssertionError, match="Arrays are not equal"):
-        gate.compare_generations(ctx, args)
-    assert not calls
-    ctx.eval_gen = gate.jax.jit(lambda states, genomes: states + genomes)
-    report = gate.compare_generations(ctx, args)
-    assert len(calls) == 2
-    assert report["fitness_exact"]
-    assert len(report["jax"]["generation_s"]) == len(report["cuda"]["generation_s"]) == 1
+    genomes = {"weights": torch.arange(8).reshape(4, 2)}
+    batch = gate.world_genomes(genomes, groups=2, seeds=3, agents=2)
+    expected = torch.tensor([[[0, 1], [2, 3]]] * 3 + [[[4, 5], [6, 7]]] * 3)
+    torch.testing.assert_close(batch["weights"], expected)

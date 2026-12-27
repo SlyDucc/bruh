@@ -1,27 +1,23 @@
-"""Line-of-sight tables and the visibility test for the 9 by 9 by 9 facing patch (ADR 0012, slice 7).
-
-For each patch cell, exact rational arithmetic walks the segment from the eye cell and records the interior voxels
-and the edge and vertex gates. The tables and the field-of-view and touch masks convert to JAX arrays on first
-use, so import does no JAX work.
-"""
+"""Show line of sight and touch in the viewer's unpooled 9 by 9 by 9 patch."""
 
 import math
 from fractions import Fraction
 from functools import cache
 from itertools import permutations
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
 PATCH_SIZE = 9
-_EYE = (2, 4, 4)  # body cell in the facing frame; eye for line of sight
-_EYE_FLAT = _EYE[0] * 81 + _EYE[1] * 9 + _EYE[2]
+_EYE = (2, 4, 4)
 
 
 def _flat(cell) -> int:
     """Return the flat patch index of one `(f, u, r)` cell."""
-    return cell[0] * 81 + cell[1] * 9 + cell[2]
+    return (cell[0] * PATCH_SIZE + cell[1]) * PATCH_SIZE + cell[2]
+
+
+_EYE_FLAT = _flat(_EYE)
 
 
 def _trace_ray_voxels(delta):
@@ -30,7 +26,7 @@ def _trace_ray_voxels(delta):
     Crossing times group by exact Fraction value; each sub-interval
     midpoint maps to the interior voxel the segment passes through.
     """
-    center = (Fraction(5, 2), Fraction(9, 2), Fraction(9, 2))
+    center = tuple(Fraction(2 * coord + 1, 2) for coord in _EYE)
     crossings = {}
     for axis in range(3):
         if delta[axis] == 0:
@@ -83,7 +79,7 @@ def _classify_crossings(idx, events, crossings, voxels, edge_gates, vtx_gates):
 
 
 @cache
-def _build_los_tables() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _build_los_tables(device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return exact rational segment-plane LOS tables.
 
     For each patch cell, walk the center-to-center segment from the
@@ -112,40 +108,25 @@ def _build_los_tables() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
                 for j, voxel in enumerate(mids):
                     interior[idx, j] = _flat(voxel)
                 _classify_crossings(idx, events, crossings, voxels, edge_gates, vtx_gates)
-    return interior, edge_gates, vtx_gates
+    return (
+        torch.as_tensor(interior, device=device),
+        torch.as_tensor(edge_gates, device=device),
+        torch.as_tensor(vtx_gates, device=device),
+    )
 
 
-_LOS_NAMES = ("_LOS_INTERIOR", "_LOS_EDGE_GATES", "_LOS_VTX_GATES")
-_FOV_MASK_NP = np.broadcast_to(np.arange(PATCH_SIZE)[:, None, None] >= 2, (9, 9, 9))
-_TOUCH_MASK_NP = np.zeros((9, 9, 9), dtype=bool)
-_TOUCH_MASK_NP[(2, 3, 1, 2, 2, 2, 2), (4, 4, 4, 5, 3, 4, 4), (4, 4, 4, 4, 4, 5, 3)] = True
+_FOV_MASK = (torch.arange(PATCH_SIZE, device="cpu")[:, None, None] >= _EYE[0]).expand((PATCH_SIZE,) * 3)
+_TOUCH_MASK = torch.zeros((PATCH_SIZE,) * 3, device="cpu", dtype=torch.bool)
+_TOUCH_MASK[1:4, 4, 4] = True
+_TOUCH_MASK[2, 3:6, 4] = True
+_TOUCH_MASK[2, 4, 3:6] = True
 
 
-@cache
-def _lazy_jax(name: str) -> jax.Array:
-    """Return cached JAX LOS table or mask named `name`, converted under compile-time eval (no tracer cached)."""
-    source = _FOV_MASK_NP if name == "_FOV_MASK" else _TOUCH_MASK_NP
-    if name not in {"_FOV_MASK", "_TOUCH_MASK"}:
-        source = _build_los_tables()[_LOS_NAMES.index(name)]
-    with jax.ensure_compile_time_eval():
-        return jnp.asarray(source)
-
-
-def __getattr__(name: str) -> jax.Array:
-    """Return a LOS table or mask as a JAX array, built on first access so import does no JAX work."""
-    if name not in (*_LOS_NAMES, "_FOV_MASK", "_TOUCH_MASK"):
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    return _lazy_jax(name)
-
-
-def los_visible(see_flat: jax.Array) -> jax.Array:
-    """Return `(9, 9, 9)` visibility for one flattened patch.
-
-    Input `see_flat` has shape `(729,)` with the eye cell set True. A target is visible when every interior voxel
-    is see-through, every edge gate has a see-through flank, and every vertex gate has a fully see-through two-step
-    path, all within the field of view.
-    """
-    vis_int = jnp.all(see_flat[_lazy_jax("_LOS_INTERIOR")], axis=-1)
-    vis_edge = jnp.all(jnp.any(see_flat[_lazy_jax("_LOS_EDGE_GATES")], axis=-1), axis=-1)
-    vis_vtx = jnp.all(jnp.any(jnp.all(see_flat[_lazy_jax("_LOS_VTX_GATES")], axis=-1), axis=-1), axis=-1)
-    return (vis_int & vis_edge & vis_vtx).reshape(PATCH_SIZE, PATCH_SIZE, PATCH_SIZE) & _lazy_jax("_FOV_MASK")
+def los_visible(see_flat: torch.Tensor | np.ndarray) -> torch.Tensor:
+    """Mark visible cells in a flattened transparency patch with the eye set to transparent."""
+    see = torch.from_numpy(see_flat) if isinstance(see_flat, np.ndarray) else see_flat
+    interior, edges, vertices = _build_los_tables(see.device)
+    clear = see[interior].all(-1)
+    edge_open = see[edges].any(-1).all(-1)
+    vertex_open = see[vertices].all(-1).any(-1).all(-1)
+    return (clear & edge_open & vertex_open).reshape((PATCH_SIZE,) * 3) & _FOV_MASK.to(see.device)

@@ -6,11 +6,11 @@ import dataclasses
 import importlib.util
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -28,6 +28,7 @@ from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     run_vision_ablation,
 )
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -40,41 +41,35 @@ def chem():
 def _world_with_front_fruit(chem):
     grid = Config(10, 8, 10)
     base = initial_cells(grid, chem)
-    mat = np.array(base.material)
+    mat = as_numpy(base.material).copy()
     mat[1:-1, 1:3, 1:-1] = chem.names.index("soil")
     mat[5, 3, 5] = chem.names.index("fruit")
-    cells = base.replace(material=jnp.asarray(mat, jnp.uint8))
+    cells = base.replace(material=torch.as_tensor(mat, dtype=torch.uint8))
     cfg = WorldConfig(grid=grid, body=BodyConfig(), max_agents=1, physics_ticks=1, fluid_flow=False)
     brain = ReactiveForager()
-    state = init_world(
-        cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=np.asarray([[4, 3, 5]], np.int32), cells=cells
-    )
-    state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray([0], jnp.int32)))
+    state = init_world(cfg, chem, brain, rng.key(0), spawn_pos=np.asarray([[4, 3, 5]], np.int32), cells=cells)
+    state = state.replace(bodies=state.bodies.replace(facing=torch.as_tensor([0], dtype=torch.int32)))
     return state, cfg, brain
 
 
 def test_ablate_observation_modes_transform_only_observations(chem) -> None:
     state, cfg, _ = _world_with_front_fruit(chem)
     # Seed non-zero odor to verify food_as_sand and food_as_air do not leak food odor through channel 7.
-    state = state.replace(cells=state.cells.replace(odor=jnp.ones_like(state.cells.odor)))
+    state = state.replace(cells=state.cells.replace(odor=torch.ones_like(state.cells.odor)))
     sand_id = chem.names.index("sand")
     air_id = chem.names.index("air")
-    const_far = jnp.ones((10,), jnp.float32) * 0.25
+    const_far = torch.ones((10,), dtype=torch.float32) * 0.25
 
     sp_norm, sc_norm, aim_norm = ablate_observation(
-        state.cells, state.bodies, chem, cfg.body, jnp.int32(0), sand_id, air_id, const_far
+        state.cells, state.bodies, chem, cfg.body, 0, sand_id, air_id, const_far
     )
-    sp_sand, _, aim_sand = ablate_observation(
-        state.cells, state.bodies, chem, cfg.body, jnp.int32(1), sand_id, air_id, const_far
-    )
-    sp_air, _, aim_air = ablate_observation(
-        state.cells, state.bodies, chem, cfg.body, jnp.int32(2), sand_id, air_id, const_far
-    )
+    sp_sand, _, aim_sand = ablate_observation(state.cells, state.bodies, chem, cfg.body, 1, sand_id, air_id, const_far)
+    sp_air, _, aim_air = ablate_observation(state.cells, state.bodies, chem, cfg.body, 2, sand_id, air_id, const_far)
     sp_const, _, aim_const = ablate_observation(
-        state.cells, state.bodies, chem, cfg.body, jnp.int32(3), sand_id, air_id, const_far
+        state.cells, state.bodies, chem, cfg.body, 3, sand_id, air_id, const_far
     )
     sp_blind, sc_blind, aim_blind = ablate_observation(
-        state.cells, state.bodies, chem, cfg.body, jnp.int32(4), sand_id, air_id, const_far
+        state.cells, state.bodies, chem, cfg.body, 4, sand_id, air_id, const_far
     )
 
     assert float(aim_norm[0, 7]) > 0.0
@@ -97,25 +92,18 @@ def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> Non
     brain = ReactiveForager()
     genome = brain.default_params()
 
-    # Reference food via jitted `step_world` scan on seed 31000 for 12 steps.
     cells = worlds.build(cfg.grid, chem, 31000)
     from evolutionary_neural_networks.brains.genome_io import tile_genome
     from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
 
     spw = spawn_pos(cells, chem, 2, "spread", 31000)
-    s0 = init_world(cfg, chem, brain, jax.random.PRNGKey(31000), spawn_pos=spw, cells=cells)
+    s0 = init_world(cfg, chem, brain, rng.key(31000), spawn_pos=spw, cells=cells)
     tiled = tile_genome(genome, 2)
 
-    @jax.jit
-    def ref_rollout(state0):
-        def body(state, _):
-            nxt, metrics = step_world(state, tiled, chem, brain, cfg, rate_tick=state.tick)
-            return nxt, metrics["food_energy_gain"]
-
-        _, foods = jax.lax.scan(body, state0, None, length=12)
-        return foods.sum(axis=0)
-
-    ref_food = np.asarray(ref_rollout(s0), dtype=np.float32)
+    ref_food = torch.zeros(2)
+    for _ in range(12):
+        s0, metrics = step_world(s0, tiled, chem, brain, cfg, rate_tick=s0.tick)
+        ref_food += metrics["food_energy_gain"]
 
     results = run_vision_ablation(brain, genome, chem, cfg, worlds, seeds=(31000,), steps=12, modes=ABLATION_MODES)
     assert set(results) == set(ABLATION_MODES)
@@ -153,7 +141,7 @@ def _record_runs(cli, monkeypatch) -> dict:
 
 def test_cli_uses_the_settings_saved_with_the_genome(cli, tmp_path, monkeypatch) -> None:
     config = matter_brain_config()
-    genome = jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(config), 1, 0))
+    genome = tree_map(lambda x: x[0], random_population(GrowingBrain(config), 1, 0))
     arguments = {
         "vision_rays": True,
         "vision_range": 12,
@@ -181,7 +169,7 @@ def test_cli_uses_the_settings_saved_with_the_genome(cli, tmp_path, monkeypatch)
 
 def _saved_world(cli, tmp_path, monkeypatch, config, arguments) -> dict:
     """Return the world settings that the script picks for a fresh genome saved with `arguments`."""
-    genome = jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(config), 1, 0))
+    genome = tree_map(lambda x: x[0], random_population(GrowingBrain(config), 1, 0))
     path = str(save_genome(tmp_path / "genome.npz", genome, config, {"arguments": arguments}))
     seen = _record_runs(cli, monkeypatch)
     assert cli.main(["--genome", path]) == 0

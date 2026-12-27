@@ -5,9 +5,8 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
@@ -33,6 +32,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 )
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
 EVAL_SEED_BASE, TRAIN_SEED_MOD = 30_000, 10_000
 FLAG_NAMES = ("berm_dug", "water_in_terrace", "irrigated_growth", "seed_placed", "plant_sprouted", "chain_verified")
@@ -58,7 +58,7 @@ class Stage3Evaluator:
         return self._rollouts[key]
 
     def _seed_worlds(self, schedules, brain, groups: int):
-        """Build stacked states for all seeds under one traced-spawn jit."""
+        """Build each seed once and replicate its starting world across groups."""
         cells_list, spawns, berms, terraces, keys = [], [], [], [], []
         for seed, side, key in schedules:
             cells, spawn, meta = build_stage3_cells(self._cfg.grid, self._chem, int(seed), int(side))
@@ -67,16 +67,16 @@ class Stage3Evaluator:
             berms.append(np.asarray(meta["berm_mask"]))
             terraces.append(np.asarray(meta["terrace_mask"]))
             keys.append(key)
-        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
-        spawn_batch = jnp.asarray(np.concatenate(spawns, axis=0), jnp.int32).reshape(len(schedules), -1, 3)
-        states = build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
-        return states, jnp.stack(berms), jnp.stack(terraces)
+        cells_batch = tree_stack(cells_list)
+        spawn_batch = torch.as_tensor(np.stack(spawns), dtype=torch.int32)
+        states = build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, torch.stack(keys), groups)
+        return states, torch.as_tensor(np.stack(berms)), torch.as_tensor(np.stack(terraces))
 
     def episode_grouped(self, brain, grouped_genomes, schedules):
-        groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
+        groups = int(tree_leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
         states, berm, terrace = self._seed_worlds(schedules, brain, groups)
-        masks = (jnp.repeat(berm, groups, axis=0), jnp.repeat(terrace, groups, axis=0))
+        masks = (berm.repeat_interleave(groups, dim=0), terrace.repeat_interleave(groups, dim=0))
         inputs = (states, repeat_seeds(grouped_genomes, seeds), *masks)
         food, alive, *flags = run_chunked(self._rollout(brain), inputs, MAX_WORLDS)
         agents = int(self._cfg.max_agents)
@@ -88,9 +88,9 @@ class Stage3Evaluator:
 
     @staticmethod
     def _summarize(out) -> dict:
-        result = {"food": float(np.asarray(out[0]).mean()), "alive_steps": float(np.asarray(out[1]).mean())}
+        result = {"food": float(as_numpy(out[0]).mean()), "alive_steps": float(as_numpy(out[1]).mean())}
         for name, flags in zip(FLAG_NAMES, out[2:], strict=True):
-            result[name] = float(np.asarray(flags, dtype=np.float32).mean())
+            result[name] = float(as_numpy(flags, dtype=np.float32).mean())
         return result
 
     def episode_worlds(self, brain, world_genomes, schedules, allow_dig: bool = True) -> dict:
@@ -131,18 +131,18 @@ def checkpoint_key(ev: dict, ko: dict, no_dig_food: float | None, baselines: dic
 def _baselines(args: RunOptions, evaluator: Stage3Evaluator, agents: int, eval_schedules) -> dict:
     """Return scripted-baseline foods/chains; all zero under `--smoke`."""
     baselines = {}
-    if args.smoke:  # scripted rollout compiles cost 25-44 s each on CPU; the real run evaluates baselines
+    if args.smoke:
         for name in ("random", "reactive", "wait", "chain_agent"):
             baselines[f"{name}_food"] = 0.0
             baselines[f"{name}_chain_frac"] = 0.0
         return baselines
     random_out = evaluator.episode_worlds(
-        RandomAgent(), jnp.zeros((args.eval_seeds, agents), jnp.float32), eval_schedules
+        RandomAgent(), torch.zeros((args.eval_seeds, agents), dtype=torch.float32), eval_schedules
     )
     baselines.update(random_food=random_out["food"], random_chain_frac=random_out["chain_verified"])
     for name, agent in (("reactive", ReactiveForager()), ("wait", WaitNearWater()), ("chain_agent", ChainAgent())):
         params = batched_params(agent.default_params(), agents)
-        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.eval_seeds,) + x.shape), params)
+        genomes = tree_map(lambda x: torch.broadcast_to(x, (args.eval_seeds,) + x.shape), params)
         out = evaluator.episode_worlds(agent, genomes, eval_schedules)
         baselines.update({f"{name}_food": out["food"], f"{name}_chain_frac": out["chain_verified"]})
     return baselines
