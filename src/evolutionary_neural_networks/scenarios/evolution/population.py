@@ -9,6 +9,7 @@ from torch.utils._pytree import tree_leaves_with_path
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
 from evolutionary_neural_networks.brains.growing import add_input_rules
+from evolutionary_neural_networks.brains.growing.config import add_residual_layers
 from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
@@ -44,13 +45,18 @@ def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None,
     asked = {name: getattr(args, name, None) for name in BRAIN_OPTIONS}
     if genomes is not None and asked["architecture"] not in (None, config.architecture):
         raise ValueError(f"A {config.architecture} genome cannot start a run with a {asked['architecture']} brain")
-    if genomes is None and asked["architecture"] not in (None, "growing"):
-        asked["residual_layers"] = 0
+    # A resumed run can have grown past the depth that it started with.
+    layers = None if getattr(args, "resume_population", None) else getattr(args, "residual_layers", None)
+    if layers is None and genomes is None and asked["architecture"] not in (None, "growing"):
+        layers = 0
+    asked["residual_layers"] = layers
     config = replace(config, **{name: value for name, value in asked.items() if value is not None})
     if genomes is not None and config.input_rules:
         genomes = add_input_rules(genomes)
     elif genomes is not None:
         genomes = {key: leaf for key, leaf in genomes.items() if key != "rule_offset"}
+    if genomes is not None and layers is not None and config.architecture == "growing":
+        genomes = add_residual_layers(genomes, layers)
     return genomes, config
 
 
@@ -81,6 +87,7 @@ _OPTIONS_OFF = {
     "checkpoint_metric": "food",
     "meal_rest": 0,
     "eval_groups": None,
+    "residual_layers": None,
     "skip_baselines": False,
 }
 

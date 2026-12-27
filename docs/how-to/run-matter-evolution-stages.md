@@ -166,6 +166,7 @@ Run `--help` on the stage file for the full list.
 | `--init-conns` | `16` | Random input to output connections in a new genome |
 | `--architecture` | as in the starting file, else `growing` | Brain of a new population. Every stage has it |
 | `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
+| `--residual-layers` | as in the starting file, else `2` for `growing` | Residual layers at the start. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
 | `--initial-energy` | `BodyConfig` value | Energy of each agent at the start of an episode |
 | `--extra-food-density` | `0` | Extra food cells on dry ground per interior column. Scores with it do not compare with scores without it |
@@ -208,6 +209,15 @@ Checkpoints save the option, so later stages use it without the flag.
 To turn it off, pass `--no-input-rules`. This removes the saved offsets.
 A resumed run keeps the saved setting and refuses a different one.
 See [Learning within one life](../explanation/agent-loop-and-learning.md#learning-within-one-life).
+
+### Set the number of residual layers
+
+Use `--residual-layers 0` and `--residual-layers 2` with the same seeds to compare brains with and without
+[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth) at equal width.
+A saved genome or population with fewer layers gets closed layers, so its actions do not change at the start.
+The option cannot remove layers.
+With `--auto-grow`, each expansion adds two layers to this number, also when it is `0`.
+A resumed run needs the same value and keeps the layers that it has grown.
 
 ### Limit the effect of mutation
 
@@ -261,7 +271,7 @@ The same `--mut-std` does not move all brains equally far.
 One mutation of a fresh genome moves the actions of the transformer about 1.5 to 3 times as far as those of the others.
 For a check of this effect, repeat the comparison with one `--mutation-effect` value for all brains.
 
-The options `--inherit-decay`, `--input-rules`, `--evolve-retina`, `--auto-grow`, `--scale-connections`, `--sparse-synapses`, and the salience heads work only with the growing brain.
+The options `--inherit-decay`, `--input-rules`, `--residual-layers`, `--evolve-retina`, `--auto-grow`, `--scale-connections`, `--sparse-synapses`, and the salience heads work only with the growing brain.
 
 ### Stage 2 and Stage 4 options
 

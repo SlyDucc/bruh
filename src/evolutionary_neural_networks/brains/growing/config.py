@@ -68,6 +68,24 @@ def add_input_rules(genomes: dict) -> dict:
     return {**genomes, "rule_offset": genomes["node_mask"].new_zeros((*batch, INPUT_GROUPS, 5, m), dtype=torch.float32)}
 
 
+def add_residual_layers(genomes: dict, depth: int) -> dict:
+    """Append closed identity layers to one genome or a batch, so that its actions stay the same until mutation."""
+    *batch, m = genomes["node_mask"].shape
+    gate = genomes.get("layer_gate", genomes["node_mask"].new_zeros((*batch, 0), dtype=torch.float32))
+    new = depth - gate.shape[-1]
+    if new < 0:
+        raise ValueError(f"the genome has {gate.shape[-1]} residual layers, and --residual-layers cannot remove any")
+    if not new:
+        return genomes
+    weights = genomes.get("layer_w", gate.new_zeros((*batch, 0, m, m)))
+    eye = torch.eye(m, dtype=gate.dtype, device=gate.device).expand(*batch, new, m, m)
+    return {
+        **genomes,
+        "layer_gate": torch.cat((gate, gate.new_zeros((*batch, new))), dim=-1),
+        "layer_w": torch.cat((weights, eye), dim=-3),
+    }
+
+
 _HORMONE_NODE_KEYS = (
     "hormone_emit",
     "hormone_rec_gain",

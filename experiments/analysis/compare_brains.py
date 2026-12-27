@@ -19,7 +19,7 @@ from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.registry import make_brain, network_size
 from evolutionary_neural_networks.tensors import tree_leaves
 
-MAY_DIFFER = ("architecture", "inherit_decay", "seed", "out_dir")
+MAY_DIFFER = ("architecture", "inherit_decay", "residual_layers", "seed", "out_dir")
 
 
 def _numbers(tree) -> int:
@@ -38,10 +38,14 @@ def load_run(folder: Path, metric: str) -> dict:
     genome, config, meta = load_genome(folder / "best_genome.npz")
     brain = make_brain(config)
     connections, hidden = network_size(genome, config.n_outputs)
-    settings = {key: value for key, value in manifest["config"]["arguments"].items() if key not in MAY_DIFFER}
+    arguments = manifest["config"]["arguments"]
+    layers = arguments.get("residual_layers")
+    options = " --inherit-decay" if config.inherit_decay else ""
+    options += f" --residual-layers {layers}" if layers is not None else ""
+    settings = {key: value for key, value in arguments.items() if key not in MAY_DIFFER}
     return {
         "folder": str(folder),
-        "brain": config.architecture + (" --inherit-decay" if config.inherit_decay else ""),
+        "brain": config.architecture + options,
         "seed": summary["seed"],
         "score": float(summary[metric]),
         "hours": summary["elapsed_s"] / 3600,
