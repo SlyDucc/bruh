@@ -61,7 +61,7 @@ def test_zero_offsets_learn_like_the_shared_rule():
 
 @pytest.mark.parametrize("inputs", [{}, SALIENCE, dict(retina=False)])
 def test_groups_cover_every_source(inputs):
-    config = matter_brain_config(hidden_max=4, input_rules=True, **inputs)
+    config = matter_brain_config(hidden_max=4, input_rules=True, projection_width=0, **inputs)
     brain = GrowingBrain(config)
     groups = np.asarray(input_groups(config))
     assert groups.shape == (brain.n_nodes,)
@@ -72,7 +72,7 @@ def test_groups_cover_every_source(inputs):
 @pytest.mark.parametrize("inputs", [{}, SALIENCE, dict(retina=False)])
 def test_groups_match_the_senses_they_name(inputs):
     """Change one sense at a time and check the group of every brain input that moves."""
-    config = matter_brain_config(hidden_max=4, input_rules=True, **inputs)
+    config = matter_brain_config(hidden_max=4, input_rules=True, projection_width=0, **inputs)
     brain, genome = GrowingBrain(config), _genome(config)
     groups = np.asarray(input_groups(config))
     zero = _dummy_obs(config)
@@ -92,7 +92,7 @@ def test_groups_match_the_senses_they_name(inputs):
 
 
 def test_an_offset_changes_only_links_from_its_group():
-    config = matter_brain_config(hidden_max=4, hormones=0, input_rules=True, init_conns=200)
+    config = matter_brain_config(hidden_max=4, hormones=0, input_rules=True, init_conns=200, projection_width=0)
     genome = _genome(config)
     base = _life(config, genome, 1)[1]["e"]
     genome["rule_offset"][3] = 1.0

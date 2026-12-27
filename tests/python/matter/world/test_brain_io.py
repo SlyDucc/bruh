@@ -129,5 +129,5 @@ def test_cuda_rollouts_reuse_isolated_policies_after_growth(monkeypatch, request
         return rollout.rollout_actions(brain, BodyConfig(), None, None, None, alive, mask)
 
     original = policy()
-    assert len({original, policy(hidden_max=128), policy(residual_layers=1), policy(slots=64), policy(mask=alive)}) == 5
+    assert len({original, policy(hidden_max=128), policy(residual_layers=2), policy(slots=64), policy(mask=alive)}) == 5
     assert policy() is original

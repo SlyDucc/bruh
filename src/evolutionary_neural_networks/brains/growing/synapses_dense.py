@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 
 from evolutionary_neural_networks.brains.growing.config import (
-    _input_source_mask,
+    _valid_pair_mask,
     hash_uniform,
     stochastic_round,
 )
@@ -14,15 +14,7 @@ from evolutionary_neural_networks.brains.plasticity import W_MAX, decay_weights
 
 def setup_dense(brain, genome: dict, carry: dict, started: torch.Tensor, node_mask_b: torch.Tensor) -> dict:
     """Full-matrix previous weight/level/trace state for one step, gated by the valid-pair mask."""
-    in_mask_b = _input_source_mask(
-        brain.n_in,
-        ret_mask=genome.get("ret_mask"),
-        n_spatial=brain.n_spatial,
-        dtype=torch.bool,
-        device=node_mask_b.device,
-    )
-    src_mask_b = torch.cat([in_mask_b, node_mask_b])
-    valid_b = node_mask_b[:, None] & src_mask_b[None, :]
+    valid_b = _valid_pair_mask(genome, brain.n_spatial, nodes=node_mask_b)
     conn_mask_b = torch.where(started, carry["conn_mask"].bool(), genome["conn_mask"] > 0.5) & valid_b
     conn_mask = conn_mask_b.float()
     unit_col = None

@@ -47,8 +47,10 @@ def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None,
         raise ValueError(f"A {config.architecture} genome cannot start a run with a {asked['architecture']} brain")
     # A resumed run can have grown past the depth that it started with.
     layers = None if getattr(args, "resume_population", None) else getattr(args, "residual_layers", None)
-    if layers is None and genomes is None and asked["architecture"] not in (None, "growing"):
-        layers = 0
+    if genomes is None and asked["architecture"] not in (None, "growing"):
+        asked["projection_width"] = 0
+        if layers is None:
+            layers = 0
     asked["residual_layers"] = layers
     config = replace(config, **{name: value for name, value in asked.items() if value is not None})
     if genomes is not None and config.input_rules:

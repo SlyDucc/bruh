@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness
-from evolutionary_neural_networks.brains.growing.config import hash_uniform, input_groups
+from evolutionary_neural_networks.brains.growing.config import hash_uniform
 
 FAR_RAYS = [((col - 4) / 4, row - 1) for row in range(3) for col in range(9)]
 NEAR_CELLS = [(x - 1, y - 1, z - 1) for x in range(3) for y in range(3) for z in range(3)]
@@ -14,6 +14,17 @@ NEAR_CELLS = [(x - 1, y - 1, z - 1) for x in range(3) for y in range(3) for z in
 
 def _sigmoid(x):
     return 1.0 / (1.0 + np.exp(-x))
+
+
+def _input_groups(config):
+    """Label raw observations and feedback before a projection mixes them."""
+    channels = config.retina_out_channels if config.retina else config.spatial_channels
+    if config.salience_far_heads or config.salience_near_heads:
+        head = 4 + channels
+        visual = [0] * (head * config.salience_far_heads) + [1] * (head * config.salience_near_heads) + [2] * channels
+    else:
+        visual = [int(cell < 27) for cell in range(config.spatial_cells) for _ in range(channels)]
+    return np.array(visual + [3] * config.scalar_inputs + [4] * (config.hidden_max + config.n_outputs))
 
 
 class ReferenceBrain:
@@ -29,15 +40,17 @@ class ReferenceBrain:
         self.g = g = {k: np.asarray(v, np.float64) for k, v in genome.items()}
         self.m = config.hidden_max + config.n_outputs
         self.n_nodes = g["w0"].shape[1]
-        self.n_in = self.n_nodes - self.m
-        self.group = np.asarray(input_groups(config))
+        self.raw_groups = self.group = _input_groups(config)
+        self.depth = int(g.get("layer_count", config.residual_layers))
         self.node = g["node_mask"] > 0.5
         self.node[config.hidden_max :] = True
-        source = np.concatenate([np.ones(self.n_in, bool), self.node])
-        if "ret_mask" in g:
-            source[: config.spatial_cells * config.retina_out_channels] = np.tile(
-                g["ret_mask"] > 0.5, config.spatial_cells
-            )
+        source = np.ones(self.n_nodes, bool)
+        if "input_w" not in g:
+            source[-self.m :] = self.node
+            if "ret_mask" in g:
+                source[: config.spatial_cells * config.retina_out_channels] = np.tile(
+                    g["ret_mask"] > 0.5, config.spatial_cells
+                )
         self.valid = [(i, j) for i in range(self.m) for j in range(self.n_nodes) if self.node[i] and source[j]]
         k = config.synapse_levels
         self.unit = np.clip(np.exp(g["log_unit"]), 1e-3, 4.0 / k) if k else np.ones(self.m)
@@ -53,8 +66,9 @@ class ReferenceBrain:
         self.state = np.zeros(self.m)
         self.pre = np.zeros(self.n_nodes)
         self.hormones = np.zeros(config.hormones)
-        self.ret_w = np.clip(g["ret_w0"], -4, 4) * g.get("ret_mask", 1.0)
-        self.ret_e = np.zeros_like(self.ret_w)
+        if config.retina:
+            self.ret_w = np.clip(g["ret_w0"], -4, 4) * g.get("ret_mask", 1.0)
+            self.ret_e = np.zeros_like(self.ret_w)
         if config.salience_far_heads:
             self.query = np.clip(g["sal_q_far0"], -4, 4)
             self.query_e = np.zeros_like(self.query)
@@ -87,6 +101,8 @@ class ReferenceBrain:
 
     def _see(self, obs, m):
         """Move the retina weights by the last trace, encode the scene, then update the trace from the aimed cell."""
+        if not self.c.retina:
+            return np.concatenate([np.asarray(obs.spatial, np.float64).ravel(), obs.scalar])
         g, mask = self.g, self.g.get("ret_mask", 1.0)
         home = np.clip(g["ret_w0"], -4, 4) if self.c.inherit_decay else 0.0
         decay = np.clip(np.exp(g["ret_log_decay"]), 0, 1)
@@ -146,6 +162,34 @@ class ReferenceBrain:
             genes = g["sal_q_near0"], g["sal_b_near"], g["sal_log_temp_near"]
             seen += self._attend(near_enc, near_on, np.asarray(NEAR_CELLS), *genes)
         return np.concatenate([seen, aim_enc, obs.scalar])
+
+    def _project(self, inputs):
+        """Each feature inherits the rule of its strongest contributor through the active layers."""
+        weights = self.g["input_w"]
+        features = np.tanh(weights @ inputs)
+        groups = self.raw_groups[np.argmax(abs(weights * inputs), axis=1)]
+        for layer in range(self.depth - 1):
+            gate = self.g["layer_gate"][layer]
+            matrix = self.g["layer_w"][layer]
+            update = np.tanh(matrix @ features)
+            next_groups = groups.copy()
+            for j, row in enumerate(matrix):
+                if abs(gate * update[j]) > abs((1 - gate) * features[j]):
+                    next_groups[j] = groups[np.argmax(abs(row * features))]
+            features = features + gate * (update - features)
+            groups = next_groups
+        self.group = groups
+        return features
+
+    def _drive(self):
+        drive = np.zeros(self.m)
+        for (i, j), s in self.syn.items():
+            drive[i] += s[0] * self.unit[i] * self.pre[j]
+        if "input_w" not in self.g:
+            for layer in range(self.depth):
+                residual = np.tanh(self.g["layer_w"][layer] @ drive)
+                drive += self.g["layer_gate"][layer] * residual * self.node
+        return drive
 
     def _grow(self, signal, eta):
         """Add and return the missing pairs whose running mean of post * pre * signal passes the threshold."""
@@ -235,11 +279,10 @@ class ReferenceBrain:
         self._learn(signal, eta, bits)
         before = self.state
         see = self._look if self.c.salience_far_heads or self.c.salience_near_heads else self._see
-        self.pre = np.concatenate([see(obs, m), before])
+        inputs = np.concatenate([see(obs, m), before])
+        self.pre = self._project(inputs) if "input_w" in self.g else inputs
         noise = noise_std * np.asarray(randomness.normal(k_noise, (self.m,)), np.float64) * self.node
-        drive = np.zeros(self.m)
-        for (i, j), s in self.syn.items():
-            drive[i] += s[0] * self.unit[i] * self.pre[j]
+        drive = self._drive()
         keep = np.clip(self.g["retain"], 0, 0.95)
         keep[self.c.hidden_max :] = 0
         self.state = (keep * before + (1 - keep) * np.tanh(gain * drive + bias + noise)) * self.node
@@ -256,7 +299,8 @@ class ReferenceBrain:
         for (i, j), s in self.syn.items():
             w[i, j], e[i, j], on[i, j] = s[0], s[1], 1
         out = dict(w=w, e=e, on=on, state=self.state, last_pre=self.pre)
-        out |= dict(ret_w=self.ret_w, ret_e=self.ret_e)
+        if self.c.retina:
+            out |= dict(ret_w=self.ret_w, ret_e=self.ret_e)
         if self.c.salience_far_heads:
             out |= dict(sal_q_far=self.query, sal_eq_far=self.query_e)
         return out | (dict(hormones=self.hormones) if self.c.hormones else {})

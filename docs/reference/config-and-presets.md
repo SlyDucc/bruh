@@ -36,17 +36,17 @@ A field that you leave out uses the `BrainConfig` default.
 
 `matter_brain_config` in `brains/io.py` builds the matter settings.
 It accepts the saved keys as overrides, so older experiment scripts still work.
-New growing brains start with two
-[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth).
-Comparison brains and checkpoints that predate residual layers use zero.
+New growing brains start with [one hidden layer](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth)
+of 128 neurons. The 64 memory slots are separate.
+Older checkpoints keep their original layout. Comparison brains use their own architectures.
 
 <!-- generated:begin brain-config -->
 
 | Field | Saved key | Matter config | `BrainConfig` default | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
 | `architecture` | `GROW_ARCHITECTURE` | `growing` | `growing` | Brain to build: `growing`, `gru`, `gru_memory`, `lstm`, or `transformer` (ADR 0033) |
-| `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Hidden neuron slots per brain in a batch |
-| `init_conns` | `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
+| `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Recurrent memory slots per brain in a batch |
+| `init_conns` | `GROW_INIT_CONNS` | 16 | 8 | Active plastic connections to action outputs at birth |
 | `lifetime_rigl` | `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
 | `hormones` | `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
 | `hormones_phasic` | `GROW_HORMONES_PHASIC` | `True` | `False` | Phasic surprise receptors on hormone channels |
@@ -69,7 +69,8 @@ Comparison brains and checkpoints that predate residual layers use zero.
 | `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
 | `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | Chance per child to add one retina channel |
 | `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | Chance per child to delete one retina channel |
-| `residual_layers` | `GROW_RESIDUAL_LAYERS` | 2 | 0 | Number of gated residual layers in each decision |
+| `residual_layers` | `GROW_RESIDUAL_LAYERS` | 1 | 0 | Layer capacity, including the input projection when present |
+| `projection_width` | `GROW_PROJECTION_WIDTH` | 128 | 0 | Hidden layer width. Zero keeps the direct recurrent matrix |
 
 <!-- generated:end brain-config -->
 

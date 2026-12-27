@@ -74,12 +74,18 @@ def test_stage1_starts_with_its_final_holdout_and_hashable_grids(monkeypatch):
     assert (options.grid, options.eval_grid) == ((16, 10, 16), (32, 10, 32))
 
 
-def test_stage2_starts_with_two_residual_layers_without_auto_grow(monkeypatch):
+def test_stage2_starts_with_one_hidden_layer(monkeypatch):
     spec, options = _started(monkeypatch, _script("stage2"), ["--smoke"])
     ctx = spec.setup(options)
-    assert not options.auto_grow
-    assert ctx.brain_cfg.residual_layers == 2
-    assert ctx.genomes["layer_gate"].shape == (options.pop, 2)
+    assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (1, 128)
+    assert torch.equal(ctx.genomes["layer_count"], torch.ones(options.pop, dtype=torch.int64))
+
+
+def test_stage2_zero_depth_starts_with_a_direct_readout(monkeypatch):
+    spec, options = _started(monkeypatch, _script("stage2"), ["--smoke", "--residual-layers", "0"])
+    ctx = spec.setup(options)
+    assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (0, 0)
+    assert "input_w" not in ctx.genomes and "layer_w" not in ctx.genomes
 
 
 @pytest.mark.parametrize("architecture", ["gru", "gru_memory", "lstm", "transformer"])

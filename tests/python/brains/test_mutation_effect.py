@@ -1,5 +1,7 @@
 """Check that the mutation effect limit shrinks noise only, by the largest scale that fits."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import torch
@@ -53,7 +55,11 @@ def test_effect_limit_shrinks_noise_and_keeps_structure():
 def test_effect_scale_is_the_largest_within_the_target():
     config = matter_brain_config(hidden_max=4, init_conns=100, hormones=0)
     genome, probe = _genome(config), _probe(config)
-    noise = {k: 0.05 * randomness.normal(KEY, v.shape) for k, v in genome.items() if not k.endswith("_mask")}
+    noise = {
+        k: 0.05 * randomness.normal(KEY, v.shape)
+        for k, v in genome.items()
+        if not k.endswith("_mask") and k != "layer_count"
+    }
 
     def effect(scale):
         moved = {k: v + scale * noise[k] if k in noise else v for k, v in genome.items()}
@@ -82,10 +88,11 @@ def test_effect_limit_follows_a_widened_genome():
     tree_map(np.testing.assert_array_equal, from_old, from_new)
 
 
-def test_effect_limit_shrinks_gate_noise_after_growth():
-    config = matter_brain_config(hidden_max=4, init_conns=100, residual_layers=0)
+@pytest.mark.parametrize("depth", [0, 1])
+def test_effect_limit_shrinks_gate_noise_after_growth(depth):
+    config = matter_brain_config(hidden_max=4, init_conns=100, residual_layers=depth)
     limit = effect_scale(config, _probe(config), 0.001)
-    grown = matter_brain_config(hidden_max=6, init_conns=100, residual_layers=2)
+    grown = replace(config, hidden_max=6, residual_layers=depth + 2)
     genome = upgrade_genome_io(_genome(config), config, grown, KEY)
     assert 0 < limit(genome, {"layer_gate": torch.ones(2)}) < 1
 

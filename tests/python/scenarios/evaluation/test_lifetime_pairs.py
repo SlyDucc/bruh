@@ -187,7 +187,8 @@ def test_holdout_uses_the_saved_depth_then_restores_the_last_rollout(setup, monk
     scored = []
 
     def measure(ctx, genomes, seeds, keys):
-        scored.append((ctx.run[1].config.residual_layers, genomes["layer_gate"].shape[-1]))
+        depth = genomes["layer_gate"].shape[-1] + int("input_w" in genomes)
+        scored.append((ctx.run[1].config.residual_layers, depth))
         return None, {}
 
     monkeypatch.setattr(lifetime, "measure", measure)

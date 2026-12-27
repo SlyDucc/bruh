@@ -47,7 +47,7 @@ _NEAR_CELLS = 27  # the 3x3x3 patch around the body comes first in `BrainObs.spa
 
 
 def input_groups(config, *, device=None) -> torch.Tensor:
-    """The input group of each source node `(n_nodes,)`, in the order that the brain concatenates its inputs."""
+    """The input group of each raw input and state slot, before any projection."""
     c_ret = config.retina_out_channels
     if config.salience_far_heads or config.salience_near_heads:
         head = 4 + c_ret
@@ -68,22 +68,61 @@ def add_input_rules(genomes: dict) -> dict:
     return {**genomes, "rule_offset": genomes["node_mask"].new_zeros((*batch, INPUT_GROUPS, 5, m), dtype=torch.float32)}
 
 
-def add_residual_layers(genomes: dict, depth: int) -> dict:
-    """Append closed identity layers to one genome or a batch, so that its actions stay the same until mutation."""
-    *batch, m = genomes["node_mask"].shape
-    gate = genomes.get("layer_gate", genomes["node_mask"].new_zeros((*batch, 0), dtype=torch.float32))
-    new = depth - gate.shape[-1]
-    if new < 0:
-        raise ValueError(f"the genome has {gate.shape[-1]} residual layers, and --residual-layers cannot remove any")
-    if not new:
-        return genomes
-    weights = genomes.get("layer_w", gate.new_zeros((*batch, 0, m, m)))
-    eye = torch.eye(m, dtype=gate.dtype, device=gate.device).expand(*batch, new, m, m)
+def layer_capacity(genomes: dict) -> int:
+    """Recover total layer storage, including the input projection when present."""
+    return genomes["layer_gate"].shape[-1] + int("input_w" in genomes) if "layer_gate" in genomes else 0
+
+
+def active_layers(genome: dict) -> torch.Tensor:
+    """Select inherited square layers for one genome or a batch. Older genomes use their full capacity."""
+    gates = genome["layer_gate"]
+    if "layer_count" not in genome:
+        return torch.ones_like(gates, dtype=torch.bool)
+    index = torch.arange(gates.shape[-1], device=gates.device) + int("input_w" in genome)
+    return index < genome["layer_count"][..., None]
+
+
+def set_layer_count(genomes: dict, count: torch.Tensor) -> dict:
+    """Keep only layers active at both depths. New and unused slots start as closed identities."""
+    gates, weights = genomes["layer_gate"], genomes["layer_w"]
+    count = count.to(device=gates.device, dtype=torch.int64).expand(gates.shape[:-1])
+    shared = torch.minimum(genomes.get("layer_count", count), count)
+    keep = active_layers({**genomes, "layer_count": shared})
+    eye = torch.eye(weights.shape[-1], dtype=weights.dtype, device=weights.device)
     return {
         **genomes,
-        "layer_gate": torch.cat((gate, gate.new_zeros((*batch, new))), dim=-1),
-        "layer_w": torch.cat((weights, eye), dim=-3),
+        "layer_count": count,
+        "layer_gate": gates.masked_fill(~keep, 0.0),
+        "layer_w": torch.where(keep[..., None, None], weights, eye),
     }
+
+
+def add_residual_layers(genomes: dict, depth: int, *, reserve: bool = False) -> dict:
+    """Append closed identity layers. Reserving storage leaves each genome's inherited depth unchanged."""
+    capacity = layer_capacity(genomes)
+    new = depth - capacity
+    if new < 0:
+        raise ValueError(f"the genome has {capacity} residual layers, and --residual-layers cannot remove any")
+    if not depth or (not new and "layer_count" in genomes):
+        return genomes
+    node = genomes["node_mask"]
+    *batch, width = node.shape
+    count = genomes.get("layer_count")
+    if count is None:
+        count = node.new_full(batch, capacity, dtype=torch.int64)
+    out = {**genomes, "layer_count": count}
+    if not new:
+        return out
+    if capacity:
+        gate, weights = genomes["layer_gate"], genomes["layer_w"]
+        width = weights.shape[-1]
+    else:
+        gate = node.new_zeros((*batch, 0), dtype=torch.float32)
+        weights = gate.new_zeros((*batch, 0, width, width))
+    eye = torch.eye(width, dtype=gate.dtype, device=gate.device).expand(*batch, new, width, width)
+    out["layer_gate"] = torch.cat((gate, gate.new_zeros((*batch, new))), dim=-1)
+    out["layer_w"] = torch.cat((weights, eye), dim=-3)
+    return out if reserve else set_layer_count(out, count + new)
 
 
 _HORMONE_NODE_KEYS = (
@@ -108,32 +147,39 @@ _HORMONE_ZERO_KEYS = (
 )
 
 
-def _input_source_mask(
-    n_in: int, ret_mask: torch.Tensor | None = None, n_spatial: int = 54, dtype=torch.float32, *, device=None
+def _source_mask(
+    nodes: torch.Tensor,
+    n_sources: int,
+    *,
+    projected: bool,
+    ret_mask: torch.Tensor | None = None,
+    n_spatial: int = 54,
 ) -> torch.Tensor:
-    """Return `(..., n_in)` active-input mask; inactive retinal channels read 0 across all spatial cells."""
+    """Each projected feature mixes already masked inputs. Direct sources still need their individual masks."""
+    *batch, m = nodes.shape
+    if projected:
+        return nodes.new_ones((*batch, n_sources))
+    n_in = n_sources - m
     if ret_mask is None:
-        return torch.ones((n_in,), dtype=dtype, device=device)
-    c_ret = int(ret_mask.shape[-1])
-    n_sp_in = n_spatial * c_ret
-    n_scalar = n_in - n_sp_in
-    active = (ret_mask > 0.5).to(dtype)
-    sp = torch.broadcast_to(active[..., None, :], (*active.shape[:-1], n_spatial, c_ret)).reshape(
-        (*active.shape[:-1], n_sp_in)
-    )
-    sc = active.new_ones((*active.shape[:-1], n_scalar))
-    return torch.cat([sp, sc], dim=-1)
+        return torch.cat((nodes.new_ones((*batch, n_in)), nodes), dim=-1)
+    channels = ret_mask.shape[-1]
+    spatial = (ret_mask > 0.5)[..., None, :].expand(*batch, n_spatial, channels).flatten(-2)
+    scalars = nodes.new_ones((*batch, n_in - n_spatial * channels))
+    return torch.cat((spatial, scalars, nodes), dim=-1)
 
 
-def _valid_pair_mask(
-    node_mask: torch.Tensor, n_in: int, ret_mask: torch.Tensor | None = None, n_spatial: int = 54
-) -> torch.Tensor:
-    """Boolean mask `(M, N_in + M)` of pairs `(dst, src)` where both endpoints are active."""
-    in_mask = _input_source_mask(
-        n_in, ret_mask=ret_mask, n_spatial=n_spatial, dtype=node_mask.dtype, device=node_mask.device
+def _valid_pair_mask(params: dict, n_spatial: int = 54, *, nodes: torch.Tensor | None = None) -> torch.Tensor:
+    """Keep plastic links with active endpoints, using the current node state when supplied."""
+    if nodes is None:
+        nodes = params["node_mask"] > 0.5
+    sources = _source_mask(
+        nodes,
+        params["conn_mask"].shape[-1],
+        projected="input_w" in params,
+        ret_mask=params.get("ret_mask"),
+        n_spatial=n_spatial,
     )
-    src_mask = torch.cat([in_mask, node_mask])
-    return (node_mask[:, None] > 0.5) & (src_mask[None, :] > 0.5)
+    return nodes[..., :, None] & sources[..., None, :]
 
 
 def pc_off(params: dict) -> dict:
@@ -215,7 +261,8 @@ def config_for_genome(config: BrainConfig, params: dict) -> BrainConfig:
     return replace(
         config,
         hidden_max=params["node_mask"].shape[-1] - config.n_outputs,
-        residual_layers=params["layer_gate"].shape[-1] if "layer_gate" in params else 0,
+        residual_layers=layer_capacity(params),
+        projection_width=params["input_w"].shape[-2] if "input_w" in params else 0,
     )
 
 
@@ -224,8 +271,7 @@ def network_size(params: dict, n_out: int = N_ACTIONS) -> tuple[torch.Tensor, to
     node = torch.as_tensor(params["node_mask"]) > 0.5
     conn = torch.as_tensor(params["conn_mask"]) > 0.5
     h_max = node.shape[-1] - operator.index(n_out)
-    n_in = conn.shape[-1] - node.shape[-1]
-    src = torch.cat([node.new_ones((*node.shape[:-1], n_in)), node], dim=-1)
+    src = _source_mask(node, conn.shape[-1], projected="input_w" in params)
     links = conn & node[..., :, None] & src[..., None, :]
     return links.sum(dim=(-2, -1), dtype=torch.float32), node[..., :h_max].sum(dim=-1, dtype=torch.float32)
 
@@ -233,16 +279,11 @@ def network_size(params: dict, n_out: int = N_ACTIONS) -> tuple[torch.Tensor, to
 def enforce_masks(params: dict, n_out: int = N_ACTIONS, n_spatial: int = 54) -> dict:
     """Projects `node_mask`, `ret_mask`, and `conn_mask` to valid binary `{0, 1}` masks with outputs active."""
     h_max = params["node_mask"].shape[-1] - n_out
-    n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
-    node = (params["node_mask"] > 0.5).float()
-    node[..., h_max:] = 1.0
-    ret = (params["ret_mask"] > 0.5).float() if "ret_mask" in params else None
-    in_mask = _input_source_mask(n_in, ret_mask=ret, n_spatial=n_spatial, device=node.device)
-    if in_mask.ndim == 1 and node.ndim > 1:
-        in_mask = torch.broadcast_to(in_mask, (*node.shape[:-1], n_in))
-    src = torch.cat([in_mask, node], dim=-1)
-    conn = ((params["conn_mask"] > 0.5) & (node[..., :, None] > 0.5) & (src[..., None, :] > 0.5)).float()
-    out = {**params, "node_mask": node, "conn_mask": conn}
-    if ret is not None:
-        out["ret_mask"] = ret
+    node = params["node_mask"] > 0.5
+    node[..., h_max:] = True
+    valid = _valid_pair_mask(params, n_spatial, nodes=node)
+    conn = ((params["conn_mask"] > 0.5) & valid).float()
+    out = {**params, "node_mask": node.float(), "conn_mask": conn}
+    if "ret_mask" in params:
+        out["ret_mask"] = (params["ret_mask"] > 0.5).float()
     return out

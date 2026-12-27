@@ -96,7 +96,7 @@ def test_damaged_populations_do_not_start(tmp_path, saved):
         _load(tmp_path, missing, config, state, "init_population")
     short = {**genomes, "w0": genomes["w0"][:, :-1]}
     half = {**genomes, "w0": genomes["w0"].half()}
-    for changed, message in ((masked, "masked output"), (short, "leaf shape"), (half, "dtype")):
+    for changed, message in ((masked, "masked output"), (short, "w0 must have shape"), (half, "dtype")):
         with pytest.raises(ValueError, match=message):
             _load(tmp_path, changed, config, state, "init_population")
 

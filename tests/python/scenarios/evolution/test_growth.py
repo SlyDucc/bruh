@@ -24,7 +24,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     run_stage_loop,
     stage_context,
 )
-from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, single_grouped
+from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, capacity_metrics, single_grouped
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 from evolutionary_neural_networks.scenarios.world import WorldConfig
@@ -74,7 +74,7 @@ def test_growth_resume_and_checkpoint_layout_from_a_zero_layer_genome(tmp_path):
         init_genome=save_genome(tmp_path / "initial.npz", genome, config),
     )
     (whole, cfg, _), brains = _run(tmp_path / "whole", args)
-    assert [(b.h_max, b.config.residual_layers) for b in brains] == [(4, 0), (6, 2)]
+    assert [(b.h_max, b.config.residual_layers) for b in brains] == [(4, 0), (6, 0)]
     (old, old_cfg, meta), _ = _run(tmp_path / "first", replace(args, gens=2))
     assert old_cfg.hidden_max == 4 and meta["capacity_streak"] == 2
     resume = replace(args, init_genome=None, resume_population=tmp_path / "first" / "population.npz")
@@ -90,40 +90,52 @@ def test_growth_resume_and_checkpoint_layout_from_a_zero_layer_genome(tmp_path):
     assert torch.equal(old["w0"].flip(0)[:, 4:, : brains[0].n_in], whole["w0"][:, 6:, : brains[0].n_in])
     row = json.loads((tmp_path / "continued" / "history.jsonl").read_text())
     assert row["expanded_from"] == 4 and row["hidden_capacity"] == 6
-    assert row["residual_layers"] == 2
+    assert row["residual_layers"] == 0
     assert row["sparse_slots"] >= row["synapses_max"]
 
 
 @pytest.mark.parametrize("asked", [None, 2])
 def test_restart_after_growth_reproduces_inherited_and_mutated_layers(tmp_path, asked):
-    args = RunOptions(pop=4, seed=9, gens=4, elites=1, mut_std=0.05, eval_every=1, auto_grow=True, growth_patience=1)
+    args = RunOptions(pop=4, seed=9, gens=4, elites=1, mut_std=0.05, eval_every=1, growth_patience=1)
     args = replace(args, residual_layers=asked)
     (whole, cfg, _), _ = _run(tmp_path / "whole", args)
     (saved, before, _), _ = _run(tmp_path / "first", replace(args, gens=3))
     resume = replace(args, resume_population=tmp_path / "first" / "population.npz")
     (continued, after, _), _ = _run(tmp_path / "continued", resume)
-    assert cfg == before == after and cfg.residual_layers == 4
-    assert saved["layer_gate"][-1].count_nonzero() == 4
-    for name in ("layer_gate", "layer_w"):
+    assert cfg == before == after and cfg.residual_layers == (asked or 1)
+    assert saved["layer_gate"][-1].count_nonzero() == cfg.residual_layers - 1
+    for name in ("input_w", "layer_gate", "layer_w"):
         assert torch.equal(continued[name][0], saved[name][-1])
-        assert all(not torch.equal(child, saved[name][-1]) for child in continued[name][1:])
+        if saved[name].numel():
+            assert all(not torch.equal(child, saved[name][-1]) for child in continued[name][1:])
         assert torch.equal(continued[name], whole[name])
 
 
-def test_each_widening_adds_two_layers():
-    args = RunOptions(pop=2, seed=9, gens=3, elites=1, mut_std=0.05, eval_every=1, auto_grow=True, growth_patience=1)
-    config = matter_brain_config(hidden_max=3)
+@pytest.mark.parametrize("projection_width", [0, 128])
+def test_saturated_memory_widens_without_changing_mixed_depths(projection_width):
+    args = RunOptions(pop=2, seed=9, gens=3, elites=1, mut_std=0.05, eval_every=1, growth_patience=1)
+    config = matter_brain_config(hidden_max=3, residual_layers=3, projection_width=projection_width)
     genomes = stage_context(args, GrowingBrain(config), config, None).genomes
+    genomes["layer_count"] = torch.tensor([1, 2])
+    genomes["layer_gate"] = updated(genomes["layer_gate"], (1, 0), 0.5)
+    genomes["layer_w"] = updated(genomes["layer_w"], (1, 0, 0, -1), 0.25)
+    gates = genomes["layer_gate"].clone()
     changes = []
     capacity = Capacity(args, config, changes.append)
-    for width, layers in [(3, 2), (5, 4), (8, 6)]:
+    for width in (3, 5, 8):
         genomes = capacity.prepare(genomes)
-        row = dict(hidden_near_cap_frac=1.0, synapses_mean=16)
+        assert not capacity.will_widen
+        genomes["node_mask"] = torch.ones_like(genomes["node_mask"])
+        row = capacity_metrics(genomes, width, config.n_outputs)
         capacity.observe(row)
-        assert (row["hidden_capacity"], row["residual_layers"]) == (width, layers)
-        assert genomes["layer_gate"].shape == (args.pop, layers)
-        assert genomes["layer_w"].shape == (args.pop, layers, width + config.n_outputs, width + config.n_outputs)
-    assert [brain.config.residual_layers for brain in changes] == [4, 6]
+        assert capacity.will_widen
+        assert (row["hidden_capacity"], row["residual_layers"]) == (width, 3)
+        assert genomes["layer_count"].tolist() == [1, 2]
+        assert torch.equal(genomes["layer_gate"], gates)
+        side = projection_width or width + config.n_outputs
+        assert genomes["layer_w"].shape == (*gates.shape, side, side)
+        assert genomes["layer_w"][1, 0, 0, -1] == 0.25
+    assert [brain.config for brain in changes] == [replace(config, hidden_max=width) for width in (5, 8)]
 
 
 def test_dip_resets_streak_and_sparse_slots_grow():
@@ -138,7 +150,7 @@ def test_dip_resets_streak_and_sparse_slots_grow():
     assert cap.streak == 1
     g["conn_mask"][1, -1, :32] = 1.0
     cap.prepare(g)
-    assert all(brain.config.residual_layers == 2 for brain in changes)
+    assert all(brain.config.residual_layers == 1 for brain in changes)
     assert changes[-1].slots > changes[0].slots
     assert changes[-1].slots >= int(g["conn_mask"].sum(axis=(1, 2)).max())
 
@@ -212,7 +224,7 @@ def test_fixed_list_counts_links_to_a_masked_output_in_a_warm_start(tmp_path):
 
 def test_fixed_list_counts_one_connection_beyond_float32_precision():
     slots = 2**24
-    config = matter_brain_config(hidden_max=4096, synapse_slots=slots, synapse_levels=7)
+    config = matter_brain_config(hidden_max=4096, synapse_slots=slots, synapse_levels=7, projection_width=0)
     brain = GrowingBrain(config)
     links = torch.zeros((1, brain.m, brain.n_nodes), dtype=torch.bool)
     links.flatten()[: slots + 1] = True

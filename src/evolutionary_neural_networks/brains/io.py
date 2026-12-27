@@ -92,6 +92,7 @@ class BrainConfig:
     mut_add_retina: float = 0.04
     mut_del_retina: float = 0.04
     residual_layers: int = 0
+    projection_width: int = 0
 
     def __post_init__(self):
         if self.brain_io != "matter":
@@ -112,6 +113,8 @@ class BrainConfig:
             raise ValueError("GROW_INHERIT_DECAY excludes GROW_SYNAPSE_LEVELS and GROW_LIFETIME_RIGL")
         self._validate_salience()
         self._validate_architecture()
+        if not self.residual_layers and self.projection_width:
+            object.__setattr__(self, "projection_width", 0)
 
     def _validate_salience(self):
         if not (self.salience_far_heads or self.salience_near_heads):
@@ -176,6 +179,7 @@ class BrainConfig:
 # Options that change how `GrowingBrain` works, so asking for one with another brain is a mistake.
 _GROWING_ONLY = (
     "residual_layers",
+    "projection_width",
     "inherit_decay",
     "input_rules",
     "retina_evolve",
@@ -227,5 +231,6 @@ def matter_brain_config(
     )
     values.update({_FIELDS.get(key, key): value for key, value in overrides.items()})
     if values.get("architecture", BrainConfig.architecture) == "growing":
-        values.setdefault("residual_layers", 2)
+        values.setdefault("residual_layers", 1)
+        values.setdefault("projection_width", 128)
     return BrainConfig(**values)

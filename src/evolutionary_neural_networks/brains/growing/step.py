@@ -6,7 +6,7 @@ import torch
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.attention import update_salience_attention
-from evolutionary_neural_networks.brains.growing.config import input_groups
+from evolutionary_neural_networks.brains.growing.config import active_layers, input_groups
 from evolutionary_neural_networks.brains.plasticity import (
     W_MAX,
     _eligibility,
@@ -164,9 +164,41 @@ def _sparse_drive(values, syn):
     return torch.diff(totals[counts], prepend=totals[:1]).to(values.dtype)
 
 
+def _layer_gates(genome):
+    """Ignore reserved capacity beyond this genome's inherited depth."""
+    gates = genome["layer_gate"]
+    if not gates.shape[0]:
+        return gates
+    return torch.where(active_layers(genome), gates, 0.0)
+
+
+def _project_inputs(genome, inputs, groups):
+    """Track the strongest contributing input for each projected feature's plasticity rule."""
+    weights = genome["input_w"]
+    features = torch.tanh(weights @ inputs)
+    if groups is not None:
+        groups = groups[(weights * inputs).abs().argmax(dim=1)]
+    gates = _layer_gates(genome)
+    for layer in range(gates.shape[0]):
+        gate = gates[layer]
+        weights = genome["layer_w"][layer]
+        mixed = gate * torch.tanh(weights @ features)
+        kept = (1.0 - gate) * features
+        if groups is not None:
+            source = (weights * features).abs().argmax(dim=1)
+            groups = torch.where(mixed.abs() > kept.abs(), groups[source], groups)
+        features = torch.where(gate == 0, features, kept + mixed)
+    return features, groups
+
+
 def _recurrent_step(brain, genome: dict, x, state_prev, w, horm: dict, node_mask, retain, syn: dict, k_n) -> dict:
     """Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort)."""
     pre = torch.cat([x, state_prev])
+    groups = brain.input_group
+    if groups is not None and groups.device != pre.device:
+        groups = input_groups(brain.config, device=pre.device)
+    if "input_w" in genome:
+        pre, groups = _project_inputs(genome, pre, groups)
     n_vec = horm["noise_eff"] * randomness.normal(k_n, (brain.m,)) * node_mask
     if brain.slots:
         pre_s = pre[syn["src"]]
@@ -179,20 +211,19 @@ def _recurrent_step(brain, genome: dict, x, state_prev, w, horm: dict, node_mask
     else:
         pre_s = None
         drive = w @ pre
-    if brain.config.residual_layers:
+    if brain.config.residual_layers and "input_w" not in genome:
         drive = drive * node_mask
-        for layer in range(brain.config.residual_layers):
+        gates = _layer_gates(genome)
+        for layer in range(gates.shape[0]):
             residual = torch.tanh(genome["layer_w"][layer] @ drive)
-            drive = (drive + genome["layer_gate"][layer] * residual) * node_mask
+            drive = torch.where(gates[layer] == 0, drive, drive + gates[layer] * residual) * node_mask
     raw = torch.tanh(horm["h_gain"] * drive + horm["h_bias"] + n_vec)
     state = (retain * state_prev + (1.0 - retain) * raw) * node_mask
-    return {"pre": pre, "state": state, "y": state[brain.h_max :], "pre_s": pre_s, "n_vec": n_vec}
+    return {"pre": pre, "state": state, "y": state[brain.h_max :], "pre_s": pre_s, "n_vec": n_vec, "groups": groups}
 
 
 def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, syn: dict, trace):
-    groups = brain.input_group
-    if groups is not None and groups.device != state.device:
-        groups = input_groups(brain.config, device=state.device)
+    groups = rec["groups"]
     if brain.slots:
         rule = genome["abcde"][:, syn["dst"]]
         if groups is not None:

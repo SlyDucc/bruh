@@ -21,15 +21,16 @@ from evolutionary_neural_networks.tensors import tree_map, updated
 
 H, OUT, CELLS, CHANNELS = 4, 3, 4, 3
 KEYS = randomness.split(randomness.key(0), 48)
+FIXED_GENES = {"conn_mask", "node_mask", "ret_mask", "layer_count"}
 NODE_GENES = ("node_mask", "retain", "oja", "stdp_f", "log_unit", "abcde", "rule_offset")
 HORMONE_NODE_GENES = tuple(f"hormone_{x}" for x in ("emit", "rec_gain", "rec_bias", "rec_plast"))
 HORMONE_NODE_GENES += ("hormone_rec_phasic_plast", "hormone_rec_phasic_bias")
 
 
 def _config(**options):
-    """A small brain that holds every gene except those of salience heads and predictive coding."""
+    """Use direct wiring so each source index identifies an input or a recurrent neuron."""
     small = dict(spatial_cells=CELLS, spatial_channels=4, scalar_inputs=3, n_outputs=OUT, hidden_max=H, init_conns=8)
-    every = dict(hormones=2, stdp=True, synapse_levels=5, input_rules=True)
+    every = dict(hormones=2, stdp=True, synapse_levels=5, input_rules=True, projection_width=0, residual_layers=2)
     retina = dict(retina_out_channels=CHANNELS, retina_evolve=True, retina_init_channels=2)
     return matter_brain_config(**{**small, **every, **retina, **options})
 
@@ -39,7 +40,7 @@ def _genome(config, seed=1, hidden=(1, 0, 1, 0)):
     rng = np.random.default_rng(seed)
     genome = GrowingBrain(config).init(randomness.key(seed), None, None)
     genome = {
-        k: v if k.endswith("_mask") else torch.as_tensor(rng.normal(1, 0.5, v.shape), dtype=v.dtype)
+        k: v if k in FIXED_GENES else torch.as_tensor(rng.normal(1, 0.5, v.shape), dtype=v.dtype)
         for k, v in genome.items()
     }
     genome["node_mask"][:H] = torch.tensor(hidden, dtype=torch.float32)
@@ -200,13 +201,12 @@ def test_each_mutation_rate_controls_its_own_edit(edit):
             assert sizes(child) == expected[edit]
 
 
-def test_noise_reaches_every_gene_but_not_the_masks_or_unused_weights():
+def test_noise_reaches_every_continuous_gene_but_not_masks_depth_or_unused_weights():
     config = _config(**{f"mut_{a}_{b}": 0.0 for a in ("add", "del") for b in ("conn", "neuron", "retina")})
     genome, mutate = _genome(config), growing_mutator(config)
-    masks = {"conn_mask", "node_mask", "ret_mask"}
     shifts = {k: [] for k in genome}
     for child in _children(lambda k, g: mutate(k, g, 0.05), genome):
-        assert _changed(genome, child) == set(genome) - masks
+        assert _changed(genome, child) == set(genome) - FIXED_GENES
         assert not child["w0"][child["conn_mask"] < 0.5].any()
         for k in genome:
             shifts[k].append(np.ravel(child[k] - np.asarray(genome[k]))[0])
@@ -234,9 +234,9 @@ def _parents(config):
     """Two parents with the same wiring whose genes are all 1 or all 2, so that each gene shows where it came from."""
     genome = _genome(config, hidden=(1, 1, 1, 1))
     genome["conn_mask"][H:, -OUT:] = 1.0  # every link between two outputs
-    masks = {k: v for k, v in genome.items() if k.endswith("_mask")}
-    one = {k: torch.ones_like(v) for k, v in genome.items()} | masks
-    two = {k: 2 * torch.ones_like(v) for k, v in genome.items()} | masks
+    fixed = {k: genome[k] for k in FIXED_GENES}
+    one = {k: torch.ones_like(v) for k, v in genome.items()} | fixed
+    two = {k: 2 * torch.ones_like(v) for k, v in genome.items()} | fixed
     return one, two
 
 
@@ -247,6 +247,7 @@ def test_crossover_takes_each_neuron_whole():
     links = np.asarray(one["conn_mask"]) > 0.5
     children = _children(growing_crosser(config), one, two)
     for child in children:
+        assert child["layer_count"] == config.residual_layers
         source = child["retain"]
         for name in set(NODE_GENES + HORMONE_NODE_GENES) - {"node_mask"}:
             np.testing.assert_array_equal(child[name], np.broadcast_to(source, child[name].shape), err_msg=name)
@@ -258,7 +259,7 @@ def test_crossover_takes_each_neuron_whole():
         from_hidden = links[H:, n_in : n_in + H]
         np.testing.assert_array_equal(child["w0"][H:, n_in : n_in + H][from_hidden], outgoing[from_hidden])
     # Every neuron, channel gene and scalar comes from both parents over the children, and scalars mix.
-    for name in set(one) - {"conn_mask", "node_mask", "ret_mask", "w0"}:
+    for name in set(one) - FIXED_GENES - {"w0"}:
         mean = np.mean([child[name] for child in children], axis=0)
         assert (mean > 1).all() and (mean < 2).all(), name
     assert any(child["log_eta"] != child["log_decay"] for child in children)

@@ -23,7 +23,7 @@ def _dummy_obs(cfg):
 
 
 def test_evolvable_retina_init_apply_and_mutations():
-    cfg = matter_brain_config(retina_out_channels=6, retina_evolve=True, retina_init_channels=2)
+    cfg = matter_brain_config(retina_out_channels=6, retina_evolve=True, retina_init_channels=2, projection_width=0)
     brain = GrowingBrain(cfg)
     key = randomness.key(7)
     carry = brain.initialize_carry(key, None)
@@ -97,7 +97,9 @@ def test_evolvable_retina_save_and_load_roundtrip(tmp_path):
 
 
 def test_evolvable_retina_masks_dense_synapses_during_apply():
-    cfg = matter_brain_config(retina_out_channels=4, retina_evolve=True, retina_init_channels=2, lifetime_rigl=True)
+    cfg = matter_brain_config(
+        retina_out_channels=4, retina_evolve=True, retina_init_channels=2, lifetime_rigl=True, projection_width=0
+    )
     brain = GrowingBrain(cfg)
     key = randomness.key(11)
     carry = brain.initialize_carry(key, None)

@@ -2,8 +2,8 @@
 
 Fixed shapes for `torch.vmap`: `N_in` inputs (spatial channels through the plastic retina when
 `GROW_RETINA` is on, else flattened, plus scalar senses), `H_max` hidden slots starting inactive, and
-always-active outputs. Optional inherited residual layers transform the recurrent drive within a single
-state update. The masks gate activity, updates, and noise. Each recurrent connection uses
+always-active outputs. In projected brains, hidden layers mix the observation with the previous state
+before the plastic readout. The masks gate activity, updates, and noise. Each plastic connection uses
 three-factor Hebbian plasticity with eligibility traces, decay, and Oja shrinkage (see `brains/plasticity.py`
 and the stage helpers in `step.py` and `synapses.py`). Hebbian RigL growth/pruning during life
 sprouts inactive synapses whose causal score `pre * post * M(t)` exceeds `exp(log_theta_grow)` and prunes
@@ -101,7 +101,7 @@ class GrowingBrain:
         self.h_max = config.hidden_max
         self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
-        self.n_nodes = self.n_in + self.m
+        self.n_nodes = config.projection_width or (self.n_in + self.m)
         self.input_group = input_groups(config) if config.input_rules else None
         self.init_conns = config.init_conns
 
@@ -163,17 +163,20 @@ class GrowingBrain:
         return carry
 
     def init(self, rng, carry, obs):
-        """Minimal start: 0 active hidden neurons, `GROW_INIT_CONNS` random input->output connections."""
+        """Start with no active memory slots and `GROW_INIT_CONNS` random plastic links to outputs."""
         k_conn, k_w, k_abcde, k_ret = randomness.split(rng, 4)
         params = self._init_base(k_conn, k_w, k_abcde, k_ret)
+        if self.config.residual_layers:
+            self._init_layers(rng, params)
         params = self._init_hormones_stdp(params)
         return self._init_retina_pc(rng, params)
 
     def _init_base(self, k_conn, k_w, k_abcde, k_ret):
-        """Core genome: sparse input->output wiring, starting weights, plasticity genes, and retain/Oja state."""
+        """Core genome with sparse plastic wiring, starting weights, learning rules, retention, and Oja shrinkage."""
         node_mask = (torch.arange(self.m, device=k_conn.device) >= self.h_max).float()
-        n_io = self.n_out * self.n_in
-        if self.retina_evolve:
+        sources = self.config.projection_width or self.n_in
+        n_io = self.n_out * sources
+        if self.retina_evolve and not self.config.projection_width:
             # An inactive channel has no inputs to sample until the first mutation enables it.
             active = torch.arange(self.c_ret, device=k_conn.device) < self.retina_init_channels
             inputs = torch.cat([active.repeat(self.n_spatial), active.new_ones((self.n_scalar,))])
@@ -183,8 +186,8 @@ class GrowingBrain:
             perm = torch.argsort(scores, stable=True)[-k_pick:]
         else:
             perm = randomness.permutation(k_conn, n_io)[: self.init_conns]
-        io_mask = node_mask.new_zeros((n_io,)).scatter(0, perm, 1.0).reshape(self.n_out, self.n_in)
-        conn_mask = torch.nn.functional.pad(io_mask, (0, self.m, self.h_max, 0))
+        io_mask = node_mask.new_zeros((n_io,)).scatter(0, perm, 1.0).reshape(self.n_out, sources)
+        conn_mask = torch.nn.functional.pad(io_mask, (0, self.n_nodes - sources, self.h_max, 0))
         w0 = INIT_WEIGHT_STD * randomness.normal(k_w, (self.m, self.n_nodes)) * conn_mask
         initial = randomness.uniform(k_ret, (self.h_max,), maxval=0.9)
         retain = torch.nn.functional.pad(initial, (0, self.n_out))
@@ -205,13 +208,24 @@ class GrowingBrain:
             "log_prune_thresh": w0.new_full((), math.log(0.02)),
             "log_prune_steps": w0.new_full((), math.log(40.0)),
         }
-        if layers := self.config.residual_layers:
-            params["layer_w"] = torch.diag_embed(w0.new_ones((layers, self.m)))
-            params["layer_gate"] = w0.new_zeros((layers,))
         if self.levels:
             # Unit size of each target neuron: weight = level * unit. `w0` stays the float starting value.
             params["log_unit"] = w0.new_full((self.m,), math.log(UNIT_START))
         return add_input_rules(params) if self.config.input_rules else params
+
+    def _init_layers(self, rng, params):
+        """Keep additional transforms closed so extra depth preserves the initial policy."""
+        depth = self.config.residual_layers
+        width = self.config.projection_width
+        squares = depth - int(bool(width))
+        w0 = params["w0"]
+        params["layer_count"] = w0.new_full((), depth, dtype=torch.int64)
+        params["layer_w"] = torch.diag_embed(w0.new_ones((squares, width or self.m)))
+        params["layer_gate"] = w0.new_zeros((squares,))
+        if width:
+            k_input = randomness.fold_in(rng, 303)
+            fan_in = self.n_in + self.m
+            params["input_w"] = randomness.normal(k_input, (width, fan_in)) / math.sqrt(fan_in)
 
     def _init_hormones_stdp(self, params):
         w0 = params["w0"]
