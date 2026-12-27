@@ -3,19 +3,25 @@
 import os
 import sysconfig
 import warnings
+from dataclasses import dataclass
 from functools import cache
 from importlib.util import find_spec
 from pathlib import Path
+from threading import Lock
 
 import torch
 
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.tensors import tree_stack
+from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
 
 from ..chemistry import Chemistry
 from .brain_io import brain_actions
 from .state import WorldConfig, WorldState
 from .step import step_world
+
+_BLOCK_STEPS = 4
+_MIN_REPLAY_STEPS = 64
+_capture_lock = Lock()
 
 
 @cache
@@ -40,11 +46,14 @@ def growing_rollout_backend(device: torch.device) -> str:
     return "inductor" if device.type == "cuda" and _cuda_policy() is not brain_actions else "eager"
 
 
+def _growing(brain) -> bool:
+    settings = getattr(brain, "config", None)
+    return isinstance(settings, BrainConfig) and settings.architecture == "growing"
+
+
 def rollout_actions(brain, body, genomes, carry, obs, alive, can_act=None):
     """Use one policy for regular rollouts, paired worlds and the corresponding vision controls."""
-    settings = getattr(brain, "config", None)
-    growing = isinstance(settings, BrainConfig) and settings.architecture == "growing"
-    policy = _cuda_policy() if alive.is_cuda and growing else brain_actions
+    policy = _cuda_policy() if alive.is_cuda and _growing(brain) else brain_actions
     return policy(brain, body, genomes, carry, obs, alive, can_act)
 
 
@@ -61,6 +70,70 @@ def _empty_metrics(state: WorldState) -> dict:
         "food_energy_gain": energy.new_empty(agents),
         "alive": state.bodies.alive.new_empty(agents),
     }
+
+
+def _can_replay(state: WorldState, genomes, brain, n_steps: int) -> bool:
+    if n_steps < _MIN_REPLAY_STEPS or not state.tick.is_cuda or not state.tick.ndim or torch.compiler.is_compiling():
+        return False
+    if not vars(type(brain)).get("supports_cuda_graphs", False) or not _growing(brain):
+        return False
+    if _cuda_policy() is brain_actions:
+        return False
+    with torch.cuda.device(state.tick.device):
+        if torch.cuda.is_current_stream_capturing():
+            return False
+    return all(
+        isinstance(x, torch.Tensor) and x.device == state.tick.device and not x.requires_grad
+        for x in tree_leaves((state, genomes))
+    )
+
+
+@dataclass
+class _Capture:
+    """Keep one graph alive so the allocator can reuse its pool on the same stream."""
+
+    stream: torch.cuda.Stream
+    previous: torch.cuda.CUDAGraph | None = None
+
+
+@cache
+def _capture(device: torch.device) -> _Capture:
+    return _Capture(torch.cuda.Stream(device=device))
+
+
+def _replay_blocks(state: WorldState, n_steps: int, block) -> tuple[WorldState, dict]:
+    """Warm up on real steps, then reuse their private output buffers for every complete block."""
+    blocks, tail = divmod(n_steps, _BLOCK_STEPS)
+    caller = torch.cuda.current_stream()
+    capture = _capture(state.tick.device)
+    stream = capture.stream
+    stream.wait_stream(caller)
+    try:
+        with torch.cuda.stream(stream):
+            fixed, first = block(state, _BLOCK_STEPS)
+            graph = torch.cuda.CUDAGraph()
+            pool = capture.previous.pool() if capture.previous is not None else None
+            graph.capture_begin(pool=pool, capture_error_mode="thread_local")
+            try:
+                after, metrics = block(fixed, _BLOCK_STEPS)
+                tree_map(torch.Tensor.copy_, fixed, after)
+            finally:
+                graph.capture_end()
+            capture.previous = graph
+
+            history = [first]
+            for _ in range(blocks - 1):
+                graph.replay()
+                history.append(tree_map(torch.clone, metrics))
+            if tail:
+                fixed, last = block(fixed, tail)
+                history.append(last)
+            result = fixed, tree_map(lambda *xs: torch.cat(xs, dim=state.tick.ndim), *history)
+            for tensor in tree_leaves(result):
+                tensor.record_stream(caller)
+            return result
+    finally:
+        caller.wait_stream(stream)
 
 
 def run_steps(
@@ -81,11 +154,22 @@ def run_steps(
 
     schedule = None
     if rate_start_tick is not None:
-        schedule = torch.as_tensor(rate_start_tick, device=state.tick.device).int()
-    history = []
-    for _ in range(n_steps):
-        state, metrics = step_world(state, genomes, chem, brain, config, rate_tick=schedule, policy=rollout_actions)
-        history.append(metrics)
-        if schedule is not None:
-            schedule = schedule + config.physics_ticks
-    return state, tree_stack(history, dim=state.tick.ndim)
+        schedule = torch.as_tensor(rate_start_tick, device=state.tick.device).to(torch.int32, copy=True)
+
+    def block(current: WorldState, steps: int) -> tuple[WorldState, dict]:
+        history = []
+        for _ in range(steps):
+            current, metrics = step_world(
+                current, genomes, chem, brain, config, rate_tick=schedule, policy=rollout_actions
+            )
+            history.append(metrics)
+            if schedule is not None:
+                schedule.add_(config.physics_ticks)
+        return current, tree_stack(history, dim=current.tick.ndim)
+
+    if _can_replay(state, genomes, brain, n_steps):
+        # Initial genomes have broadcast fields. Match evolved strides before the policy compiles.
+        genomes = tree_map(torch.Tensor.contiguous, genomes)
+        with torch.cuda.device(state.tick.device), _capture_lock:
+            return _replay_blocks(state, n_steps, block)
+    return block(state, n_steps)

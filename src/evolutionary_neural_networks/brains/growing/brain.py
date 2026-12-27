@@ -61,6 +61,8 @@ from evolutionary_neural_networks.brains.plasticity import (
 class GrowingBrain:
     """Matter-mode growing brain with `initialize_carry`, `init`, and `apply` over `BrainObs`."""
 
+    supports_cuda_graphs = True
+
     def __init__(self, config: BrainConfig, *, float_slots: int = 0):
         if float_slots and (float_slots < 0 or config.synapse_levels or config.lifetime_rigl or config.predictive):
             raise ValueError("Sparse float rollouts require fixed wiring, float weights and no predictive coding")

@@ -6,6 +6,7 @@ import time
 import numpy as np
 import pytest
 import torch
+from _schedule_helpers import _assert_same_tree
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
@@ -15,8 +16,9 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.native import cuda_available
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
+from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.stage_common import grouped, random_population
-from evolutionary_neural_networks.tensors import tree_leaves, tree_stack
+from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
 pytestmark = pytest.mark.slow
@@ -135,3 +137,48 @@ def test_gpu_gate5_run_steps_at_least_25pct_faster(gate5) -> None:
     assert medians["rollout"] <= 0.75 * medians["reference"], (
         f"Gate 5 requires a 25% reduction in ms/step, got {medians}"
     )
+
+
+def test_gpu_rollout_matches_every_step_on_a_nondefault_stream(gate5) -> None:
+    """Check the complete carry and history through a partial block with independent per-world clocks."""
+    states, genomes, chem, brain, cfg = gate5
+    alive = states.bodies.alive.clone()
+    alive[0, 0] = False
+    states = states.replace(bodies=states.bodies.replace(alive=alive))
+    steps = 67
+    start = torch.arange(len(states.tick), dtype=torch.int32, device=states.tick.device) + 37
+    inputs = states, genomes, start
+    original = tree_map(torch.clone, inputs)
+
+    reference_genomes = tree_map(torch.Tensor.contiguous, genomes)
+    state, rows = states, []
+    for index in range(steps):
+        state, metrics = step_world(
+            state,
+            reference_genomes,
+            chem,
+            brain,
+            cfg,
+            rate_tick=start + index * cfg.physics_ticks,
+            policy=rollout_actions,
+        )
+        rows.append(metrics)
+    expected = state, tree_stack(rows, dim=states.tick.ndim)
+
+    caller = torch.cuda.Stream()
+    caller.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(caller):
+        actual = run_steps(states, genomes, chem, brain, cfg, steps, rate_start_tick=start)
+        _assert_same_tree(actual, expected, "compiled step replay")
+        _assert_same_tree(inputs, original, "caller-owned inputs")
+
+
+def test_gpu_repeated_rollouts_reuse_device_memory(gate5) -> None:
+    """Repeated runs of one workload must not reserve a fresh graph pool every time."""
+    states, genomes, chem, brain, cfg = gate5
+    reserved = []
+    for _ in range(6):
+        run_steps(states, genomes, chem, brain, cfg, 64)
+        torch.cuda.synchronize()
+        reserved.append(torch.cuda.memory_reserved())
+    assert not all(a < b for a, b in zip(reserved, reserved[1:], strict=False)), reserved
