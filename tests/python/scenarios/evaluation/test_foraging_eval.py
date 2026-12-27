@@ -156,6 +156,7 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert summary["knockout_ratio"] == pytest.approx(0.25)
     assert summary["baseline_s"] == 2.0 and summary["blind_food"] == 3.0
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
+    assert "alive_frac=" not in line
 
 
 def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch, chem):
@@ -377,7 +378,8 @@ def test_build_summary_reports_unverified_pass_when_knockout_skipped():
         last_payload=(2.0, None),
         best_gen=0,
         last_best_single=None,
-        holdout_outcome={"holdout_food_plastic": 3.5, "holdout_s": 1.2},
+        best_meta={"eval_alive_frac": 0.72356},
+        holdout_outcome={"holdout_food_plastic": 3.5, "holdout_alive_frac": 0.0, "holdout_s": 1.2},
     )
     summary, line = foraging.build_summary(ctx, result, started=0.0)
     assert summary["stage1_pass"] is None
@@ -387,6 +389,7 @@ def test_build_summary_reports_unverified_pass_when_knockout_skipped():
     assert summary["best_holdout_food_plastic"] == 3.5
     assert summary["best_holdout_food_knockout"] is None
     assert "final_holdout_food_plastic" not in summary
+    assert {"eval_alive_frac=0.7236", "holdout_alive_frac=0.0000"} <= set(line.split())
     assert "stage1_pass=unverified" in line and "eval_knockout=" not in line and "holdout_plastic=3.500" in line
 
 
@@ -402,13 +405,19 @@ def test_build_summary_reports_the_holdout_of_the_best_and_final_checkpoints():
         baseline_timings={},
     )
     result = StageResult(
-        best_payload=(4.0, 1.0, 3.0, 0.5), last_payload=(2.0, 2.0, 2.5, 1.5), best_gen=0, last_best_single=None
+        best_payload=(4.0, 1.0, 3.0, 0.5),
+        last_payload=(2.0, 2.0, 2.5, 1.5),
+        best_gen=0,
+        last_best_single=None,
+        best_meta={"eval_alive_frac": 0.75, "holdout_alive_frac": 0.625},
     )
     summary, line = foraging.build_summary(ctx, result, started=0.0)
     assert summary["stage1_pass"] is True and summary["eval_food_plastic"] == 4.0
     assert (summary["best_holdout_food_plastic"], summary["best_holdout_food_knockout"]) == (3.0, 0.5)
     assert (summary["final_holdout_food_plastic"], summary["final_holdout_food_knockout"]) == (2.5, 1.5)
     assert summary["holdout_seeds"] == 2
+    assert summary["holdout_alive_frac"] == 0.625
+    assert {"eval_alive_frac=0.7500", "holdout_alive_frac=0.6250"} <= set(line.split())
     assert line.endswith("holdout_plastic=3.000 holdout_knockout=0.500")
 
 

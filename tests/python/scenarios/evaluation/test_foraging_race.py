@@ -195,6 +195,31 @@ def test_stage1_paired_race_smoke_cpu():
     assert rc == 0
 
 
+def test_stage1_cli_defaults_to_alive_only_for_survival_memory():
+    memory = ["--selection", "memory"]
+    survival = [*memory, "--food-weight", "0"]
+    worlds = SimpleNamespace(
+        episode=lambda *_: (np.full((1, 1, 4), 90.0), np.full((1, 1, 4), 75.0)),
+        take_stats=lambda: {"steps_planned": 0, "steps_run": 0},
+    )
+    ctx = SimpleNamespace(
+        evaluator=worlds, brain=None, groups=1, eval_pairs=[(10000, 0)], holdout_pairs=(), random_food=0
+    )
+    for flags, metric, key in [([], "alive", 0.75), (["--checkpoint-metric", "food"], "food", 90.0)]:
+        ctx.args = stage1.parse_args([*survival, "--steps", "100", *flags])
+        assert ctx.args.checkpoint_metric == metric
+        outcome = foraging.evaluate_best(ctx, 0, {"tag": torch.tensor(1.0)}, None)
+        assert outcome.key == (key,)
+    assert stage1.parse_args(memory).checkpoint_metric == "food"
+    assert stage1.parse_args(["--food-weight", "0"]).checkpoint_metric == "food"
+
+
+@pytest.mark.parametrize("weight", ["0", "-1", "nan", "inf"])
+def test_stage1_cli_requires_positive_finite_weight_for_survival_memory(weight):
+    with pytest.raises(SystemExit):
+        stage1.parse_args(["--selection", "memory", "--food-weight", "0", "--survival-weight", weight])
+
+
 def test_stage1_cli_validates_speed_flags():
     with pytest.raises(SystemExit):
         stage1.parse_args(["--eval-groups", "0"])
@@ -214,6 +239,7 @@ def test_stage1_cli_validates_speed_flags():
         (["--paired-gate", "--pop", "8", "--elites", "8"], "--pop greater than --elites"),
         (["--selection", "memory", "--food-weight", "2"], "require --selection generation"),
         (["--selection", "memory", "--neuron-cost", "1"], "require --selection generation"),
+        (["--selection", "memory", "--food-weight", "0", "--neuron-cost", "1"], "require --selection generation"),
     ],
 )
 def test_stage1_cli_refuses_options_that_would_be_ignored(capsys, argv, message):

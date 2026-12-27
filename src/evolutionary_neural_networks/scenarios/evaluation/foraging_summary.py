@@ -16,6 +16,7 @@ _COMPETITION_META_KEYS = (
     "eval_pop_food_mean",
     "eval_pop_food_best",
     "eval_pop_alive_frac",
+    "holdout_alive_frac",
 )
 
 __all__ = ["build_summary", "judge_pass"]
@@ -117,4 +118,7 @@ def build_summary(ctx, result, started: float):
     )
     holdout_fields, holdout_suffix = _holdout_fields(result, getattr(ctx, "holdout_pairs", ()))
     summary.update(holdout_fields)
+    for key in ("eval_alive_frac", "holdout_alive_frac"):
+        if key in summary:
+            line += f" {key}={summary[key]:.4f}"
     return summary, line + holdout_suffix

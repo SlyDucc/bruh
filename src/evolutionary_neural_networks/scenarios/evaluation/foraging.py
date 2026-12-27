@@ -411,17 +411,24 @@ def _train_step_race(ctx, gen: int, genomes):
 
 
 def _non_race_fitness(ctx, args, genomes, food, alive):
+    """Return food means, per-seed memory rank inputs, and unranked fitness in population order."""
     food_per = food.mean(axis=0, dtype=np.float64).reshape(-1)
-    alive_per = alive.mean(axis=0, dtype=np.float64).reshape(-1)
-    cost = 0.0 if getattr(args, "selection", None) == "memory" else layer_cost(args, genomes)
-    if getattr(args, "food_weight", 1.0) == 1.0 and getattr(args, "neuron_cost", 0.0) == 0.0:
+    food_weight = getattr(args, "food_weight", 1.0)
+    memory = getattr(args, "selection", None) == "memory"
+    if memory and food_weight == 0.0:
+        scores = stage1_score_matrix(food, alive, None, args)
+        return food_per, scores, scores.mean(axis=0)
+
+    cost = 0.0 if memory else layer_cost(args, genomes)
+    if food_weight == 1.0 and getattr(args, "neuron_cost", 0.0) == 0.0:
+        alive_per = alive.mean(axis=0, dtype=np.float64).reshape(-1)
         fitness = food_per + args.survival_weight * alive_per
-        return food_per, alive_per, (fitness - cost).astype(np.float32)
-    _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
-    scores = stage1_score_matrix(food, alive, as_numpy(hidden, dtype=np.float64), args).mean(axis=0)
-    scores -= cost
+    else:
+        _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
+        fitness = stage1_score_matrix(food, alive, as_numpy(hidden, dtype=np.float64), args).mean(axis=0)
+    inputs = foraging_rank_inputs(food, alive, args.survival_weight).reshape(food.shape[0], -1) if memory else None
     # Rank checkpoint candidates at the same precision as the saved population and the elite sort.
-    return food_per, alive_per, scores.astype(np.float32)
+    return food_per, inputs, (fitness - cost).astype(np.float32)
 
 
 def train_step(ctx, gen: int, genomes):
@@ -448,21 +455,20 @@ def train_step(ctx, gen: int, genomes):
         (food, alive), timings = _timed(
             ctx.evaluator, "train", lambda: ctx.evaluator.episode(ctx.brain, grouped_genomes, train_pairs, **options)
         )
-    food_per, alive_per, fitness = _non_race_fitness(ctx, args, genomes, food, alive)
+    food_per, rank_inputs, fitness = _non_race_fitness(ctx, args, genomes, food, alive)
     row = {
         "food_mean": float(food_per.mean()),
         "food_best": float(food_per.max()),
         "fitness_mean": float(fitness.mean()),
         "fitness_best": float(fitness.max()),
-        "alive_frac": float((alive_per / args.steps).mean()),
+        "alive_frac": float((alive.mean(axis=0, dtype=np.float64) / args.steps).mean()),
         **timings,
     }
-    if memory_mode:
-        gated = foraging_rank_inputs(food, alive, args.survival_weight).reshape(len(train_pairs), -1)
+    if rank_inputs is not None:
         if hasattr(ctx, "capacity"):
-            row["parent_fitness"] = gated.mean(axis=0)
-            row["layer_fitness_mean"] = float(gated.mean())
-        fitness = rank_scores(gated)
+            row["parent_fitness"] = rank_inputs.mean(axis=0)
+            row["layer_fitness_mean"] = float(rank_inputs.mean())
+        fitness = rank_scores(rank_inputs)
     return fitness, row
 
 
@@ -486,6 +492,7 @@ def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, pre
                 survival_weight=args.survival_weight,
                 steps=args.steps,
                 candidate_idx=idx,
+                survival_only=getattr(args, "selection", None) == "memory" and getattr(args, "food_weight", 1.0) == 0.0,
                 run_knockout=run_knockout,
                 prefix=prefix,
             ),

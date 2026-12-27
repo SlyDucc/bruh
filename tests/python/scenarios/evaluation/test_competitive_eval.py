@@ -119,6 +119,40 @@ def test_every_genome_appears_once_shares_resources_and_restores_slot_after_shuf
     assert worst["eval_food_plastic"] < out["eval_food_plastic"]
 
 
+@pytest.mark.parametrize(
+    "selection, food_weight, expected_rank", [("memory", 0.0, 1.0), ("memory", 1.0, 0.0), ("generation", 0.0, 0.0)]
+)
+def test_shared_foodless_survivor_outranks_eater_only_in_survival_memory(selection, food_weight, expected_rank):
+    class SurvivalProbe(_SharedWorldProbe):
+        def episode(self, brain, grouped_genomes, seed_keys, slot_orders=None):
+            return grouped_genomes["food"].numpy()[None], grouped_genomes["alive"].numpy()[None]
+
+    args = SimpleNamespace(
+        seed=7,
+        steps=10,
+        selection=selection,
+        food_weight=food_weight,
+        survival_weight=0.05,
+        run_knockout=False,
+        holdout_every_eval=True,
+        eval_mode="shared",
+    )
+    ctx = SimpleNamespace(
+        args=args,
+        brain=None,
+        shared_evaluator=SurvivalProbe(),
+        eval_pairs=[(10_000, 0)],
+        holdout_pairs=[(31_000, 0)],
+        random_food=None,
+    )
+    genomes = {"food": torch.tensor([0.0, 100.0]), "alive": torch.tensor([10.0, 2.0])}
+    result = foraging.evaluate_best(ctx, 0, None, genomes, candidate_idx=0)
+    for prefix in ("eval", "holdout"):
+        assert result.row_updates[f"{prefix}_competitive_rank"] == expected_rank
+        assert result.row_updates[f"{prefix}_food_plastic"] == 0.0
+        assert result.row_updates[f"{prefix}_pop_food_best"] == 100.0
+
+
 @pytest.mark.parametrize("elites", [2, 4])
 def test_shared_mode_evaluates_new_placements_even_when_the_candidate_is_unchanged(elites):
     """Both new opponents and new spawn permutations can change a candidate's score."""

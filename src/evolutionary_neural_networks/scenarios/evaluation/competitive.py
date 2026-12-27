@@ -84,6 +84,7 @@ def evaluate_shared_population(
     survival_weight: float,
     steps: int,
     candidate_idx: int,
+    survival_only: bool = False,
     run_knockout: bool = False,
     prefix: str = "eval",
 ) -> dict:
@@ -92,7 +93,7 @@ def evaluate_shared_population(
     food, alive = _run_shared_episode(evaluator, brain, genomes, seed_keys, run_seed=run_seed, gen=gen, pop=pop)
     food_per = food.mean(axis=0)
     alive_per = alive.mean(axis=0)
-    ranks = rank_scores(foraging_rank_inputs(food, alive, survival_weight))
+    ranks = rank_scores(alive if survival_only else foraging_rank_inputs(food, alive, survival_weight))
     denom = float(steps) if steps > 0 else 1.0
     metrics = {
         f"{prefix}_food_plastic": float(food_per[candidate_idx]),
