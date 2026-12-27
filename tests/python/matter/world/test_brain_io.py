@@ -1,6 +1,7 @@
 """Check that every architecture receives the same sensors and drives the same motors (ADR 0033)."""
 
 from dataclasses import fields
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -15,7 +16,7 @@ from evolutionary_neural_networks.brains.io import (
     matter_brain_config,
 )
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world, resolve_step
+from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world, resolve_step, rollout
 from evolutionary_neural_networks.scenarios.world.brain_io import brain_actions, brain_step, observations
 from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
@@ -108,3 +109,25 @@ def test_incompatible_inputs_fail_before_the_brain_runs():
         apply(torch.zeros(13), None, obs.replace(scalar=obs.scalar.int()))
     with pytest.raises(ValueError, match="logits"):
         apply(torch.zeros(13, dtype=torch.int32), None, obs)
+
+
+def test_cuda_rollouts_reuse_isolated_policies_after_growth(monkeypatch, request):
+    def compile_policy(fn, *, options, isolate_recompiles=False):
+        assert fn is brain_actions
+        assert isolate_recompiles
+        policy_id = object()
+        return lambda *args: policy_id
+
+    monkeypatch.setattr(rollout, "_can_compile_cuda", lambda: True)
+    monkeypatch.setattr(torch.compiler, "compile", compile_policy)
+    rollout._cuda_policy.cache_clear()
+    request.addfinalizer(rollout._cuda_policy.cache_clear)
+    alive = SimpleNamespace(is_cuda=True)
+
+    def policy(*, slots=0, mask=None, **settings):
+        brain = make_brain(matter_brain_config(**settings), float_slots=slots)
+        return rollout.rollout_actions(brain, BodyConfig(), None, None, None, alive, mask)
+
+    original = policy()
+    assert len({original, policy(hidden_max=128), policy(residual_layers=1), policy(slots=64), policy(mask=alive)}) == 5
+    assert policy() is original
