@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-15T01:32:53Z"
+  at: "2026-12-27T00:00:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -19,14 +19,12 @@ sources:
   - id: adr-0013
     title: "ADR 0013: matter evolution curriculum"
     resource: ../adr/0013-matter-evolution-curriculum.md
-stale_after: "2027-06-15"
+stale_after: "2027-06-27"
 ---
 
 # Configuration and presets reference
 
-This reference lists defaults from source code at the base commit.
-Each table names the file that holds the default.
-One brain mode exists.
+This reference lists defaults for the installed Sim library and the PyTorch brains.
 The matter world reads brain settings from `matter_brain_config`.
 
 ## Brain config
@@ -34,16 +32,20 @@ The matter world reads brain settings from `matter_brain_config`.
 `BrainConfig` in `brains/io.py` is a frozen dataclass that holds every brain setting.
 `GrowingBrain` in `brains/growing/brain.py` takes one `BrainConfig`.
 A field that you leave out uses the `BrainConfig` default.
+`BrainConfig.from_dict` and `to_dict` map the fields to the saved keys.
+
 `matter_brain_config` in `brains/io.py` builds the matter settings.
 It accepts the saved keys as overrides, so older experiment scripts still work.
-`BrainConfig.from_dict` and `to_dict` map the fields to the saved keys.
+New growing brains start with two
+[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth).
+Comparison brains and checkpoints that predate residual layers use zero.
 
 <!-- generated:begin brain-config -->
 
 | Field | Saved key | Matter config | `BrainConfig` default | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
 | `architecture` | `GROW_ARCHITECTURE` | `growing` | `growing` | Brain to build: `growing`, `gru`, `gru_memory`, `lstm`, or `transformer` (ADR 0033) |
-| `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
+| `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Hidden neuron slots per brain in a batch |
 | `init_conns` | `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
 | `lifetime_rigl` | `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
 | `hormones` | `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
@@ -67,12 +69,14 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
 | `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | Chance per child to add one retina channel |
 | `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | Chance per child to delete one retina channel |
+| `residual_layers` | `GROW_RESIDUAL_LAYERS` | 2 | 0 | Number of gated residual layers in each decision |
 
 <!-- generated:end brain-config -->
 
 ### Lifetime learning and optional mechanisms
 
-[ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires in-life plasticity and learning-off controls for matter evolution.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) describes learning within a life and the knockout control.
+Stage 1 uses plasticity and skips the knockout by default.
 The `False` values for `lifetime_rigl` and `predictive` do not turn off Hebbian weight learning.
 
 [ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md) gives evolution control of lifetime growth and pruning when RigL is on.
@@ -139,7 +143,7 @@ Each vocal channel past the first adds one output logit.
 
 ## Matter grid and cells
 
-The frozen grid config lives in `sim/cells.py` as `Config`.
+The frozen grid config lives in `sim_adapter/cells.py` as `Config`.
 
 <!-- generated:begin grid-config -->
 
@@ -153,9 +157,10 @@ The frozen grid config lives in `sim/cells.py` as `Config`.
 
 <!-- generated:end grid-config -->
 
-`Cells` in `sim/cells.py` holds ten fields per world.
+`Cells` in `sim_adapter/fields.py` holds ten fields per world.
 Eight fields have shape `(X, Y, Z)`.
 Two coarse fields have shape `(X//2, Y//2, Z//2)`.
+A batch adds a leading world dimension to each field.
 
 | Field | Content |
 | :--- | :--- |
@@ -175,67 +180,52 @@ A bedrock shell covers all six outer faces.
 
 ## Matter chemistry scalars
 
-`compile_catalog` in `sim/chemistry/compile.py` stores five scalars.
-Catalog rates use per second units.
-The compiler converts rates to per tick chances.
+`compile_catalog` in `sim_adapter/chemistry.py` reads the material tables and scalars from Sim.
 
 <!-- generated:begin chemistry-scalars -->
 
-| Scalar or constant | Default | Meaning |
+| Scalar | Default | Meaning |
 | :--- | :--- | :--- |
-| `cell_size_m` | 0.25 | Compile cell edge in meters |
-| `tick_s` | 0.05 | Compile tick length in seconds |
-| `heat_speedup` | 488000.0 | Dimensionless heat diffusion game speed |
+| `tick_s` | 0.05 | Tick length in seconds |
+| `cell_size_m` | 0.25 | Cell edge in meters |
+| `heat_speedup` | 488000.0 | Heat diffusion speed factor |
 | `geo_temp` | 30.0 | Geothermal heat source in degrees Celsius |
 | `sky_temp` | 20.0 | Sky heat source in degrees Celsius |
-| `SPREAD_RATE_REF` | 0.02 | Reference rate for liquid spread chance |
-| `SPREAD_RATE_MAX_PER_S` | 20.0 | Maximum liquid spread rate per second |
 
 <!-- generated:end chemistry-scalars -->
 
-`Chemistry` in `sim/chemistry/tables.py` indexes arrays by material id.
-Material ids follow catalog file order.
-Air has id 0 in the shipped catalog.
-The [generated matter tables](matter-materials.md) list per material numbers.
+`Chemistry` indexes per-material tensors by id. Air has id 0 in the default catalog.
+The [material tables](matter-materials.md) list the properties, reaction slots, and transforms.
 
 ## Matter world config
 
-`WorldConfig` in `matter/world/state.py` holds frozen world constants.
+`WorldConfig` in `scenarios/world/state.py` holds frozen world constants.
 
 <!-- generated:begin world-config -->
 
 | Field | Default | Meaning |
 | :--- | :--- | :--- |
-| `grid` | required | Grid `Config` from `sim/cells.py` |
-| `body` | `BodyConfig()` | Body constants from `matter/agents/bodies.py` |
+| `grid` | required | Grid `Config` from `sim_adapter/cells.py` |
+| `body` | `BodyConfig()` | Body constants from `sim_adapter/fields.py` |
 | `max_agents` | 4 | Fixed body count in one world |
 | `physics_ticks` | 4 | Physics ticks per agent step |
 | `use_pass_rates` | `True` | Use the default pass rate schedule |
 | `persist_world` | `False` | Keep cells across body resets when true |
-| `move_capacity` | `None` | Maximum active movement blocks across a batch |
 | `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
-| `cuda_passes` | `()` | Names of physics passes that use CUDA |
 
 <!-- generated:end world-config -->
 
-With `move_capacity=None`, movement uses the full grid.
-A positive capacity allows sparse movement for batches of worlds.
-If active blocks exceed capacity or worlds have different movement phases, the whole batch uses the full grid.
-Single worlds use the full grid.
+Sim runs on the device that holds the world tensors.
+With `fluid_flow=True`, the face solver takes priority over block movement.
 
-For CUDA physics, call `sim.cuda.register_cuda(path)` before you trace the step.
-Use `cuda_passes=("react",)` for reactions or `sim.step.CUDA_PASSES` for all available kernels.
-Leave `move_capacity=None` when you choose CUDA movement.
-If you set `fluid_flow=True`, the face solver takes priority over block movement.
-
-One agent step in `matter/world/step.py` senses, applies brains, and resolves actions.
+One agent step in `scenarios/world/step.py` senses, applies brains, and resolves actions.
 The step then runs `physics_ticks` physics ticks.
 Burial and body effects run last.
 `WorldState` also holds `tick`, `step`, `last_reward_delta`, and the random key state.
 
 ### Body config defaults
 
-`BodyConfig` in `matter/agents/bodies.py` holds frozen body constants.
+`BodyConfig` in `sim_adapter/fields.py` reads its defaults from Sim.
 
 <!-- generated:begin body-config -->
 
@@ -263,16 +253,19 @@ Burial and body effects run last.
 <!-- generated:end body-config -->
 
 The scripted building agents expect a larger inventory.
-`matter/scripted/build.py` documents `inventory_size` 4 for the dam builder and the step builder.
+`scenarios/scripted/build.py` documents `inventory_size` 4 for the dam builder and the step builder.
 Tests also use `inventory_size` 3 for race checks.
 The default config keeps one slot.
-`Bodies` in `matter/agents/bodies.py` holds position, facing, energy, oxygen, and health arrays.
+`Bodies` in `sim_adapter/fields.py` holds position, facing, energy, oxygen, and health arrays.
 It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 ### Step passes and rates
 
-`sim/step.py` runs nine passes in a fixed order.
-`DEFAULT_PASS_RATES` aligns with that order.
+`sim_adapter/step.py` lists the nine passes in execution order.
+`DEFAULT_PASS_RATES` gives the schedule for the default four ticks per agent step.
+Sim chooses rates for other step lengths with `pass_rates_for_ticks`.
+For example, at one tick per step, life and moisture run every second tick.
+All other passes run on every tick.
 
 <!-- generated:begin pass-table -->
 
@@ -290,16 +283,20 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 <!-- generated:end pass-table -->
 
-A rate greater than 1 runs the pass only on ticks that are multiples of the rate.
-A pass with rate 1 gets the block phase `tick % 8`.
-A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
-Eager `run_ticks` calls loop in Python over ticks.
-Traced calls with a known schedule unroll over one rate period.
-Other traced calls use a scan with `unroll` 1, or a `fori_loop` for a traced count.
+A pass with rate 1 runs on every tick and gets the block phase `tick % 8`.
+A slower pass runs when the schedule clock is a multiple of its rate.
+Its phase is `(schedule // rate) % 8`.
+The schedule follows the world tick unless you supply `rate_tick` to `run_ticks` or `rate_start_tick` to `run_steps`.
+The world tick still controls random draws.
+
+The signed 32-bit schedule clock advances once per physics tick, from `2147483647` to `-2147483648` at wrap.
+The rate period is the least common multiple of the pass rates.
+The native engine runs the requested ticks on the CPU or GPU.
+See [Sim material physics](https://github.com/SlyDucc/sim/blob/main/docs/reference/material-physics.md).
 
 ### Senses and actions
 
-`matter/agents/senses.py` builds one observation per body.
+`sim_adapter/agents/senses.py` builds one observation per body.
 Each body reads one forward shifted 9 by 9 by 9 patch.
 
 <!-- generated:begin senses-constants -->
@@ -310,7 +307,6 @@ Each body reads one forward shifted 9 by 9 by 9 patch.
 | `SPATIAL_CHANNELS` | 10 | Normalized property channels per cell |
 | `SCALAR_INPUTS` | 16 | Scalar values per body with no vocal channels |
 | `PATCH_SIZE` | 9 | Edge length of the sensed patch |
-| `HALO` | 6 | Zero pad cells on each spatial face |
 | `OPAQUE_THRESHOLD` | 0.25 | Transparency greater than this value reads as see through |
 
 <!-- generated:end senses-constants -->
@@ -319,7 +315,7 @@ Vocal configs add scalars.
 `scalar_inputs_for` returns 16 plus `signal_channels` plus 2.
 Dead bodies read zero spatial, scalar, and aim values.
 
-`matter/agents/actions.py` reads <!-- generated:begin action-count -->13<!-- generated:end action-count --> logits by default (`N_ACTIONS`).
+The brain adapter expects <!-- generated:begin action-count -->13<!-- generated:end action-count --> logits by default.
 Each vocal channel past the first adds one logit.
 Logits 0 to 6 cover turn, move, climb, aim, and signal.
 Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
@@ -327,27 +323,27 @@ Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
 
 ## Sandbox presets and scenes
 
-Preset scenes live in `viewer/sandbox/presets.py`.
-The headless scene record lives in `matter/sandbox/scene.py` as `Scene`.
-Preset names come from `PRESET_NAMES` in `viewer/sandbox/presets.py`.
+`PRESET_NAMES` in `viewer/sandbox/presets.py` lists the presets that the sandbox offers.
+`build_preset_scene` asks [Sim to generate the cells](matter-guide.md#world-generation) for the selected name and seed.
+The viewer adds the body slots, clocks, and pass settings.
 
-| Preset | Builder | Contents |
-| :--- | :--- | :--- |
-| `empty` | `build_empty_cells` | Soil floor over air; nothing alive |
-| `ecosystem` | `build_ecosystem_preset_cells` | Seeded ecosystem layout |
-| `building` | `build_building_preset_cells` | Seeded building task layout |
-| `step_up` | `build_step_up_preset_cells` | Seeded step up ledge task layout |
-| `water_cycle` | `build_water_cycle_cells` | Hot pool and cold vapor bank |
-| `fire_cycle` | `build_fire_cycle_cells` | Burning wood pile with short burn counters |
-| `plant_cycle` | `build_plant_cycle_cells` | Seeds and plants beside water |
-| `support_collapse` | `build_support_collapse_cells` | Pillar, cantilever beam, and floating platform |
-| `powder_flow` | `build_powder_flow_cells` | Elevated sand pile over air |
-| `comm` | `build_comm_preset_cells` | Seeded communication task layout |
-| `wetland` | `build_wetland_cells` | Environment type: many shallow ponds and dense plants (ADR 0024) |
-| `arid` | `build_arid_cells` | Environment type: sand dunes with food at one oasis (ADR 0024) |
-| `forest` | `build_forest_cells` | Environment type: dense wood trunks with undergrowth and fruit (ADR 0024) |
-| `highlands` | `build_highlands_cells` | Environment type: steep rock terraces with food on high ground (ADR 0024) |
-| `patchwork` | `build_patchwork_cells` | Extended world: one region of a different biome for each 16 cells (ADR 0024) |
+| Preset | Contents |
+| :--- | :--- |
+| `empty` | Soil floor and open air |
+| `ecosystem` | Seeded ecosystem |
+| `building` | Dam building task |
+| `step_up` | Ledge building task |
+| `water_cycle` | Hot pool and cold vapor bank |
+| `fire_cycle` | Burning wood pile with short burn counters |
+| `plant_cycle` | Seeds and plants beside water |
+| `support_collapse` | Pillar, cantilever beam, and floating platform |
+| `powder_flow` | Elevated sand pile over air |
+| `comm` | Communication task |
+| `wetland` | Shallow ponds and dense plants |
+| `arid` | Sand dunes with food at one oasis |
+| `forest` | Dense wood trunks with undergrowth and fruit |
+| `highlands` | Steep rock terraces with food on high ground |
+| `patchwork` | A mix of biomes in regions with a default side length of 16 cells |
 
 `build_preset_scene` uses seed 42 and `max_agents` 8 by default.
 A built scene starts at tick and step zero.
@@ -355,7 +351,7 @@ All nine passes start enabled at `DEFAULT_PASS_RATES`.
 Physics ticks start at 4.
 Bodies start dead and empty.
 
-`Scene` in `matter/sandbox/scene.py` stores cells, bodies, seed, and counters.
+`Scene` in `viewer/sandbox/scene_io/scene.py` stores cells, bodies, seed, and counters.
 It also stores pass toggles, pass rates, agent kinds, and the preset name.
 Scene files use format version 2 (`SCENE_FORMAT_VERSION`).
 
@@ -375,20 +371,20 @@ Conversion to block physics discards face motion.
 `AGENT_KINDS` in `viewer/sandbox/agent_kinds.py` lists nine kinds.
 Scripted kinds return a fresh brain with default parameters.
 The `genome` kind needs a loaded genome.
-It wraps the genome in a `GrowingBrain` with the loaded or default matter config.
+The saved configuration identifies the brain architecture.
 
 | Kind | Source |
 | :--- | :--- |
-| `random` | `RandomAgent` in `matter/scripted/agents.py` |
-| `reactive` | `ReactiveForager` in `matter/scripted/agents.py` |
-| `wait_near_water` | `WaitNearWater` in `matter/scripted/agents.py` |
-| `chain` | `ChainAgent` in `matter/scripted/agents.py` |
-| `fixed` | `FixedForager` in `matter/scripted/agents.py` |
-| `adaptive` | `AdaptiveForager` in `matter/scripted/agents.py` |
-| `dam_builder` | `DamBuilder` in `matter/scripted/build.py` |
-| `step_builder` | `StepBuilder` in `matter/scripted/build.py` |
-| `genome` | `GrowingBrain` with a loaded genome |
+| `random` | `RandomAgent` in `scenarios/scripted/agents.py` |
+| `reactive` | `ReactiveForager` in `scenarios/scripted/agents.py` |
+| `wait_near_water` | `WaitNearWater` in `scenarios/scripted/agents.py` |
+| `chain` | `ChainAgent` in `scenarios/scripted/agents.py` |
+| `fixed` | `FixedForager` in `scenarios/scripted/agents.py` |
+| `adaptive` | `AdaptiveForager` in `scenarios/scripted/agents.py` |
+| `dam_builder` | `DamBuilder` in `scenarios/scripted/build.py` |
+| `step_builder` | `StepBuilder` in `scenarios/scripted/build.py` |
+| `genome` | `make_brain` in `brains/registry.py` with the saved configuration |
 
-Pass names come from `PASS_NAMES` in `matter/sandbox/scene.py`.
+Pass names come from `PASS_NAMES` in `viewer/sandbox/scene_io/scene.py`.
 The names are `move`, `support`, `react`, `heat`, `fire`, `charge`, `life`, `fields`, and `moisture`.
 Interact names are `none`, `eat`, `pick_up`, `place`, `dig`, and `push`.

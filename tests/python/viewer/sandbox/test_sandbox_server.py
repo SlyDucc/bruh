@@ -9,7 +9,7 @@ Pinned shapes:
 - ``GET /api/status``: standard keys plus ``"pass_enabled"``, ``"pass_rates"``, ``"undo_depth"``, ``"redo_depth"``,
   ``"has_snapshot"``, ``"preset"``, and ``"agent_kinds"``.
 - ``POST /api/control`` commands: existing ``pause``/``resume``/``step``/``reset``/``set`` plus
-  ``edit`` (``{"action": "edit", "edit": {...}}`` via ``matter.sandbox.apply_edit``), ``undo``,
+  ``edit`` (``{"action": "edit", "edit": {...}}`` via ``viewer.sandbox.scene_io.apply_edit``), ``undo``,
   ``redo``, ``snapshot``, ``restore``, ``passes`` (``enabled``/``rates`` as positional lists
   aligned with ``pass_names``), ``tick`` (``{"action": "tick", "n": int}``), ``spawn_agent``
   (``x``/``y``/``z``/``kind``, optional ``facing``/``slot``), and ``preset`` (``{"action": "preset", "name": str}``).
@@ -75,7 +75,7 @@ def _make_sim(grid=GRID, seed: int = 42, preset: str = "empty", chem=None):
     fallbacks for equivalent spellings; a ``TypeError`` from an unmatched
     signature moves to the next attempt, any other error propagates.
     """
-    from evolutionary_neural_networks.matter.cells import Config
+    from evolutionary_neural_networks.sim_adapter.cells import Config
     from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimulation
 
     try:

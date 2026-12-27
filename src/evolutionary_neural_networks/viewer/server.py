@@ -1,4 +1,4 @@
-"""HTTP server for the viewer: the page, JSON endpoints, and a control endpoint. Standard library only.
+"""HTTP server for the viewer: the page, JSON endpoints, and a control endpoint.
 
 Endpoints:
     GET  /                      the page (web/matter_viewer.html)
@@ -20,6 +20,8 @@ import pathlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+import torch
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parents[1] / "web"  # the one frontend folder (ADR 0009)
 STATIC_TYPES = {
@@ -44,12 +46,18 @@ class ViewerServer(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], sim, page: str = "matter_viewer.html"):
         super().__init__(address, _Handler)
+        self._device = torch.get_default_device()
         self.sim = sim
         self.page = page
         port = self.server_address[1]
         self.allowed_hosts = None
         if address[0] in LOOPBACK:
             self.allowed_hosts = {f"{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]")}
+
+    def finish_request(self, request, client_address):
+        # Request threads need the viewer's device when a control loads a scene or opens a replay.
+        with self._device:
+            super().finish_request(request, client_address)
 
 
 def _int_param(query: dict, name: str, default: int) -> int:

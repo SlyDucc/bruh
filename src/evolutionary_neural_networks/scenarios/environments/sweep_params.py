@@ -1,19 +1,12 @@
-"""Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012).
-
-`apply_sweep_params` folds the six swept values into a compiled `Chemistry` with one `replace` call, so the base
-chemistry stays unmodified and each candidate can be a traced pytree argument to one compiled function. Rate fields go
-through `rate_to_chance` with the base chemistry tick length, as the catalog compiler does. Flammability and burn heat
-are scale factors clipped to sane ranges.
-"""
+"""Catalog parameters for the matter Gates 2 to 4 sweep (ADR 0012)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import jax.numpy as jnp
-
-from sim.chemistry import Chemistry, rate_to_chance
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, rate_to_chance
+from evolutionary_neural_networks.tensors import updated
 
 from .ecosystem import material_id
 
@@ -47,18 +40,10 @@ def _as_params(params: SweepParams | Mapping) -> SweepParams:
     return SweepParams(**{name: params[name] for name in _SWEEP_FIELDS})
 
 
-def _scaled(values, index: int, scale: float):
-    return values.at[index].set(values[index] * float(scale))
-
-
 def apply_sweep_params(base_chem: Chemistry, params: SweepParams | Mapping) -> Chemistry:
     """Return a new chemistry with the swept fields replaced from `params`.
 
-    The base chemistry is not modified. The first plant emit slot takes the new rate as a per-tick chance. The plant
-    `max_age` becomes the given integer. Wood and plant
-    flammability and burn heat scale by the given factors, with
-    flammability clipped to a chance in [0, 1]. This runs on the
-    host, outside any compiled function.
+    Convert rates to per-tick probabilities and scale wood and plant fire properties.
     """
     swept = _as_params(params)
     tick_s = float(base_chem.tick_s)
@@ -67,25 +52,18 @@ def apply_sweep_params(base_chem: Chemistry, params: SweepParams | Mapping) -> C
     water_id = material_id(base_chem, "water")
     air_id = material_id(base_chem, "air")
 
-    emit_chance = base_chem.emit_chance.at[plant_id, 0].set(rate_to_chance(swept.plant_emit_rate, tick_s))
-
-    flammability = jnp.clip(base_chem.flammability, 0.0, 1.0)
-    flammability = _scaled(flammability, wood_id, swept.flammability_scale)
-    flammability = _scaled(flammability, plant_id, swept.flammability_scale)
-    flammability = jnp.clip(flammability, 0.0, 1.0)
-
-    burn_heat = _scaled(base_chem.burn_heat, wood_id, swept.burn_heat_scale)
-    burn_heat = _scaled(burn_heat, plant_id, swept.burn_heat_scale)
-
-    max_age = base_chem.max_age.at[plant_id].set(int(swept.plant_max_age))
-
-    chance = base_chem.chance.at[water_id, air_id, 0].set(rate_to_chance(swept.evap_rate, tick_s))
-
+    emit_chance = updated(base_chem.emit_chance, (plant_id, 0), rate_to_chance(swept.plant_emit_rate, tick_s))
+    chance = updated(base_chem.chance, (water_id, air_id, 0), rate_to_chance(swept.evap_rate, tick_s))
+    flammability = base_chem.flammability.clamp(0.0, 1.0)
+    burn_heat = base_chem.burn_heat.clone()
+    for index in (wood_id, plant_id):
+        flammability[index] *= swept.flammability_scale
+        burn_heat[index] *= swept.burn_heat_scale
     return base_chem.replace(
-        heat_speedup=jnp.asarray(float(swept.heat_speedup), jnp.float32),
+        heat_speedup=base_chem.heat_speedup.new_tensor(float(swept.heat_speedup)),
         chance=chance,
         emit_chance=emit_chance,
-        flammability=flammability,
+        flammability=flammability.clamp_(0.0, 1.0),
         burn_heat=burn_heat,
-        max_age=max_age,
+        max_age=updated(base_chem.max_age, plant_id, int(swept.plant_max_age)),
     )

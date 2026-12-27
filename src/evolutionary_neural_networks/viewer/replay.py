@@ -4,18 +4,18 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
-from evolutionary_neural_networks.matter.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
 from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD
+from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stage_common import train_worlds
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
+from evolutionary_neural_networks.scenarios.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.runs import integer
 
@@ -28,10 +28,10 @@ def _group_state(state, key, brain, count, groups):
     if groups == 1:
         return state
     # Recover group zero without allocating a batch of full worlds (stage_common.build_batched_states).
-    key_a, key_b = jax.random.split(key)
-    keys = jax.random.split(key_a, groups * count)[:count]
-    carry = jax.vmap(lambda k: brain.initialize_carry(k, None))(keys)
-    return state.replace(brain_carry=carry, key=jax.random.split(key_b, groups)[0])
+    key_a, key_b = rng.split(key)
+    keys = rng.split(key_a, groups * count)[:count]
+    carry = torch.vmap(lambda k: brain.initialize_carry(k, None))(keys)
+    return state.replace(brain_carry=carry, key=rng.split(key_b, groups)[0])
 
 
 class Replay(MatterSimulation):
@@ -82,7 +82,7 @@ class Replay(MatterSimulation):
         self.control({"action": "pause"})
 
     def _prepare_lifetime(self, seed, periods, meal_rest):
-        plan = tuple(map(jnp.asarray, lifetime.schedule(seed, periods, self.limit)))
+        plan = tuple(map(torch.as_tensor, lifetime.schedule(seed, periods, self.limit)))
         pair, cfg = lifetime.chemistry(self._chem), self._world_cfg
         if meal_rest:
             pair, cfg = lifetime.meals_only(pair, cfg)
@@ -95,7 +95,6 @@ class Replay(MatterSimulation):
         }
         self._chem = lifetime.active_chemistry(pair, plan, 0)
 
-        @jax.jit
         def advance(state, genomes):
             nxt, _ = lifetime.transition(sites, state, genomes, self._brain, cfg, pair, plan, meal_rest=meal_rest)
             return nxt, _living_metrics(nxt.bodies)
@@ -108,11 +107,10 @@ class Replay(MatterSimulation):
         polarity, shift = stage2.draw_shift_schedule(seed, self.limit, index % 2)
         brain, cfg = self._brain, self._world_cfg
 
-        @jax.jit
         def advance(state, genomes):
             use_a = (polarity == 0) ^ (state.step >= shift)
             active = a.replace(
-                energy=jnp.where(use_a, a.energy, b.energy), toxicity=jnp.where(use_a, a.toxicity, b.toxicity)
+                energy=torch.where(use_a, a.energy, b.energy), toxicity=torch.where(use_a, a.toxicity, b.toxicity)
             )
             return step_world(state, genomes, active, brain, cfg, rate_tick=state.tick)
 
@@ -123,19 +121,20 @@ class Replay(MatterSimulation):
         scout = ScriptedScout() if args["mode"] == "listener" else self._brain
         scout_genome = scout.default_params() if isinstance(scout, ScriptedScout) else genome
         ctx = comm.trial_context(chem, scout, self._brain, self._world_cfg, self.limit, args["trials"])
-        bodies = self.initial.bodies.replace(facing=jnp.asarray(masks["init_facing"], jnp.int32))
+        bodies = self.initial.bodies.replace(facing=torch.as_tensor(masks["init_facing"], dtype=torch.int32))
         self.initial = self.initial.replace(bodies=bodies)
         self._trial, transition, self.limit = comm.prepare_trial_scan(
             self.initial,
             scout_genome,
             genome,
-            jnp.asarray(masks["west_mask"]),
-            jnp.asarray(masks["east_mask"]),
-            jnp.int32(food),
+            torch.as_tensor(masks["west_mask"]),
+            torch.as_tensor(masks["east_mask"]),
+            torch.as_tensor(food, dtype=torch.int32),
             key,
             ctx,
         )
-        self._transition = jax.jit(transition)
+        self._transition = transition
+        self._trial_limit = self.limit
 
     def control(self, cmd):
         if cmd.get("action") == "resume" and self._episode_ended():
@@ -152,6 +151,8 @@ class Replay(MatterSimulation):
         with self._lock:
             self._state = self.initial
             self._carry = self._trial
+            if self._trial is not None:
+                self.limit = self._trial_limit
             self._history.clear()
             self._epoch += 1
         self._publish(self.initial, None)
@@ -162,9 +163,12 @@ class Replay(MatterSimulation):
                 super().step_once()
             else:
                 started = time.perf_counter()
-                self._carry, _ = self._transition(self._carry, jnp.int32(self._step))
+                self._carry, finished = self._transition(self._carry, self._step)
                 world = self._carry[0]
-                self._publish(world, jax.device_get(_living_metrics(world.bodies)))
+                metrics = _living_metrics(world.bodies)
+                if finished:
+                    self.limit = int(world.step)
+                self._publish(world, metrics)
                 self._record_speed(started)
         if self._episode_ended():
             self.control({"action": "pause"})

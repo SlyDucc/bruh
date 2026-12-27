@@ -1,10 +1,10 @@
 """Benchmark the live sandbox simulation.
 
-Run from the repository root with ``PYTHONPATH=src``:
+Run from the repository root with the installed package.
 
-    python scripts/bench_sandbox.py
-    python scripts/bench_sandbox.py --breakdown
-    python scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50
+    .venv/bin/python scripts/bench_sandbox.py
+    .venv/bin/python scripts/bench_sandbox.py --breakdown
+    .venv/bin/python scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50
 
 Defaults are CPU-safe and small (8x8x8, 0 agents). ``--breakdown`` also starts the HTTP server, resumes the world, and
 reports live-edit and pause/resume/reset latencies beside the direct step timings.
@@ -26,6 +26,10 @@ import time
 import urllib.error
 import urllib.request
 
+import torch
+
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+
 MIN_MANUAL_PORT = 8090
 SACRED_PORT = 8080
 
@@ -46,6 +50,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--edits", type=int, default=20, help="live edits measured with --breakdown")
     parser.add_argument("--controls", type=int, default=10, help="pause/resume pairs measured with --breakdown")
     parser.add_argument("--breakdown", action="store_true", help="also measure HTTP edit/control latencies")
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if args.port == SACRED_PORT:
         parser.error("--port 8080 is the viewer's default port; use 0 (ephemeral) or >= 8090")
@@ -183,12 +188,9 @@ def _run_breakdown(sim, args: argparse.Namespace, rng: random.Random) -> None:
 
 
 def _build_sim(args: argparse.Namespace):
-    """Build the SandboxSimulation for bench args (imports deferred so --help stays clean)."""
+    """Set up the same simulation as the viewer for direct steps and HTTP calls."""
     from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
-    config_kwargs: dict = {}
-    if "warmup" in SandboxSimConfig.__dataclass_fields__:
-        config_kwargs["warmup"] = False
     return SandboxSimulation(
         SandboxSimConfig(
             size_x=int(args.grid[0]),
@@ -199,16 +201,12 @@ def _build_sim(args: argparse.Namespace):
             physics_ticks=int(args.physics_ticks),
             max_tps=float(args.max_tps),
             preset=args.preset,
-            **config_kwargs,
         )
     )
 
 
 def _prepare_sim(sim, args: argparse.Namespace, rng: random.Random) -> None:
-    try:
-        sim.control({"action": "set", "physics_ticks": int(args.physics_ticks)})
-    except ValueError:
-        print("note: set physics_ticks unsupported on this tree; config value used")
+    sim.control({"action": "set", "physics_ticks": int(args.physics_ticks)})
     _spawn_agents(sim, args, rng)
     for _ in range(int(args.warmup_steps)):
         sim.step_once()
@@ -216,45 +214,40 @@ def _prepare_sim(sim, args: argparse.Namespace, rng: random.Random) -> None:
 
 def _measure_steps(sim, args: argparse.Namespace) -> list[float]:
     step_ms: list[float] = []
+    cuda = torch.device(args.device).type == "cuda"
+    if cuda:
+        torch.cuda.synchronize(args.device)
     for _ in range(int(args.steps)):
         tick = time.perf_counter()
         sim.step_once()
+        if cuda:
+            torch.cuda.synchronize(args.device)
         step_ms.append((time.perf_counter() - tick) * 1000.0)
     return step_ms
 
 
-def _print_benchmark_summary(args: argparse.Namespace, status_before: dict, status_after: dict, step_ms) -> None:
+def _print_benchmark_summary(args: argparse.Namespace, status_after: dict, step_ms) -> None:
     print(f"grid={list(args.grid)} agents={args.agents} preset={args.preset} physics_ticks={args.physics_ticks}")
-    print(
-        f"device={_telemetry(status_after, 'device')} "
-        f"compile_state={_telemetry(status_after, 'compile_state')} "
-        f"compile_label={_telemetry(status_after, 'compile_label')!r} "
-        f"compile_elapsed_s={_telemetry(status_after, 'compile_elapsed_s')} "
-        f"last_step_ms={_telemetry(status_after, 'last_step_ms')}"
-    )
-    compile_before = status_before.get("compile_count")
-    if isinstance(compile_before, int) and isinstance(status_after.get("compile_count"), int):
-        print(
-            f"compile_count: {compile_before} -> {status_after['compile_count']} (delta "
-            f"{status_after['compile_count'] - compile_before} over {args.steps} measured steps)"
-        )
-    else:
-        print("compile_count: n/a (pre-contract status)")
+    print(f"device={_telemetry(status_after, 'device')} last_step_ms={_telemetry(status_after, 'last_step_ms')}")
     _summarize("step_once", step_ms)
 
 
 def main(argv: list[str] | None = None) -> int:
     """Build the sim, warm it, measure steps, and optionally break out HTTP latencies."""
     args = parse_args(argv)
+    with torch.device(args.device):
+        return _run(args)
+
+
+def _run(args: argparse.Namespace) -> int:
     sim = _build_sim(args)
     started_here = False
     try:
         rng = random.Random(int(args.seed) + 777)
         _prepare_sim(sim, args, rng)
-        status_before = sim.status()
         step_ms = _measure_steps(sim, args)
         status_after = sim.status()
-        _print_benchmark_summary(args, status_before, status_after, step_ms)
+        _print_benchmark_summary(args, status_after, step_ms)
         if args.breakdown:
             sim.start()
             started_here = True

@@ -15,7 +15,6 @@ permissions:
   contents: read
 
 env:
-  JAX_PLATFORMS: cpu
   UV_PYTHON: "3.12"
 
 jobs:
@@ -23,9 +22,6 @@ jobs:
     name: verify
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      ENN_GOLDEN_MODE: cpu
-      ENN_TEST_JAX_CACHE_MAX_BYTES: "1073741824"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup

@@ -7,21 +7,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent, StepBuilder
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
     RunOptions,
     stage_context,
 )
+from evolutionary_neural_networks.scenarios.scripted import DamBuilder, RandomAgent, StepBuilder
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     causal_ratio,
@@ -37,7 +34,10 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
-from sim.cells import Config
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 MAX_WORLDS = 256
@@ -140,22 +140,22 @@ class BuildingEvaluator:
         cells, spawns, metadata = zip(
             *(self._build_cells(int(seed), int(side)) for seed, side, _ in schedules), strict=True
         )
-        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells)
-        spawn_batch = jnp.asarray(np.concatenate(spawns, axis=0), jnp.int32).reshape(len(schedules), -1, 3)
-        keys = jnp.stack([key for _, _, key in schedules])
+        cells_batch = tree_stack(cells)
+        spawn_batch = torch.as_tensor(np.stack(spawns), dtype=torch.int32)
+        keys = torch.stack([key for _, _, key in schedules])
         cfg = self._configs[allow_place]
         states = build_batched_states(cfg, self._chem, brain, cells_batch, spawn_batch, keys, groups)
-        masks = tuple(jnp.stack([meta[name] for meta in metadata]) for name in self.task.masks)
+        masks = tuple(torch.as_tensor(np.stack([meta[name] for meta in metadata])) for name in self.task.masks)
         cache_key = (id(brain), allow_place)
         if cache_key not in self._rollouts:
             self._rollouts[cache_key] = self.task.make_rollout(self._roll_chem, brain, cfg, self._steps, metadata[0])
         return states, masks, self._rollouts[cache_key]
 
     def episode_grouped(self, brain, grouped_genomes, schedules):
-        groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
+        groups = int(tree_leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
         states, masks, rollout = self._batch(schedules, brain, groups, True)
-        inputs = (states, repeat_seeds(grouped_genomes, seeds), *(jnp.repeat(m, groups, axis=0) for m in masks))
+        inputs = (states, repeat_seeds(grouped_genomes, seeds), *(m.repeat_interleave(groups, dim=0) for m in masks))
         food, alive, *flags = run_chunked(rollout, inputs, MAX_WORLDS)
         return (
             food.reshape(seeds, groups, 1),
@@ -164,9 +164,9 @@ class BuildingEvaluator:
         )
 
     def _summarize(self, out) -> dict:
-        result = {"food": float(np.asarray(out[0]).mean()), "alive_steps": float(np.asarray(out[1]).mean())}
+        result = {"food": float(as_numpy(out[0]).mean()), "alive_steps": float(as_numpy(out[1]).mean())}
         for (_, name), flags in zip(self.task.flags, out[2:], strict=True):
-            result[name] = float(np.asarray(flags, dtype=np.float32).mean())
+            result[name] = float(as_numpy(flags, dtype=np.float32).mean())
         return result
 
     def episode_worlds(self, brain, world_genomes, schedules, allow_place: bool = True) -> dict:
@@ -214,11 +214,13 @@ def _baselines(args, evaluator, agents, eval_schedules):
 
     record(
         "random",
-        evaluator.episode_worlds(RandomAgent(), jnp.zeros((args.eval_seeds, agents), jnp.float32), eval_schedules),
+        evaluator.episode_worlds(
+            RandomAgent(), torch.zeros((args.eval_seeds, agents), dtype=torch.float32), eval_schedules
+        ),
     )
     builder = evaluator.task.builder()
     params = batched_params(builder.default_params(), agents)
-    genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.eval_seeds,) + x.shape), params)
+    genomes = tree_map(lambda x: torch.broadcast_to(x, (args.eval_seeds,) + x.shape), params)
     for suffix, allow_place in (("", True), ("_no_place", False)):
         record(name + suffix, evaluator.episode_worlds(builder, genomes, eval_schedules, allow_place=allow_place))
     return results

@@ -10,19 +10,6 @@ function createControllerState(els, deps) {
   return { els, deps, control: createControlState(null), perf: createPerfMonitor(), controlSeq: 0 };
 }
 
-function renderCompile(state, st) {
-  const banner = state.els.compileBanner;
-  if (!banner) return;
-  const compileState = st && st.compile_state;
-  if (compileState === "warming" || compileState === "compiling") {
-    const label = st.compile_label ? ` ${st.compile_label}` : "";
-    const elapsed = st.compile_elapsed_s === null || st.compile_elapsed_s === undefined
-      ? "" : ` · ${fmt(st.compile_elapsed_s, 1)} s`;
-    banner.textContent = `Compiling${label}${elapsed}…`;
-    banner.hidden = false;
-  } else banner.hidden = true;
-}
-
 function renderPerf(state) {
   const panel = state.els.perfPanel;
   if (!panel || panel.hidden) return;
@@ -76,7 +63,6 @@ function renderStatus(state) {
         [...selectEl.options].some((o) => o.value === String(value))) selectEl.value = String(value);
   }
   renderRates(els, st);
-  renderCompile(state, st);
   renderPerf(state);
 }
 
@@ -93,7 +79,6 @@ function onPollStatus(state, st, sentSeq) {
   if (!st || isStalePoll(sentSeq, state.controlSeq)) return false;
   recordStep(state, st);
   const applied = state.control.adoptPoll(st);
-  renderCompile(state, state.control.getStatus());
   if (applied) { renderStatus(state); notifyStatus(state); }
   return applied;
 }
@@ -176,9 +161,7 @@ async function pollStatusOnce(state, schedule = true) {
     onPollStatus(state, await (await fetch("/api/status")).json(), sentSeq);
   } catch { if (state.els.status) state.els.status.textContent = "disconnected"; }
   if (!schedule || state.deps.autoPoll === false) return;
-  const st = state.control.getStatus();
-  const delay = st.compile_state === "warming" || st.compile_state === "compiling" ? 200 : 500;
-  setTimeout(() => { void pollStatusOnce(state); }, delay);
+  setTimeout(() => { void pollStatusOnce(state); }, 500);
 }
 
 export function createPlaybarController(els, deps = {}) {
@@ -191,7 +174,6 @@ export function createPlaybarController(els, deps = {}) {
     post: (body) => postControl(state, body),
     togglePause: () => togglePause(state),
     onPollStatus: (st, sentSeq) => onPollStatus(state, st, sentSeq),
-    onCompileHint: (st) => renderCompile(state, st || state.control.getStatus()),
     pollStatus: () => pollStatusOnce(state, false),
     getStatus: () => state.control.getStatus(),
     getControlSeq: () => state.controlSeq,

@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 
 import pytest
+import torch
 
 from evolutionary_neural_networks.viewer import server as viewer_server
 from evolutionary_neural_networks.viewer.server import ViewerServer
@@ -16,7 +17,7 @@ class FakeSim:
         self.commands: list[dict] = []
 
     def info(self) -> dict:
-        return {"world_size": 32}
+        return {"world_size": 32, "device": torch.empty(0).device.type}
 
     def status(self) -> dict:
         return {"status": "running", "step": 3}
@@ -36,7 +37,9 @@ class FakeSim:
 
 @pytest.fixture(scope="module")
 def server():
-    srv = ViewerServer(("127.0.0.1", 0), FakeSim())
+    # A non-CPU default detects missing device propagation to a request thread, even on a CPU host.
+    with torch.device("meta"):
+        srv = ViewerServer(("127.0.0.1", 0), FakeSim())
     thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
     yield srv, f"http://127.0.0.1:{srv.server_address[1]}"
@@ -65,7 +68,7 @@ def test_server_routes(server) -> None:
     srv, base = server
     status, _, body = _get(base + "/")
     assert status == 200 and b"<canvas" in body
-    assert json.loads(_get(base + "/api/info")[2]) == {"world_size": 32}
+    assert json.loads(_get(base + "/api/info")[2]) == {"world_size": 32, "device": "meta"}
     status, headers, body = _get(base + "/api/state?v=-1")
     assert status == 200 and headers["X-Version"] == "2" and json.loads(body) == {"step": 3}
     assert _get(base + "/api/state?v=2")[0] == 204

@@ -5,27 +5,21 @@ The tests pin only these signatures:
 - `build_preset_scene(name, grid, chem, seed=42, max_agents=8)`
 - the `PRESET_NAMES` and `AGENT_KINDS` registry tuples
 - `make_sandbox_agent(kind, loaded_genome=None, loaded_brain_cfg=None)` returning a `(brain, params)` pair whose brain
-  obeys the duck interface (`initialize_carry` / `apply` / `default_params`) that `matter.world.step_world` consumes.
+  obeys the duck interface (`initialize_carry` / `apply` / `default_params`) that `scenarios.world.step_world` consumes.
 
 The physics assertions accept any catalog path that shows the named phenomenon: each starter cycle must contain its
 ingredients up front and must move material counts in the expected direction after 16 seeded physics ticks.
 
-Each starter cycle has a fast sibling with only the passes its phenomenon needs (8-cubed, except support collapse,
-which needs its 12-cubed length), stepped through
-`canonical_pass_jits` with the key fold, phase, and rate gate of `run_ticks`. The siblings use seed 42 and the same
-assertions, but their RNG stream and trajectory differ from the slow all-passes versions on the 12-cubed grid.
 """
 
 import dataclasses
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _sandbox_presets_helpers import (
     _as_int,
-    apply_once_jitted,
     assert_scene_roundtrip,
     assert_shell_intact,
     check_fire_cycle,
@@ -36,19 +30,21 @@ from _sandbox_presets_helpers import (
     run_plant_guard,
 )
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer.sandbox.presets import (
     AGENT_KINDS,
     PRESET_NAMES,
     build_preset_scene,
     make_sandbox_agent,
 )
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene, save_scene, step_scene_ticks
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -109,14 +105,7 @@ FAST_GRID_BY_PRESET = {
     "powder_flow": Config(8, 8, 8),
 }
 
-# Pass indexes in `matter.step.DEFAULT_PASSES` order each fast cycle needs.
-FAST_PASSES = {
-    "water_cycle": (3,),
-    "fire_cycle": (4,),
-    "plant_cycle": (6,),
-    "powder_flow": (0,),
-}
-PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
+FAST_PASSES = {"water_cycle": "heat", "fire_cycle": "fire", "plant_cycle": "life", "powder_flow": "move"}
 CYCLE_CHECKS = {
     "water_cycle": check_water_cycle,
     "fire_cycle": check_fire_cycle,
@@ -139,44 +128,35 @@ def test_all_presets_build_cleanly_and_pass_scene_roundtrip(chem: Chemistry, tmp
     for name in PRESET_NAMES:
         grid = _grid_for(name)
         scene = build_preset_scene(name, grid, chem, seed=SEED, max_agents=MAX_AGENTS)
-        shape = tuple(int(size) for size in np.asarray(scene.cells.material).shape)
+        shape = tuple(int(size) for size in as_numpy(scene.cells.material).shape)
         assert shape == (grid.size_x, grid.size_y, grid.size_z), f"{name}: cells shape"
         assert scene.preset == name, f"{name}: scene.preset"
         assert _as_int(scene.seed) == SEED, f"{name}: scene.seed"
         assert _as_int(scene.tick) == 0 and _as_int(scene.step) == 0, f"{name}: fresh counters"
         assert_shell_intact(scene.cells.material, grid, chem, f"{name}: shell after build")
         if name == "empty":
-            assert int(np.asarray(scene.bodies.alive).sum()) == 0, "empty: living agents"
+            assert int(as_numpy(scene.bodies.alive).sum()) == 0, "empty: living agents"
         path = tmp_path / f"{name}.npz"
         save_scene(path, scene, chem)
         loaded = load_scene(path, chem)
         assert_shell_intact(loaded.cells.material, grid, chem, f"{name}: shell after load")
         if name == "empty":
-            assert int(np.asarray(loaded.bodies.alive).sum()) == 0, "empty: living agents after load"
+            assert int(as_numpy(loaded.bodies.alive).sum()) == 0, "empty: living agents after load"
         assert_scene_roundtrip(scene, loaded, name)
 
 
-def _stepped_fast_cycle(name: str, chem: Chemistry, canonical_pass_jits, ticks: int = PHYSICS_TICKS):
-    """Build starter cycle `name` on its fast grid and step `ticks` with its passes.
-
-    Steps the single needed pass through `canonical_pass_jits` with the rate gate, phase `(tick // rate) % 8`, and key
-    fold `tick * 16 + 0` that `run_ticks` applies to a one-pass subset.
-    """
+def _stepped_fast_cycle(name: str, chem: Chemistry, ticks: int = PHYSICS_TICKS):
+    """Run just the pass behind a starter cycle at the default rate."""
     scene = build_preset_scene(name, FAST_GRID_BY_PRESET[name], chem, seed=SEED, max_agents=MAX_AGENTS)
-    index = FAST_PASSES[name][0]
-    rate = DEFAULT_PASS_RATES[index]
-    pass_jit = canonical_pass_jits[PASS_NAMES[index]]
-    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
-    cells = scene.cells
-    for tick in range(ticks):
-        if tick % rate == 0:
-            cells = pass_jit(cells, jax.random.fold_in(key, tick * 16), jnp.asarray((tick // rate) % 8, jnp.int32))
-    stepped = dataclasses.replace(scene, cells=cells, tick=int(scene.tick) + ticks)
+    selected = FAST_PASSES[name]
+    rates = (DEFAULT_PASS_RATES[DEFAULT_PASSES.index(selected)],)
+    cells = run_ticks(scene.cells, chem, scene.rng_key, 0, ticks, passes=(selected,), rates=rates)
+    stepped = dataclasses.replace(scene, cells=cells, tick=ticks)
     assert _as_int(stepped.tick) > _as_int(scene.tick), f"{name}: tick did not advance"
     return scene, stepped
 
 
-def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
+def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry) -> None:
     """Fast sibling: one seeded heat tick turns the 130-degree pool to steam on an 8-cubed grid.
 
     One tick only, because over 16 ticks the net phase counts return to unchanged: the steam cools below its
@@ -184,23 +164,23 @@ def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry, canonical_
     run the worst-cooled pool cell (bottom corner over soil) is near 126 degrees, above water's 100-degree
     `temp_high`.
     """
-    scene, stepped = _stepped_fast_cycle("water_cycle", chem, canonical_pass_jits, ticks=1)
+    scene, stepped = _stepped_fast_cycle("water_cycle", chem, ticks=1)
     check_water_cycle(chem, scene, stepped)
 
 
-def test_fire_cycle_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
+def test_fire_cycle_scene_exhibits_expected_physics(chem: Chemistry) -> None:
     """Fast sibling: the fire cycle runs within 16 seeded fire-pass ticks on an 8-cubed grid."""
-    scene, stepped = _stepped_fast_cycle("fire_cycle", chem, canonical_pass_jits)
+    scene, stepped = _stepped_fast_cycle("fire_cycle", chem)
     check_fire_cycle(chem, scene, stepped)
 
 
-def test_plant_cycle_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
+def test_plant_cycle_scene_exhibits_expected_physics(chem: Chemistry) -> None:
     """Fast sibling: the plant cycle turns within 16 seeded life-pass ticks on an 8-cubed grid."""
-    scene, stepped = _stepped_fast_cycle("plant_cycle", chem, canonical_pass_jits)
+    scene, stepped = _stepped_fast_cycle("plant_cycle", chem)
     check_plant_cycle(chem, scene, stepped)
 
 
-def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
+def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry) -> None:
     """Fast sibling: the cantilever breaks on the first support tick on a 12-cubed grid.
 
     `support_pass` is exact in one pass, and the builder puts the beam past wood's span of 3 by design. The grid must
@@ -209,20 +189,20 @@ def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, canon
     scene = build_preset_scene(
         "support_collapse", _grid_for("support_collapse"), chem, seed=SEED, max_agents=MAX_AGENTS
     )
-    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(SEED)
-    stepped_cells = canonical_pass_jits["support"](scene.cells, key, jnp.asarray(0, jnp.int32))
+    key = scene.rng_key if scene.rng_key is not None else rng.key(SEED)
+    stepped_cells = run_ticks(scene.cells, chem, key, 0, 1, passes=("support",))
     stepped = dataclasses.replace(scene, cells=stepped_cells, tick=int(scene.tick) + 1)
     assert _as_int(stepped.tick) > _as_int(scene.tick), "support_collapse: tick did not advance"
     check_support_collapse(chem, scene, stepped)
 
 
-def test_powder_flow_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
+def test_powder_flow_scene_exhibits_expected_physics(chem: Chemistry) -> None:
     """Fast sibling: powder falls within one full 8-phase move cycle on an 8-cubed grid.
 
     Move rate is 1 and phase cycles 0..7, so 8 ticks pair every pile cell belowward once; the pile bottom (y=4) sits
     over air (y=3) above the soil top (y=2), so the centroid drops.
     """
-    scene, stepped = _stepped_fast_cycle("powder_flow", chem, canonical_pass_jits, ticks=8)
+    scene, stepped = _stepped_fast_cycle("powder_flow", chem, ticks=8)
     check_powder_flow(chem, scene, stepped)
 
 
@@ -244,11 +224,11 @@ def _obs() -> BrainObs:
     scalar = np.zeros((16,), dtype=np.float32)
     scalar[15] = 1.0
     return BrainObs(
-        spatial=jnp.asarray(spatial),
-        scalar=jnp.asarray(scalar),
-        aim_features=jnp.asarray(spatial[22]),
-        reward_delta=jnp.float32(0.0),
-        born=jnp.bool_(False),
+        spatial=torch.as_tensor(spatial),
+        scalar=torch.as_tensor(scalar),
+        aim_features=torch.as_tensor(spatial[22]),
+        reward_delta=torch.tensor(0.0),
+        born=torch.tensor(False),
     )
 
 
@@ -258,20 +238,16 @@ def _step_world_all_kinds(chem: Chemistry, physics_ticks: int) -> None:
     cells = initial_cells(grid, chem)
     for kind in REQUIRED_AGENT_KINDS:
         brain, params = make_sandbox_agent(kind)
-        state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), cells=cells)
+        state = init_world(cfg, chem, brain, rng.key(0), cells=cells)
         genomes = batched_params(params, 1)
         stepped, _metrics = step_world(state, genomes, chem, brain, cfg)
         assert _as_int(stepped.step) == 1, f"{kind}: step did not advance"
-        energy = np.asarray(stepped.bodies.energy).astype(np.float32)
+        energy = as_numpy(stepped.bodies.energy).astype(np.float32)
         assert bool(np.all(np.isfinite(energy))), f"{kind}: energy not finite"
 
 
 def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
-    """Build and initialise each kind; apply only the builder kinds.
-
-    The six scripted kinds are applied in `test_scripted.py::test_duck_interface_jitted_deterministic`, so only
-    `dam_builder` and `step_builder` are applied here, each under one jit. Slow siblings step every kind.
-    """
+    """Initialize and exercise every registered kind."""
     for kind in REQUIRED_AGENT_KINDS:
         assert kind in AGENT_KINDS, f"required agent kind missing from AGENT_KINDS: {kind}"
     assert len(set(AGENT_KINDS)) == len(AGENT_KINDS), "AGENT_KINDS has duplicates"
@@ -285,10 +261,9 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
         assert isinstance(params, dict), f"{kind}: params is not a dict"
         for attr in ("initialize_carry", "apply", "default_params"):
             assert callable(getattr(brain, attr, None)), f"{kind}: brain lacks {attr}"
-        carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
-        if kind in ("dam_builder", "step_builder"):
-            action = apply_once_jitted(brain, params, carry, obs)
-            assert np.asarray(action.logits).shape == (13,), f"{kind}: logits shape"
+        carry = brain.initialize_carry(rng.key(0), None)
+        action, _ = brain.apply(params, carry, obs)
+        assert action.logits.shape == (13,), f"{kind}: logits shape"
     with pytest.raises(ValueError, match="genome"):
         make_sandbox_agent("genome")
     with pytest.raises(ValueError):
@@ -297,13 +272,7 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
 
 @pytest.mark.slow
 def test_agent_registry_steps_all_kinds_without_physics(chem: Chemistry) -> None:
-    """Slow world integration: every scripted kind steps `step_world` once with zero physics ticks.
-
-    `step_world` compiles every primitive it touches, so this
-    stays slow. Its fast sibling is
-    `test_agent_registry_builds_all_kinds`, which builds and applies
-    each kind once on tiny inputs without stepping a world.
-    """
+    """Every scripted kind steps a world with zero physics ticks."""
     _step_world_all_kinds(chem, physics_ticks=0)
 
 
@@ -313,25 +282,23 @@ def test_agent_registry_step_world_with_physics_all_kinds(chem: Chemistry) -> No
     _step_world_all_kinds(chem, physics_ticks=1)
 
 
-def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry, canonical_pass_jits) -> None:
+def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry) -> None:
     """Rooted plant and fruit stay put, with a fall-capable control.
 
     A lone fruit over air in a diagonal column is unsupported with lighter gas below, so the same ticks must drop it.
     Without that control the guard could never fail, because plants and fruit only fall when fluid lies below them.
     """
     cells = initial_cells(Config(4, 6, 4), chem)
-    material = np.array(cells.material)
+    material = cells.material.clone()
     column = {(2, 1, 2): "soil", (2, 2, 2): "plant", (2, 3, 2): "fruit"}
     control = (1, 4, 1)
     for coord, name in column.items():
         material[coord] = chem.names.index(name)
     material[control] = chem.names.index("fruit")
-    placed = cells.replace(material=jnp.asarray(material, jnp.uint8))
-    key = jax.random.PRNGKey(SEED)
-    support_once = canonical_pass_jits["support"]
-    stepped = support_once(placed, key, jnp.asarray(0, jnp.int32))
-    stepped = support_once(stepped, key, jnp.asarray(1, jnp.int32))
-    after = np.asarray(stepped.material)
+    placed = cells.replace(material=torch.as_tensor(material, dtype=torch.uint8))
+    key = rng.key(SEED)
+    stepped = run_ticks(placed, chem, key, 0, 2, passes=("support",))
+    after = as_numpy(stepped.material)
     fruit_id = chem.names.index("fruit")
     air_id = chem.names.index("air")
     for coord, name in column.items():

@@ -1,16 +1,18 @@
-"""Tests for the matter viewer payload encoder (ADR 0012, layer 7)."""
+"""Tests for the matter viewer payload encoder."""
 
 import base64
 import json
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
-from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.render import (
+from evolutionary_neural_networks.scenarios.world import WorldState
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import GAS, LIQUID, POWDER, SOLID, Chemistry, compile_catalog
+from evolutionary_neural_networks.tensors import as_numpy, updated
+from evolutionary_neural_networks.viewer.render import (
     OVERLAY_NAMES,
     STATE_NAMES,
     encode_agents,
@@ -21,8 +23,6 @@ from evolutionary_neural_networks.matter.render import (
     quantize_field,
     top_view,
 )
-from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID, POWDER, SOLID
-from evolutionary_neural_networks.matter.world import WorldState
 
 
 @pytest.fixture(scope="module")
@@ -39,18 +39,18 @@ def _bodies(rock_id: int, inventory_size: int = 1) -> Bodies:
         inv_has[0, 0] = True
         inv_mat[0, 0] = rock_id
     return Bodies(
-        pos=jnp.asarray([[1, 1, 1], [2, 1, 2], [2, 2, 1]], dtype=jnp.int32),
-        facing=jnp.asarray([2, 0, 1], dtype=jnp.int32),
-        energy=jnp.asarray([np.nan, 0.0, 12.34567], dtype=jnp.float32),
-        health=jnp.asarray([80.0, 0.0, 99.999], dtype=jnp.float32),
-        body_temp=jnp.asarray([20.5, 20.0, 37.25], dtype=jnp.float32),
-        grounded=jnp.asarray([True, False, False], dtype=jnp.bool_),
-        inv_mat=jnp.asarray(inv_mat),
-        inv_temp=jnp.zeros((count, inventory_size), dtype=jnp.bfloat16),
-        inv_age=jnp.zeros((count, inventory_size), dtype=jnp.uint8),
-        inv_burn=jnp.zeros((count, inventory_size), dtype=jnp.uint8),
-        inv_has=jnp.asarray(inv_has),
-        alive=jnp.asarray([True, False, True], dtype=jnp.bool_),
+        pos=torch.as_tensor([[1, 1, 1], [2, 1, 2], [2, 2, 1]], dtype=torch.int32),
+        facing=torch.as_tensor([2, 0, 1], dtype=torch.int32),
+        energy=torch.as_tensor([np.nan, 0.0, 12.34567], dtype=torch.float32),
+        health=torch.as_tensor([80.0, 0.0, 99.999], dtype=torch.float32),
+        body_temp=torch.as_tensor([20.5, 20.0, 37.25], dtype=torch.float32),
+        grounded=torch.as_tensor([True, False, False], dtype=torch.bool),
+        inv_mat=torch.as_tensor(inv_mat),
+        inv_temp=torch.zeros((count, inventory_size), dtype=torch.bfloat16),
+        inv_age=torch.zeros((count, inventory_size), dtype=torch.uint8),
+        inv_burn=torch.zeros((count, inventory_size), dtype=torch.uint8),
+        inv_has=torch.as_tensor(inv_has),
+        alive=torch.as_tensor([True, False, True], dtype=torch.bool),
     )
 
 
@@ -58,28 +58,20 @@ def _state(chem: Chemistry, temp_at_212: float = 40.0) -> WorldState:
     cells = initial_cells(Config(4, 4, 4), chem)
     rock_id = chem.names.index("rock")
     sand_id = chem.names.index("sand")
-    material = cells.material.at[1, 2, 1].set(rock_id).at[2, 2, 2].set(sand_id)
-    temp = jnp.zeros((4, 4, 4), dtype=jnp.bfloat16).at[2, 1, 2].set(temp_at_212)
-    odor = jnp.zeros((2, 2, 2), dtype=jnp.bfloat16).at[1, 0, 1].set(0.8)
-    sound = jnp.zeros((2, 2, 2), dtype=jnp.bfloat16).at[0, 1, 0].set(0.4)
-    cells = Cells(
-        material=material,
-        temp=temp,
-        charge=cells.charge,
-        burn=cells.burn,
-        age=cells.age,
-        light=cells.light,
-        odor=odor,
-        sound=sound,
-    )
+    material = cells.material.clone()
+    material[1, 2, 1], material[2, 2, 2] = rock_id, sand_id
+    temp = torch.zeros_like(cells.temp)
+    odor, sound = torch.zeros_like(cells.odor), torch.zeros_like(cells.sound)
+    temp[2, 1, 2], odor[1, 0, 1], sound[0, 1, 0] = temp_at_212, 0.8, 0.4
+    cells = cells.replace(material=material, temp=temp, odor=odor, sound=sound)
     return WorldState(
         cells=cells,
         bodies=_bodies(rock_id),
-        brain_carry=jnp.zeros((3,), dtype=jnp.float32),
-        last_reward_delta=jnp.zeros((3,), dtype=jnp.float32),
-        tick=jnp.asarray(7, dtype=jnp.int32),
-        step=jnp.asarray(5, dtype=jnp.int32),
-        key=jnp.asarray(0, dtype=jnp.int32),
+        brain_carry=torch.zeros((3,), dtype=torch.float32),
+        last_reward_delta=torch.zeros((3,), dtype=torch.float32),
+        tick=torch.as_tensor(7, dtype=torch.int32),
+        step=torch.as_tensor(5, dtype=torch.int32),
+        key=torch.zeros(2, dtype=torch.int32),
     )
 
 
@@ -126,7 +118,7 @@ def test_quantize_field_ranges() -> None:
 
 def test_quantize_field_bfloat16_and_clamping() -> None:
     """Quantize reads bfloat16 input and clamps to explicit bounds."""
-    values, lo, hi = quantize_field(jnp.asarray([0.0, 0.5, 1.0], dtype=jnp.bfloat16))
+    values, lo, hi = quantize_field(torch.as_tensor([0.0, 0.5, 1.0], dtype=torch.bfloat16))
     assert (lo, hi) == (0.0, 1.0)
     assert values.dtype == np.uint8
     assert values.tolist() == [0, 128, 255]
@@ -165,7 +157,7 @@ def test_encode_snapshot_decode(chem: Chemistry) -> None:
     rock_id = chem.names.index("rock")
     sand_id = chem.names.index("sand")
     bedrock_id = chem.names.index("bedrock")
-    original = np.asarray(state.cells.material, dtype=np.uint8)
+    original = as_numpy(state.cells.material, dtype=np.uint8)
     decoded = _decode(snap["material"], (4, 4, 4))
     assert np.array_equal(decoded, np.transpose(original, (2, 1, 0)))
     assert int(decoded[1, 2, 1]) == rock_id
@@ -229,9 +221,9 @@ def test_encode_agents_empty_inventory() -> None:
 def test_encode_agents_shows_the_top_item_the_count_and_the_oxygen() -> None:
     bodies = _bodies(rock_id=1, inventory_size=3)
     bodies = bodies.replace(
-        inv_has=jnp.asarray([[True, True, False], [False] * 3, [True] * 3]),
-        inv_mat=jnp.asarray([[1, 2, 9], [9, 9, 9], [3, 4, 5]], dtype=jnp.uint8),
-        oxygen=jnp.asarray([0.25, 0.0, 1.0], dtype=jnp.float32),
+        inv_has=torch.as_tensor([[True, True, False], [False] * 3, [True] * 3]),
+        inv_mat=torch.as_tensor([[1, 2, 9], [9, 9, 9], [3, 4, 5]], dtype=torch.uint8),
+        oxygen=torch.as_tensor([0.25, 0.0, 1.0], dtype=torch.float32),
     )
     agents = encode_agents(bodies)
     assert (agents["inv_count"], agents["inv_mat"][0], agents["inv_mat"][2]) == ([2, 0, 3], 2, 5)
@@ -240,14 +232,14 @@ def test_encode_agents_shows_the_top_item_the_count_and_the_oxygen() -> None:
 
 def test_top_view_rows_run_along_z(chem: Chemistry) -> None:
     state = _state(chem)
-    cells = state.cells.replace(material=state.cells.material.at[2, 2, 1].set(chem.names.index("sand")))
-    snap = encode_host_snapshot(0, 0, cells, state.bodies, np.asarray(chem.empty))
+    cells = state.cells.replace(material=updated(state.cells.material, (2, 2, 1), chem.names.index("sand")))
+    snap = encode_host_snapshot(0, 0, cells, state.bodies, as_numpy(chem.empty))
     assert _decode(snap["top_y"], (4, 4))[1:3, 1:3].tolist() == [[2, 2], [0, 2]]
 
 
 def test_encode_host_snapshot_negative_temp(chem: Chemistry) -> None:
     state = _state(chem, temp_at_212=-20.0)
-    snap = encode_host_snapshot(0, 0, state.cells, state.bodies, np.asarray(chem.empty))
+    snap = encode_host_snapshot(0, 0, state.cells, state.bodies, as_numpy(chem.empty))
     temp = snap["overlays"]["temp"]
     assert temp["lo"] == -20.0
     assert temp["hi"] == 100.0
@@ -260,7 +252,7 @@ def test_metrics_row() -> None:
     row = metrics_row(
         3,
         9,
-        {"alive_count": jnp.asarray(2), "energy_mean": float("nan"), "health_mean": float("inf")},
+        {"alive_count": torch.as_tensor(2), "energy_mean": float("nan"), "health_mean": float("inf")},
     )
     assert row == {"step": 3, "tick": 9, "alive_count": 2, "energy_mean": None, "health_mean": None}
     json.dumps(row, allow_nan=False)

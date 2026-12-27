@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from operator import itemgetter
 
-import jax
-import jax.numpy as jnp
+import torch
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.config import config_for_genome
 from evolutionary_neural_networks.brains.io import BrainConfig
+from evolutionary_neural_networks.tensors import tree_map
 
 HALVINGS = 6  # the smallest scale tried is 1/64
 
@@ -23,8 +25,7 @@ def effect_scale(config: BrainConfig, probe, target: float):
     """
 
     def brain_of(params):
-        # Auto growth widens the genome during a run, so the width comes from the genome.
-        return GrowingBrain(replace(config, hidden_max=params["node_mask"].shape[-1] - config.n_outputs))
+        return GrowingBrain(config_for_genome(config, params))
 
     return noise_scale(brain_of, probe, target)
 
@@ -33,7 +34,8 @@ def noise_scale(brain_of, probe, target: float):
     """Return the scale function of `effect_scale` for any brain, where `brain_of(params)` builds the brain."""
     if probe is None:
         raise ValueError("A mutation effect limit needs probe observations")
-    scales = 0.5 ** jnp.arange(HALVINGS + 1, dtype=jnp.float32)
+    scales = 0.5 ** torch.arange(HALVINGS + 1, dtype=torch.float32, device=probe.spatial.device)
+    key = randomness.key(0, device=probe.spatial.device)
 
     def scale_of(params, noise):
         brain = brain_of(params)
@@ -43,23 +45,22 @@ def noise_scale(brain_of, probe, target: float):
 
             def life(obs):
                 # One fixed key: parent and child draw the same exploration noise.
-                carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
-
-                def step(carry, now):
+                carry = brain.initialize_carry(key, None)
+                actions = []
+                for i in range(obs.spatial.shape[0]):
+                    now = tree_map(itemgetter(i), obs)
                     action, carry = brain.apply(genome, carry, now)
-                    return carry, action.logits
+                    actions.append(action.logits)
+                return torch.stack(actions)
 
-                return jax.lax.scan(step, carry, obs)[1]
-
-            return jax.vmap(life)(probe)
+            return torch.vmap(life)(probe)
 
         def child(scale):
             return {k: v + scale * noise[k] if k in noise else v for k, v in params.items()}
 
         parent = logits(params)
         # One scale at a time: a batch of all scales would hold seven copies of the brain state for each child.
-        effects = jax.lax.map(lambda s: jnp.sqrt(jnp.mean((logits(child(s)) - parent) ** 2)), scales)
-        within = effects <= target
-        return jnp.where(within.any(), scales[jnp.argmax(within)], scales[-1])
+        effects = torch.stack([(logits(child(s)) - parent).square().mean().sqrt() for s in scales])
+        return torch.where(effects <= target, scales, scales[-1]).max()
 
     return scale_of

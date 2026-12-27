@@ -1,13 +1,11 @@
 """Check every move and aim rule of one body against a table of expected cells, costs, and sounds."""
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _bodies_helpers import NONE, PICK_UP, _bodies, _cells, _logits, _mid, _pos, _run
 
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-
-pytestmark = pytest.mark.xdist_group("passes")
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 
 START = (3, 1, 3)
 AIR = (3, 3, 3)  # Nothing below it holds a body up.
@@ -45,30 +43,26 @@ MOVES = {
 
 
 @pytest.mark.parametrize("name", MOVES)
-def test_move(chem, canonical_pass_jits, name) -> None:
+def test_move(chem, name) -> None:
     start, facing, logits, end, rocks, other, dead = MOVES[name]
     cells = _cells(chem)
     cells = cells.replace(material=cells.material * 0)  # Air also in the outer shell, which only the bounds protect.
     for rock in rocks:
-        cells = cells.replace(material=cells.material.at[rock].set(_mid(chem, "rock")))
+        cells.material[rock] = _mid(chem, "rock")
     bodies = _bodies([start, other or (6, 1, 6)], facing=[facing, 0], alive=[True, bool(other) and not dead])
-    after, bodies, cost = _run(
-        cells, bodies, _logits([logits, {}], [NONE, NONE]), chem, runner=canonical_pass_jits["apply_actions"]
-    )
+    after, bodies, cost = _run(cells, bodies, _logits([logits, {}], [NONE, NONE]), chem)
     cfg, moved = BodyConfig(), end != start
     assert _pos(bodies, 0) == end
     assert float(cost[0]) == pytest.approx(cfg.life_cost + cfg.move_cost * moved)
     sound = np.zeros(after.sound.shape, np.float32)
     sound[tuple(v // 2 for v in end)] = cfg.passive_move_sound * moved
-    np.testing.assert_allclose(np.asarray(after.sound, np.float32), sound, rtol=0.01)
+    np.testing.assert_allclose(after.sound.float(), sound, rtol=0.01)
 
 
 @pytest.mark.parametrize(("turn", "facing"), [(1.0, 1), (0.3, 0), (-0.3, 0), (-1.0, 3)])
-def test_turn(chem, canonical_pass_jits, turn, facing) -> None:
+def test_turn(chem, turn, facing) -> None:
     bodies = _bodies([START])
-    _, bodies, cost = _run(
-        _cells(chem), bodies, _logits([{"turn": turn}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
-    )
+    _, bodies, cost = _run(_cells(chem), bodies, _logits([{"turn": turn}], [NONE]), chem)
     cfg = BodyConfig()
     assert int(bodies.facing[0]) == facing
     assert float(cost[0]) == pytest.approx(cfg.life_cost + cfg.turn_cost * (facing != 0))
@@ -89,13 +83,13 @@ def test_turn(chem, canonical_pass_jits, turn, facing) -> None:
         (1.0, -0.2, (0, 1, 0)),
     ],
 )
-def test_aim(chem, canonical_pass_jits, pitch, yaw, aim) -> None:
+def test_aim(chem, pitch, yaw, aim) -> None:
     """A body with fruit on all sides picks up only the fruit that it aims at."""
     pos = (3, 2, 3)
     around = np.stack(np.meshgrid(*[np.arange(-1, 2)] * 3), axis=-1).reshape(-1, 3) + pos
     cells = _cells(chem, {tuple(map(int, cell)): "fruit" for cell in around if tuple(cell) != pos})
     logits = _logits([{"aim_pitch": pitch, "aim_yaw": yaw}], [PICK_UP])
-    after, bodies, _ = _run(cells, _bodies([pos]), logits, chem, runner=canonical_pass_jits["apply_actions"])
+    after, bodies, _ = _run(cells, _bodies([pos]), logits, chem)
     changed = np.argwhere(np.asarray(after.material != cells.material))
     assert changed.tolist() == [[p + a for p, a in zip(pos, aim, strict=True)]]
-    assert bool(jnp.all(bodies.inv_has))
+    assert bool(torch.all(bodies.inv_has))

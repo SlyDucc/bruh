@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, NamedTuple
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
-from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, compute_grounded
-from evolutionary_neural_networks.matter.sandbox import PASS_NAMES, Scene, apply_edit, empty_bodies
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies, BodyConfig, compute_grounded
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config, FluidCells, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASSES, pass_rates_for_ticks
+from evolutionary_neural_networks.tensors import as_numpy, updated
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, check_int
 from evolutionary_neural_networks.viewer.sandbox.body_slots import place_body, resize_bodies
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
+from evolutionary_neural_networks.viewer.sandbox.scene_io import PASS_NAMES, Scene, apply_edit, empty_bodies
 from evolutionary_neural_networks.viewer.sandbox.settings import (
     DEFAULT_CAPACITY_FLOOR,
     DEFAULT_PHYSICS_TICKS,
@@ -20,10 +26,6 @@ from evolutionary_neural_networks.viewer.sandbox.settings import (
     SandboxSimConfig,
 )
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
-from sim.cells import Cells, Config, FluidCells, initial_cells
-from sim.chemistry import Chemistry, compile_catalog
-from sim.fluids.flow import enable_flow
-from sim.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 
 class SlotBrain(NamedTuple):
@@ -42,13 +44,13 @@ class SandboxState:
     """
 
     def __init__(self, config: SandboxSimConfig, *, chem: Chemistry | None = None):
-        """Build the preset or empty initial scene. No compile."""
+        """Build the preset or empty initial scene."""
         saved = None if config.genome_path is None else load_saved_genome(config.genome_path)
         saved_flow = None if saved is None else saved.fluid_flow
         self._config = config
         self._fluid_flow = bool(saved_flow if config.fluid_flow is None else config.fluid_flow)
-        self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
-        self._body_cfg = BodyConfig() if saved is None else saved.body
+        self._chem = chem if chem is not None else compile_catalog()
+        self._base_body = BodyConfig() if saved is None else saved.body
         self._loaded_genome = None if saved is None else saved.genome
         self._loaded_cfg = None if saved is None else saved.brain
         self._grid = Config(config.size_x, config.size_y, config.size_z)
@@ -115,7 +117,7 @@ class SandboxState:
         return self._tick
 
     @property
-    def rng_key(self) -> jax.Array:
+    def rng_key(self) -> torch.Tensor:
         return self._rng_key
 
     @property
@@ -131,7 +133,7 @@ class SandboxState:
         return self._pass_rates
 
     @property
-    def last_reward(self) -> jax.Array:
+    def last_reward(self) -> torch.Tensor:
         """The reward of each slot from the last step, shape `(capacity,)`."""
         return self._last_reward
 
@@ -235,7 +237,7 @@ class SandboxState:
     def _check_agent_kinds(self, scene: Scene) -> None:
         """Refuse a scene with a living agent that this sandbox cannot build, before it replaces the world."""
         known = self.agent_kinds()
-        alive = np.asarray(scene.bodies.alive, dtype=bool)[: self._capacity]
+        alive = as_numpy(scene.bodies.alive, dtype=bool)[: self._capacity]
         for kind, living in zip(scene.agent_kinds or (), alive, strict=False):
             if living and kind == "genome" and not self.has_genome:
                 raise ValueError("the scene has a genome agent: start the sandbox with a genome to open it")
@@ -243,7 +245,7 @@ class SandboxState:
                 raise ValueError(f"unknown agent kind in the scene: {kind!r}")
 
     def _apply_scene(self, scene: Scene, preset: str | None = None, *, imported: bool = False) -> None:
-        bodies = resize_bodies(scene.bodies, self._capacity, self._body_cfg.inventory_size)
+        bodies = resize_bodies(scene.bodies, self._capacity, self._base_body.inventory_size)
         seed, tick, step = int(scene.seed), int(scene.tick), int(scene.step)
         enabled = [bool(v) for v in (scene.pass_enabled or ())]
         rates = [int(v) for v in (scene.pass_rates or ())]
@@ -254,21 +256,23 @@ class SandboxState:
         if imported:
             self._fluid_flow = isinstance(scene.cells, FluidCells)
         self._cells, self._bodies = self._prepare_cells(scene.cells), bodies
+        self._body_cfg = replace(self._base_body, inventory_size=bodies.inv_has.shape[1])
         self._seed, self._tick, self._step = seed, tick, step
         self._pass_enabled = tuple((enabled + [True] * size)[:size])
         self._pass_rates = tuple((rates + [1] * size)[:size])
         if 1 <= ticks <= MAX_PHYSICS_TICKS:
             self._physics_ticks = ticks
         self._scene_gen += 1
-        self._rng_key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(seed)
+        self._rng_key = scene.rng_key if scene.rng_key is not None else rng.key(seed)
         self._reset_slots([kind or None for kind in (scene.agent_kinds or ())])
         self._preset = preset if preset is not None else scene.preset
 
     def _apply_empty(self, seed: int) -> None:
         self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
+        self._body_cfg = self._base_body
         self._bodies = empty_bodies(self._capacity, self._body_cfg)
         self._seed, self._tick, self._step = seed, 0, 0
-        self._rng_key = jax.random.PRNGKey(seed)
+        self._rng_key = rng.key(seed)
         self._reset_slots()
         self._scene_gen += 1
 
@@ -302,7 +306,7 @@ class SandboxState:
 
     def spawn_agent(self, kind: str, pos: tuple[int, int, int], facing: int, slot: int | None = None) -> None:
         """Put a new agent in `slot`, or in the first free slot."""
-        alive = np.asarray(self._bodies.alive, dtype=bool)
+        alive = as_numpy(self._bodies.alive, dtype=bool)
         if slot is not None:
             check_int(slot, 0, self._capacity - 1, "slot")
             if alive[slot]:
@@ -319,10 +323,10 @@ class SandboxState:
 
     def remove_agent(self, slot: int) -> None:
         check_int(slot, 0, self._capacity - 1, "slot")
-        self._set_slot(self._bodies.replace(alive=self._bodies.alive.at[slot].set(False)), slot, None, None)
+        self._set_slot(self._bodies.replace(alive=updated(self._bodies.alive, slot, False)), slot, None, None)
 
     def clear_agents(self) -> None:
-        self._bodies = self._bodies.replace(alive=jnp.zeros((self._capacity,), dtype=bool))
+        self._bodies = self._bodies.replace(alive=torch.zeros_like(self._bodies.alive))
         self._reset_slots()
 
     def living_brains(self, alive: np.ndarray) -> dict[int, SlotBrain]:
@@ -346,7 +350,7 @@ class SandboxState:
         return make_sandbox_agent(kind, self._loaded_genome, self._loaded_cfg, self._body_cfg.vision_rays)
 
     def _new_carry(self, brain):
-        next_key, key = jax.random.split(self._rng_key)
+        next_key, key = rng.split(self._rng_key)
         carry = brain.initialize_carry(key, None)
         self._rng_key = next_key
         return carry
@@ -355,11 +359,11 @@ class SandboxState:
         """Reset all agent state outside the bodies when clearing or loading a scene."""
         self._kinds = ((kinds or []) + [None] * self._capacity)[: self._capacity]
         self._brains.clear()
-        self._last_reward = jnp.zeros((self._capacity,), jnp.float32)
+        self._last_reward = torch.zeros_like(self._bodies.energy)
 
     def _set_slot(self, bodies: Bodies, slot: int, kind: str | None, entry: tuple | None) -> None:
         """Start a fresh reward history whenever a slot changes occupants."""
-        self._bodies, self._last_reward = bodies, self._last_reward.at[slot].set(0)
+        self._bodies, self._last_reward = bodies, updated(self._last_reward, slot, 0)
         self._kinds[slot] = kind
         self._changed_slots.add(slot)
         if entry is None:
@@ -383,7 +387,7 @@ class SandboxState:
             raise ValueError("unexpected number of body slots")
         self._bodies = bodies
 
-    def finish_physics(self, cells: Cells, ticks: int, next_key: jax.Array) -> None:
+    def finish_physics(self, cells: Cells, ticks: int, next_key: torch.Tensor) -> None:
         """Commit `ticks` physics ticks and the random key for the next step."""
         self._cells = cells
         self._tick += ticks
@@ -393,8 +397,8 @@ class SandboxState:
         self,
         cells: Cells,
         ticks: int,
-        next_key: jax.Array,
-        settled: tuple[Bodies, jax.Array] | None = None,
+        next_key: torch.Tensor,
+        settled: tuple[Bodies, torch.Tensor] | None = None,
     ) -> None:
         """Commit one agent step. `settled` holds the bodies and rewards `(capacity,)`, or None without agents.
 
@@ -406,7 +410,7 @@ class SandboxState:
                 raise ValueError("reward count must match body slots")
             self.store_bodies(bodies)
             for slot in self._changed_slots:
-                rewards = rewards.at[slot].set(0)
+                rewards = updated(rewards, slot, 0)
             self._last_reward = rewards
         self.finish_physics(cells, ticks, next_key)
         self._step += 1

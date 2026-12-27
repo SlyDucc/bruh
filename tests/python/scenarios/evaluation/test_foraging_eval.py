@@ -1,4 +1,4 @@
-"""Check Stage 1 foraging world alignment, spawn selection, baselines, and scoring without compiling physics."""
+"""Check Stage 1 foraging world alignment, spawn selection, baselines, and scoring on scripted inputs."""
 
 from __future__ import annotations
 
@@ -6,107 +6,105 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.environments import EnvironmentMix, spawn
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.environments import registry as environment_registry
 from evolutionary_neural_networks.scenarios.evaluation import foraging
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, slot_order
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult, run_stage_loop
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 
-SEED_PAIRS = [(10, 1), (20, 2)]
+SEED_PAIRS = [(10, torch.tensor(1)), (20, torch.tensor(2))]
 
 
 class _NoStats:
-    """A rollout or evaluator stand-in that reports no compile time and no steps."""
+    """A rollout or evaluator stand-in that reports no steps."""
 
     def take_stats(self):
-        return {"compile_s": 0.0, "steps_run": 0, "steps_planned": 0}
+        return {"steps_run": 0, "steps_planned": 0}
 
 
 @pytest.fixture
-def evaluator(monkeypatch):
+def evaluator(monkeypatch, chem):
+    catalog = chem
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
     launches = []
-    compiled = []
+    brains = []
 
-    def cells(name, grid, chem, seed):
-        assert chem == "chem" and name == "ecosystem"
-        return seed
+    def cells(name, grid, chem, seed, **options):
+        assert chem is catalog and name == "ecosystem"
+        return torch.tensor(seed)
 
     def spawns(world_cells, chem, count, layout, seed):
-        assert chem == "chem" and count == 2 and layout == "spread"
+        assert chem is catalog and count == 2 and layout == "spread"
         return np.full((count, 3), world_cells, dtype=np.int32)
 
     def states(world_cfg, chem, brain, cells_batch, spawn_batch, keys, groups):
-        assert world_cfg == cfg and chem == "chem"
+        assert world_cfg == cfg and chem is catalog
         np.testing.assert_array_equal(keys, cells_batch // 10)
         assert spawn_batch.shape == (len(keys), 2, 3)
         assert len(keys) * groups <= max(groups, foraging.MAX_WORLDS)
-        return np.repeat(cells_batch, groups)
+        return cells_batch.repeat_interleave(groups)
 
     class FakeRollout(_NoStats):
         def food_alive(self, brain, state, genomes):
-            if id(brain) not in compiled:
-                compiled.append(id(brain))
+            if id(brain) not in brains:
+                brains.append(id(brain))
             launches.append(len(state))
             food = np.stack([genomes + state[:, None], np.ones_like(genomes)], axis=1)
             alive = np.stack([genomes * 2, np.full_like(genomes, 3)], axis=1)
             return food.sum(axis=1), alive.sum(axis=1)
 
-    monkeypatch.setattr(foraging, "jnp", np)
     monkeypatch.setattr(environment_registry, "build_environment_cells", cells)
     monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", states)
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5)
     runner._rollout = FakeRollout()
-    return runner, launches, compiled
+    return runner, launches, brains
 
 
 @pytest.mark.parametrize(("limit", "expected"), [(3, [2, 2]), (1, [1, 1, 1, 1])])
 def test_whole_seed_batches_and_oversized_seeds_reuse_rollout(evaluator, monkeypatch, limit, expected):
-    runner, launches, compiled = evaluator
+    runner, launches, brains = evaluator
     monkeypatch.setattr(foraging, "MAX_WORLDS", limit)
     brain = object()
-    genomes = np.array([[1, 2], [3, 4]], dtype=np.float32)
+    genomes = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
     food, alive = runner.episode(brain, genomes, SEED_PAIRS)
     assert launches == expected
-    assert len(compiled) == 1
+    assert len(brains) == 1
     np.testing.assert_array_equal(food, [[[12, 13], [14, 15]], [[22, 23], [24, 25]]])
     np.testing.assert_array_equal(alive, [[[5, 7], [9, 11]], [[5, 7], [9, 11]]])
 
 
 def test_paired_evaluation_matches_single_and_reuses_rollout(evaluator):
-    runner, launches, compiled = evaluator
+    runner, launches, brains = evaluator
     brain = object()
-    plastic = np.array([[2, 4]], dtype=np.float32)
-    knockout = np.array([[0, 0]], dtype=np.float32)
+    plastic = torch.tensor([[2.0, 4.0]])
+    knockout = torch.tensor([[0.0, 0.0]])
     pair_plastic, pair_ko = runner.episode_pair_mean(brain, plastic, knockout, SEED_PAIRS)
     single_plastic = foraging._eval_mean_food(runner, brain, plastic, SEED_PAIRS)
     single_ko = foraging._eval_mean_food(runner, brain, knockout, SEED_PAIRS)
     assert pair_plastic == pytest.approx(single_plastic)
     assert pair_ko == pytest.approx(single_ko)
     assert launches == [4, 2, 2]
-    assert len(compiled) == 1
+    assert len(brains) == 1
 
 
-def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(monkeypatch):
-    chem = SimpleNamespace(names=["air", "soil", "fire", "water"])
-    material = np.zeros((5, 5, 5), dtype=np.uint8)
-    material[:, 1, :] = 1  # soil floor
-    material[1, 1, 1] = 2  # fire floor: unsafe
-    material[2, 1, 2] = 3  # water floor: unsafe
-    material[3, 2, 3] = 2  # fire in cell: unsafe
-    monkeypatch.setattr(spawn, "is_passable", lambda mat, _c: (mat == 0) | (mat == 2) | (mat == 3))
-    spots = foraging.spawn_pos(SimpleNamespace(material=material), chem, count=3)
-    assert spots.shape == (3, 3)
-    for x, y, z in spots:
-        assert 1 <= x <= 3 and y == 2 and 1 <= z <= 3
-        assert material[x, y, z] == 0 and material[x, y - 1, z] == 1
-    with pytest.raises(ValueError, match="only 6 spawn cells"):
-        foraging.spawn_pos(SimpleNamespace(material=material), chem, count=7)
+def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(chem):
+    cells = initial_cells(Config(6, 6, 6), chem)
+    cells.material[1:-1, 1, 1:-1] = chem.names.index("soil")
+    cells.material[1, 1, 1] = chem.names.index("fire")
+    cells.material[2, 1, 2] = chem.names.index("water")
+    cells.material[3, 2, 3] = chem.names.index("fire")
+    cells.material[4, 2, 4] = chem.names.index("water")
+    spots = foraging.spawn_pos(cells, chem, count=12)
+    expected = [(x, 2, z) for x in range(1, 5) for z in range(1, 5) if x != z]
+    np.testing.assert_array_equal(spots, expected)
+    with pytest.raises(ValueError, match="only 12 spawn cells"):
+        foraging.spawn_pos(cells, chem, count=13)
 
 
 def test_reactive_baseline_receives_one_group_of_agent_parameters():
@@ -160,40 +158,40 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
 
 
-def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch):
+def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch, chem):
     """World seed `s` uses `names[s % len(names)]`, and the spawn layout and seed pass through (ADR 0024)."""
     built, spawned = [], []
 
-    def cells(name, grid, chem, seed):
+    def cells(name, grid, chem, seed, **options):
         built.append((name, seed))
-        return np.full((2, 2), seed)
+        return torch.full((2, 2), seed)
 
     def spawns(world_cells, chem, count, layout, seed):
         spawned.append((layout, seed))
         return np.zeros((count, 3), np.int32)
 
-    monkeypatch.setattr(foraging, "jnp", np)
     monkeypatch.setattr(environment_registry, "build_environment_cells", cells)
     monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[3])
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
     worlds = EnvironmentMix(names=("wetland", "arid"))
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5, worlds=worlds, spawn="cluster")
-    runner._seed_worlds([(4, 1), (7, 2)], object(), 1)
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5, worlds=worlds, spawn="cluster")
+    runner._seed_worlds([(4, torch.tensor(1)), (7, torch.tensor(2))], object(), 1)
     assert built == [("wetland", 4), ("arid", 7)]
     assert spawned == [("cluster", 4), ("cluster", 7)]
 
 
-def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
+def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch, chem):
     """Agent slot `k` of seed `i` starts at spawn cell `slot_orders[i][k]` (ADR 0026 rule 3)."""
     cells = np.arange(9).reshape(3, 3)
-    monkeypatch.setattr(foraging, "jnp", np)
-    monkeypatch.setattr(environment_registry, "build_environment_cells", lambda name, grid, chem, seed: np.zeros(1))
+    monkeypatch.setattr(
+        environment_registry, "build_environment_cells", lambda name, grid, chem, seed, **options: torch.zeros(1)
+    )
     monkeypatch.setattr(foraging, "spawn_pos", lambda world_cells, chem, count, layout, seed: cells + 100 * seed)
     monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[4])
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=3, physics_ticks=1)
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
-    plain = runner._seed_worlds([(1, 0), (2, 0)], object(), 1)
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5)
+    plain = runner._seed_worlds([(1, torch.tensor(0)), (2, torch.tensor(0))], object(), 1)
     np.testing.assert_array_equal(plain, [cells + 100, cells + 200])
     monkeypatch.setattr(foraging, "MAX_WORLDS", 1)
     batches = []
@@ -203,7 +201,9 @@ def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
         return states[:, :, 0], states[:, :, 1]
 
     monkeypatch.setattr(runner, "_food_alive", score)
-    runner.episode(object(), np.zeros((1, 3)), [(1, 0), (2, 0)], slot_orders=[[2, 0, 1], [1, 2, 0]])
+    runner.episode(
+        object(), torch.zeros((1, 3)), [(1, torch.tensor(0)), (2, torch.tensor(0))], slot_orders=[[2, 0, 1], [1, 2, 0]]
+    )
     assert len(batches) == 2
     mixed = np.concatenate(batches)
     np.testing.assert_array_equal(mixed, [(cells + 100)[[2, 0, 1]], (cells + 200)[[1, 2, 0]]])
@@ -230,19 +230,19 @@ def _train_ctx(selection: str):
 
 def test_default_train_step_keeps_index_placement_and_raw_fitness():
     ctx = _train_ctx("generation")
-    genomes = np.arange(8, dtype=np.float32) * 10
+    genomes = torch.arange(8, dtype=torch.float32) * 10
     fitness, row = foraging.train_step(ctx, 5, genomes)
     placed, seeds, kwargs = ctx.evaluator.calls[0]
     np.testing.assert_array_equal(placed, genomes.reshape(2, 4))
     assert seeds == [13, 14] and kwargs == {}
     np.testing.assert_allclose(fitness, genomes + 500 + 0.5)
     assert row["fitness_best"] == pytest.approx(570.5)
-    assert row["train_steps_frac"] == 1.0 and row["train_compile_s"] == 0.0 and row["train_s"] >= 0.0
+    assert row["train_steps_frac"] == 1.0 and row["train_s"] >= 0.0
 
 
 def test_memory_train_step_places_at_random_and_returns_rank_scores_in_population_order():
     ctx = _train_ctx("memory")
-    genomes = np.arange(8, dtype=np.float32) * 10
+    genomes = torch.arange(8, dtype=torch.float32) * 10
     fitness, row = foraging.train_step(ctx, 5, genomes)
     placed, seeds, kwargs = ctx.evaluator.calls[0]
     order = population_order(3, 5, 8)
@@ -251,7 +251,7 @@ def test_memory_train_step_places_at_random_and_returns_rank_scores_in_populatio
     np.testing.assert_array_equal(kwargs["slot_orders"], [slot_order(3, 5, 13, 4), slot_order(3, 5, 14, 4)])
     np.testing.assert_allclose(fitness, np.arange(8) / 7)
     default_row = foraging.train_step(_train_ctx("generation"), 5, genomes)[1]
-    timing_keys = ("train_s", "train_compile_s", "train_steps_frac")
+    timing_keys = ("train_s", "train_steps_frac")
     assert {k: v for k, v in row.items() if k not in timing_keys} == pytest.approx(
         {k: v for k, v in default_row.items() if k not in timing_keys}
     )
@@ -333,7 +333,7 @@ def test_evaluate_best_defaults_skip_knockout_and_defer_holdout(monkeypatch):
     assert outcome.payload == (7.0, None) and outcome.key == (7.0,)
     assert outcome.checkpoint_meta["controls_measured"] == ["plastic"]
     assert "eval_food_knockout" not in outcome.checkpoint_meta
-    assert set(outcome.timings) == {"validation_s", "validation_compile_s", "validation_steps_frac"}
+    assert set(outcome.timings) == {"validation_s", "validation_steps_frac"}
 
 
 def test_evaluate_best_with_knockout_without_holdout_keeps_both_arms(monkeypatch):
@@ -344,7 +344,7 @@ def test_evaluate_best_with_knockout_without_holdout_keeps_both_arms(monkeypatch
     assert outcome.row_updates == {"eval_food_plastic": 7.0, "eval_food_knockout": 3.0}
     assert outcome.payload == (7.0, 3.0) and outcome.key == (7.0,)
     assert outcome.checkpoint_meta["controls_measured"] == ["plastic", "learning_off"]
-    assert set(outcome.timings) == {"validation_s", "validation_compile_s", "validation_steps_frac"}
+    assert set(outcome.timings) == {"validation_s", "validation_steps_frac"}
 
 
 @pytest.mark.parametrize("holdout_food", [0.0, 500.0])
@@ -358,7 +358,7 @@ def test_holdout_score_is_reported_and_never_decides_the_checkpoint(monkeypatch,
     assert outcome.row_updates["holdout_food_knockout"] == holdout_food / 2
     assert outcome.checkpoint_meta["holdout_food_plastic"] == holdout_food
     assert outcome.payload == (7.0, 3.0, holdout_food, holdout_food / 2)
-    assert {"validation_s", "holdout_s", "holdout_compile_s", "holdout_steps_frac"} <= set(outcome.timings)
+    assert {"validation_s", "holdout_s", "holdout_steps_frac"} <= set(outcome.timings)
 
 
 def test_build_summary_reports_unverified_pass_when_knockout_skipped():
@@ -478,7 +478,11 @@ def _saved_checkpoints(monkeypatch, holdout, *, holdout_seeds: int = 2, holdout_
         ),
         brain_cfg=matter_brain_config(),
         mutate_fn=lambda key, genome, std: {**genome, "tag": genome["tag"] + 10.0},
-        genomes={"tag": np.arange(4, dtype=np.float32), "node_mask": np.ones((4, 2)), "conn_mask": np.ones((4, 2, 3))},
+        genomes={
+            "tag": torch.arange(4, dtype=torch.float32),
+            "node_mask": torch.ones((4, 2)),
+            "conn_mask": torch.ones((4, 2, 3)),
+        },
         writer=writer,
         started=0.0,
         train_step=lambda gen, genomes: (np.asarray(scores[gen], np.float32), {}),
@@ -522,14 +526,14 @@ def test_streamed_pairs_keep_seeds_whole_and_weight_short_tail(evaluator, monkey
     runner, launches, _ = evaluator
     brain = object()
     seeds = [(10 * i, i) for i in range(1, 6)]
-    plastic = np.array([[2, 4], [3, 7]], dtype=np.float32)
-    knockout = np.zeros_like(plastic)
+    plastic = torch.tensor([[2.0, 4.0], [3.0, 7.0]])
+    knockout = torch.zeros_like(plastic)
     builds = []
 
     def states(pairs, selected_brain, groups, slot_orders=None):
         assert selected_brain is brain and groups == 2
         builds.append(list(pairs))
-        return np.array([key**2 + group for _, key in pairs for group in range(groups)])
+        return torch.tensor([key**2 + group for _, key in pairs for group in range(groups)])
 
     monkeypatch.setattr(runner, "_seed_worlds", states)
     expected = tuple(foraging._eval_mean_food(runner, brain, g, seeds) for g in (plastic, knockout))
@@ -548,24 +552,24 @@ def test_gpu_prefetch_reuses_only_matching_terrain_across_validation(evaluator, 
         seed=9998, seeds=2, gens=2, pop=4, agents_per_world=2, survival_weight=0.5, steps=5, selection="memory"
     )
     ctx = SimpleNamespace(args=args, evaluator=runner, groups=2, brain=object())
-    genomes = np.arange(4, dtype=np.float32)
+    genomes = torch.arange(4, dtype=torch.float32)
     built, seen = [], []
 
     def terrain(seeds):
         built.append(seeds)
-        return np.array(seeds), [np.array([[0, 0, 0], [1, 1, 1]]) for _ in seeds]
+        return torch.tensor(seeds), [np.array([[0, 0, 0], [1, 1, 1]]) for _ in seeds]
 
     def states(cfg, chem, brain, cells, spawns, keys, groups):
         seen.append((cells.tolist(), spawns[:, :, 0].tolist(), keys.tolist()))
-        return np.repeat(cells, groups)
+        return cells.repeat_interleave(groups)
 
-    monkeypatch.setattr(foraging.jax, "default_backend", lambda: "gpu")
-    monkeypatch.setattr(foraging, "train_keys", lambda seed, gen, count: [gen, gen + 1])
+    monkeypatch.setattr(foraging, "_prefetch_enabled", lambda: True)
+    monkeypatch.setattr(foraging, "train_keys", lambda seed, gen, count: [torch.tensor(gen), torch.tensor(gen + 1)])
     monkeypatch.setattr(foraging, "build_batched_states", states)
     monkeypatch.setattr(runner, "_terrain", terrain)
     foraging.train_step(ctx, 0, genomes)
     assert sorted(built) == [(0, 1), (9998, 9999)]
-    runner.episode(ctx.brain, genomes.reshape(2, 2), [(10000, 42)])
+    runner.episode(ctx.brain, genomes.reshape(2, 2), [(10000, torch.tensor(42))])
     foraging.train_step(ctx, 1, genomes)
     assert built[-1] == (10000,) and len(built) == 3
     assert launches == [4, 2, 4]
@@ -588,7 +592,7 @@ def test_prefetched_terrain_error_reaches_the_requesting_batch(evaluator, monkey
 def test_gpu_prefetch_stays_one_batch_ahead_through_short_tail(evaluator, monkeypatch):
     runner, launches, _ = evaluator
     monkeypatch.setattr(foraging, "MAX_WORLDS", 4)
-    monkeypatch.setattr(foraging.jax, "default_backend", lambda: "gpu")
+    monkeypatch.setattr(foraging, "_prefetch_enabled", lambda: True)
     terrain = runner._terrain
     built = []
 
@@ -597,8 +601,8 @@ def test_gpu_prefetch_stays_one_batch_ahead_through_short_tail(evaluator, monkey
         return terrain(seeds)
 
     monkeypatch.setattr(runner, "_terrain", record)
-    pairs = [(10 * i, i) for i in range(1, 6)]
-    genomes = np.array([[1, 2], [3, 4]], dtype=np.float32)
+    pairs = [(10 * i, torch.tensor(i)) for i in range(1, 6)]
+    genomes = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
     food, _ = runner.episode(object(), genomes, pairs)
     assert launches == [4, 4, 2]
     assert built == [(10, 20), (30, 40), (50,)]

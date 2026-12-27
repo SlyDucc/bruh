@@ -6,6 +6,7 @@ import json
 
 import numpy as np
 import pytest
+import torch
 from _sandbox_core_helpers import (
     BODIES_FIELDS,
     CELLS_FIELDS,
@@ -19,14 +20,15 @@ from _sandbox_core_helpers import (
     _step_scene_canonical,
 )
 
-from evolutionary_neural_networks.matter import sandbox
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import updated
+from evolutionary_neural_networks.viewer.sandbox import scene_io as sandbox
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene, save_scene, step_scene_ticks
 
 pytestmark = pytest.mark.xdist_group("passes")
 
 
-def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, canonical_pass_jits, tmp_path) -> None:
+def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp_path) -> None:
     """Save/load bit-identical; 2-tick replay deterministic; production 0-tick unchanged.
     Every Cells/Bodies field (bfloat16 bits), seed, tick, step, physics_ticks, rng_key, pass arrays, agent_kinds, and
     preset survive. Replay steps both 2 ticks via `_step_scene_canonical`."""
@@ -67,21 +69,20 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, can
     assert loaded_bare.rng_key is None and loaded_bare.preset is None
     _assert_scene_equal(bare, loaded_bare)
 
-    stepped = _step_scene_canonical(scene, canonical_pass_jits, 2)
-    replayed = _step_scene_canonical(loaded, canonical_pass_jits, 2)
+    stepped = _step_scene_canonical(scene, chem, 2)
+    replayed = _step_scene_canonical(loaded, chem, 2)
     _assert_scene_equal(stepped, replayed)
     prod = step_scene_ticks(scene, chem, 0)
     _assert_scene_equal(scene, prod)  # tick, step, bodies, and cells unchanged at 0 ticks
-    before_temp = np.asarray(scene.cells.temp).view(np.uint16)
-    after_temp = np.asarray(stepped.cells.temp).view(np.uint16)
-    assert not np.array_equal(before_temp, after_temp)
+    before_temp = scene.cells.temp.view(torch.uint16)
+    after_temp = stepped.cells.temp.view(torch.uint16)
+    assert not torch.equal(before_temp, after_temp)
 
 
-@pytest.mark.slow
-def test_step_scene_ticks_matches_canonical_two_ticks(chem: Chemistry, canonical_pass_jits) -> None:
-    """Production 2-tick `step_scene_ticks` matches `_step_scene_canonical` bit for bit (slow)."""
+def test_step_scene_ticks_matches_canonical_two_ticks(chem: Chemistry) -> None:
+    """Production 2-tick `step_scene_ticks` matches `_step_scene_canonical` bit for bit."""
     scene = _mixed_scene(chem)
-    _assert_scene_equal(step_scene_ticks(scene, chem, 2), _step_scene_canonical(scene, canonical_pass_jits, 2))
+    _assert_scene_equal(step_scene_ticks(scene, chem, 2), _step_scene_canonical(scene, chem, 2))
 
 
 def test_scene_load_remaps_reordered_catalog_and_rejects_missing(chem: Chemistry) -> None:
@@ -139,21 +140,38 @@ def test_survival_fields_round_trip_and_legacy_defaults(chem):
     scene = dataclasses.replace(
         scene,
         cells=scene.cells.replace(
-            dig_progress=scene.cells.dig_progress.at[5, 5, 5].set(2),
-            moisture=scene.cells.moisture.at[2, 2, 2].set(9),
+            dig_progress=updated(scene.cells.dig_progress, (5, 5, 5), 2),
+            moisture=updated(scene.cells.moisture, (2, 2, 2), 9),
         ),
-        bodies=scene.bodies.replace(oxygen=scene.bodies.oxygen.at[0].set(0.25)),
+        bodies=scene.bodies.replace(oxygen=updated(scene.bodies.oxygen, 0, 0.25)),
     )
     output = io.BytesIO()
     save_scene(output, scene, chem)
     restored = load_scene(io.BytesIO(output.getvalue()), chem)
-    np.testing.assert_array_equal(restored.cells.dig_progress, scene.cells.dig_progress)
-    np.testing.assert_array_equal(restored.cells.moisture, scene.cells.moisture)
-    np.testing.assert_array_equal(restored.bodies.oxygen, scene.bodies.oxygen)
+    assert torch.equal(restored.cells.dig_progress, scene.cells.dig_progress)
+    assert torch.equal(restored.cells.moisture, scene.cells.moisture)
+    assert torch.equal(restored.bodies.oxygen, scene.bodies.oxygen)
     old = _npz_dict(output.getvalue())
     del old["oxygen"], old["dig_progress"], old["inv_moisture"]
     legacy = io.BytesIO()
     np.savez(legacy, **old)
     loaded = load_scene(io.BytesIO(legacy.getvalue()), chem)
-    assert not np.any(loaded.cells.dig_progress) and not np.any(loaded.bodies.inv_moisture)
-    assert np.all(np.asarray(loaded.bodies.oxygen) == 1)
+    assert not loaded.cells.dig_progress.any() and not loaded.bodies.inv_moisture.any()
+    assert (loaded.bodies.oxygen == 1).all()
+
+
+def test_scene_preserves_unsigned_key_words_and_bfloat16_payload(chem):
+    scene = _mixed_scene(chem)
+    raw = scene.cells.temp.view(torch.uint16).clone()
+    raw[2, 2, 2] = 0x7FC1
+    cells = scene.cells.replace(temp=raw.view(torch.bfloat16))
+    scene = dataclasses.replace(scene, cells=cells, rng_key=torch.tensor([-1, -2147483648], dtype=torch.int32))
+    output = io.BytesIO()
+    save_scene(output, scene, chem)
+    stored = _npz_dict(output.getvalue())
+    assert stored["rng_key"].dtype == np.uint32
+    assert stored["rng_key"].tolist() == [0xFFFFFFFF, 0x80000000]
+    assert stored["temp"].dtype == np.uint16 and stored["temp"][2, 2, 2] == 0x7FC1
+    restored = load_scene(io.BytesIO(output.getvalue()), chem)
+    assert restored.rng_key.dtype == torch.int32
+    _assert_scene_equal(scene, restored)

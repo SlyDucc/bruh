@@ -1,9 +1,7 @@
-"""Check paths in living docs against the repository and installed physics package."""
+"""Check paths in living docs against the repository and source package."""
 
 import re
 from pathlib import Path
-
-import sim
 
 REPO = Path(__file__).resolve().parents[3]
 LIVING_DIRS = ("tutorials", "how-to", "reference", "explanation")
@@ -14,7 +12,6 @@ GENERATED_ROOTS = ("runs", ".venv", ".cache", ".git")
 # Ignored output folders inside tracked folders.
 GENERATED_DIRS = ("experiments/results/",)
 PACKAGE = REPO / "src" / "evolutionary_neural_networks"
-PHYSICS = Path(sim.__file__).resolve().parent
 
 
 def _living_docs() -> list[Path]:
@@ -32,6 +29,8 @@ def _is_repo_path(token: str) -> bool:
     first = token.split("/", 1)[0]
     if first in GENERATED_ROOTS or "/" not in token or token.startswith(GENERATED_DIRS):
         return False
+    if token.endswith(".py"):
+        return True
     return ((REPO / first).exists() or (PACKAGE / first).exists()) and token.endswith(PATH_SUFFIXES + ("/",))
 
 
@@ -40,11 +39,7 @@ def _missing(path: Path) -> list[str]:
     found = []
     for token in TICK_RE.findall(path.read_text(encoding="utf-8")):
         token = token.rstrip(".,;")
-        if token.startswith("sim/"):
-            missing = not (PHYSICS / token.removeprefix("sim/").split(":")[0]).exists()
-        else:
-            missing = _is_repo_path(token) and not (REPO / token).exists() and not (PACKAGE / token).exists()
-        if missing:
+        if _is_repo_path(token) and not (REPO / token).exists() and not (PACKAGE / token).exists():
             found.append(f"{path.relative_to(REPO)}: {token}")
     return found
 

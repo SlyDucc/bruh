@@ -31,7 +31,7 @@ labels: enhancement
      A reviewer runs these. Prefer a test name over a description. -->
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q tests/python/<path>::<test>   # expect: passed
+.venv/bin/python -m pytest -q tests/python/<path>::<test>   # expect: passed
 ```
 
 ## Constraints

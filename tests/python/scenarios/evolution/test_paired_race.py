@@ -154,6 +154,15 @@ def test_paired_race_fast_track_swaps_on_overwhelming_evidence():
     assert int(np.argmax(fitness)) == 1
 
 
+def test_paired_race_keeps_all_selected_challengers_ahead_of_the_rest():
+    """A race with 101 elites must give the last challenger priority over the rejected genome in slot 1."""
+    race = PairedRace(elites=101)
+    scores = np.tile(np.arange(102), (4, 1))
+    fitness, _ = race.observe(scores, np.arange(102), pop=102)
+    order = np.argsort(-fitness, kind="stable")
+    assert order[:101].tolist() == [0, *range(101, 1, -1)]
+
+
 def test_paired_race_validation():
     with pytest.raises(ValueError, match="min_swap_worlds"):
         PairedRace(elites=2, min_swap_worlds=0)

@@ -5,17 +5,17 @@ import time
 from argparse import Namespace
 from dataclasses import asdict, replace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import pytest
+import torch
 
-from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.config import config_for_genome
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity
+from evolutionary_neural_networks.brains.mutate.structure import add_connection
+from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity, checked_list_metrics
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
@@ -27,13 +27,17 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, single_grouped
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.tensors import as_numpy, tree_map, updated
 
 
 def _run(path, args):
     initial, config = stage_start(args, matter_brain_config(hidden_max=4))
     ctx = stage_context(args, GrowingBrain(config), config, initial)
     if args.resume_population is None:
-        ctx.genomes["node_mask"] = ctx.genomes["node_mask"].at[:, :4].set(1)
+        ctx.genomes["node_mask"] = updated(ctx.genomes["node_mask"], (slice(None), slice(4)), 1)
     writer = FileResultWriter(Namespace(**asdict(args), out_dir=path, no_write=False), "stage1")
     changes = []
     capacity = Capacity(args, config, changes.append)
@@ -53,7 +57,9 @@ def _run(path, args):
     return load_archive(path / "population.npz"), changes
 
 
-def test_growth_resume_and_checkpoint_layout(tmp_path):
+def test_growth_resume_and_checkpoint_layout_from_a_zero_layer_genome(tmp_path):
+    config = matter_brain_config(hidden_max=4, residual_layers=0)
+    genome = GrowingBrain(config).init(rng.key(0), None, None)
     args = RunOptions(
         pop=4,
         seed=9,
@@ -65,23 +71,57 @@ def test_growth_resume_and_checkpoint_layout(tmp_path):
         growth_patience=2,
         sparse_synapses=True,
         scale_connections=True,
+        init_genome=save_genome(tmp_path / "initial.npz", genome, config),
     )
     (whole, cfg, _), brains = _run(tmp_path / "whole", args)
-    assert [b.h_max for b in brains] == [4, 6]
+    assert [(b.h_max, b.config.residual_layers) for b in brains] == [(4, 0), (6, 2)]
     (old, old_cfg, meta), _ = _run(tmp_path / "first", replace(args, gens=2))
     assert old_cfg.hidden_max == 4 and meta["capacity_streak"] == 2
-    resume = replace(args, resume_population=tmp_path / "first" / "population.npz")
+    resume = replace(args, init_genome=None, resume_population=tmp_path / "first" / "population.npz")
     (continued, new_cfg, state), _ = _run(tmp_path / "continued", resume)
     assert cfg == new_cfg and cfg.hidden_max == 6 and state["capacity_streak"] == 0
+    assert config_for_genome(cfg, old) == old_cfg
+    assert config_for_genome(old_cfg, continued) == cfg
     assert load_genome(tmp_path / "whole" / "best_genome.npz")[1] == cfg
     assert load_genome(tmp_path / "continued" / "last_genome.npz")[1] == cfg
     for k in whole:
-        np.testing.assert_array_equal(whole[k], continued[k])
-    assert not np.any(whole["node_mask"][:, 4:6])
-    np.testing.assert_array_equal(old["w0"][::-1, 4:, : brains[0].n_in], whole["w0"][:, 6:, : brains[0].n_in])
+        assert torch.equal(whole[k], continued[k])
+    assert not whole["node_mask"][:, 4:6].any()
+    assert torch.equal(old["w0"].flip(0)[:, 4:, : brains[0].n_in], whole["w0"][:, 6:, : brains[0].n_in])
     row = json.loads((tmp_path / "continued" / "history.jsonl").read_text())
     assert row["expanded_from"] == 4 and row["hidden_capacity"] == 6
+    assert row["residual_layers"] == 2
     assert row["sparse_slots"] >= row["synapses_max"]
+
+
+def test_restart_after_growth_reproduces_inherited_and_mutated_layers(tmp_path):
+    args = RunOptions(pop=4, seed=9, gens=4, elites=1, mut_std=0.05, eval_every=1, auto_grow=True, growth_patience=1)
+    (whole, cfg, _), _ = _run(tmp_path / "whole", args)
+    (saved, before, _), _ = _run(tmp_path / "first", replace(args, gens=3))
+    resume = replace(args, resume_population=tmp_path / "first" / "population.npz")
+    (continued, after, _), _ = _run(tmp_path / "continued", resume)
+    assert cfg == before == after and cfg.residual_layers == 4
+    assert saved["layer_gate"][-1].count_nonzero() == 4
+    for name in ("layer_gate", "layer_w"):
+        assert torch.equal(continued[name][0], saved[name][-1])
+        assert all(not torch.equal(child, saved[name][-1]) for child in continued[name][1:])
+        assert torch.equal(continued[name], whole[name])
+
+
+def test_each_widening_adds_two_layers():
+    args = RunOptions(pop=2, seed=9, gens=3, elites=1, mut_std=0.05, eval_every=1, auto_grow=True, growth_patience=1)
+    config = matter_brain_config(hidden_max=3)
+    genomes = stage_context(args, GrowingBrain(config), config, None).genomes
+    changes = []
+    capacity = Capacity(args, config, changes.append)
+    for width, layers in [(3, 2), (5, 4), (8, 6)]:
+        genomes = capacity.prepare(genomes)
+        row = dict(hidden_near_cap_frac=1.0, synapses_mean=16)
+        capacity.observe(row)
+        assert (row["hidden_capacity"], row["residual_layers"]) == (width, layers)
+        assert genomes["layer_gate"].shape == (args.pop, layers)
+        assert genomes["layer_w"].shape == (args.pop, layers, width + config.n_outputs, width + config.n_outputs)
+    assert [brain.config.residual_layers for brain in changes] == [4, 6]
 
 
 def test_dip_resets_streak_and_sparse_slots_grow():
@@ -94,10 +134,91 @@ def test_dip_resets_streak_and_sparse_slots_grow():
         cap.prepare(g)
         cap.observe(dict(hidden_near_cap_frac=fraction, synapses_mean=16))
     assert cap.streak == 1
-    g["conn_mask"] = g["conn_mask"].at[1, -1, :32].set(1.0)
+    g["conn_mask"][1, -1, :32] = 1.0
     cap.prepare(g)
+    assert all(brain.config.residual_layers == 2 for brain in changes)
     assert changes[-1].slots > changes[0].slots
     assert changes[-1].slots >= int(g["conn_mask"].sum(axis=(1, 2)).max())
+
+
+def test_fixed_list_rejects_an_overfull_child_before_scoring(tmp_path):
+    args = RunOptions(pop=2, seed=9, gens=2, elites=1, mut_std=0.05, eval_every=1)
+    config = matter_brain_config(hidden_max=4, init_conns=16, synapse_slots=16, synapse_levels=7)
+    brain = GrowingBrain(config)
+    ctx = stage_context(args, brain, config, None)
+    writer = FileResultWriter(Namespace(**asdict(args), out_dir=tmp_path, no_write=False), "stage1")
+    pack = torch.vmap(brain.prepare)
+    scored = []
+
+    def score(gen, genomes):
+        scored.append(gen)
+        return as_numpy(pack(genomes)["syn"]["on"].sum(axis=1)), {}
+
+    with pytest.raises(ValueError, match=r"active synapses \(17\) exceed GROW_SYNAPSE_SLOTS \(16\)"):
+        run_stage_loop(
+            args=args,
+            brain_cfg=config,
+            genomes=ctx.genomes,
+            writer=writer,
+            started=time.perf_counter(),
+            train_step=score,
+            mutate_fn=lambda key, genome, std: add_connection(key, genome, 1.0),
+            evaluate_best=lambda gen, *_: CheckpointOutcome({}, (gen,), None, {"gen": gen}),
+            format_row=str,
+            h_max=config.hidden_max,
+        )
+    assert scored == [0]
+    assert json.loads((tmp_path / "history.jsonl").read_text())["synapses_max"] == 16
+    assert load_genome(tmp_path / "best_genome.npz")[1] == config
+    assert not (tmp_path / "population.npz").exists()
+
+
+def _masked_output_genome(brain):
+    genome = brain.init(rng.key(0), None, None)
+    genome["node_mask"][-1] = 0
+    genome["conn_mask"].zero_()
+    genome["conn_mask"][-2, :16] = 1
+    genome["conn_mask"][-1, 0] = 1
+    return genome
+
+
+def test_sparse_list_grows_to_fit_a_masked_output():
+    config = matter_brain_config(hidden_max=4)
+    genome = _masked_output_genome(GrowingBrain(config))
+    genomes = tree_map(lambda x: x[None], genome)
+    args = RunOptions(pop=1, seed=9, gens=1, elites=1, mut_std=0.05, eval_every=1, sparse_synapses=True)
+    changes = []
+    Capacity(args, config, changes.append).prepare(genomes)
+    brain = changes[0]
+    assert brain.slots == 32
+    assert int(brain.prepare(genome)["syn"]["on"].sum()) == 17
+    assert int(torch.vmap(brain.prepare)(genomes)["syn"]["on"].sum()) == 17
+
+
+def test_fixed_list_counts_links_to_a_masked_output_in_a_warm_start(tmp_path):
+    config = matter_brain_config(hidden_max=4, synapse_slots=16, synapse_levels=7)
+    brain = GrowingBrain(config)
+    genome = _masked_output_genome(brain)
+    path = save_genome(tmp_path / "initial.npz", genome, config)
+    args = RunOptions(pop=1, seed=9, gens=1, elites=1, mut_std=0.05, eval_every=1, init_genome=path)
+    error = r"active synapses \(17\) exceed GROW_SYNAPSE_SLOTS \(16\)"
+    with pytest.raises(ValueError, match=error):
+        brain.prepare(genome)
+    with pytest.raises(ValueError, match=error):
+        _run(tmp_path / "warm", args)
+
+
+def test_fixed_list_counts_one_connection_beyond_float32_precision():
+    slots = 2**24
+    config = matter_brain_config(hidden_max=4096, synapse_slots=slots, synapse_levels=7)
+    brain = GrowingBrain(config)
+    links = torch.zeros((1, brain.m, brain.n_nodes), dtype=torch.bool)
+    links.flatten()[: slots + 1] = True
+    genomes = {"node_mask": torch.ones((1, brain.m), dtype=torch.bool), "conn_mask": links}
+    with pytest.raises(ValueError, match=r"active synapses \(16777217\) exceed GROW_SYNAPSE_SLOTS \(16777216\)"):
+        checked_list_metrics(genomes, brain.h_max, brain.n_out, slots)
+    metrics = checked_list_metrics(genomes, brain.h_max, brain.n_out, slots + 1)
+    assert metrics["synapses_max"] == slots + 1
 
 
 def test_rollout_runs_after_sparse_slots_grow_at_the_same_width():
@@ -105,13 +226,13 @@ def test_rollout_runs_after_sparse_slots_grow_at_the_same_width():
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1, physics_ticks=1)
     config = matter_brain_config(hidden_max=4)
     cells, spawn = build_stage2_cells(cfg.grid, chem, 3, 1)
-    batch = jax.tree.map(lambda x: x[None], cells)
-    key = jax.random.PRNGKey(0)
+    batch = tree_map(lambda x: x[None], cells)
+    key = rng.key(0)
     genome = GrowingBrain(config).init(key, None, None)
-    plan = [jnp.asarray(x)[None] for x in schedule(3, 2, 4)]
+    plan = [torch.as_tensor(x)[None] for x in schedule(3, 2, 4)]
     for slots in (16, 32):
         brain = GrowingBrain(config, float_slots=slots)
-        states = build_batched_states(cfg, chem, brain, batch, jnp.asarray(spawn)[None], key[None], 1)
+        states = build_batched_states(cfg, chem, brain, batch, torch.as_tensor(spawn)[None], key[None], 1)
         assert states.brain_carry["w"].shape[-1] == slots
         packed = single_grouped(brain.prepare(genome), 1, 1)
         choices, alive = make_rollout(chem, brain, cfg, 4)(states, packed, *plan)

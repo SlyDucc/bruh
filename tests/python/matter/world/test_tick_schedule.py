@@ -1,125 +1,111 @@
-"""Check which passes run on which tick, and with which phase and key, on every path through `run_ticks`."""
+"""Check native pass schedules against visible changes in motion, age, odor and dig progress."""
 
-import jax
-import jax.numpy as jnp
-import numpy as np
 import pytest
+import torch
+from _schedule_helpers import _assert_same_tree
 
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.signals.fields import fields_pass
-from evolutionary_neural_networks.matter.step import (
-    DEFAULT_PASS_RATES,
-    movement_passes,
-    pass_rates_for_ticks,
-    run_ticks,
-)
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, run_ticks
 
 pytestmark = pytest.mark.xdist_group("passes")
 
-KEY = jax.random.PRNGKey(5)
-RATES = (1, 2, 3, 1)
+GRID = Config(8, 8, 8)
 
 
-def _probe(index: int):
-    """Return a pass that logs its phase in `charge` and one key byte in `burn`, in run order."""
-
-    def log(cells, chem, key, phase):
-        run = cells.age[index, 0, 0].astype(jnp.int32)
-        at = (index, run // 8, run % 8)
-        return cells.replace(
-            age=cells.age.at[index, 0, 0].add(1),
-            charge=cells.charge.at[at].set(jnp.asarray(phase, jnp.int8)),
-            burn=cells.burn.at[at].set(jax.random.bits(key, (), jnp.uint8)),
-        )
-
-    return log
+def _int32(value):
+    return (value + (1 << 31)) % (1 << 32) - (1 << 31)
 
 
-PROBES = tuple(_probe(index) for index in range(len(RATES)))
+@pytest.mark.parametrize(
+    ("start", "ticks", "rate_tick"),
+    [(0, 5, None), (1, 4, None), (7, 15, None), (3, 14, 4), (2**31 - 1, 3, None), (71, 8, 2**31 - 3)],
+)
+def test_every_pass_follows_its_clock(chem, start, ticks, rate_tick) -> None:
+    cells = initial_cells(GRID, chem)
+    cells.odor.fill_(1)
+    cells.material[2:6, 4:6, 2:6] = chem.names.index("water")
+    key = rng.key(5)
+    passes = ("move", "fields", "life")
+    out = run_ticks(cells, chem, key, start, ticks, passes, (1, 2, 3), rate_tick)
+    schedule = [_int32((start if rate_tick is None else rate_tick) + i) for i in range(ticks)]
+    assert (out.age == sum(t % 3 == 0 for t in schedule)).all()
+    decay = run_ticks(cells, chem, key, start, sum(t % 2 == 0 for t in schedule), ("fields",))
+    assert torch.equal(out.odor, decay.odor)
+    # The rate clock cannot change the phase or random stream of a pass that runs on every tick.
+    moving = cells
+    for offset in range(ticks):
+        moving = run_ticks(moving, chem, key, _int32(start + offset), 1, ("move",))
+    assert torch.equal(out.material, moving.material)
 
 
-def _expected_log(start: int, ticks: int, rate_tick: int | None, rates=RATES):
-    """Return `(phases, key bytes)` for each pass from the written schedule."""
-    log = []
-    for index, rate in enumerate(rates):
-        entries = []
-        for tick in range(start, start + ticks):
-            schedule = tick if rate_tick is None else rate_tick + tick - start
-            if schedule % rate == 0:
-                key = jax.random.fold_in(KEY, tick * 16 + index)
-                phase = tick % 8 if rate == 1 else schedule // rate % 8
-                entries.append((phase, int(jax.random.bits(key, (), jnp.uint8))))
-        log.append(entries)
-    return log
+@pytest.mark.parametrize("phase", range(8))
+def test_rated_movement_uses_the_pass_phase_and_the_physical_tick_key(chem, phase):
+    cells = initial_cells(GRID, chem)
+    cells.material[1:7:2, 2:7:2, 2:6] = chem.names.index("water")
+    cells.material[2:7:2, 1:6:2, 2:6] = chem.names.index("sand")
+    key = rng.key(11)
+    tick = 16 + phase
+    expected = run_ticks(cells, chem, key, tick, 1, ("move",))
+    actual = run_ticks(cells, chem, key, tick, 1, ("move",), (3,), rate_tick=3 * phase)
+    _assert_same_tree(actual, expected, f"movement phase {phase}")
 
 
-def _log(cells):
-    """Return the `(phase, key byte)` entries that each probe wrote."""
-    log = []
-    for index in range(len(PROBES)):
-        count = int(cells.age[index, 0, 0])
-        phases, keys = (np.asarray(field[index]).ravel()[:count].tolist() for field in (cells.charge, cells.burn))
-        log.append(list(zip(phases, keys, strict=True)))
-    return log
+def test_a_rated_pass_uses_its_own_phase_even_when_the_world_tick_differs(chem):
+    cells = initial_cells(GRID, chem)
+    sand = chem.names.index("sand")
+    cells.material[3, 5, 3] = sand
+    key = rng.key(5)
+    # Phase 0 pairs rows 4 and 5. Phase 2 pairs rows 5 and 6.
+    falling = run_ticks(cells, chem, key, 2, 1, ("move",), (3,), rate_tick=0)
+    still = run_ticks(cells, chem, key, 0, 1, ("move",), (3,), rate_tick=6)
+    assert falling.material[3, 4, 3] == sand
+    assert still.material[3, 5, 3] == sand
 
 
-def _paths(cells, chem, start: int, ticks: int, rate_tick: int | None):
-    """Yield `(name, final cells)` for every way to run the same ticks."""
+def test_same_residue_can_cross_the_signed_clock_limit(chem) -> None:
+    cells = initial_cells(GRID, chem)
+    cells.odor.fill_(1)
 
-    def run(cells, start, ticks, rate_tick, rates=RATES, **options):
-        return run_ticks(cells, chem, KEY, start, ticks, PROBES, rates, rate_tick, **options)
+    def advance(clock):
+        return run_ticks(cells, chem, rng.key(5), 0, 3, ("fields",), (3,), rate_tick=clock)
 
-    jit_start = jax.jit(run, static_argnums=(2, 4), static_argnames=("select_rates", "static_sched_mod"))
-    residue = (start if rate_tick is None else rate_tick) % 6
-    yield "eager", run(cells, start, ticks, rate_tick)
-    yield "static", jax.jit(lambda c: run(c, start, ticks, rate_tick))(cells)
-    yield "residue", jit_start(cells, start, ticks, rate_tick, static_sched_mod=residue)
-    yield "traced start", jit_start(cells, start, ticks, rate_tick)
-    yield "selected", jit_start(cells, start, ticks, rate_tick, select_rates=True)
-    yield "traced count", jax.jit(run)(cells, start, ticks, rate_tick, jnp.asarray(RATES))
-
-
-@pytest.mark.parametrize(("start", "ticks", "rate_tick"), [(0, 5, None), (1, 4, None), (7, 15, None), (3, 14, 4)])
-def test_every_path_follows_the_written_schedule(chem, start, ticks, rate_tick) -> None:
-    cells = initial_cells(Config(8, 8, 8), chem)
-    expected = _expected_log(start, ticks, rate_tick)
-    for name, out in _paths(cells, chem, start, ticks, rate_tick):
-        assert _log(out) == expected, name
+    # Ticks 1, 2, 3 run the pass once. INT32_MAX, INT32_MIN and INT32_MIN + 1 all skip it.
+    assert (advance(1).odor < cells.odor).all()
+    assert torch.equal(advance(2**31 - 1).odor, cells.odor)
 
 
 def test_every_pass_runs_on_every_tick_without_rates(chem) -> None:
-    out = run_ticks(initial_cells(Config(8, 8, 8), chem), chem, KEY, 6, 4, PROBES)
-    assert _log(out) == _expected_log(6, 4, None, rates=(1,) * len(PROBES))
+    cells = initial_cells(GRID, chem)
+    cells.odor.fill_(1)
+    key = rng.key(5)
+    out = run_ticks(cells, chem, key, 6, 4, ("life", "fields"))
+    assert (out.age == 4).all()
+    expected = run_ticks(cells, chem, key, 6, 4, ("fields",), (1,))
+    assert torch.equal(out.odor, expected.odor)
 
 
 def test_slow_passes_do_not_scale_their_rates(chem) -> None:
     """A pass at rate 2 makes the same change in 8 ticks as 4 runs at rate 1 (ADR 0032)."""
-    cells = initial_cells(Config(8, 8, 8), chem)
-    cells = cells.replace(odor=jnp.ones_like(cells.odor))
-    slow = run_ticks(cells, chem, KEY, 0, 8, passes=(fields_pass,), rates=(2,))
-    fast = run_ticks(cells, chem, KEY, 0, 4, passes=(fields_pass,), rates=(1,))
-    np.testing.assert_array_equal(np.asarray(slow.odor, np.float32), np.asarray(fast.odor, np.float32))
-
-    seen = []
-
-    def log_chemistry(state, chemistry, key, phase):
-        seen.append(chemistry)
-        return state
-
-    run_ticks(cells, chem, KEY, 0, 16, passes=(log_chemistry,) * 2, rates=(1, 8))
-    assert seen
-    assert all(tables is chem for tables in seen)
+    cells = initial_cells(GRID, chem)
+    cells.odor.fill_(1)
+    key = rng.key(5)
+    slow = run_ticks(cells, chem, key, 0, 8, passes=("fields",), rates=(2,))
+    fast = run_ticks(cells, chem, key, 0, 4, passes=("fields",), rates=(1,))
+    assert torch.equal(slow.odor, fast.odor)
 
 
 def test_a_changed_site_loses_its_dig_progress(chem) -> None:
-    cells = initial_cells(Config(8, 8, 8), chem)
-    cells = cells.replace(dig_progress=jnp.full_like(cells.dig_progress, 2))
-
-    def dig(cells, chem, key, phase):
-        return cells.replace(material=cells.material.at[3, 3, 3].set(chem.names.index("soil")))
-
-    out = run_ticks(cells, chem, KEY, 0, 1, (dig,))
-    np.testing.assert_array_equal(out.dig_progress, cells.dig_progress.at[3, 3, 3].set(0))
+    cells = initial_cells(GRID, chem)
+    cells.dig_progress.fill_(2)
+    cells.material[3, 3, 3] = chem.names.index("rot")
+    cells.age[3, 3, 3] = 24
+    out = run_ticks(cells, chem, rng.key(5), 0, 1, ("life",))
+    assert out.material[3, 3, 3] == chem.names.index("air")
+    expected = torch.full_like(cells.dig_progress, 2)
+    expected[3, 3, 3] = 0
+    assert torch.equal(out.dig_progress, expected)
 
 
 def test_short_steps_keep_the_slow_passes_on_the_same_agent_steps() -> None:
@@ -130,7 +116,17 @@ def test_short_steps_keep_the_slow_passes_on_the_same_agent_steps() -> None:
         assert pass_rates_for_ticks(ticks) == DEFAULT_PASS_RATES
 
 
-def test_sparse_movement_needs_room_for_a_block() -> None:
-    assert len(movement_passes(1)) == len(DEFAULT_PASS_RATES)
-    with pytest.raises(ValueError, match="capacity"):
-        movement_passes(0)
+@pytest.mark.parametrize("ticks", [1, 2, 3, 4, 5, 8])
+@pytest.mark.parametrize("rates", [True, False])
+def test_world_schedule_uses_an_independent_clock_per_world(chem, canonical_logit_brain, ticks, rates):
+    cfg = WorldConfig(GRID, max_agents=2, physics_ticks=ticks, use_pass_rates=rates)
+    brain = canonical_logit_brain
+    state = init_world(cfg, chem, brain, rng.split(rng.key(11), 3))
+    starts = [1, 0, 2**31 - 1]
+    schedule = torch.tensor(starts, dtype=torch.int32)
+    final, _ = run_steps(state, torch.zeros(3, 2, 13), chem, brain, cfg, 3, rate_start_tick=schedule)
+    period = pass_rates_for_ticks(ticks)[6] if rates else 1
+    expected = [sum(_int32(start + i) % period == 0 for i in range(3 * ticks)) for start in starts]
+    assert final.cells.age[:, 3, 3, 3].tolist() == expected
+    assert final.tick.tolist() == [3 * ticks] * 3
+    assert schedule.tolist() == starts

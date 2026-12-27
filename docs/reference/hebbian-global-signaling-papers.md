@@ -295,14 +295,14 @@ These papers give each neuron or each weight its own learning direction without 
 | Open-Endedness is Essential for Artificial Superhuman Intelligence (Hughes and others) | 2024 | Position paper. Defines open-endedness as novelty plus learnability. ICML 2024. | [arXiv:2406.04268](https://arxiv.org/abs/2406.04268) |
 | OMNI-EPIC (Faldor, Zhang, Cully, Clune) | 2024 | Foundation models write new environments as code, and keep the learnable and interesting environments. | [arXiv:2405.15568](https://arxiv.org/abs/2405.15568) |
 
-## JAX tools
+## Open-ended environments and tools
 
 | Tool or paper | Year | Contents | Link |
 | :--- | :--- | :--- | :--- |
-| JaxLife (Lu and others) | 2024 | The simulator in `vendor/jaxlife`. Also studies how complexity scales with compute. ALIFE 2024. | [arXiv:2409.00853](https://arxiv.org/abs/2409.00853) |
-| JaxUED | 2024 | JAX library with PAIRED, PLR, and ACCEL. | [arXiv:2403.13091](https://arxiv.org/abs/2403.13091) |
-| Craftax | 2024 | Fast JAX benchmark for open-ended reinforcement learning. | [arXiv:2402.16801](https://arxiv.org/abs/2402.16801) |
-| ASAL (Sakana AI) | 2024 | Uses foundation models to search for open-ended artificial life. Written in JAX. | [asal.sakana.ai](https://asal.sakana.ai/) |
+| JaxLife (Lu and others) | 2024 | Studies how complexity scales with compute in an agent simulator. ALIFE 2024. | [arXiv:2409.00853](https://arxiv.org/abs/2409.00853) |
+| JaxUED | 2024 | Library with PAIRED, PLR, and ACCEL. | [arXiv:2403.13091](https://arxiv.org/abs/2403.13091) |
+| Craftax | 2024 | Benchmark for open-ended reinforcement learning. | [arXiv:2402.16801](https://arxiv.org/abs/2402.16801) |
+| ASAL (Sakana AI) | 2024 | Uses foundation models to search for open-ended artificial life. | [asal.sakana.ai](https://asal.sakana.ai/) |
 
 ## Artificial hormones and multi-channel neuromodulation
 

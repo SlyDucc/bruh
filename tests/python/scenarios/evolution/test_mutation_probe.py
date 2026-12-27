@@ -3,14 +3,14 @@
 import importlib.util
 from pathlib import Path
 
-import numpy as np
 import pytest
+import torch
 
-from evolutionary_neural_networks.matter.agents import BodyConfig
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.evaluation import foraging, stage2
 from evolutionary_neural_networks.scenarios.evolution.mutation_probe import PROBE_AGENTS, PROBE_STEPS, record_probe
 from evolutionary_neural_networks.scenarios.runner import stage_runner
+from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 
 def _stage(name):
@@ -24,9 +24,10 @@ def _stage(name):
 def test_probe_holds_sensed_steps_and_meals():
     probe = record_probe(compile_catalog(), BodyConfig())
     assert probe.spatial.shape[:2] == (PROBE_AGENTS, PROBE_STEPS)
-    assert np.isfinite(probe.spatial).all() and np.ptp(probe.spatial, axis=1).any()
-    assert set(np.unique(probe.reward_delta)) == {-20.0, 0.0, 20.0}
-    np.testing.assert_array_equal(probe.reward_delta[:, 7::8], [[20.0, -20.0, 20.0, -20.0]] * PROBE_AGENTS)
+    assert torch.isfinite(probe.spatial).all()
+    assert (probe.spatial[:, 1:] != probe.spatial[:, :1]).any()
+    assert set(probe.reward_delta.unique().tolist()) == {-20.0, 0.0, 20.0}
+    assert probe.reward_delta[:, 7::8].tolist() == [[20.0, -20.0, 20.0, -20.0]] * PROBE_AGENTS
 
 
 @pytest.mark.parametrize("stage", ["stage1", "stage2"])

@@ -26,7 +26,7 @@
      "512 passed, 0 failed in 41 s", not "tests pass". Say what you did not run. -->
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
+.venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/python scripts/check_code_size.py --require-empty
 ```

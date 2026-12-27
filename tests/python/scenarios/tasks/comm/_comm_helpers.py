@@ -1,25 +1,23 @@
 """Shared catalog builders and constants for the communication-stage test modules."""
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
-from evolutionary_neural_networks.matter.agents.actions import apply_actions
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig, BrainObs
+from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     build_comm_cells,
     comm_chem,
     food_side_draw,
-    make_comm_rollout,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.tensors import tree_leaves, tree_stack
 
 GRID_MIN = Config(14, 8, 14)
 NEAR_AHEAD = 22
@@ -51,13 +49,13 @@ class _StubBrain:
         return {}
 
     def apply(self, params, carry, obs):
-        return BrainAction(logits=jnp.zeros((14,), jnp.float32)), carry
+        return BrainAction(logits=torch.zeros((14,), dtype=torch.float32)), carry
 
 
 class _CounterListener:
     """Noop listener whose carry counts applies (`carry["n"] + 1` per step).
 
-    One-field carry for the single-compile listener-carry test in
+    One-field carry for the listener-carry test in
     `test_comm_rollout.py`: after `trials=2, steps_per_trial=2` the
     final count is 4 only if the rollout keeps the listener carry
     across trials (a per-trial reset would leave 2). Logits are
@@ -65,13 +63,13 @@ class _CounterListener:
     """
 
     def initialize_carry(self, key, obs=None):
-        return {"n": jnp.zeros((), jnp.int32)}
+        return {"n": torch.zeros((), dtype=torch.int32)}
 
     def default_params(self) -> dict:
         return {}
 
     def apply(self, params, carry, obs):
-        return BrainAction(logits=jnp.zeros((14,), jnp.float32)), {"n": carry["n"] + 1}
+        return BrainAction(logits=torch.zeros((14,), dtype=torch.float32)), {"n": carry["n"] + 1}
 
 
 def _logits(specs, width):
@@ -79,13 +77,13 @@ def _logits(specs, width):
     for i, spec in enumerate(specs):
         for index, value in spec.items():
             arr[i, index] = value
-    return jnp.asarray(arr)
+    return torch.as_tensor(arr)
 
 
 _GENOMES: dict = {}
 
 
-def _fresh_genome(brain_cfg: dict, seed: int):
+def _fresh_genome(brain_cfg: BrainConfig, seed: int):
     """Return one `GrowingBrain` genome built the way `test_genome_io` does.
 
     Cached per (config, seed): the build is deterministic and callers
@@ -95,7 +93,7 @@ def _fresh_genome(brain_cfg: dict, seed: int):
     if key not in _GENOMES:
         brain = GrowingBrain(brain_cfg)
         obs = _matter_obs(brain_cfg.scalar_inputs, seed=21)
-        genome = brain.init(jax.random.PRNGKey(seed), brain.initialize_carry(jax.random.PRNGKey(seed), None), obs)
+        genome = brain.init(rng.key(seed), brain.initialize_carry(rng.key(seed), None), obs)
         _GENOMES[key] = (brain, genome)
     return _GENOMES[key]
 
@@ -111,122 +109,41 @@ def _min_fruit_dist(spatial_agent, fruit_rgb: np.ndarray) -> float:
     return float(np.linalg.norm(rgb - fruit_rgb[None, :], axis=1).min())
 
 
-_SENSE_JIT: dict = {}
-_APPLY_JIT: dict = {}
-_PASSABLE_JIT: dict = {}
+def _apply(cells, bodies, logits, key, *, chem, cfg):
+    """Resolve native actions before physics and settlement."""
+    return act_step(cells, bodies, logits, chem, cfg, key).resolved[:3]
 
 
-def _sense_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return a cached jitted `sense_all` for one (catalog, config) pair.
-
-    Shared by the default comm tests and the slow tier: one cached
-    compile per shape instead of an eager primitive storm.
-    """
-    key = (id(chem), cfg)
-    if key not in _SENSE_JIT:
-        _SENSE_JIT[key] = jax.jit(lambda cells, bodies: sense_all(cells, bodies, chem, cfg))
-    return _SENSE_JIT[key]
-
-
-def _apply_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return a cached jitted `apply_actions` for one (catalog, config) pair.
-
-    Shared by the default comm tests and the slow tier, like `_sense_jit`.
-    """
-    key = (id(chem), cfg)
-    if key not in _APPLY_JIT:
-        _APPLY_JIT[key] = jax.jit(lambda cells, bodies, logits, k: apply_actions(cells, bodies, logits, chem, cfg, k))
-    return _APPLY_JIT[key]
-
-
-def _passable_jit(chem: Chemistry):
-    """Return a cached jitted `is_passable` for one catalog.
-
-    Shared by the slow tier, like `_sense_jit`.
-    """
-    if id(chem) not in _PASSABLE_JIT:
-        _PASSABLE_JIT[id(chem)] = jax.jit(lambda material: is_passable(material, chem))
-    return _PASSABLE_JIT[id(chem)]
-
-
-_INIT_JIT: dict = {}
-
-
-def _init_world_jit(chem: Chemistry, wcfg: WorldConfig, brain):
-    """Return a cached jitted `init_world` for one (catalog, config, brain type).
-
-    With `cells` and `spawn_pos` given, `init_world` is pure under jit (see `matter.world.reset_bodies`), so one
-    compile serves every world of the same shape. Brains used here are stateless stubs, so the cache keys on the brain
-    type, not the instance.
-    """
-    key = (id(chem), wcfg, type(brain))
-    if key not in _INIT_JIT:
-        _INIT_JIT[key] = jax.jit(lambda cells, spawn, k: init_world(wcfg, chem, brain, k, spawn_pos=spawn, cells=cells))
-    return _INIT_JIT[key]
-
-
-_ROLLOUT_JIT: dict = {}
-
-
-def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials: int):
-    """Return the cached jitted comm rollout for one pinned configuration.
-
-    One graph per (catalog, listener brain, world config, steps, trials), so reruns in a test reuse it.
-    """
-    key = (id(chem_c), id(brain_listener), id(wcfg), steps_per_trial, trials)
-    if key not in _ROLLOUT_JIT:
-        _ROLLOUT_JIT[key] = make_comm_rollout(
-            chem_c,
-            ScriptedScout(),
-            brain_listener,
-            wcfg,
-            steps_per_trial=steps_per_trial,
-            trials=trials,
-        )
-    return _ROLLOUT_JIT[key]
-
-
-_COUNTER_SETUPS: dict = {}
-
-
-def _counter_setup(chem_c, worlds: int):
-    """Build stacked comm states for the counter-listener rollout.
-
-    Same layout, facing, and keys as the `GrowingBrain` setup in
-    `test_comm_rollout.py`, but states are seeded with the
-    `_CounterListener` brain (its agent-1 carry is the rollout
-    listener carry) and listener genomes are unused zeros.
-    """
-    cache_key = (id(chem_c), worlds)
-    if cache_key in _COUNTER_SETUPS:
-        return _COUNTER_SETUPS[cache_key]
-    brain_listener = _CounterListener()
+def _comm_setup(chem_c, worlds: int, *, listener=None, genome=None):
+    """Build the same rotated rooms, spawns and keys for a counter or a growing brain."""
+    brain_listener = listener if listener is not None else _CounterListener()
+    init_keys = [rng.key(9300 + w) for w in range(worlds)]
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
-    init_jit = _init_world_jit(chem_c, wcfg, brain_listener)
     states_list, west_list, east_list, food_list = [], [], [], []
     for w in range(worlds):
         cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=9200 + w, side=w % 4, food_side=w % 2)
-        state = init_jit(cells, jnp.asarray(spawn, dtype=jnp.int32), jax.random.PRNGKey(9300 + w))
-        state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32)))
+        state = init_world(wcfg, chem_c, brain_listener, init_keys[w], spawn, cells)
+        state = state.replace(
+            bodies=state.bodies.replace(facing=torch.as_tensor(meta["init_facing"], dtype=torch.int32))
+        )
         states_list.append(state)
         west_list.append(np.asarray(meta["west_mask"]))
         east_list.append(np.asarray(meta["east_mask"]))
         food_list.append(int(meta["food_side"]))
-    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
-    setup = {
+    states = tree_stack(states_list)
+    return {
         "brain_listener": brain_listener,
         "wcfg": wcfg,
         "states": states,
         "scout_genomes": tile_genome(ScriptedScout().default_params(), worlds),
-        "listener_genomes": jnp.zeros((worlds, 1), jnp.float32),
-        "west": jnp.asarray(np.stack(west_list)),
-        "east": jnp.asarray(np.stack(east_list)),
-        "food0": jnp.asarray(food_list, dtype=jnp.int32),
-        "rng_keys": jax.random.split(jax.random.PRNGKey(12345), worlds),
+        "listener_genomes": tile_genome(genome, worlds) if genome is not None else torch.zeros((worlds, 1)),
+        "init_keys": init_keys,
+        "west": torch.as_tensor(np.stack(west_list)),
+        "east": torch.as_tensor(np.stack(east_list)),
+        "food0": torch.as_tensor(food_list, dtype=torch.int32),
+        "rng_keys": rng.split(rng.key(12345), worlds),
         "worlds": worlds,
     }
-    _COUNTER_SETUPS[cache_key] = setup
-    return setup
 
 
 def _assert_rollout_outputs(out, worlds: int, steps_per_trial: int, trials: int) -> None:
@@ -262,24 +179,24 @@ def _assert_food_seq(setup, out) -> None:
     np.testing.assert_array_equal(food_seq[:, 0], np.asarray(setup["food0"]))
     keys = np.asarray(setup["rng_keys"])
     for w in range(setup["worlds"]):
-        assert int(food_seq[w, 1]) == int(food_side_draw(jnp.asarray(keys[w]), 1))
+        assert int(food_seq[w, 1]) == int(food_side_draw(torch.as_tensor(keys[w]), 1))
 
 
 def _assert_rerun_equal(out, out_b) -> None:
     """Pin a rerun: the first 8 outputs and every final-carry leaf match."""
     for idx in range(8):
         np.testing.assert_array_equal(np.asarray(out[idx]), np.asarray(out_b[idx]))
-    for leaf_a, leaf_b in zip(jax.tree.leaves(out[8]), jax.tree.leaves(out_b[8]), strict=True):
+    for leaf_a, leaf_b in zip(tree_leaves(out[8]), tree_leaves(out_b[8]), strict=True):
         np.testing.assert_array_equal(np.asarray(leaf_a), np.asarray(leaf_b))
 
 
 def _matter_obs(scalar_len: int, seed: int) -> BrainObs:
     """Return a fixed non-zero matter observation for genome tests."""
-    rng = np.random.default_rng(seed)
+    draw = np.random.default_rng(seed)
     return BrainObs(
-        spatial=jnp.asarray(rng.normal(0.0, 0.5, (54, 10)), dtype=jnp.float32),
-        scalar=jnp.asarray(np.linspace(-0.5, 0.5, scalar_len), dtype=np.float32),
-        aim_features=jnp.zeros((10,), dtype=jnp.float32),
-        reward_delta=jnp.zeros((), dtype=jnp.float32),
-        born=jnp.zeros((), dtype=jnp.bool_),
+        spatial=torch.as_tensor(draw.normal(0.0, 0.5, (54, 10)), dtype=torch.float32),
+        scalar=torch.linspace(-0.5, 0.5, scalar_len),
+        aim_features=torch.zeros((10,), dtype=torch.float32),
+        reward_delta=torch.zeros((), dtype=torch.float32),
+        born=torch.zeros((), dtype=torch.bool),
     )

@@ -1,4 +1,4 @@
-// Check bruh's native projection against known JAX readings and malformed inputs.
+// Check bruh's native projection against saved readings and malformed inputs.
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -144,6 +144,29 @@ bool touch_and_rays() {
   return std::ranges::all_of(std::span(hit, 10), [](float x) { return x == 0; });
 }
 
+bool diagonal_rays() {
+  Fixture f;
+  f.perception.vision_rays = true;
+  f.perception.vision_range = 1;
+  f.cells.material[f.offset(1, 0, 0)] = 1;
+  f.cells.material[f.offset(0, 0, 1)] = 2;
+  // The 32-degree ray crosses the front face first, the 50-degree ray the right face.
+  f.observe();
+  const auto* center = f.spatial.data() + 400;
+  if (center[30] != 1 || center[37] != 0.5f || center[41] != 1 || center[47] != 0.5f) return false;
+
+  // The 8-degree ray crosses a body and then a material between distances 3 and 4.
+  std::fill_n(f.cells.material, kSites, 0);
+  fill(f.bodies.pos + 3, {11, 6, 7});
+  f.cells.material[f.offset(4, 0, 1)] = 1;
+  f.perception.vision_range = 3;
+  f.observe();
+  if (center[17] != 0) return false;
+  f.perception.vision_range = 4;
+  f.observe();
+  return center[19] == 1 && center[17] == 0.2f;
+}
+
 bool scalar_and_dead() {
   Fixture f;
   const auto& scalar = f.scalar;
@@ -233,9 +256,10 @@ bool buffers() {
   return std::ranges::all_of(std::span(f.spatial).first(kSpatial), [](float value) { return value == 0.f; });
 }
 
-// FNV-1a over the three JAX 0.12.1 CPU sense_all outputs in row-major order.
-uint64_t replay(bool rays, int worlds) {
+// FNV-1a over spatial, scalar and aim readings in row-major order.
+uint64_t replay(bool rays, int worlds, bool fused = false) {
   Fixture f(worlds);
+  if (fused) f.env.chem.contract = true;
   for (int i = 0; i < kSites; ++i) {
     f.cells.material[i] = i % 13 == 0 ? 1 : (i % 7 == 0 ? 2 : 0);
     f.cells.moisture[i] = static_cast<uint8_t>(i);
@@ -265,7 +289,7 @@ int main() {
     std::cerr << "Line-of-sight gates failed\n";
     return 1;
   }
-  if (!touch_and_rays()) {
+  if (!touch_and_rays() || !diagonal_rays()) {
     std::cerr << "Touch or ray readings failed\n";
     return 1;
   }
@@ -277,9 +301,16 @@ int main() {
     std::cerr << "Projection dimensions or buffer checks failed\n";
     return 1;
   }
-  if (replay(false, 1) != 0x03f07629db26c37dULL || replay(false, 2) != 0x8a3c7f9430693fd6ULL ||
-      replay(true, 1) != 0x190279ffb9ba7ea2ULL) {
-    std::cerr << "JAX sensor replay failed\n";
-    return 1;
+  for (int worlds : {1, 2}) {
+    // The reference used 256 precomputed float32 shades.
+    if (replay(false, worlds) != 0x7196889a68a77836ULL || replay(true, worlds) != 0xf965077bdc8b4acdULL) {
+      std::cerr << "Separate sensor replay failed for batch size " << worlds << '\n';
+      return 1;
+    }
+    // Original CPU replay with fused wetness arithmetic.
+    if (replay(false, worlds, true) != 0x8a3c7f9430693fd6ULL || replay(true, worlds, true) != 0x43d1436340fc001cULL) {
+      std::cerr << "Fused sensor replay failed for batch size " << worlds << '\n';
+      return 1;
+    }
   }
 }

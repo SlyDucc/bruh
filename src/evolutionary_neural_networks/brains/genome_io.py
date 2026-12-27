@@ -14,11 +14,11 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.brains.io import BrainConfig, BrainObs
+from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
 _SEP = "/"
 
@@ -47,15 +47,38 @@ def _unflatten(flat: dict) -> dict:
     return root
 
 
+def _check_layers(genome: dict, config: BrainConfig) -> None:
+    depth = config.residual_layers
+    if not depth:
+        if "layer_w" in genome or "layer_gate" in genome:
+            raise ValueError("unexpected layer parameters for a brain with no residual layers")
+        return
+    m = config.hidden_max + config.n_outputs
+    mask = genome.get("node_mask")
+    if not isinstance(mask, (torch.Tensor, np.ndarray)) or mask.ndim not in (1, 2) or mask.shape[-1] != m:
+        raise ValueError("node_mask does not match the residual layer width")
+    layers = (*mask.shape[:-1], depth)
+    for name, shape in (("layer_gate", layers), ("layer_w", (*layers, m, m))):
+        value = genome.get(name)
+        if not isinstance(value, (torch.Tensor, np.ndarray)) or value.shape != shape:
+            raise ValueError(f"{name} must have shape {shape}")
+        if torch.as_tensor(value).dtype != torch.float32:
+            raise ValueError(f"{name} must have dtype float32")
+
+
 def save_genome(path: Path, genome: dict, brain_config: BrainConfig, metadata: dict | None = None) -> Path:
     """Write `genome` plus its brain config to one `.npz` file and return the path."""
+    _check_layers(genome, brain_config)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     flat = _flatten(genome)
     meta = {"brain_config": brain_config.to_dict(), "leaf_keys": sorted(flat), "metadata": metadata or {}}
     arrays: dict[str, Any] = {"meta_json": np.asarray(json.dumps(meta))}
     for key, value in flat.items():
-        arrays[f"leaf__{key}"] = np.asarray(value)
+        array = as_numpy(value)
+        if array.dtype.hasobject:
+            raise ValueError(f"genome leaf {key!r} requires pickling")
+        arrays[f"leaf__{key}"] = array
     np.savez(path, **arrays)
     return path
 
@@ -73,7 +96,7 @@ def load_genome(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dic
 
 
 def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dict, BrainConfig, dict]:
-    """Read a genome or a batch of genomes without modifying the leading axis."""
+    """Read one genome or a population. Archives that predate residual layers start at zero depth."""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"genome file not found: {path}")
@@ -88,14 +111,14 @@ def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[di
                 array_name = f"leaf__{key}"
                 if array_name not in names:
                     raise ValueError(f"missing leaf array {array_name!r}")
-                flat[key] = jnp.asarray(data[array_name])
-    except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+                flat[key] = torch.as_tensor(data[array_name])
+    except (OSError, EOFError, ValueError, TypeError, KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"corrupt genome file {path}: {exc}") from exc
-    return (
-        _unflatten(flat),
-        BrainConfig.from_dict(meta.get("brain_config") or {}, defaults=defaults),
-        meta.get("metadata", {}),
-    )
+    genome = _unflatten(flat)
+    saved = {"GROW_RESIDUAL_LAYERS": 0, **(meta.get("brain_config") or {})}
+    config = BrainConfig.from_dict(saved, defaults=defaults)
+    _check_layers(genome, config)
+    return genome, config, meta.get("metadata", {})
 
 
 _NODE_VECTOR_LEAVES = ("node_mask", "retain", "oja", "stdp_f", "log_unit")
@@ -122,9 +145,21 @@ _SIGHT_FIELDS = (
 )
 
 
-def _dummy_obs(cfg: BrainConfig):
+def _dummy_obs(cfg: BrainConfig, *, device=None):
     """Return a zero observation shaped from `cfg` for template genome building."""
-    return BrainObs.zeros(cfg)
+    return BrainObs.zeros(cfg, device=device)
+
+
+def _node_blocks(old_h: int, new_h: int, old_out: int):
+    return ((slice(0, old_h), slice(0, old_h)), (slice(old_h, old_h + old_out), slice(new_h, new_h + old_out)))
+
+
+def _embed_layer_weights(old_arr, out, old_h: int, new_h: int, old_out: int):
+    blocks = _node_blocks(old_h, new_h, old_out)
+    for src_r, dst_r in blocks:
+        for src_c, dst_c in blocks:
+            out[: old_arr.shape[0], dst_r, dst_c] = old_arr[:, src_r, src_c]
+    return out
 
 
 def _embed_dense(
@@ -144,15 +179,14 @@ def _embed_dense(
         raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
     old_o_src = old_n_in + old_h
     new_o_src = new_n_in + new_h
-    row_pairs = ((slice(0, old_h), slice(0, old_h)), (slice(old_h, old_m), slice(new_h, new_h + old_out)))
     col_pairs = (
         (slice(0, old_n_in), slice(0, old_n_in)),
         (slice(old_n_in, old_o_src), slice(new_n_in, new_n_in + old_h)),
         (slice(old_o_src, old_n_nodes), slice(new_o_src, new_o_src + old_out)),
     )
-    for src_r, dst_r in row_pairs:
+    for src_r, dst_r in _node_blocks(old_h, new_h, old_out):
         for src_c, dst_c in col_pairs:
-            out = out.at[dst_r, dst_c].set(old_arr[src_r, src_c])
+            out[dst_r, dst_c] = old_arr[src_r, src_c]
     return out
 
 
@@ -161,9 +195,11 @@ def _embed_node_vec(name, old_arr, out, old_h: int, new_h: int, old_out: int):
     old_m = old_h + old_out
     if old_arr.ndim != 1 or old_arr.shape[0] != old_m:
         raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-    out = out.at[:old_h].set(old_arr[:old_h])
-    out = out.at[new_h : new_h + old_out].set(old_arr[old_h:old_m])
-    return out.at[new_h:].set(1.0) if name == "node_mask" else out
+    out[:old_h] = old_arr[:old_h]
+    out[new_h : new_h + old_out] = old_arr[old_h:old_m]
+    if name == "node_mask":
+        out[new_h:] = 1.0
+    return out
 
 
 def _embed_node_mat(name, old_arr, out, old_h: int, new_h: int, old_out: int):
@@ -172,8 +208,9 @@ def _embed_node_mat(name, old_arr, out, old_h: int, new_h: int, old_out: int):
     if old_arr.ndim != out.ndim or old_arr.shape[-1] != old_m or old_arr.shape[0] > out.shape[0]:
         raise ValueError(f"{name} shape {old_arr.shape} does not match old/new config")
     rows = old_arr.shape[0]
-    out = out.at[:rows, ..., :old_h].set(old_arr[..., :old_h])
-    return out.at[:rows, ..., new_h : new_h + old_out].set(old_arr[..., old_h:old_m])
+    out[:rows, ..., :old_h] = old_arr[..., :old_h]
+    out[:rows, ..., new_h : new_h + old_out] = old_arr[..., old_h:old_m]
+    return out
 
 
 def _embed_pc(name, old_arr, out, old_h: int, new_h: int, old_out: int, old_n_in: int):
@@ -181,25 +218,30 @@ def _embed_pc(name, old_arr, out, old_h: int, new_h: int, old_out: int, old_n_in
     if name == "pc_P":
         if old_arr.shape != (old_n_in, old_m):
             raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-        out = out.at[:old_n_in, :old_h].set(old_arr[:, :old_h])
-        return out.at[:old_n_in, new_h : new_h + old_out].set(old_arr[:, old_h:old_m])
+        out[:old_n_in, :old_h] = old_arr[:, :old_h]
+        out[:old_n_in, new_h : new_h + old_out] = old_arr[:, old_h:old_m]
+        return out
     if old_arr.shape != (old_h, old_n_in):
         raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-    return out.at[:old_h, :old_n_in].set(old_arr)
+    out[:old_h, :old_n_in] = old_arr
+    return out
 
 
 def _embed_syn_index(name: str, old_arr, out, old_n_in: int, new_n_in: int, old_h: int, new_h: int):
     """Shift synapse-list `src`/`dst` (and `syn_src`/`syn_dst`) indices across grown input and hidden blocks."""
-    idx = old_arr.astype(jnp.int32)
+    if old_arr.ndim != 1 or old_arr.shape[0] > out.shape[0]:
+        raise ValueError(f"cannot embed leaf {name!r} from shape {old_arr.shape} into {out.shape}")
+    idx = old_arr.int()
     delta_in = new_n_in - old_n_in
     delta_h = new_h - old_h
     if name in ("src", "syn_src"):
-        shifted = jnp.where(
-            idx >= old_n_in + old_h, idx + delta_in + delta_h, jnp.where(idx >= old_n_in, idx + delta_in, idx)
+        shifted = torch.where(
+            idx >= old_n_in + old_h, idx + delta_in + delta_h, torch.where(idx >= old_n_in, idx + delta_in, idx)
         )
     else:
-        shifted = jnp.where(idx >= old_h, idx + delta_h, idx)
-    return out.at[: shifted.shape[0]].set(shifted.astype(out.dtype))
+        shifted = torch.where(idx >= old_h, idx + delta_h, idx)
+    out[: shifted.shape[0]] = shifted
+    return out
 
 
 def _rebuild_genome(old_node, new_node, embed):
@@ -210,13 +252,19 @@ def _rebuild_genome(old_node, new_node, embed):
             built[leaf_name] = _rebuild_genome(old_child if isinstance(old_child, dict) else {}, new_val, embed)
         elif isinstance(old_node, dict) and leaf_name in old_node:
             built[leaf_name] = embed(leaf_name, old_node[leaf_name], new_val)
+        elif leaf_name in ("layer_w", "layer_gate"):
+            # A plain template would broadcast one copy across the vmap batch (test_layer_io.py).
+            mask = torch.as_tensor(old_node["node_mask"], device=new_val.device)
+            built[leaf_name] = mask.new_empty(new_val.shape, dtype=new_val.dtype).copy_(new_val)
         else:
-            built[leaf_name] = jnp.zeros_like(jnp.asarray(new_val))
+            built[leaf_name] = torch.zeros_like(new_val)
     return built
 
 
 def _check_layout(old_brain, new_brain) -> None:
     """Refuse a new layout that is smaller, or that would move old links to another sense."""
+    if new_brain.config.residual_layers < old_brain.config.residual_layers:
+        raise ValueError("residual_layers shrinks")
     for name in ("h_max", "n_in", "n_out"):
         old, new = getattr(old_brain, name), getattr(new_brain, name)
         if new < old:
@@ -229,33 +277,40 @@ def _check_layout(old_brain, new_brain) -> None:
 def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, key) -> dict:
     """Embed a `GrowingBrain` genome built for `old_cfg` into the `new_cfg` shapes.
 
-    Both configs describe matter brains. Existing hidden slots `0:old_h_max`
-    and old inputs stay at the same indices, newly added hidden slots
-    `old_h_max:new_h_max` start dormant (`node_mask = 0`) and zero-filled,
-    and old outputs shift cleanly from `old_h_max:` to `new_h_max:` across
-    rows, columns, per-node vectors, hormone matrices, and synapse-list
-    indices. New input columns and new output entries are zero-filled, and
-    every output slot is active in `node_mask`, so the upgraded genome
-    hand-wires nothing new. Raises `ValueError` when the new config shrinks
-    `n_in`, `h_max`, or `n_out`, when it changes the sight inputs (they come
-    before the scalar inputs, so every later index would move), or when a
-    leaf cannot be embedded without dropping entries.
+    Inputs and hidden slots keep their indices. Outputs move to `new_h_max:` in
+    rows, columns, per-node vectors, hormone matrices, and synapse lists.
+    New hidden slots start dormant. Every output is active. Residual layers
+    start at identity on new coordinates. A new layer starts with a zero gate.
+    Unpacked genomes stay unpacked.
+
+    Raises `ValueError` if inputs, hidden slots, outputs or layer count shrink,
+    if the sight layout changes, or if a leaf cannot fit without dropping entries.
     """
     if (old_cfg.architecture, new_cfg.architecture) != ("growing", "growing"):
         raise ValueError(f"cannot change the inputs or outputs of a {old_cfg.architecture} genome")
     from evolutionary_neural_networks.brains.growing import GrowingBrain
 
+    _check_layers(genome, old_cfg)
+    float_slots = genome["syn"]["on"].shape[0] if "syn" in genome and not old_cfg.synapse_levels else 0
     old_brain = GrowingBrain(old_cfg)
-    new_brain = GrowingBrain(new_cfg)
+    new_brain = GrowingBrain(new_cfg, float_slots=float_slots)
     _check_layout(old_brain, new_brain)
-    template = new_brain.prepare(new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg)))
+    template = new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg, device=key.device))
+    if "syn" in genome:
+        template["conn_mask"].zero_()
+        template = new_brain.prepare(template)
     old_h, new_h = int(old_brain.h_max), int(new_brain.h_max)
     old_out, old_n_in, new_n_in = int(old_brain.n_out), int(old_brain.n_in), int(new_brain.n_in)
 
     def embed(name: str, old_val, new_template):
-        old_arr = jnp.asarray(old_val)
-        out = jnp.zeros_like(jnp.asarray(new_template))
-        if name in _DENSE_MATRIX_LEAVES:
+        old_arr = torch.as_tensor(old_val, device=key.device)
+        if name == "layer_w":
+            out = old_arr.new_empty(new_template.shape).copy_(new_template)
+            return _embed_layer_weights(old_arr, out, old_h, new_h, old_out)
+        out = old_arr.new_zeros(new_template.shape, dtype=new_template.dtype)
+        if name == "ends":
+            return _embed_node_vec(name, old_arr, out.fill_(float_slots), old_h, new_h, old_out)
+        if name in _DENSE_MATRIX_LEAVES and new_template.ndim == 2:
             return _embed_dense(name, old_arr, out, old_h, new_h, old_out, old_n_in, old_brain.n_nodes, new_n_in)
         if name in ("src", "dst", "syn_src", "syn_dst"):
             return _embed_syn_index(name, old_arr, out, old_n_in, new_n_in, old_h, new_h)
@@ -265,11 +320,10 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
             return _embed_node_mat(name, old_arr, out, old_h, new_h, old_out)
         if name in ("pc_P", "pc_Q"):
             return _embed_pc(name, old_arr, out, old_h, new_h, old_out, old_n_in)
-        if old_arr.shape == out.shape:
-            return out.at[...].set(old_arr)
         if old_arr.ndim == out.ndim and all(d <= n for d, n in zip(old_arr.shape, out.shape, strict=True)):
             slices = tuple(slice(0, d) for d in old_arr.shape)
-            return out.at[slices].set(old_arr)
+            out[slices] = old_arr
+            return out
         raise ValueError(f"cannot embed leaf {name!r} from shape {old_arr.shape} into {out.shape}")
 
     return _rebuild_genome(genome, template, embed)
@@ -280,7 +334,12 @@ def tile_genome(genome: dict, count: int) -> dict:
     count = int(count)
     if count < 1:
         raise ValueError(f"count must be 1 or more, not {count}")
-    return jax.tree.map(lambda x: jnp.broadcast_to(jnp.asarray(x), (count,) + jnp.asarray(x).shape), genome)
+
+    def tile(value):
+        leaf = torch.as_tensor(value)
+        return leaf.expand(count, *leaf.shape)
+
+    return tree_map(tile, genome)
 
 
 def load_init_genome(path: Path | None, brain_cfg: BrainConfig) -> tuple[dict | None, BrainConfig]:

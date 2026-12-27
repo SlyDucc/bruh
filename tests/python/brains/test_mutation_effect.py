@@ -1,17 +1,19 @@
 """Check that the mutation effect limit shrinks noise only, by the largest scale that fits."""
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
+from _brains_io_helpers import _live
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.genome_io import _dummy_obs, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.brains.mutate.effect import HALVINGS, effect_scale
+from evolutionary_neural_networks.tensors import tree_map
 
-KEY = jax.random.PRNGKey(3)
+KEY = randomness.key(3)
 
 
 def _genome(config):
@@ -20,14 +22,14 @@ def _genome(config):
 
 def _probe(config, steps=8):
     shape = _dummy_obs(config)
-    spatial = jax.random.uniform(KEY, (2, steps, *shape.spatial.shape))
-    reward = jnp.tile(jnp.where(jnp.arange(steps) % 4 == 3, 20.0, 0.0), (2, 1))
+    spatial = randomness.uniform(KEY, (2, steps, *shape.spatial.shape))
+    reward = torch.tile(torch.where(torch.arange(steps) % 4 == 3, 20.0, 0.0), (2, 1))
     return BrainObs(
         spatial,
-        jnp.ones((2, steps, *shape.scalar.shape)),
-        jnp.zeros((2, steps, *shape.aim_features.shape)),
+        torch.ones((2, steps, *shape.scalar.shape)),
+        torch.zeros((2, steps, *shape.aim_features.shape)),
         reward,
-        jnp.zeros((2, steps), jnp.bool_),
+        torch.zeros((2, steps), dtype=torch.bool),
     )
 
 
@@ -38,7 +40,7 @@ def test_effect_limit_shrinks_noise_and_keeps_structure():
     free = growing_mutator(config)(KEY, genome, 0.05)
     held = growing_mutator(config, effect=0.02, probe=probe)(KEY, genome, 0.05)
     loose = growing_mutator(config, effect=1e6, probe=probe)(KEY, genome, 0.05)
-    jax.tree.map(np.testing.assert_array_equal, free, loose)
+    tree_map(np.testing.assert_array_equal, free, loose)
     np.testing.assert_array_equal(free["conn_mask"], held["conn_mask"])
     ratio = (held["log_eta"] - genome["log_eta"]) / (free["log_eta"] - genome["log_eta"])
     assert float(ratio) < 0.9
@@ -51,21 +53,17 @@ def test_effect_limit_shrinks_noise_and_keeps_structure():
 def test_effect_scale_is_the_largest_within_the_target():
     config = matter_brain_config(hidden_max=4, init_conns=100, hormones=0)
     genome, probe = _genome(config), _probe(config)
-    noise = {k: 0.05 * jax.random.normal(KEY, v.shape) for k, v in genome.items() if not k.endswith("_mask")}
+    noise = {k: 0.05 * randomness.normal(KEY, v.shape) for k, v in genome.items() if not k.endswith("_mask")}
 
     def effect(scale):
         moved = {k: v + scale * noise[k] if k in noise else v for k, v in genome.items()}
         brain = GrowingBrain(config)
 
         def life(g, obs):
-            def step(carry, now):
-                action, carry = brain.apply(g, carry, now)
-                return carry, action.logits
+            return _live(brain, g, obs, randomness.key(0))[1]
 
-            return jax.lax.scan(step, brain.initialize_carry(jax.random.PRNGKey(0), None), obs)[1]
-
-        diff = jax.vmap(lambda obs: life(moved, obs) - life(genome, obs))(probe)
-        return float(jnp.sqrt(jnp.mean(diff**2)))
+        diff = torch.vmap(lambda obs: life(moved, obs) - life(genome, obs))(probe)
+        return float(torch.sqrt(torch.mean(diff**2)))
 
     target = 0.6 * effect(1.0)
     scale = float(effect_scale(config, probe, target)(genome, noise))
@@ -81,7 +79,15 @@ def test_effect_limit_follows_a_widened_genome():
     wide = matter_brain_config(hidden_max=6, init_conns=100)
     genome, probe = upgrade_genome_io(_genome(config), config, wide, KEY), _probe(config)
     from_old, from_new = (growing_mutator(c, effect=0.02, probe=probe)(KEY, genome, 0.05) for c in (config, wide))
-    jax.tree.map(np.testing.assert_array_equal, from_old, from_new)
+    tree_map(np.testing.assert_array_equal, from_old, from_new)
+
+
+def test_effect_limit_shrinks_gate_noise_after_growth():
+    config = matter_brain_config(hidden_max=4, init_conns=100, residual_layers=0)
+    limit = effect_scale(config, _probe(config), 0.001)
+    grown = matter_brain_config(hidden_max=6, init_conns=100, residual_layers=2)
+    genome = upgrade_genome_io(_genome(config), config, grown, KEY)
+    assert 0 < limit(genome, {"layer_gate": torch.ones(2)}) < 1
 
 
 def test_effect_limit_needs_a_probe():

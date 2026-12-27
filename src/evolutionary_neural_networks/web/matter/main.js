@@ -19,7 +19,7 @@ const els = {
   fallback3d: $("fallback3d"), cuts: $("cuts"), reset3d: $("reset-3d"), depth: $("depth"),
   depthReadout: $("depth-readout"), overlay: $("overlay"), side: $("side"),
   top: $("top"), cellInfo: $("cell-info"), agentInfo: $("agent-info"), world: $("world"), agents: $("agents"),
-  playbarEl: $("playbar"), perfToggle: $("perf-toggle"), compileBanner: $("compile-banner"), perfPanel: $("perf-panel"),
+  playbarEl: $("playbar"), perfToggle: $("perf-toggle"), perfPanel: $("perf-panel"),
 };
 
 const agentsTable = createAgentsTable(els.agents, select);
@@ -389,7 +389,7 @@ async function init() {
   energyChart = createEnergyChart($("energy-chart"));
   playbar = createPlaybarController(
     { pause: els.pause, step: els.step, reset: els.reset, speed: els.speed, spt: els.spt, seed: els.seed,
-      status: els.status, message: els.message, compileBanner: els.compileBanner, perfPanel: els.perfPanel,
+      status: els.status, message: els.message, perfPanel: els.perfPanel,
       perfToggle: els.perfToggle, rates: $("rates") },
     { flushEdits: () => (sandbox && sandbox.flushEdits ? sandbox.flushEdits() : null),
       dropPendingEdits: () => (sandbox && sandbox.dropPendingEdits ? sandbox.dropPendingEdits() : null),

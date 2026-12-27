@@ -336,13 +336,6 @@ table.agents tbody tr.selected {
   color: var(--on-accent);
 }
 
-.compile-banner {
-  margin-top: var(--space-2);
-  color: var(--status-warning);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-
 .perf-panel {
   margin-top: var(--space-2);
   color: var(--muted);
@@ -350,7 +343,6 @@ table.agents tbody tr.selected {
   font-variant-numeric: tabular-nums;
 }
 
-.compile-banner[hidden],
 .perf-panel[hidden] {
   display: none;
 }

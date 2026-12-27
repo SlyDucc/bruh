@@ -1,4 +1,4 @@
-"""Check Stage 3 world alignment, rotated masks, baselines, and scoring without compiling physics."""
+"""Check Stage 3 world alignment, rotated masks, baselines, and scoring on scripted inputs."""
 
 from __future__ import annotations
 
@@ -8,63 +8,63 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation import stage3
 from evolutionary_neural_networks.scenarios.runner.stage_runner import StageResult
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
-SCHEDULES = [(10, 0, 1), (20, 1, 2)]
+SCHEDULES = [(10, 0, torch.tensor(1)), (20, 1, torch.tensor(2))]
 
 
 @pytest.fixture
 def evaluator(monkeypatch):
     cfg = WorldConfig(grid=Config(12, 8, 12), max_agents=1, physics_ticks=1)
     launches = []
-    compiled = []
+    builders = []
 
     def cells(grid, chem, seed, side):
         assert chem == "chem"
-        return seed, np.zeros((1, 3), dtype=np.int32), {"berm_mask": seed, "terrace_mask": side}
+        return torch.tensor(seed), np.zeros((1, 3), dtype=np.int32), {"berm_mask": seed, "terrace_mask": side}
 
     def states(world_cfg, chem, brain, cells_batch, spawn_batch, keys, groups):
         assert world_cfg == cfg and chem == "chem"
         np.testing.assert_array_equal(keys, [1, 2])
         assert spawn_batch.shape == (2, 1, 3)
-        return np.repeat(cells_batch, groups)
+        return cells_batch.repeat_interleave(groups)
 
     def make_rollout(chem, brain, world_cfg, steps):
         no_dig = replace(cfg, body=replace(cfg.body, dig_strength=-1.0))
         assert chem == "chem" and world_cfg in (cfg, no_dig) and steps == 10
-        compiled.append(id(brain))
+        builders.append(id(brain))
 
         def run(state, genomes, berm, terrace):
             launches.append(len(state))
             np.testing.assert_array_equal(berm, state)
             np.testing.assert_array_equal(terrace, state // 10 - 1)
             food = genomes + state[:, None] * (world_cfg == cfg)
-            alive = np.full_like(genomes, 10.0)
-            ones = np.ones(len(state), dtype=np.float32)
-            zeros = np.zeros(len(state), dtype=np.float32)
+            alive = torch.full_like(genomes, 10.0)
+            ones = torch.ones(len(state))
+            zeros = torch.zeros(len(state))
             return food, alive, berm, terrace, ones, zeros, zeros, ones
 
         return run
 
-    monkeypatch.setattr(stage3, "jnp", np)
     monkeypatch.setattr(stage3, "build_stage3_cells", cells)
     monkeypatch.setattr(stage3, "build_batched_states", states)
     monkeypatch.setattr(stage3, "make_stage3_rollout", make_rollout)
-    return stage3.Stage3Evaluator("chem", cfg, steps=10), launches, compiled
+    return stage3.Stage3Evaluator("chem", cfg, steps=10), launches, builders
 
 
 def test_chunk_crosses_seed_boundary_and_aligns_masks(evaluator, monkeypatch):
-    runner, launches, compiled = evaluator
+    runner, launches, builders = evaluator
     monkeypatch.setattr(stage3, "MAX_WORLDS", 3)
     brain = object()
-    food, alive, flags = runner.episode_grouped(brain, np.array([[1], [2]], dtype=np.float32), SCHEDULES)
+    food, alive, flags = runner.episode_grouped(brain, torch.tensor([[1.0], [2.0]]), SCHEDULES)
     assert launches == [3, 1]
-    assert len(compiled) == 1
+    assert len(builders) == 1
     np.testing.assert_array_equal(food[..., 0], [[11, 12], [21, 22]])
     np.testing.assert_array_equal(alive[..., 0], [[10, 10], [10, 10]])
     np.testing.assert_array_equal(flags[..., 0], [[10, 10], [20, 20]])
@@ -73,30 +73,30 @@ def test_chunk_crosses_seed_boundary_and_aligns_masks(evaluator, monkeypatch):
 
 
 def test_paired_evaluation_matches_single_and_reuses_rollout(evaluator):
-    runner, launches, compiled = evaluator
+    runner, launches, builders = evaluator
     brain = object()
-    plastic = np.array([[1], [3]], dtype=np.float32)
-    knockout = np.zeros_like(plastic)
+    plastic = torch.tensor([[1.0], [3.0]])
+    knockout = torch.zeros_like(plastic)
     ev, ko = runner.episode_worlds_pair(brain, plastic, knockout, SCHEDULES)
     assert ev == runner.episode_worlds(brain, plastic, SCHEDULES)
     assert ko == runner.episode_worlds(brain, knockout, SCHEDULES)
     assert launches == [4, 2, 2]
-    assert len(compiled) == 1
+    assert len(builders) == 1
     assert ev["food"] == 17.0 and ko["food"] == 15.0
     assert ev["berm_dug"] == 15.0 and ev["water_in_terrace"] == 0.5 and ev["chain_verified"] == 1.0
 
 
 def test_no_dig_arm_has_its_own_rollout(evaluator):
-    runner, launches, compiled = evaluator
-    brain, genomes = object(), np.array([[1], [3]], dtype=np.float32)
+    runner, launches, builders = evaluator
+    brain, genomes = object(), torch.tensor([[1.0], [3.0]])
     assert runner.episode_worlds(brain, genomes, SCHEDULES)["food"] == 17.0
     assert runner.episode_worlds(brain, genomes, SCHEDULES, allow_dig=False)["food"] == 2.0
-    assert launches == [2, 2] and len(compiled) == 2
+    assert launches == [2, 2] and len(builders) == 2
 
 
 def test_no_block_is_soft_enough_for_the_no_dig_body():
     evaluator = stage3.Stage3Evaluator(None, WorldConfig(grid=Config(12, 8, 12), max_agents=1), steps=1)
-    assert np.min(compile_catalog().hardness) > evaluator._no_dig_cfg.body.dig_strength
+    assert compile_catalog().hardness.min() > evaluator._no_dig_cfg.body.dig_strength
 
 
 def test_baselines_smoke_and_real_paths():

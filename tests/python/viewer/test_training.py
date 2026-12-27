@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios import stages
 from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.viewer import matter, metrics, runs, training
 from evolutionary_neural_networks.viewer.replay import Replay
@@ -37,19 +38,20 @@ def test_training_viewer_offers_the_edit_methods_of_its_world():
 
 
 @pytest.mark.parametrize("stage", runs.STAGES)
-def test_job_ownership_and_cli(monkeypatch, tmp_path, stage):
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_job_ownership_and_cli(monkeypatch, tmp_path, stage, device):
     process = Mock(returncode=None)
     process.poll.return_value = None
     launch = Mock(return_value=process)
     monkeypatch.setattr(runs.subprocess, "Popen", launch)
     manager = runs.Runs(tmp_path, tmp_path / "missing")
-    cmd = dict(stage=stage, seed=12, gens=20, fluid=True, smoke=True)
+    cmd = dict(stage=stage, seed=12, gens=20, fluid=True, smoke=True, device=device)
     job = manager.launch(cmd)
     assert job["state"] == "running"
     argv = launch.call_args.args[0]
     assert Path(argv[2]).name == f"{stage}.py"
     assert "--fluid-flow" in argv and "--smoke" in argv
-    assert launch.call_args.kwargs["env"]["JAX_PLATFORMS"] == "cpu"
+    assert argv[argv.index("--device") + 1] == device
     with pytest.raises(ValueError):
         manager.launch(cmd)
     with pytest.raises(ValueError):
@@ -77,7 +79,8 @@ def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
     args = Namespace(out_dir=tmp_path, no_write=False, grid=[8, 8, 8], seed=4, gens=10, seeds=2, fluid_flow=True)
     writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
-    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
+    config = matter_brain_config(residual_layers=0)
+    writer.save_checkpoint({"weights": np.ones(1)}, config, {"gen": 0})
     writer.append_row({"gen": 1, "fitness_best": 2.5})
     with writer.history.open("a") as stream:
         stream.write('{"gen":2')
@@ -87,7 +90,7 @@ def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
     assert item["options"]["grid"] == args.grid
     monkeypatch.setattr(result_writer, "save_genome", Mock(side_effect=InterruptedError))
     with pytest.raises(InterruptedError):
-        writer.save_checkpoint({}, matter_brain_config(), {"gen": 2})
+        writer.save_checkpoint({}, config, {"gen": 2})
     assert runs.discover([tmp_path])[str(tmp_path)] == item
 
 
@@ -213,11 +216,38 @@ def test_comm_replay_runs_the_trial_transition():
     bodies = sim._carry[0].bodies
     for name in ("energy", "health"):
         assert row[f"{name}_mean"] == pytest.approx(float(getattr(bodies, name).mean()))
-    assert sim._sps > 0  # The status rounds the speed, so a slow first compile reads 0 there.
+    assert sim._sps > 0
     sim.limit = 1
     sim.unlimited = True
     sim.step_once()
     assert sim.status()["step"] == 2
+
+
+def test_comm_replay_pauses_at_the_last_choice(monkeypatch):
+    build = stages.build_comm_cells
+
+    def start_inside_empty_chamber(grid, chem, seed, side, food):
+        cells, spawn, meta = build(grid, chem, seed, side, food)
+        mask = meta["west_mask" if food else "east_mask"]
+        x, z = np.argwhere(mask)[0]
+        spawn[1] = (x, 1, z)
+        return cells, spawn, meta
+
+    monkeypatch.setattr(stages, "build_comm_cells", start_inside_empty_chamber)
+    root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
+    item = runs.discover([root])[str(root / "comm-c1a-listener")]
+    sim = Replay(dict(item, options={"steps": 5, "trials": 1}), 0, 0)
+    sim.reset_state()
+    sim.step_once()
+    sim.step_once()
+    assert sim.status()["step"] == sim.status()["episode_steps"] == 1
+    assert sim._carry[0].bodies.energy[1] < sim.initial.bodies.energy[1]
+    sim.unlimited = True
+    sim.step_once()
+    assert sim.status()["step"] == 2
+    sim.unlimited = False
+    sim.reset_state()
+    assert sim.status()["episode_steps"] == 5
 
 
 def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
@@ -231,7 +261,7 @@ def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
     args = Namespace(out_dir=folder, no_write=False, grid=[8, 8, 8], seed=1, gens=4, seeds=2, fluid_flow=False)
     writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
-    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
+    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(residual_layers=0), {"gen": 0})
     catalog = manager.catalog()
     assert list(catalog) == [str(folder)] and catalog[str(folder)]["state"] == "running"
     assert manager.cancel(str(folder))["state"] == "stopping"

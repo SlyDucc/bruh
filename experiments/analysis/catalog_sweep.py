@@ -1,19 +1,14 @@
-"""Sweep catalog parameters for ADR 0012 Gates 2 to 4, one compile.
+"""Sweep catalog parameters for ADR 0012 Gates 2 to 4 over the same seeded worlds.
 
-Each candidate chemistry from `scenarios.environments.sweep_params.apply_sweep_params`
-array fields are a traced pytree argument to the same jitted
-health and recovery functions, vmapped over seeds (catalog names
-are static strings and stay in the template chemistry). XLA
-compiles once and every run reuses that compile. The script scores each candidate on the number
-of Gates 2 to 4 passed, clipped recovery, cycle completion, and
-activity inside the band. It prints the top five and writes full
-strict JSON. It never modifies `matter/catalog/*.toml`.
+Each candidate supplies its own chemistry to Sim. The script ranks candidates by gates passed,
+clipped recovery, cycle completion, and activity inside the band. It prints the top five and
+writes strict JSON.
 
 `--max-seconds` is a wall-clock budget checked between runs, so a
 run in progress finishes and the script still prints and saves.
 Use `--smoke` for a tiny CPU check (3 runs, 2 seeds, 100 ticks, a
-50 tick window, and an 8 by 8 by 8 grid, the smallest ecosystem grid). Run with the package on
-`PYTHONPATH`, for example `PYTHONPATH=src python experiments/analysis/catalog_sweep.py --smoke`.
+50 tick window, and an 8 by 8 by 8 grid, the smallest ecosystem grid).
+Run `.venv/bin/python experiments/analysis/catalog_sweep.py --smoke`.
 """
 
 from __future__ import annotations
@@ -24,15 +19,17 @@ import math
 import pathlib
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
-from evolutionary_neural_networks.matter.health import cycles_complete, measure_health, measure_recovery
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.environments.sweep_params import SweepParams, apply_sweep_params
-from sim.cells import Config
-from sim.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.scenarios.health import cycles_complete, measure_health, measure_recovery
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_sweep.json"
 PARAM_FIELDS = (
@@ -47,7 +44,7 @@ PARAM_FIELDS = (
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse sweep arguments, applying the `--smoke` override."""
-    parser = argparse.ArgumentParser(description="Sweep catalog parameters for Gates 2-4 under one compile.")
+    parser = argparse.ArgumentParser(description="Sweep catalog parameters for Gates 2-4.")
     parser.add_argument("--runs", type=int, default=24, help="candidate parameter sets (default 24)")
     parser.add_argument("--seeds", type=int, default=8, help="seeded worlds per candidate (default 8)")
     parser.add_argument(
@@ -69,6 +66,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--smoke", action="store_true", help="tiny run: 3 runs, 2 seeds, 100 ticks, window 50, grid 8 8 8"
     )
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if args.smoke:
         args.runs, args.seeds, args.ticks, args.window_ticks, args.grid = 3, 2, 100, 50, [8, 8, 8]
@@ -99,32 +97,8 @@ def sample_params(rng: np.random.Generator) -> SweepParams:
     )
 
 
-_CHEM_FIELDS = tuple(Chemistry.__dataclass_fields__)  # includes "names" first
-_CHEM_ARRAY_FIELDS = tuple(name for name in _CHEM_FIELDS if name != "names")
-
-
-def _chem_leaves(chem):
-    """Return the traced array fields of `chem` in catalog field order.
-
-    Catalog names are static strings and cannot be traced leaves, so
-    the jitted functions take the array fields as the traced pytree
-    argument and rebuild the full chemistry from the template inside.
-    Leaf shapes and dtypes are fixed per catalog, so one compile
-    serves every candidate chemistry.
-    """
-    return tuple(getattr(chem, name) for name in _CHEM_ARRAY_FIELDS)
-
-
-def _chem_from_leaves(template, leaves):
-    return template.replace(**dict(zip(_CHEM_ARRAY_FIELDS, leaves, strict=True)))
-
-
-def _block(values) -> None:
-    jax.tree_util.tree_map(lambda v: v.block_until_ready(), values)
-
-
 def _score(activity, ratios, after_delete, complete, args: argparse.Namespace) -> dict:
-    activity = np.asarray(activity, dtype=np.float64)
+    activity = as_numpy(activity, dtype=np.float64)
     n_windows = activity.shape[1] if activity.ndim == 2 else 0
     settle = min(args.settle_windows, max(0, n_windows - 1)) if n_windows > 1 else 0
     post = activity[:, settle:] if settle else activity
@@ -134,14 +108,14 @@ def _score(activity, ratios, after_delete, complete, args: argparse.Namespace) -
         median_activity > 0.0 and args.activity_lo <= median_activity <= args.activity_hi and in_band_fraction >= 0.5
     )
 
-    ratios = [float(v) for v in np.asarray(ratios).reshape(-1)]
+    ratios = [float(v) for v in as_numpy(ratios).reshape(-1)]
     mean_ratio = float(np.mean(ratios)) if ratios else 0.0
-    gate3 = bool(mean_ratio >= 0.5 and all(int(v) == 0 for v in np.asarray(after_delete).reshape(-1)))
+    gate3 = bool(mean_ratio >= 0.5 and all(int(v) == 0 for v in as_numpy(after_delete).reshape(-1)))
 
     cycle_rates = {}
     gate4 = True
     for name in ("water", "fire", "plant"):
-        done = [bool(v) for v in np.asarray(complete[name]).reshape(-1)]
+        done = [bool(v) for v in as_numpy(complete[name]).reshape(-1)]
         rate = float(np.mean(done)) if done else 0.0
         cycle_rates[name] = rate
         gate4 = gate4 and rate >= 0.5
@@ -163,24 +137,12 @@ def _score(activity, ratios, after_delete, complete, args: argparse.Namespace) -
     }
 
 
-def _compile_sweep_fns(base_chem, n_windows: int, window_ticks: int):
-    def health(cells_in, chem_leaves, key):
-        return measure_health(cells_in, _chem_from_leaves(base_chem, chem_leaves), key, n_windows, window_ticks)
-
-    def recovery(cells_in, chem_leaves, key):
-        return measure_recovery(cells_in, _chem_from_leaves(base_chem, chem_leaves), key, n_windows, window_ticks)
-
-    health_fn = jax.jit(jax.vmap(health, in_axes=(0, None, 0)))
-    recovery_fn = jax.jit(jax.vmap(recovery, in_axes=(0, None, 0)))
-    return health_fn, recovery_fn
-
-
-def _run_candidate(index, params, base_chem, stacked, keys, health_fn, recovery_fn, args) -> dict:
+def _run_candidate(index, params, base_chem, stacked, keys, args) -> dict:
     chem = apply_sweep_params(base_chem, params)
     run_started = time.perf_counter()
-    report = health_fn(stacked, _chem_leaves(chem), keys)
-    rec = recovery_fn(stacked, _chem_leaves(chem), keys)
-    _block((report, rec))
+    n_windows = args.ticks // args.window_ticks
+    report = measure_health(stacked, chem, keys, n_windows, args.window_ticks)
+    rec = measure_recovery(stacked, chem, keys, n_windows, args.window_ticks)
     scored = _score(
         report.activity_per_window,
         rec.recovery_ratio,
@@ -195,7 +157,7 @@ def _run_candidate(index, params, base_chem, stacked, keys, health_fn, recovery_
             for name in PARAM_FIELDS
         },
         "seconds": float(time.perf_counter() - run_started),
-        "edible_start": [int(v) for v in np.asarray(rec.edible_start).reshape(-1)],
+        "edible_start": [int(v) for v in as_numpy(rec.edible_start).reshape(-1)],
         **scored,
     }
     print(
@@ -222,29 +184,27 @@ def _sweep_config(args: argparse.Namespace, runs_completed: int, started: float)
 
 
 def run_sweep(args: argparse.Namespace) -> dict:
-    """Run the sweep under one compile and return the strict-JSON result."""
+    """Run the sweep and return the strict-JSON result."""
     base_chem = compile_catalog()
     grid = Config(*args.grid)
-    n_windows = args.ticks // args.window_ticks
-    rng = np.random.default_rng(int(args.seed))
-    candidates = [sample_params(rng) for _ in range(args.runs)]
+    generator = np.random.default_rng(int(args.seed))
+    candidates = [sample_params(generator) for _ in range(args.runs)]
     cells = [build_ecosystem_cells(grid, base_chem, seed) for seed in range(args.seeds)]
-    stacked = jax.tree_util.tree_map(lambda *parts: jnp.stack(parts, axis=0), *cells)
-    keys = jax.random.split(jax.random.PRNGKey(0), args.seeds)
-    health_fn, recovery_fn = _compile_sweep_fns(base_chem, n_windows, args.window_ticks)
+    stacked = tree_stack(cells)
+    keys = rng.split(rng.key(0), args.seeds)
     started = time.perf_counter()
     results = []
     for index, params in enumerate(candidates):
         if index > 0 and time.perf_counter() - started >= args.max_seconds:
             break
-        results.append(_run_candidate(index, params, base_chem, stacked, keys, health_fn, recovery_fn, args))
+        results.append(_run_candidate(index, params, base_chem, stacked, keys, args))
     ranked = sorted(results, key=lambda e: tuple(e["rank_key"]), reverse=True)
     for rank, entry in enumerate(ranked):
         entry["rank"] = rank
     return {
         "config": _sweep_config(args, len(results), started),
         "results_ranked": ranked,
-        "note": "One compile reused for every candidate; catalog files are never modified by this script.",
+        "note": "All candidates use the same starting cells and keys.",
     }
 
 
@@ -270,7 +230,8 @@ def _print_top5(result: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Run the sweep, print the top five, and write JSON unless `--no-write`."""
     args = parse_args(argv)
-    result = run_sweep(args)
+    with torch.device(args.device):
+        result = run_sweep(args)
     _print_top5(result)
     if not args.no_write:
         args.out.parent.mkdir(parents=True, exist_ok=True)

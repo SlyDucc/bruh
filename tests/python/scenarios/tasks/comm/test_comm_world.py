@@ -2,39 +2,36 @@
 
 from functools import partial
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _comm_helpers import (
     _FWD_XZ,
     GRID_MIN,
-    _apply_jit,
+    _apply,
     _fruit_rgb,
-    _init_world_jit,
     _logits,
     _make_chem,
     _make_chem_c,
     _mid,
     _min_fruit_dist,
-    _passable_jit,
-    _sense_jit,
     _StubBrain,
 )
+from _rotation_reference import QUARTER_TURNS, rot_point, rotate_xz
 
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.fluids.flow import enable_flow
-from evolutionary_neural_networks.matter.world import WorldConfig, step_world
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     _CommCtx,
     _eligibility,
-    _rot_facing,
     _trial_reset,
     build_comm_cells,
 )
-from evolutionary_neural_networks.scenarios.tasks.grid_ops import rot_point, rotate_grid, rotate_mask
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig, is_passable
+from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
+from evolutionary_neural_networks.tensors import as_numpy, tree_map, updated
 
 
 @pytest.fixture(scope="module")
@@ -48,33 +45,32 @@ def chem_c(chem: Chemistry) -> Chemistry:
 
 
 def _comm_bodies(chem_c, cells, spawn, meta):
-    """Return comm bodies at spawn with meta facing through the cached jitted `init_world`."""
+    """Return comm bodies at spawn with meta facing from the world builder."""
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
-    state = _init_world_jit(chem_c, wcfg, _StubBrain())(
-        cells, jnp.asarray(spawn, dtype=jnp.int32), jax.random.PRNGKey(0)
-    )
-    bodies = state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32))
+    state = init_world(wcfg, chem_c, _StubBrain(), rng.key(0), spawn, cells)
+    bodies = state.bodies.replace(facing=torch.as_tensor(meta["init_facing"], dtype=torch.int32))
     return wcfg, bodies
 
 
 def test_trial_reset_restores_the_room_with_fruit_on_the_new_side(chem_c):
     """Carried fruit, a changed floor, heat and motion from one trial must not reach the next."""
     cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=7, side=0, food_side=0)
-    west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
+    west, east = torch.as_tensor(meta["west_mask"]), torch.as_tensor(meta["east_mask"])
     fruit, air = _mid(chem_c, "fruit"), _mid(chem_c, "air")
     cfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, fluid_flow=True)
     brain = _StubBrain()
     ctx = _CommCtx(chem_c, brain, brain, cfg, steps_per_trial=2, trials=2, n_sig=2, fruit_id=fruit, air_id=air)
-    start = _init_world_jit(chem_c, cfg, brain)(cells, jnp.asarray(spawn), jax.random.PRNGKey(7))
+    start = init_world(cfg, chem_c, brain, rng.key(7), spawn, cells)
     motion = ("velocity_m_s", "displacement", "exchange_m_s", "exchange_displacement")
     x, _y, z = spawn[1]  # the listener leaves a fruit on the walkway and opens the floor beside it
+    material = start.cells.material.clone()
+    material[x, 3, z], material[x + 1, 2, z] = fruit, air
     used = start.cells.replace(
-        material=start.cells.material.at[x, 3, z].set(fruit).at[x + 1, 2, z].set(air),
+        material=material,
         temp=start.cells.temp + 5,
-        **{name: jnp.full_like(getattr(start.cells, name), 0.25) for name in motion},
+        **{name: torch.full_like(getattr(start.cells, name), 0.25) for name in motion},
     )
 
-    @jax.jit
     def reset(state):
         eligible = _eligibility(start.cells.material == fruit, west, east)
         return _trial_reset(state, 1, ctx, start, eligible, west, east)
@@ -86,10 +82,10 @@ def test_trial_reset_restores_the_room_with_fruit_on_the_new_side(chem_c):
         np.asarray(after.material)[~(was_fruit | is_fruit)], np.asarray(start.cells.material)[~(was_fruit | is_fruit)]
     )
     rebuilt = enable_flow(cells.replace(material=after.material, temp=after.temp), chem_c)
-    assert jnp.any(start.cells.pressure_pa != rebuilt.pressure_pa)
+    assert torch.any(start.cells.pressure_pa != rebuilt.pressure_pa)
     for name in ("temp", "pressure_pa", *motion):
-        np.testing.assert_array_equal(getattr(after, name), getattr(rebuilt, name))
-    np.testing.assert_array_equal(after.temp, chem_c.start_temp[after.material])
+        assert torch.equal(getattr(after, name), getattr(rebuilt, name))
+    assert torch.equal(after.temp, chem_c.start_temp[after.material.long()].bfloat16())
 
 
 def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
@@ -136,12 +132,7 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
 
 
 def _assert_rotation_matches_side0(chem_c, food_side) -> None:
-    """Assert side `k` is side 0 rotated, same seed, for k = 1, 2, 3.
-
-    Same seed and `food_side` keep the pre-rotation layout identical, so the full material grid of side `k` must equal
-    the builder's own `rotate_grid` of side 0; that one equality covers the glass row, the baffle, and the shaft step.
-    Masks, spawn, and `init_facing` rotate through the builder's `rotate_mask`, `rot_point`, and `_rot_facing`.
-    """
+    """Compare each seeded room and its metadata with an independent rotation of side 0."""
     seed = 9100 + food_side
     base_cells, base_spawn, base_meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=0, food_side=food_side)
     base_mat = np.asarray(base_cells.material)
@@ -149,19 +140,16 @@ def _assert_rotation_matches_side0(chem_c, food_side) -> None:
     for k in (1, 2, 3):
         cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=k, food_side=food_side)
         assert meta["side"] == k and meta["food_side"] == food_side
-        np.testing.assert_array_equal(np.asarray(cells.material), rotate_grid(base_mat, k))
-        np.testing.assert_array_equal(np.asarray(meta["west_mask"]), rotate_mask(np.asarray(base_meta["west_mask"]), k))
-        np.testing.assert_array_equal(np.asarray(meta["east_mask"]), rotate_mask(np.asarray(base_meta["east_mask"]), k))
+        np.testing.assert_array_equal(np.asarray(cells.material), rotate_xz(base_mat, k))
+        np.testing.assert_array_equal(np.asarray(meta["west_mask"]), rotate_xz(np.asarray(base_meta["west_mask"]), k))
+        np.testing.assert_array_equal(np.asarray(meta["east_mask"]), rotate_xz(np.asarray(base_meta["east_mask"]), k))
         want_rows = []
         for pos in base_spawn:
             rx, rz = rot_point(int(pos[0]), int(pos[2]), k, n)
             want_rows.append([rx, int(pos[1]), rz])
         want_spawn = np.asarray(want_rows, dtype=np.int32)
         np.testing.assert_array_equal(spawn, want_spawn)
-        want_facing = np.asarray(
-            [_rot_facing(int(dx), int(dz), k) for dx, dz in (_FWD_XZ[int(f)] for f in base_meta["init_facing"])],
-            dtype=np.int32,
-        )
+        want_facing = (base_meta["init_facing"] + QUARTER_TURNS[k]) % 4
         np.testing.assert_array_equal(np.asarray(meta["init_facing"]), want_facing)
 
 
@@ -173,7 +161,7 @@ def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_
     spatial, _scalar, _aim = sense_fn(cells, bodies)
     control_mat = material.copy()
     control_mat[control_mat == fruit] = _mid(chem_c, "air")
-    control_cells = cells.replace(material=jnp.asarray(control_mat, jnp.uint8))
+    control_cells = cells.replace(material=torch.as_tensor(control_mat, dtype=torch.uint8))
     control_spatial, _cs, _ca = sense_fn(control_cells, bodies)
     scout_gain = _min_fruit_dist(control_spatial[0], fruit_rgb) - _min_fruit_dist(spatial[0], fruit_rgb)
     assert scout_gain > 0.01
@@ -197,14 +185,7 @@ def _chem_pins(chem: Chemistry, chem_c: Chemistry):
 
 
 def test_comm_builder_layout_all_rotations(chem_c: Chemistry) -> None:
-    """Builder layout holds in every rotation, with no rollout.
-
-    Fast sibling of the slow all-rotations test below: rotation
-    symmetry is a property of `build_comm_cells`, so all eight
-    (side, food_side) layouts are pinned here without senses,
-    actions, or compiles, and each side is also pinned as side 0
-    rotated (same seed) for both food sides.
-    """
+    """All eight layouts match the expected rotation, masks, glass and spawns."""
     fruit = _mid(chem_c, "fruit")
     passable_fn = partial(is_passable, chem=chem_c)
     for side in range(4):
@@ -232,26 +213,21 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
         _fruit_rgb(chem_c),
         0,
         0,
-        _sense_jit(chem_c, cfg2),
-        _apply_jit(chem_c, cfg2),
-        _passable_jit(chem_c),
+        partial(sense_all, chem=chem_c, cfg=cfg2),
+        partial(_apply, chem=chem_c, cfg=cfg2),
+        partial(is_passable, chem=chem_c),
     )
 
 
 @pytest.mark.slow
 def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c: Chemistry) -> None:
-    """Slow tier: every rotation through the cached jitted passes.
-
-    Fast siblings: `test_comm_world_information_asymmetry_one_rotation`
-    (one rotation) and `test_comm_builder_layout_all_rotations`
-    (all rotations, builder layout only).
-    """
+    """Check visibility, glass and chamber exits through native sensors and actions in every orientation."""
     fruit, glass = _chem_pins(chem, chem_c)
     fruit_rgb = _fruit_rgb(chem_c)
     cfg2 = BodyConfig(signal_channels=2)
-    sense_fn = _sense_jit(chem_c, cfg2)
-    apply_fn = _apply_jit(chem_c, cfg2)
-    passable_fn = _passable_jit(chem_c)
+    sense_fn = partial(sense_all, chem=chem_c, cfg=cfg2)
+    apply_fn = partial(_apply, chem=chem_c, cfg=cfg2)
+    passable_fn = partial(is_passable, chem=chem_c)
     for side in range(4):
         for food_side in (0, 1):
             _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_fn, apply_fn, passable_fn)
@@ -277,17 +253,17 @@ def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, bodies0, glass, apply_f
             break
     assert found is not None, "comm world has no accessible glass face to dig"
     glass_cell, stand, facing = found
-    pos = np.array(bodies0.pos)
+    pos = as_numpy(bodies0.pos).copy()
     pos[0] = stand
-    facing_arr = np.array(bodies0.facing)
+    facing_arr = as_numpy(bodies0.facing).copy()
     facing_arr[0] = facing
     bodies = bodies0.replace(
-        pos=jnp.asarray(pos, dtype=jnp.int32),
-        facing=jnp.asarray(facing_arr, dtype=jnp.int32),
-        grounded=jnp.ones((2,), dtype=jnp.bool_),
+        pos=torch.as_tensor(pos, dtype=torch.int32),
+        facing=torch.as_tensor(facing_arr, dtype=torch.int32),
+        grounded=torch.ones((2,), dtype=torch.bool),
     )
     dig = _logits([{11: 0.9}, {}], width=14)
-    cells2, _bodies2, expected = apply_fn(cells, bodies, dig, jax.random.PRNGKey(5))
+    cells2, _bodies2, expected = apply_fn(cells, bodies, dig, rng.key(5))
     assert int(cells2.material[glass_cell]) == glass
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 
@@ -296,9 +272,9 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
     """Jump-plus-forward from a chamber floor never regains walkway height.
 
     The listener stands on a food-chamber floor cell (y = 1) beside a non-passable wall toward the walkway spawn and
-    is driven with jump and forward. Direct `apply_actions` steps are used instead of a brain rollout so the attempt
+    is driven with jump and forward. Direct `act_step` calls are used instead of a brain rollout so the attempt
     is maximal; y may bounce to 2 but never 3. Four steps cover two full jump attempts, because climb and jump resolve
-    in a single +1y step (`matter/agents/actions.py`).
+    in a single +1y step.
     """
     material = np.asarray(cells.material)
     passable = np.asarray(passable_fn(cells.material))
@@ -325,19 +301,19 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
                     best = (score, (x, 1, z), facing)
     assert best is not None, "comm world has no chamber floor cell beside the baffle wall"
     _score, start, facing = best
-    pos = np.array(bodies0.pos)
+    pos = as_numpy(bodies0.pos).copy()
     pos[1] = start
-    facing_arr = np.array(bodies0.facing)
+    facing_arr = as_numpy(bodies0.facing).copy()
     facing_arr[1] = facing
     bodies = bodies0.replace(
-        pos=jnp.asarray(pos, dtype=jnp.int32),
-        facing=jnp.asarray(facing_arr, dtype=jnp.int32),
-        grounded=jnp.ones((2,), dtype=jnp.bool_),
+        pos=torch.as_tensor(pos, dtype=torch.int32),
+        facing=torch.as_tensor(facing_arr, dtype=torch.int32),
+        grounded=torch.ones((2,), dtype=torch.bool),
     )
     drive = _logits([{}, {1: 0.9, 3: 0.9}], width=14)
     cur_cells, cur_bodies = cells, bodies
     for _step in range(4):
-        cur_cells, cur_bodies, _exp = apply_fn(cur_cells, cur_bodies, drive, jax.random.PRNGKey(6))
+        cur_cells, cur_bodies, _exp = apply_fn(cur_cells, cur_bodies, drive, rng.key(6))
         assert int(cur_bodies.pos[1, 1]) <= 2
     assert int(cur_bodies.pos[1, 1]) in (1, 2)
 
@@ -366,25 +342,25 @@ def test_listener_senses_nothing_of_the_food_side_before_it_enters(chem_c: Chemi
     for food_side in (0, 1):
         cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=3, side=0, food_side=food_side)
         # The refill of a later trial adds the mirrored cells, so check the fullest chamber.
-        west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
+        west, east = torch.as_tensor(meta["west_mask"]), torch.as_tensor(meta["east_mask"])
         eligible = _eligibility(cells.material == fruit, west, east)
         chosen = eligible & (west, east)[food_side][:, None, :]
-        assert bool(jnp.all(is_passable(cells.material, chem_c)[chosen] | (cells.material == fruit)[chosen]))
-        cells = cells.replace(material=jnp.where(chosen, jnp.uint8(fruit), cells.material))
+        assert bool(torch.all(is_passable(cells.material, chem_c)[chosen] | (cells.material == fruit)[chosen]))
+        cells = cells.replace(material=torch.where(chosen, fruit, cells.material))
         wcfg, bodies = _comm_bodies(chem_c, cells, spawn, meta)
         # Heat, light and odor need physics steps to spread from the fruit.
-        idle = _init_world_jit(chem_c, wcfg, _StubBrain())(cells, jnp.asarray(spawn), jax.random.PRNGKey(0))
-        step = jax.jit(lambda state, wcfg=wcfg: step_world(state, {}, chem_c, _StubBrain(), wcfg)[0])
+        idle = init_world(wcfg, chem_c, _StubBrain(), rng.key(0), spawn, cells)
         for _ in range(60):
-            idle = step(idle)
+            idle, _ = step_world(idle, {}, chem_c, _StubBrain(), wcfg)
         cells = idle.cells
         pos, facing = _walkway_states(cells, chem_c, meta)
-
-        def sense(at, turn, cells=cells, bodies=bodies):
-            moved = bodies.replace(pos=bodies.pos.at[1].set(at), facing=bodies.facing.at[1].set(turn))
-            return jax.tree.map(lambda x: x[1], sense_all(cells, moved, chem_c, body))
-
-        views.append((pos, jax.jit(jax.vmap(sense))(jnp.asarray(pos), jnp.asarray(facing))))
+        count = len(pos)
+        rooms, listeners = tree_map(lambda x, n=count: x.expand(n, *x.shape), (cells, bodies))
+        moved = listeners.replace(
+            pos=updated(listeners.pos, (slice(None), 1), torch.as_tensor(pos)),
+            facing=updated(listeners.facing, (slice(None), 1), torch.as_tensor(facing)),
+        )
+        views.append((pos, tuple(x[:, 1] for x in sense_all(rooms, moved, chem_c, body))))
     assert len(views[0][0]) > 400
     np.testing.assert_array_equal(views[0][0], views[1][0])
     for with_west, with_east in zip(views[0][1], views[1][1], strict=True):

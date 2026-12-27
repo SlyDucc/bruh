@@ -4,13 +4,16 @@ import argparse
 import importlib.util
 import json
 import subprocess
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import torch
 
-from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.brains.genome_io import load_archive
+from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
 from evolutionary_neural_networks.scenarios.runner import result_writer, run_manifest, stage_runner
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -99,6 +102,49 @@ def test_capture_environment_preserves_command_arguments(monkeypatch):
     result = run_manifest.capture_run_environment(["--out-dir", "path with spaces"])
     assert result["commit"] == "revision" and result["dirty"] is False
     assert result["command"][-2:] == ["--out-dir", "path with spaces"]
-    assert result["python_version"] and result["jax_version"] and result["numpy_version"]
+    assert result["python_version"] and result["torch_version"] and result["numpy_version"]
     assert result["devices"][0]["platform"]
     assert result["devices"][0]["kind"]
+
+
+def test_replay_settings_survive_interruption_and_stay_out_of_config(tmp_path):
+    args = argparse.Namespace(grid=[8, 8, 8], no_write=False, out_dir=tmp_path)
+    config = matter_brain_config(residual_layers=0)
+    writer = result_writer.FileResultWriter(args, "stage1")
+    writer.reserve()
+    writer.save_checkpoint({}, config, {"gen": 0})
+    metadata = load_archive(tmp_path / "best_genome.npz")[2]
+    replay = metadata["replay"]
+    assert "replay" not in metadata["arguments"]
+    assert replay["schema"] == 2 and replay["backend"] == torch.get_default_device().type
+    assert replay["device"] == str(torch.empty(0).device)
+    assert replay["device_kinds"][0]
+    assert replay["torch"] == torch.__version__
+    assert replay["dtype"] == str(torch.get_default_dtype())
+    assert replay["threads"] == torch.get_num_threads()
+    assert replay["deterministic"] == torch.are_deterministic_algorithms_enabled()
+    assert replay["matmul_precision"] == torch.get_float32_matmul_precision()
+    if replay["backend"] == "cpu":
+        assert replay["growing_rollout"] == "eager"
+    assert run_manifest.native.replay_settings().items() <= replay.items()
+    writer.save_final({}, {}, config, {"gen": 1}, {"kind": "population"})
+    for name in ("last_genome.npz", "population.npz"):
+        assert load_archive(tmp_path / name)[2]["replay"] == replay
+    writer.write_summary({}, config)
+    actual = json.loads((tmp_path / "summary.json").read_text())["manifest"]
+    assert actual["replay"] == replay
+    assert actual["config_sha256"] == run_manifest.complete_run_manifest({}, args, config)["config_sha256"]
+
+
+def test_resume_warns_only_about_changed_settings():
+    current = run_manifest.capture_replay()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run_manifest.check_replay(None, current)
+        run_manifest.check_replay(json.loads(json.dumps(current)), current)
+    with pytest.warns(UserWarning, match="backend, deterministic"):
+        run_manifest.check_replay(
+            {**current, "backend": "other", "deterministic": not current["deterministic"]}, current
+        )
+    with pytest.warns(UserWarning, match="schema"):
+        run_manifest.check_replay({"schema": 1}, current)

@@ -7,21 +7,22 @@ from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.scenarios.evaluation import foraging
 from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
     apply_mutation_overrides,
     stage1_score_matrix,
     survival_stats,
 )
+from evolutionary_neural_networks.scenarios.evolution.selection import GenerationSelection
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
 from evolutionary_neural_networks.scenarios.stage_common import sensing_body, train_worlds
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 
 STAGE1_PATH = Path(__file__).resolve().parents[4] / "experiments/evolve/stage1.py"
 _SPEC = importlib.util.spec_from_file_location("stage1_cli_test", STAGE1_PATH)
@@ -41,6 +42,24 @@ def test_stage1_score_matrix_default_and_survival_cost_modes():
     surv_args = Namespace(pop=2, steps=4000, food_weight=0.0, survival_weight=1.0, neuron_cost=0.0005)
     expected = alive / 4000.0 - 0.0005 * hidden[None, :]
     np.testing.assert_allclose(stage1_score_matrix(food, alive, hidden, surv_args), expected)
+
+
+def test_neuron_cost_tie_keeps_the_same_checkpoint_and_elite():
+    args = Namespace(pop=2, steps=4000, food_weight=0.0, survival_weight=1.0, neuron_cost=0.0005)
+    config = matter_brain_config(hidden_max=1)
+    nodes = config.n_outputs + 1
+    genomes = {
+        "node_mask": torch.ones((2, nodes)),
+        "conn_mask": torch.zeros((2, nodes, nodes + 1)),
+    }
+    genomes["node_mask"][0, 0] = 0
+    genomes["conn_mask"][:, -1, 0] = 1
+    # The second genome survives two more steps and pays exactly two steps for its hidden neuron.
+    alive = np.array([[[27.0], [29.0]]], dtype=np.float32)
+    ctx = SimpleNamespace(brain_cfg=config)
+    _, _, scores = foraging._non_race_fitness(ctx, args, genomes, np.zeros_like(alive), alive)
+    assert GenerationSelection().candidate(scores)[0] == 0
+    np.testing.assert_array_equal(scores, np.full(2, 27 / 4000, np.float32), strict=True)
 
 
 def test_apply_mutation_overrides_and_survival_stats():
@@ -203,6 +222,22 @@ def test_stage1_cli_refuses_options_that_would_be_ignored(capsys, argv, message)
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("race", "flag", "minimum"),
+    [
+        (["--paired-gate"], "--seeds", 16),
+        (["--paired-gate", "--min-swap-worlds", "4"], "--seeds", 4),
+        (["--finalists", "16", "--seeds", "32"], "--finalist-seeds", 16),
+    ],
+)
+def test_single_elite_needs_enough_worlds_for_a_swap_in_one_generation(capsys, race, flag, minimum):
+    with pytest.raises(SystemExit):
+        stage1.parse_args([*race, "--elites", "1", flag, str(minimum - 1)])
+    assert f"{flag} {minimum}" in capsys.readouterr().err
+    assert stage1.parse_args([*race, "--elites", "1", flag, str(minimum)]).elites == 1
+    assert stage1.parse_args([*race, "--elites", "2", flag, "1"]).elites == 2
+
+
 def test_skipped_baselines_leave_the_controls_empty(monkeypatch):
     monkeypatch.setattr(foraging, "_baselines", lambda *_: pytest.fail("baselines ran"))
     ctx = stage1._setup(
@@ -286,7 +321,7 @@ def test_train_step_race_rotates_worlds_to_match_replay(monkeypatch):
     monkeypatch.setattr(foraging, "_placed_episode", fake_placed)
     monkeypatch.setattr(foraging, "run_stage1_race", fake_race)
     args = Namespace(seed=5, seeds=2, finalist_seeds=3, steps=20)
-    stats = {"steps_planned": 0, "steps_run": 0, "compile_s": 0.0}
+    stats = {"steps_planned": 0, "steps_run": 0}
     ctx = SimpleNamespace(args=args, evaluator=SimpleNamespace(take_stats=lambda: stats), paired_race=object())
     foraging.train_step(ctx, gen=1, genomes=None)
     expected = train_worlds(5, 1, 2, 3, foraging.TRAIN_SEED_MOD)
@@ -297,7 +332,7 @@ def test_train_step_race_rotates_worlds_to_match_replay(monkeypatch):
 def test_evaluate_best_alive_metric_works_with_knockout(monkeypatch):
     class FakeEvaluator:
         def take_stats(self):
-            return {"steps_planned": 0, "steps_run": 0, "compile_s": 0.0}
+            return {"steps_planned": 0, "steps_run": 0}
 
         def episode_pair_food_alive(self, brain, plastic, knockout, pairs):
             return 12.0, 4.0, np.full((len(pairs), 1, 2), 300.0, dtype=np.float32)
@@ -313,13 +348,13 @@ def test_evaluate_best_alive_metric_works_with_knockout(monkeypatch):
         holdout_every_eval=False,
         checkpoint_metric="alive",
     )
-    single = {"node_mask": jnp.ones((2,))}
+    single = {"node_mask": torch.ones((2,))}
     ctx = SimpleNamespace(
         args=args,
         brain=None,
         evaluator=FakeEvaluator(),
         groups=2,
-        eval_pairs=[(10_000, jax.random.PRNGKey(0)), (10_001, jax.random.PRNGKey(1))],
+        eval_pairs=[(10_000, rng.key(0)), (10_001, rng.key(1))],
         holdout_pairs=(),
         random_food=2.0,
     )

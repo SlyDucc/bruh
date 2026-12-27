@@ -5,15 +5,15 @@ from __future__ import annotations
 import io
 import threading
 
-from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.publish import Capture, SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene, save_scene
 from evolutionary_neural_networks.viewer.sandbox.settings import MAX_PHYSICS_TICKS
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 from evolutionary_neural_networks.viewer.sandbox.step_gate import StepGate
 from evolutionary_neural_networks.viewer.sandbox.view import SandboxView
-from sim.cells import Config
 
 MAX_TICKS_PER_COMMAND = 64
 
@@ -104,7 +104,7 @@ class SandboxControls:
     def _reset_world(self, seed: int) -> Capture:
         self._state.reset(seed)
         self._publisher.start_epoch()
-        return self._publisher.capture(on_host=True)
+        return self._publisher.capture()
 
     def _apply_set(self, cmd: dict) -> None:
         """Check all fields before any change."""

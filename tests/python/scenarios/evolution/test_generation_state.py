@@ -3,14 +3,14 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
-import jax
-import jax.numpy as jnp
-import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
 from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.population import Evolution, load_population, population_state
@@ -23,11 +23,31 @@ ARGS = RunOptions(pop=4, seed=7, gens=5, elites=2, mut_std=0.1, eval_every=1)
 
 def test_each_generation_mutates_with_its_own_key():
     def mutate(key, genome, std):
-        return {"w": genome["w"] + std * jax.random.normal(key, (3,))}
+        return {"w": genome["w"] + std * rng.normal(key, (3,))}
 
     evolution = Evolution(ARGS, mutate, GenerationSelection())
-    kids = [np.asarray(evolution.advance(gen, {"w": jnp.zeros((4, 3))}, np.arange(4))["w"][2:]) for gen in range(3)]
-    assert len(np.unique(np.concatenate(kids), axis=0)) == 6
+    kids = [evolution.advance(gen, {"w": torch.zeros(4, 3)}, torch.arange(4))["w"][2:] for gen in range(3)]
+    assert len(torch.cat(kids).unique(dim=0)) == 6
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+def test_resume_replays_mutation_after_archive_sorts_the_genes(tmp_path, architecture):
+    args = replace(ARGS, selection="memory")
+    config = matter_brain_config(architecture=architecture)
+    genomes = random_population(make_brain(config), args.pop, args.seed)
+    memory = MemorySelection(args.elites)
+    scores, _ = memory.observe([0.0, 1.0, 0.5, 0.25])
+    state = population_state(1, 1, scores, memory)
+    state["arguments"] = {"pop": args.pop, "seed": args.seed, "selection": "memory", "device": "cpu"}
+    path = save_genome(tmp_path / "population.npz", genomes, config, state)
+
+    expected = Evolution(args, make_mutator(config), memory).advance(1, genomes, scores)
+    resumed = replace(args, resume_population=path)
+    restored = MemorySelection(args.elites)
+    gen, children = Evolution(resumed, make_mutator(config), restored).start(None)
+    assert gen == 2
+    assert restored.snapshot() == memory.snapshot()
+    torch.testing.assert_close(children, expected, rtol=0, atol=0)
 
 
 def test_identities_follow_the_elites():
@@ -54,7 +74,7 @@ def saved():
     memory.observe([0.0, 1.0, 0.5, 0.25])
     state = population_state(1, 1, [0.0, 1.0, 0.5, 0.25], memory)
     arguments = {"pop": 4, "seed": 7, "elites": 2, "selection": "memory"}
-    genomes = jax.tree.map(np.asarray, random_population(GrowingBrain(config), 4, 0))
+    genomes = random_population(GrowingBrain(config), 4, 0)
     return genomes, config, {**state, "arguments": arguments}
 
 
@@ -69,10 +89,13 @@ def test_damaged_populations_do_not_start(tmp_path, saved):
     for scores in ([0.0, float("nan"), 0.5, 0.25], [0.0, 1.0]):
         with pytest.raises(ValueError, match="selection state"):
             _load(tmp_path, genomes, config, {**state, "fitness": scores})
-    masked = {**genomes, "node_mask": genomes["node_mask"].copy()}
+    masked = {**genomes, "node_mask": genomes["node_mask"].clone()}
     masked["node_mask"][2, -1] = 0
+    missing = {key: value for key, value in genomes.items() if key != "log_eta"}
+    with pytest.raises(ValueError, match="Population leaves"):
+        _load(tmp_path, missing, config, state, "init_population")
     short = {**genomes, "w0": genomes["w0"][:, :-1]}
-    half = {**genomes, "w0": genomes["w0"].astype(np.float16)}
+    half = {**genomes, "w0": genomes["w0"].half()}
     for changed, message in ((masked, "masked output"), (short, "leaf shape"), (half, "dtype")):
         with pytest.raises(ValueError, match=message):
             _load(tmp_path, changed, config, state, "init_population")
@@ -96,7 +119,8 @@ def _capacity(state=None, start=None, **options):
 
 def _genomes(synapses):
     genomes = random_population(GrowingBrain(matter_brain_config(hidden_max=4)), 2, 0)
-    mask = jnp.zeros_like(genomes["conn_mask"]).at[:, -1, :synapses].set(1.0)
+    mask = torch.zeros_like(genomes["conn_mask"])
+    mask[:, -1, :synapses] = 1.0
     return {**genomes, "conn_mask": mask}
 
 

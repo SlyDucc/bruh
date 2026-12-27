@@ -6,9 +6,10 @@ import json
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.matter.cells import clamp_moisture
-from evolutionary_neural_networks.matter.sandbox import apply_edit, load_scene
+from evolutionary_neural_networks.sim_adapter.step import run_tick
+from evolutionary_neural_networks.tensors import updated
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
+from evolutionary_neural_networks.viewer.sandbox.scene_io import apply_edit, load_scene
 from evolutionary_neural_networks.viewer.sandbox.settings import SandboxSimConfig
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimulation
 from evolutionary_neural_networks.viewer.server import MAX_BODY
@@ -16,7 +17,7 @@ from evolutionary_neural_networks.viewer.server import MAX_BODY
 
 @pytest.fixture(params=[False, True], ids=["block", "face"])
 def sim(request):
-    config = SandboxSimConfig(size_x=8, size_y=8, size_z=8, preset="empty", warmup=False, fluid_flow=request.param)
+    config = SandboxSimConfig(size_x=8, size_y=8, size_z=8, preset="empty", fluid_flow=request.param)
     return SandboxSimulation(config)
 
 
@@ -36,7 +37,7 @@ def test_undo_keeps_the_simulation_after_the_edit(sim):
     air = _material(sim, 2)
     _edit(sim, 2)
     owner = sim._state
-    owner._cells = owner._cells.replace(temp=owner._cells.temp.at[5, 5, 5].set(99))  # One simulated change.
+    owner._cells = owner._cells.replace(temp=updated(owner._cells.temp, (5, 5, 5), 99))  # One simulated change.
     sim.control({"action": "undo"})
     assert _material(sim, 2) == air and float(owner._cells.temp[5, 5, 5]) == 99
     sim.control({"action": "redo"})
@@ -106,7 +107,7 @@ def test_a_scene_with_an_agent_that_cannot_run_is_refused(sim, kind, message):
     assert owner._cells is cells
     owner._kinds[0] = kind
     # A dead agent keeps its kind, but it does not run again.
-    owner._bodies = owner._bodies.replace(alive=owner._bodies.alive.at[0].set(False))
+    owner._bodies = owner._bodies.replace(alive=updated(owner._bodies.alive, 0, False))
     sim.import_scene_bytes(sim.export_scene_bytes())
     assert not owner._bodies.alive.any()
 
@@ -133,10 +134,10 @@ def test_undo_brings_back_the_moisture_that_a_tick_removed(sim):
     owner = sim._state
     soil = owner._chem.names.index("soil")
     _edit(sim, 2, material=soil)
-    owner._cells = owner._cells.replace(moisture=owner._cells.moisture.at[2, 3, 3].set(90))
+    owner._cells = owner._cells.replace(moisture=updated(owner._cells.moisture, (2, 3, 3), 90))
     sim.control({"action": "edit", "edit": {"op": "erase", "x": 2, "y": 3, "z": 3}})
     cells = owner._cells
-    owner._cells = cells.replace(moisture=clamp_moisture(cells.moisture, cells.material, owner._chem))
+    owner._cells = run_tick(cells, owner._chem, owner.rng_key, owner.tick, passes=("moisture",))
     assert int(owner._cells.moisture[2, 3, 3]) == 0
     sim.control({"action": "undo"})
     assert _material(sim, 2) == soil and int(owner._cells.moisture[2, 3, 3]) == 90
@@ -146,16 +147,16 @@ def test_undo_keeps_the_moisture_of_a_cell_with_the_same_material(sim):
     owner = sim._state
     soil = owner._chem.names.index("soil")
     _edit(sim, 2, material=soil)
-    owner._cells = owner._cells.replace(temp=owner._cells.temp.at[2, 3, 3].set(80))
+    owner._cells = owner._cells.replace(temp=updated(owner._cells.temp, (2, 3, 3), 80))
     _edit(sim, 2, material=soil)  # This edit changes only the temperature of the cell.
-    owner._cells = owner._cells.replace(moisture=owner._cells.moisture.at[2, 3, 3].set(70))
+    owner._cells = owner._cells.replace(moisture=updated(owner._cells.moisture, (2, 3, 3), 70))
     sim.control({"action": "undo"})
     assert float(owner._cells.temp[2, 3, 3]) == 80 and int(owner._cells.moisture[2, 3, 3]) == 70
 
 
 def test_undo_after_simulation_brings_back_digging_and_stops_the_flow(sim):
     owner = sim._state
-    cells = owner._cells.replace(dig_progress=owner._cells.dig_progress.at[2, 3, 3].set(2))
+    cells = owner._cells.replace(dig_progress=updated(owner._cells.dig_progress, (2, 3, 3), 2))
     owner._cells = cells
     _edit(sim, 2)
     if owner._fluid_flow:
@@ -166,7 +167,7 @@ def test_undo_after_simulation_brings_back_digging_and_stops_the_flow(sim):
     sim.control({"action": "undo"})
     assert int(owner._cells.dig_progress[2, 3, 3]) == 2
     if owner._fluid_flow:
-        assert not np.any(owner._cells.velocity_m_s[:, 2, 3, 3]) and np.all(owner._cells.velocity_m_s[:, 5, 5, 5] == 1)
+        assert not owner._cells.velocity_m_s[:, 2, 3, 3].any() and (owner._cells.velocity_m_s[:, 5, 5, 5] == 1).all()
 
 
 def test_restore_clears_the_edits_of_the_world_before_it(sim):

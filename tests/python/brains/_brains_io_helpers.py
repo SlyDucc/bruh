@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
-import numpy as np
+from operator import itemgetter
 
+import numpy as np
+import torch
+
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.tensors import tree_map
 
 
 def _matter_cfg(**overrides):
@@ -16,7 +19,7 @@ def _matter_cfg(**overrides):
 
 
 def _obs(key_int: int, reward_delta: float = 4.0, born: bool = False) -> BrainObs:
-    """A seeded matter observation built in numpy, then transferred to jax once per leaf.
+    """A seeded matter observation with independent reward and birth inputs.
 
     The draws are deterministic in `key_int`, so runs that must share senses across reward deltas see identical
     spatial, scalar, and aim inputs.
@@ -26,28 +29,29 @@ def _obs(key_int: int, reward_delta: float = 4.0, born: bool = False) -> BrainOb
     scalar = np.concatenate([(0.5 * rng.standard_normal((15,))).astype(np.float32), np.ones((1,), np.float32)])
     aim = (0.5 * rng.standard_normal((10,))).astype(np.float32)
     return BrainObs(
-        spatial=jnp.asarray(spatial),
-        scalar=jnp.asarray(scalar),
-        aim_features=jnp.asarray(aim),
-        reward_delta=jnp.asarray(np.float32(reward_delta)),
-        born=jnp.asarray(np.bool_(born)),
+        spatial=torch.as_tensor(spatial),
+        scalar=torch.as_tensor(scalar),
+        aim_features=torch.as_tensor(aim),
+        reward_delta=torch.as_tensor(np.float32(reward_delta)),
+        born=torch.as_tensor(np.bool_(born)),
     )
 
 
 def _init_genome(brain, key_int: int, carry, obs):
-    """Init a genome under one jit, so parameter creation compiles once instead of per eager op."""
-    return jax.jit(lambda k, c, o: brain.init(k, c, o))(jax.random.PRNGKey(key_int), carry, obs)
+    return brain.init(randomness.key(key_int), carry, obs)
 
 
 def _run_steps(brain, genome, carry, obs, steps: int):
-    """Run `steps` brain applies under one jit (`fori_loop`); return the final carry."""
+    for _ in range(steps):
+        _, carry = brain.apply(genome, carry, obs)
+    return carry
 
-    @jax.jit
-    def run(carry_in):
-        def step(_i, c):
-            _a, c_next = brain.apply(genome, c, obs)
-            return c_next
 
-        return jax.lax.fori_loop(0, steps, step, carry_in)
-
-    return run(carry)
+def _live(brain, genome, senses, key):
+    """Apply one brain over a sequence of observations and collect its actions."""
+    carry = brain.initialize_carry(key, None)
+    logits = []
+    for step in range(senses.spatial.shape[0]):
+        action, carry = brain.apply(genome, carry, tree_map(itemgetter(step), senses))
+        logits.append(action.logits)
+    return carry, torch.stack(logits)

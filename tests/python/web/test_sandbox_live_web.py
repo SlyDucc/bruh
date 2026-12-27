@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import evolutionary_neural_networks
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 REPO = Path(__file__).resolve().parents[3]
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
@@ -65,7 +65,6 @@ def _assert_playbar_markup(html: str) -> None:
         assert f'id="{element_id}"' in playbar, element_id
         assert html.count(f'id="{element_id}"') == 1, element_id
     assert "play-primary" in playbar
-    assert '<div id="compile-banner"' in panel
     assert '<div id="perf-panel"' in panel
     header = html[html.index("<header>") : html.index("</header>")]
     for element_id in PLAYBAR_IDS:

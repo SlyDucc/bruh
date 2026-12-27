@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.schema.base import POWDER, SOLID
 from evolutionary_neural_networks.scenarios.environments import EXTRA_FOODS, EnvironmentMix, add_extra_food
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
 
 
 def test_extra_food_zero_density_is_identity(chem):

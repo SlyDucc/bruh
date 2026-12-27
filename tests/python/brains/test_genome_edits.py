@@ -1,10 +1,10 @@
 """Check that mutation, crossover and widening change only the genes they should, on genomes with drifted genes."""
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain, enforce_masks, network_size
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
@@ -17,9 +17,10 @@ from evolutionary_neural_networks.brains.mutate.structure import (
     del_neuron,
     del_retina_channel,
 )
+from evolutionary_neural_networks.tensors import tree_map, updated
 
 H, OUT, CELLS, CHANNELS = 4, 3, 4, 3
-KEYS = jax.random.split(jax.random.PRNGKey(0), 48)
+KEYS = randomness.split(randomness.key(0), 48)
 NODE_GENES = ("node_mask", "retain", "oja", "stdp_f", "log_unit", "abcde", "rule_offset")
 HORMONE_NODE_GENES = tuple(f"hormone_{x}" for x in ("emit", "rec_gain", "rec_bias", "rec_plast"))
 HORMONE_NODE_GENES += ("hormone_rec_phasic_plast", "hormone_rec_phasic_bias")
@@ -36,19 +37,20 @@ def _config(**options):
 def _genome(config, seed=1, hidden=(1, 0, 1, 0)):
     """A valid genome with drifted values in every gene, also in the unused slots."""
     rng = np.random.default_rng(seed)
-    genome = GrowingBrain(config).init(jax.random.PRNGKey(seed), None, None)
+    genome = GrowingBrain(config).init(randomness.key(seed), None, None)
     genome = {
-        k: v if k.endswith("_mask") else jnp.asarray(rng.normal(1, 0.5, v.shape), v.dtype) for k, v in genome.items()
+        k: v if k.endswith("_mask") else torch.as_tensor(rng.normal(1, 0.5, v.shape), dtype=v.dtype)
+        for k, v in genome.items()
     }
-    genome["node_mask"] = genome["node_mask"].at[:H].set(jnp.asarray(hidden, jnp.float32))
-    genome["conn_mask"] = jnp.asarray(rng.random(genome["w0"].shape) < 0.4, jnp.float32)
+    genome["node_mask"][:H] = torch.tensor(hidden, dtype=torch.float32)
+    genome["conn_mask"] = torch.as_tensor(rng.random(genome["w0"].shape) < 0.4, dtype=torch.float32)
     genome = enforce_masks(genome, n_out=OUT, n_spatial=CELLS)
     return {**genome, "w0": genome["w0"] * 3 * genome["conn_mask"]}
 
 
 def _children(edit, *genomes):
     """The children of `edit(key, *genomes)` for every key, as NumPy genomes."""
-    batch = jax.jit(jax.vmap(lambda key: edit(key, *genomes)))(KEYS)
+    batch = torch.vmap(lambda key: edit(key, *genomes))(KEYS)
     return [{k: np.asarray(v[i]) for k, v in batch.items()} for i in range(len(KEYS))]
 
 
@@ -62,7 +64,7 @@ def _links(genome):
 
 def test_added_link_is_new_valid_and_weak():
     genome = _genome(_config())
-    allowed = _links(enforce_masks({**genome, "conn_mask": jnp.ones_like(genome["conn_mask"])}, OUT, CELLS))
+    allowed = _links(enforce_masks({**genome, "conn_mask": torch.ones_like(genome["conn_mask"])}, OUT, CELLS))
     seen = set()
     for child in _children(lambda k, g: add_connection(k, g, 1.0, CELLS), genome):
         (new,) = _links(child) - _links(genome)
@@ -82,7 +84,8 @@ def test_deleted_link_leaves_no_weight_and_the_last_link_stays():
     for child in _children(lambda k, g: del_connection(k, g, 1.0), genome):
         (old,) = _links(genome) - _links(child)
         assert child["w0"][old] == 0 and _links(child) < _links(genome)
-    one = jnp.zeros_like(genome["conn_mask"]).at[H, 0].set(1.0)
+    one = torch.zeros_like(genome["conn_mask"])
+    one[H, 0] = 1.0
     last = {**genome, "conn_mask": one}
     assert not any(_changed(last, child) for child in _children(lambda k, g: del_connection(k, g, 1.0), last))
 
@@ -91,7 +94,7 @@ def test_added_neuron_splits_one_link_and_starts_fresh():
     """The unused slot holds drifted genes, so each one must be reset. The new path keeps the strength of the link."""
     config = _config()
     genome = _genome(config)
-    genome["w0"] = genome["w0"].at[:, ::2].multiply(0.1)  # weights on both sides of 1, where the gain floor ends
+    genome["w0"][:, ::2] *= 0.1  # weights on both sides of 1, where the gain floor ends
     n_in, slot = GrowingBrain(config).n_in, 1
     gains = set()
     for child in _children(lambda k, g: add_neuron(k, g, 1.0, OUT), genome):
@@ -121,13 +124,11 @@ def test_deleted_neuron_takes_all_its_links():
         (gone,) = np.nonzero(np.asarray(genome["node_mask"]) != child["node_mask"])[0]
         assert gone in (0, 2)
         assert _links(child) == {(i, j) for i, j in _links(genome) if i != gone and j != n_in + gone}
-        np.testing.assert_array_equal(child["w0"], genome["w0"] * child["conn_mask"])
+        np.testing.assert_array_equal(child["w0"], np.asarray(genome["w0"]) * child["conn_mask"])
     # The only path runs through neuron 0, so deleting it would leave a brain without links.
-    chain = {
-        **genome,
-        "conn_mask": jnp.zeros_like(genome["conn_mask"]).at[0, 0].set(1.0).at[H, n_in].set(1.0),
-        "node_mask": genome["node_mask"].at[2].set(0.0),
-    }
+    links = torch.zeros_like(genome["conn_mask"])
+    links[0, 0] = links[H, n_in] = 1.0
+    chain = {**genome, "conn_mask": links, "node_mask": updated(genome["node_mask"], 2, 0.0)}
     assert not any(_changed(chain, child) for child in _children(lambda k, g: del_neuron(k, g, 1.0, OUT), chain))
 
 
@@ -140,10 +141,10 @@ def test_added_retina_channel_starts_fresh_with_one_link():
         fresh = child["ret_log_eta"][2], child["ret_logit_trace"][2], child["ret_log_decay"][2]
         np.testing.assert_allclose(fresh, [np.log(0.2), -2.0, np.log(0.005)], rtol=1e-6)
         for name in ("ret_w0", "ret_a", "ret_b"):
-            assert (child[name][..., 2] != genome[name][..., 2]).all()
+            assert (child[name][..., 2] != np.asarray(genome[name][..., 2])).all()
         for name in (name for name in genome if name.startswith("ret_")):
             np.testing.assert_array_equal(child[name][..., :2], genome[name][..., :2])
-    full = {**genome, "ret_mask": jnp.ones(CHANNELS)}
+    full = {**genome, "ret_mask": torch.ones(CHANNELS)}
     assert not any(_changed(full, c) for c in _children(lambda k, g: add_retina_channel(k, g, 1.0, CELLS), full))
 
 
@@ -152,9 +153,10 @@ def test_only_an_unused_retina_channel_is_deleted():
 
     def after_delete(channels, wired):
         """The masks that remain when channel 1 may be deleted, given which channels have links."""
-        used = jnp.tile(jnp.asarray(wired, jnp.float32), CELLS)
-        conn = genome["conn_mask"].at[:, : CELLS * CHANNELS].set(used)
-        now = {**genome, "conn_mask": conn, "ret_mask": jnp.asarray(channels, jnp.float32)}
+        used = torch.as_tensor(wired, dtype=torch.float32).repeat(CELLS)
+        conn = genome["conn_mask"].clone()
+        conn[:, : CELLS * CHANNELS] = used
+        now = {**genome, "conn_mask": conn, "ret_mask": torch.as_tensor(channels, dtype=torch.float32)}
         return {
             tuple(c["ret_mask"].tolist()) for c in _children(lambda k, g: del_retina_channel(k, g, 1.0, CELLS), now)
         }
@@ -172,7 +174,7 @@ def test_each_mutation_rate_controls_its_own_edit(edit):
     config = _config(**{**rates, f"mut_{edit}": 1.0})
     genome = _genome(config)
     # Channel 1 has no links, so that it can be deleted.
-    genome["conn_mask"] = genome["conn_mask"].at[:, 1 : CELLS * CHANNELS : CHANNELS].set(0.0)
+    genome["conn_mask"][:, 1 : CELLS * CHANNELS : CHANNELS] = 0.0
     genome["w0"] = genome["w0"] * genome["conn_mask"]
     mutate = growing_mutator(config)
 
@@ -203,7 +205,7 @@ def test_noise_reaches_every_gene_but_not_the_masks_or_unused_weights():
         assert _changed(genome, child) == set(genome) - masks
         assert not child["w0"][child["conn_mask"] < 0.5].any()
         for k in genome:
-            shifts[k].append(np.ravel(child[k] - genome[k])[0])
+            shifts[k].append(np.ravel(child[k] - np.asarray(genome[k]))[0])
     assert np.std(shifts["log_eta"]) == pytest.approx(0.05, rel=0.4)
     assert abs(np.corrcoef(shifts["log_eta"], shifts["log_decay"])[0, 1]) < 0.6  # genes do not share their noise
 
@@ -213,11 +215,11 @@ def test_wide_brains_get_one_edit_per_64_neurons(edit):
     """At 160 active neurons and rate 0.5, the expected number of edits is 0.5 + 0.5 + 0.25."""
     rates = dict(mut_add_conn=0.0, mut_del_conn=0.0, mut_add_neuron=0.0, mut_del_neuron=0.0)
     config = matter_brain_config(hidden_max=192, hormones=0, init_conns=60, **{**rates, f"mut_{edit}_conn": 0.5})
-    genome = GrowingBrain(config).init(jax.random.PRNGKey(1), None, None)
-    genome["node_mask"] = genome["node_mask"].at[:160].set(1.0)
+    genome = GrowingBrain(config).init(randomness.key(1), None, None)
+    genome["node_mask"][:160] = 1.0
     mutate = growing_mutator(config, scale_connections=True)
-    sizes = jax.jit(jax.vmap(lambda k: network_size(mutate(k, genome, 0.0))[0]))(
-        jax.random.split(jax.random.PRNGKey(2), 200)
+    sizes = torch.vmap(lambda k: network_size(mutate(k, genome, 0.0))[0], chunk_size=20)(
+        randomness.split(randomness.key(2), 200)
     )
     edits = np.abs(np.asarray(sizes) - 60)
     # Three separate draws: one shared draw would never give exactly one edit.
@@ -227,10 +229,10 @@ def test_wide_brains_get_one_edit_per_64_neurons(edit):
 def _parents(config):
     """Two parents with the same wiring whose genes are all 1 or all 2, so that each gene shows where it came from."""
     genome = _genome(config, hidden=(1, 1, 1, 1))
-    genome["conn_mask"] = genome["conn_mask"].at[H:, -OUT:].set(1.0)  # every link between two outputs
+    genome["conn_mask"][H:, -OUT:] = 1.0  # every link between two outputs
     masks = {k: v for k, v in genome.items() if k.endswith("_mask")}
-    one = {k: jnp.ones_like(v) for k, v in genome.items()} | masks
-    two = {k: 2 * jnp.ones_like(v) for k, v in genome.items()} | masks
+    one = {k: torch.ones_like(v) for k, v in genome.items()} | masks
+    two = {k: 2 * torch.ones_like(v) for k, v in genome.items()} | masks
     return one, two
 
 
@@ -262,7 +264,7 @@ def test_crossover_keeps_retina_genes_of_a_channel_together():
     """Each channel has its own learning genes, which must follow the filter and the mask of that channel."""
     config = _config()
     one, two = _parents(config)
-    two["ret_mask"] = jnp.ones(CHANNELS)
+    two["ret_mask"] = torch.ones(CHANNELS)
     names = [name for name in one if name.startswith("ret_")]
     assert len(names) == 7
     seen = set()
@@ -279,10 +281,10 @@ def test_crossover_child_has_no_weight_without_a_link():
     config = _config()
     one, two = _genome(config, seed=1), _genome(config, seed=1, hidden=(1, 0, 0, 0))
     into, source = 0, GrowingBrain(config).n_in + 2
-    one["conn_mask"], one["w0"] = one["conn_mask"].at[into, source].set(1.0), one["w0"].at[into, source].set(1.0)
+    one["conn_mask"][into, source] = one["w0"][into, source] = 1.0
     lost = 0
     for child in _children(growing_crosser(config), one, two):
-        valid = enforce_masks(jax.tree.map(jnp.asarray, child), OUT, CELLS)
+        valid = enforce_masks(tree_map(torch.as_tensor, child), OUT, CELLS)
         np.testing.assert_array_equal(child["conn_mask"], valid["conn_mask"])
         assert not child["w0"][child["conn_mask"] < 0.5].any()
         lost += child["node_mask"][2] == 0
@@ -292,7 +294,7 @@ def test_crossover_child_has_no_weight_without_a_link():
 def test_widening_moves_every_gene_of_the_outputs():
     config, wide = _config(), _config(hidden_max=H + 2, scalar_inputs=5, n_outputs=OUT + 1)
     genome = _genome(config)
-    child = upgrade_genome_io(genome, config, wide, jax.random.PRNGKey(0))
+    child = upgrade_genome_io(genome, config, wide, randomness.key(0))
     n_in = GrowingBrain(config).n_in
     nodes = np.r_[0:H, H + 2 : H + 2 + OUT]
     sources = np.r_[0:n_in, n_in + 2 + nodes]
@@ -305,6 +307,8 @@ def test_widening_moves_every_gene_of_the_outputs():
         elif name in ("w0", "conn_mask"):
             np.testing.assert_array_equal(child[name][np.ix_(nodes, sources)], gene, err_msg=name)
             assert np.count_nonzero(child[name]) == np.count_nonzero(gene)
+        elif name == "layer_w":
+            np.testing.assert_array_equal(child[name][:, nodes[:, None], nodes], gene, err_msg=name)
         else:
             np.testing.assert_array_equal(child[name], gene, err_msg=name)
 
@@ -312,7 +316,7 @@ def test_widening_moves_every_gene_of_the_outputs():
 def test_widening_a_packed_list_gives_the_list_of_the_wide_genome():
     config = _config(synapse_slots=64)
     wide = _config(synapse_slots=96, hidden_max=H + 2, scalar_inputs=5, n_outputs=OUT + 1)
-    genome, key = _genome(config), jax.random.PRNGKey(0)
+    genome, key = _genome(config), randomness.key(0)
     packed = upgrade_genome_io(GrowingBrain(config).prepare(genome), config, wide, key)["syn"]
     expected = GrowingBrain(wide).prepare(upgrade_genome_io(genome, config, wide, key))["syn"]
     on = np.asarray(expected["on"])
@@ -344,14 +348,14 @@ def test_widening_refuses_layouts_that_would_rewire_the_senses(base, change, mes
     """More sight inputs would push the scalar senses to later columns, so old links would read the wrong sense."""
     config = _config(**base)
     with pytest.raises(ValueError, match=message):
-        upgrade_genome_io(_genome(config), config, _config(**{**base, **change}), jax.random.PRNGKey(0))
+        upgrade_genome_io(_genome(config), config, _config(**{**base, **change}), randomness.key(0))
 
 
 def test_nested_leaves_empty_files_and_populations(tmp_path):
-    config = _config()
+    config = _config(residual_layers=0)
     nested = {"w0": np.ones(2), "syn": {"src": np.arange(3), "dst": np.arange(4)}}
     loaded = load_genome(save_genome(tmp_path / "nested.npz", nested, config))[0]
-    jax.tree.map(np.testing.assert_array_equal, loaded, nested)
+    tree_map(np.testing.assert_array_equal, loaded, nested)
     (tmp_path / "empty.npz").write_bytes(b"")
     with pytest.raises(ValueError, match="corrupt genome file"):
         load_genome(tmp_path / "empty.npz")
@@ -364,13 +368,17 @@ def test_masks_and_size_count_only_links_between_active_nodes():
     config = _config()
     genome = _genome(config)
     n_in = GrowingBrain(config).n_in
-    every = {**genome, "conn_mask": jnp.ones_like(genome["conn_mask"]), "node_mask": genome["node_mask"].at[H].set(0.0)}
+    every = {
+        **genome,
+        "conn_mask": torch.ones_like(genome["conn_mask"]),
+        "node_mask": updated(genome["node_mask"], H, 0.0),
+    }
     valid = enforce_masks(every, OUT, CELLS)
     active = np.r_[0, 2, H : H + OUT]
     channels = np.arange(CELLS * CHANNELS)
     sources = np.r_[channels[channels % CHANNELS < 2], CELLS * CHANNELS : n_in, n_in + active]
     assert _links(valid) == {(i, j) for i in active.tolist() for j in sources.tolist()}
-    stray = {**valid, "conn_mask": jnp.ones_like(valid["conn_mask"])}
+    stray = {**valid, "conn_mask": torch.ones_like(valid["conn_mask"])}
     assert [int(x) for x in network_size(stray, OUT)] == [len(active) * (n_in + len(active)), 2]
 
 

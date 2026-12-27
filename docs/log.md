@@ -226,7 +226,7 @@ Entries before 2026-12-15 record changes one at a time.
   Added `tests/python/test_docs_okf.py` to enforce frontmatter, section indexes, and relative link integrity.
 - Added the architecture, physics, agent loop, and performance explanations.
   Rewrote the [architecture overview](explanation/architecture-overview.md) around the 3D material world.
-  Added [material world physics](explanation/material-world-physics.md), [agent loop and learning](explanation/agent-loop-and-learning.md), and [performance model](explanation/performance-model.md).
+  Added [material world physics](https://github.com/SlyDucc/bruh/blob/a8505e9dcf9dd0ed1b60439cb25425c5ce059ff6/docs/explanation/material-world-physics.md), [agent loop and learning](explanation/agent-loop-and-learning.md), and [performance model](explanation/performance-model.md).
 - Added generated project references.
   The generator writes the CLI reference and the package map from help output and module summaries.
   A drift test compares each committed file with a fresh render.
@@ -331,7 +331,7 @@ Entries before 2026-12-15 record changes one at a time.
 - Proposed [ADR 0018](adr/0018-domain-boundaries-and-value-types.md): a frozen brain configuration, file I/O at the edges, one sandbox state owner, and agent action events for Stage 3.
 - Revised [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) after review: legacy key order, the cache key for other brains, separate checkpoint and summary writes, and qualified Stage 3 action events.
 - Marked [ADR 0017](adr/0017-shared-stage-runner.md) as accepted and recorded the completion of the shared runner migration.
-- Updated the [physics explanation](explanation/material-world-physics.md), [matter guide](reference/matter-guide.md), and [catalog](reference/matter-materials.md). Only plants release seeds. Only seeds grow into plants. Updated the package map.
+- Updated the [physics explanation](https://github.com/SlyDucc/bruh/blob/a8505e9dcf9dd0ed1b60439cb25425c5ce059ff6/docs/explanation/material-world-physics.md), [matter guide](reference/matter-guide.md), and [catalog](reference/matter-materials.md). Only plants release seeds. Only seeds grow into plants. Updated the package map.
 - Removed one extra word in the [README](../README.md) disclaimer.
 - Proposed [ADR 0019](adr/0019-physics-work-scheduling.md) for physics work in active regions and [ADR 0020](adr/0020-fluid-flow.md) for pressure and motion in liquids and gases. Added both to the [ADR index](adr/index.md).
 - Accepted [ADR 0021](adr/0021-rules-with-sources-and-reasons.md): the code is the reference, and each hard rule has a source, a reason, and a review condition. Added rules about rules to `AGENTS.md` and a review section to `CONTRIBUTING.md`. Linked [ADR 0014](adr/0014-one-job-module-and-function-limits.md) to its review.
@@ -387,7 +387,7 @@ Entries before 2026-12-15 record changes one at a time.
 
 ## 2026-12-26
 
-- Updated the [Sim checks](../README.md#compare-with-jax) for sealed corners and independent worlds.
+- Updated the [Sim checks](https://github.com/SlyDucc/bruh/blob/a8505e9dcf9dd0ed1b60439cb25425c5ce059ff6/README.md#compare-with-jax) for sealed corners and independent worlds.
   The [benchmark](../README.md#measure-native-performance) and the native flow tests run without the old Git commit.
 - Corrected the dam and irrigation layouts. The tests check each gate with and without evaporation.
   The irrigation check tracks changes in liquid water and vapor on both sides of the berm.

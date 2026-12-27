@@ -5,15 +5,13 @@ from __future__ import annotations
 import math
 import threading
 
-import jax
 import numpy as np
 
-from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.sandbox import PASS_NAMES, agent_vision_mask, inspect_cell
+from evolutionary_neural_networks.viewer import render
 from evolutionary_neural_networks.viewer.limits import MAX_STEPS_PER_TICK, check_int
-from evolutionary_neural_networks.viewer.sandbox.compile_tracker import CompileTracker
 from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl
+from evolutionary_neural_networks.viewer.sandbox.scene_io import PASS_NAMES, agent_vision_mask, inspect_cell
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 
 
@@ -49,16 +47,14 @@ class SandboxView:
         self,
         state: SandboxState,
         run: RunControl,
-        compiles: CompileTracker,
         publisher: SandboxPublisher,
         guard: threading.Condition,
     ):
         self._state = state
         self._run = run
-        self._compiles = compiles
         self._publisher = publisher
         self._guard = guard
-        self._device = "gpu" if jax.default_backend() in ("gpu", "cuda", "rocm") else "cpu"
+        self._device = "gpu" if state.cells.material.is_cuda else "cpu"
 
     def info(self) -> dict:
         """Return the fixed facts about this sandbox world for the page."""
@@ -89,12 +85,11 @@ class SandboxView:
     def status(self) -> dict:
         """Return the current run status for the page.
 
-        The run and compile fields are from one moment. The world fields can be from the middle of a step commit.
+        The world fields can be from the middle of a step commit.
         """
         with self._guard:
             return {
                 **self._run.status(),
-                **self._compiles.status(),
                 **self._state.status(),
                 "epoch": self._publisher.epoch,
                 "device": self._device,

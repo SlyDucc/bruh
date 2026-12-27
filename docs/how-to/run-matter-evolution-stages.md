@@ -10,8 +10,8 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-15T19:19:00Z"
-stale_after: "2027-06-15"
+  at: "2026-12-27T06:08:00Z"
+stale_after: "2027-06-27"
 ---
 
 # How to run matter evolution stages
@@ -25,9 +25,7 @@ Read [How to use the physics sandbox](use-the-physics-sandbox.md) to inspect a w
 
 - Set up the venv as the `README.md` file shows.
 - Start each command from the repository root.
-- Keep `JAX_PLATFORMS=cpu` for smoke runs and tests.
-- For native GPU physics, [build the Sim library](../../README.md#cuda-physics) and set `JAX_PLATFORMS=cuda`.
-- Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
+- Use the CPU for smoke runs. For a GPU, [build with CUDA](../../README.md#cuda-physics) and pass `--device cuda`.
 
 ## Check the gates before training
 
@@ -47,14 +45,13 @@ Smoke runs and diagnostic runs can help find defects, but they do not establish 
 1. Run the Stage 1 smoke check:
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --smoke --no-write
+   .venv/bin/python experiments/evolve/stage1.py --smoke --no-write
    ```
 
-2. Read the final `stage1_pass` line.
-3. Treat smoke as a pipeline check only.
-4. Ignore the pass flag at smoke scale. A single seed can give a near-zero random score.
+2. Check that the script completes both generations.
+3. Expect `stage1_pass` to stay `null`. The default check skips the learning control.
 
-The smoke check ends in under 60 seconds.
+A smoke run checks the pipeline. Use a full run to measure learning.
 Stage 2, Stage 3, Stage 4, Step-Up, and Comm each accept `--smoke` and `--no-write` too.
 Pass `--no-write` to print results without files.
 Omit `--no-write` to write the result files.
@@ -66,16 +63,15 @@ Omit `--no-write` to write the result files.
 3. Read `summary.json` when the run ends.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --out-dir runs/stage1-run2
+.venv/bin/python experiments/evolve/stage1.py --out-dir runs/stage1-run2
 ```
 
 ```bash
-XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/evolve/stage1.py --out-dir runs/stage1-gpu1
+timeout 30m .venv/bin/python experiments/evolve/stage1.py --device cuda --out-dir runs/stage1-gpu1
 ```
 
 [ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires one local GPU job at a time, under `timeout`.
-The GPU example uses a 30-minute timeout; select a duration that fits your run and GPU budget.
-The script uses the default JAX platform.
+The example uses a 30-minute timeout. Choose a duration that fits your run and GPU budget.
 
 ## Stage progression
 
@@ -95,7 +91,7 @@ The script fills the rest of the population with mutated children.
 To keep the full population, see [Continue evolution](#continue-evolution).
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage2.py --init-genome runs/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
+.venv/bin/python experiments/evolve/stage2.py --init-genome runs/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
 ```
 
 Comm accepts `--mode listener` or `--mode coev`.
@@ -120,6 +116,7 @@ Run `--help` on the stage file for the full list.
 
 | Flag | Stage 1 default | Meaning |
 | :--- | :--- | :--- |
+| `--device` | `cpu` | Run on the CPU, `cuda`, or a specific GPU such as `cuda:1` |
 | `--init-genome` | off | Build the population from one genome |
 | `--init-population` | off | Start a new task with all saved genomes |
 | `--resume-population` | off | Continue the saved population with its selection history |
@@ -138,7 +135,7 @@ Run `--help` on the stage file for the full list.
 | `--seed` | `0` | Master seed |
 | `--survival-weight` | `0.05` | Weight of the survival term in fitness |
 | `--out-dir` | `runs/stage1` | Result folder |
-| `--smoke` | off | Tiny CPU check in under 60 seconds |
+| `--smoke` | off | Short check with a small population |
 | `--no-write` | off | Print results and write no files |
 
 ### Stage 1 flags
@@ -189,6 +186,12 @@ By default, one lucky generation can replace the best genome.
 With `--paired-gate` or `--finalists`, the champion keeps its place until a challenger beats it on the same worlds over many generations.
 Both options need `--selection generation` and refuse `--resume-population`, because the saved population does not hold the evidence.
 
+With `--elites 1`, only the champion stays for the next generation.
+A challenger needs enough worlds to win in one generation.
+Use at least 16 worlds, or the value of `--min-swap-worlds` if it is smaller.
+Set `--seeds` for `--paired-gate` and `--finalist-seeds` for `--finalists`.
+To let a challenger collect evidence over several generations, keep at least two elites.
+
 ### Keep inherited weights
 
 A run with `--inherit-decay` saves the option in the brain config of each checkpoint.
@@ -238,7 +241,7 @@ for seed in 0 3000 6000 9000 12000; do
   python experiments/evolve/stage2.py --architecture growing --inherit-decay --seed $seed --holdout-seeds 32 \
     --out-dir runs/brains/growing-inherit-decay-$seed
 done
-JAX_PLATFORMS=cpu python experiments/analysis/compare_brains.py runs/brains/* --metric final_holdout_memory_score
+python experiments/analysis/compare_brains.py runs/brains/* --metric final_holdout_memory_score
 ```
 
 The sixth brain is `growing` with `--inherit-decay`.
@@ -264,8 +267,9 @@ The options `--inherit-decay`, `--input-rules`, `--evolve-retina`, `--auto-grow`
 
 Stage 2 uses `--curriculum lifetime` by default.
 Set `--vision-rays`, `--vision-range`, and `--eat-cost` to match the Stage 1 run.
-Each pair of worlds has the same colors, positions, and random keys.
-The safe food in one world is toxic in the other.
+The evaluator runs both copies of a layout in the same batch, including the final partial batch.
+Each pair starts with the same world, genome, random inputs, color schedule, and colors.
+Only the hidden rule changes. The safe food in one world is toxic in the other.
 
 One lifetime lasts 4,000 steps by default.
 The agent stays alive even after repeated toxic meals or starvation.
@@ -307,11 +311,17 @@ The lifetime task keeps learning on and reports `stage2_pass` as `null`.
 Use `--curriculum classic` for the original single change and its learning-off comparison.
 Only that task uses `--pre-weight` and `--survival-weight` in Stage 2.
 
+A new `growing` brain starts with 64 hidden slots and two
+[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth) by default.
+Each layer starts with an identity matrix and a zero gate, even without `--auto-grow`.
+
 For a Stage 2 lifetime run, you can add these options separately or together.
 
 - `--auto-grow` increases hidden neuron capacity by 50% when at least 80% of agents use at least 90% of their slots
   for 10 consecutive generations. Set `--growth-patience` to change the generation count.
-  The next generation gets the extra slots. They stay inactive until mutation adds neurons.
+  The next generation gets the extra slots and two more layers.
+  The first expansion from the default gives 96 slots and four layers.
+  New slots stay inactive until mutation adds neurons.
 - `--scale-connections` increases connection mutations when more than 64 hidden neurons are active.
   At 96 active neurons, a child gets a second addition and deletion trial at half the usual probabilities.
   At 128, both trials use the full probabilities.
@@ -319,10 +329,16 @@ For a Stage 2 lifetime run, you can add these options separately or together.
   It needs floating-point weights and fixed wiring during each life.
   The list grows to a power of two that fits the largest network. Checkpoints keep the dense genome format.
 
-Read `hidden_capacity`, `expanded_from`, `capacity_streak`, `sparse_slots`, `synapse_density` and `generation_s`
-in `history.jsonl`. A new array shape needs recompilation. Large networks can exhaust device memory.
-A different order of floating-point operations can change the trajectory.
+In `history.jsonl`, check `hidden_capacity` and `residual_layers` for the width and depth of each generation.
+After growth, `expanded_from` gives the previous width.
+The field `capacity_streak` counts consecutive generations that meet the occupancy threshold.
 Use the same options with `--resume-population` to keep the growth counter.
+Populations that predate residual layers resume with zero layers.
+With `--auto-grow`, they get their first pair at the next expansion.
+
+Check `sparse_slots`, `synapse_density`, and `generation_s` as the brain grows.
+Residual layers stay dense even with `--sparse-synapses`. Large networks can exhaust device memory.
+A different order of floating-point operations can change the trajectory.
 
 Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
@@ -393,7 +409,7 @@ For example, continue a default Stage 1 run from 60 generations to 100 generatio
 The new history starts at generation 60 and ends at generation 99.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --gens 100 \
+.venv/bin/python experiments/evolve/stage1.py --gens 100 \
   --resume-population runs/stage1-run2/population.npz --out-dir runs/stage1-continued
 ```
 
@@ -414,6 +430,17 @@ A completed run contains six files.
 The runner updates `best_genome.npz` only when the score improves.
 It writes the other two archives at the end of the generation loop.
 An interrupted run can have a best genome without a final population.
+
+Each archive has a `replay` record in its metadata. See also `manifest.replay` in `summary.json`.
+Replay schema 2 records the PyTorch version, device, device model, and thread count.
+It also records the default data type, matrix multiplication precision, and deterministic settings.
+The `growing_rollout` field records `inductor` for compiled growing brains or `eager` for direct execution.
+The Sim fields identify the revision, native library, and multiply-add setting.
+Compare these fields and the training arguments before you compare trajectories.
+The same checkpoint and seeds can give different results if the device, software version or compiler settings change.
+
+When you resume a population, the runner warns about different settings and continues.
+For exact replay of an older archive, keep the original code, library and environment.
 
 To watch a run, start the viewer from the same checkout and open **Training**.
 See [Training controls](../reference/http-apis.md#training-controls).
@@ -454,14 +481,13 @@ Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
 
 Stage 1 rows also record the time of each phase in seconds: `train_s`, and on eval rows `validation_s` and optional `holdout_s`.
-Each phase also has a `_compile_s` field, the time spent to compile rollouts, and a `_steps_frac` field.
-The `_steps_frac` value is the fraction of world-steps that ran.
+Each phase has a `_steps_frac` field for the fraction of planned world steps that ran.
 A rollout compacts dead worlds into smaller batch buckets as worlds finish.
 It stops when every body in the batch is dead, because remaining steps cannot change food or survival.
 A row that reuses an earlier eval has no eval times. The summary carries the same fields for the baselines as `baseline_s`.
 
 Compare food scores across runs only on matched evaluation seeds and world settings.
-For each stage, compare the plastic genome against the same genome with `learning_off` on held-out seeds.
+For an evaluation with a learning control, compare both versions of the same genome on held-out seeds.
 Keep the inherited weights, masks, recurrence, and exploration noise in the control.
 The difference measures the contribution of in-life learning, not the contribution of inherited behavior.
 A high food score alone does not show that the agent learns during its life.
@@ -495,14 +521,14 @@ Each score averages food across eight agents in one world.
 The script reads the archived run. Restore it first with `git archive aaebe89 experiments/results/stage1-face-51acaae | tar -x`.
 
 ```bash
-XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/analysis/stage1_face_holdout.py > replay.json
+timeout 30m .venv/bin/python experiments/analysis/stage1_face_holdout.py --device cuda > replay.json
 ```
 
 Compare `by_seed` in the output with the [recorded scores](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-face-51acaae/holdout.json).
 The arrays follow the order in `seeds`.
 
 The [GPU replay](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-face-51acaae/replay.json) reproduced the learning advantage on all 32 layouts.
-The two scripted controls matched exactly.
+Those measurements predate the PyTorch port. The two scripted controls matched exactly.
 Two runs of the replay script produced identical JSON.
 For the evolved genome, food scores differed by about 5 to 10 on layouts 20024, 20030, and 20031.
 All other differences were less than 0.0001.
@@ -521,7 +547,7 @@ The default target is 600 generations.
 The default bar is 20.0 minutes.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/gates/gate5_speed.py --smoke --no-write
+.venv/bin/python experiments/gates/gate5_speed.py --smoke --no-write
 ```
 
 The smoke check uses pop 16 on an `8 8 8` grid.
@@ -548,7 +574,7 @@ Both scripts exit with 1 when a gate fails.
 Pass `--full-adr` to `experiments/gates/ecosystem_gates.py` for 32 seeds and 10000 ticks.
 
 Gate 3 deletes every edible cell before it measures recovery.
-With the [life catalog](../../src/sim/catalog/life.toml),
+With the [default catalog](../reference/matter-materials.md),
 this deletes all seed, plant, fruit, and rot cells.
 Only seeds produce plants, only plants produce fruit, and only fruit produces seeds.
 With this catalog, no food source remains after deletion.
@@ -556,11 +582,8 @@ The gate can fail even when food grows in an intact world.
 
 ## Troubleshooting
 
-- **The smoke check prints `stage1_pass=False`:** Smoke scale stays too small for a pass.
-  Check the applicable gates before a full stage run.
-- **The run uses no GPU:** Check `JAX_PLATFORMS` in the shell.
-  Delete `JAX_PLATFORMS=cpu` for a GPU run.
-- **The GPU job stops for memory:** Lower values stay under the cap.
-  Lower `XLA_PYTHON_CLIENT_MEM_FRACTION` or free the card.
+- If the smoke check prints no pass verdict, check `controls_measured`. Stage 1 skips the knockout by default.
+- If the run uses the CPU, check the [CUDA installation](../../README.md#cuda-physics) and pass `--device cuda`.
+- If GPU memory runs out, free the card or use a smaller population.
 - **A later stage starts from scratch:** Pass `--init-genome` with the prior `best_genome.npz` file.
 - **Grid sizes fail validation:** Choose even sizes of 4 or more for each axis.

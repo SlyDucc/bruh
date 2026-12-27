@@ -2,8 +2,7 @@
 
 `MatterSimulation` has the methods that `ViewerServer` calls (`info`,
 `status`, `state`, `history`, `control`), the same as `SandboxSimulation`
-in `viewer/sandbox/sim.py`, so the server can serve either. Construction
-compiles no JAX and starts no thread.
+in `viewer/sandbox/sim.py`, so the server can serve either. Construction starts no thread.
 """
 
 from __future__ import annotations
@@ -16,23 +15,23 @@ import traceback
 from collections import deque
 from dataclasses import dataclass
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.environments.spawn import safe_spawn_spots, spread_spawns
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.viewer import render
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
-from sim.cells import Cells, Config
-from sim.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_AGENTS = 4
@@ -56,7 +55,6 @@ class MatterSimConfig:
     seed: int = 42
     steps_per_tick: int = DEFAULT_STEPS_PER_TICK
     max_tps: float = DEFAULT_MAX_TPS
-    catalog_dir: pathlib.Path = DEFAULT_CATALOG_DIR
     genome_path: pathlib.Path | None = None
 
 
@@ -73,12 +71,12 @@ def build_demo_cells(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
 
 
 class MatterSimulation:
-    """A material world stepped by a thread, like `viewer/sim.py`. No compile or thread start in `__init__`."""
+    """A material world stepped by a background thread."""
 
     def __init__(self, config: MatterSimConfig, *, chem=None, brain=None, history_len: int = 2000):
-        """Store the config and catalog. No JAX compilation and no thread start here."""
+        """Store the config and catalog."""
         self._config = config
-        self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
+        self._chem = chem if chem is not None else compile_catalog()
         saved = None if config.genome_path is None else load_saved_genome(config.genome_path)
         self._loaded_genome = None if saved is None else saved.genome
         if brain is not None:
@@ -109,8 +107,8 @@ class MatterSimulation:
         self._version = 0  # snapshot version, bumped on each publish
         self._snapshot_json = b""
         self._history: deque[dict] = deque(maxlen=history_len)
-        self._state = self._genomes = self._step_fn = None
-        self._compiled = False
+        self._state = self._genomes = None
+        self._step_fn = self._advance
         self._thread = threading.Thread(target=self._loop, name="matter-sim", daemon=True)
 
     def start(self) -> None:
@@ -136,7 +134,7 @@ class MatterSimulation:
                 self._paused = False
                 self._pending_steps = 0
                 if self._status not in ("error", "stopped"):
-                    self._status = "running" if self._compiled else "compiling"
+                    self._status = "running"
             elif action == "step":
                 self._paused = True
                 self._pending_steps += 1
@@ -219,15 +217,13 @@ class MatterSimulation:
         spawn_pos = None
         if candidates is not None and len(candidates) >= self._config.num_agents:
             spawn_pos = spread_spawns(candidates, self._config.num_agents)
-        state = init_world(
-            self._world_cfg, self._chem, self._brain, jax.random.PRNGKey(seed), spawn_pos=spawn_pos, cells=cells
-        )
+        state = init_world(self._world_cfg, self._chem, self._brain, rng.key(seed), spawn_pos=spawn_pos, cells=cells)
         if self._loaded_genome is not None:
             genomes = tile_genome(self._loaded_genome, self._config.num_agents)
         elif callable(getattr(self._brain, "init", None)):
             genomes = random_population(self._brain, self._config.num_agents, seed)
         else:  # a stub brain without init ignores its genome entries
-            genomes = jnp.zeros((self._config.num_agents,), jnp.float32)
+            genomes = torch.zeros((self._config.num_agents,), dtype=torch.float32)
         with self._lock:
             self._state = state
             self._genomes = genomes
@@ -237,26 +233,22 @@ class MatterSimulation:
             self._epoch += 1
         self._publish(state, None)
 
-    def _ensure_step_fn(self):
-        if self._step_fn is None:
-            chem, brain, cfg = self._chem, self._brain, self._world_cfg
-            self._step_fn = jax.jit(lambda s, g: step_world(s, g, chem, brain, cfg))
-        return self._step_fn
+    def _advance(self, state, genomes):
+        return step_world(state, genomes, self._chem, self._brain, self._world_cfg)
 
     def step_once(self) -> None:
         """Run one agent step synchronously and publish the new snapshot and metrics row."""
         if self._state is None:
             self.reset_state()
         started = time.perf_counter()
-        new_state, metrics = self._ensure_step_fn()(self._state, self._genomes)
+        new_state, metrics = self._step_fn(self._state, self._genomes)
         self._state = new_state
-        self._publish(new_state, jax.device_get(metrics))
+        self._publish(new_state, metrics)
         self._record_speed(started)
 
     def _record_speed(self, started: float) -> None:
         rate = 1.0 / max(time.perf_counter() - started, 1e-6)
         with self._lock:
-            self._compiled = True
             self._sps = 0.8 * self._sps + 0.2 * rate if self._sps else rate
 
     def _publish(self, state, metrics: dict | None) -> None:
@@ -272,6 +264,10 @@ class MatterSimulation:
                 self._history.append(row)
 
     def _loop(self) -> None:
+        with self._chem.color.device:
+            self._run_loop()
+
+    def _run_loop(self) -> None:
         try:
             with self._lock:
                 self._status = "initializing"
@@ -289,7 +285,7 @@ class MatterSimulation:
                     gen = self._control_gen
                     if seed is None and self._paused:
                         self._pending_steps -= 1
-                    self._status = "running" if self._compiled else "compiling"
+                    self._status = "running"
                 if seed is not None:
                     self.reset_state(seed)
                     continue

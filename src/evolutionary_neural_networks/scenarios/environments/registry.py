@@ -5,15 +5,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-import jax.numpy as jnp
-import numpy as np
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.generation import default_environment
 
-from sim.cells import Cells, Config
-from sim.chemistry import Chemistry
-
-from .biomes import BIOMES, CURRICULUM_ENVIRONMENTS, BiomeBuilder
-from .extra_food import add_extra_food
-from .patchwork import REGION_SIDE, build_patchwork_cells, region_biome_names
+from .biomes import ENVIRONMENTS, build_environment_cells
+from .patchwork import REGION_SIDE, region_biome_names
 
 __all__ = [
     "DEFAULT_ENVIRONMENT",
@@ -24,10 +21,7 @@ __all__ = [
     "parse_mix",
 ]
 
-DEFAULT_ENVIRONMENT = "ecosystem"
-PATCHWORK = "patchwork"
-
-ENVIRONMENTS: dict[str, BiomeBuilder] = {**BIOMES, **CURRICULUM_ENVIRONMENTS, PATCHWORK: build_patchwork_cells}
+DEFAULT_ENVIRONMENT = default_environment()
 
 
 def parse_mix(text: str) -> tuple[str, ...]:
@@ -42,13 +36,6 @@ def parse_mix(text: str) -> tuple[str, ...]:
 def environment_for_seed(mix: tuple[str, ...], seed: int) -> str:
     """Return the environment of world `seed` in `mix`: seeds cycle through the mix in order."""
     return mix[int(seed) % len(mix)]
-
-
-def build_environment_cells(name: str, grid: Config, chem: Chemistry, seed: int) -> Cells:
-    """Build one seeded world of environment type `name` on `grid`."""
-    if name not in ENVIRONMENTS:
-        raise ValueError(f"unknown environment {name!r}; choices: {', '.join(sorted(ENVIRONMENTS))}")
-    return ENVIRONMENTS[name](grid, chem, seed)
 
 
 @dataclass(frozen=True)
@@ -79,12 +66,12 @@ class EnvironmentMix:
     def build(self, grid: Config, chem: Chemistry, seed: int) -> Cells:
         """Build world `seed`: its type comes from `environment_for_seed`, with optional extra dry-ground food."""
         name = environment_for_seed(self.names, seed)
-        if name == PATCHWORK:
-            cells = build_patchwork_cells(grid, chem, seed, self.region_biomes, self.region_side)
-        else:
-            cells = build_environment_cells(name, grid, chem, seed)
-        if self.extra_food_density > 0.0:
-            cells = cells.replace(
-                material=jnp.asarray(add_extra_food(np.asarray(cells.material), chem, seed, self.extra_food_density))
-            )
-        return cells
+        return build_environment_cells(
+            name,
+            grid,
+            chem,
+            seed,
+            region_side=self.region_side,
+            region_biomes=self.region_biomes,
+            extra_food_density=self.extra_food_density,
+        )

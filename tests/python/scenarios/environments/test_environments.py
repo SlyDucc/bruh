@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import torch
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import (
     ENVIRONMENTS,
     EnvironmentMix,
@@ -20,6 +19,8 @@ from evolutionary_neural_networks.scenarios.environments import (
 from evolutionary_neural_networks.scenarios.environments.biomes import BIOMES
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 GRIDS = (Config(8, 8, 8), Config(12, 10, 12), Config(32, 16, 32))
 FOOD = ("plant", "seed", "fruit")
@@ -88,7 +89,7 @@ def test_patchwork_plan_is_seeded_and_checks_biomes() -> None:
         patchwork_plan(grid, 3, ("swamp",))
 
 
-def test_mix_parsing_and_per_seed_choice() -> None:
+def test_mix_parsing_and_per_seed_choice(chem) -> None:
     mix = parse_mix("wetland, arid,arid")
     assert mix == ("wetland", "arid", "arid")
     assert [environment_for_seed(mix, s) for s in range(4)] == ["wetland", "arid", "arid", "wetland"]
@@ -96,7 +97,7 @@ def test_mix_parsing_and_per_seed_choice() -> None:
         with pytest.raises(ValueError):
             parse_mix(bad)
     with pytest.raises(ValueError):
-        build_environment_cells("swamp", Config(8, 8, 8), None, 0)
+        build_environment_cells("swamp", Config(8, 8, 8), chem, 0)
 
 
 def test_highlands_lake_is_level_and_contained(chem) -> None:
@@ -143,9 +144,9 @@ def test_patchwork_keeps_the_cell_state_of_each_region(chem) -> None:
     for region in patchwork_plan(grid, 3):
         (x0, x1), (z0, z1) = region.span_x, region.span_z
         alone = BIOMES[region.biome](Config(x1 - x0 + 2, 16, z1 - z0 + 2), chem, region.seed)
-        for name in ("material", "burn", "moisture", "age"):
-            got = np.asarray(getattr(cells, name))[x0:x1, :, z0:z1]
-            np.testing.assert_array_equal(got, np.asarray(getattr(alone, name))[1:-1, :, 1:-1], err_msg=name)
+        for name in ("material", "temp", "burn", "moisture", "age"):
+            got = getattr(cells, name)[x0:x1, :, z0:z1]
+            assert torch.equal(got, getattr(alone, name)[1:-1, :, 1:-1]), name
     assert np.asarray(cells.moisture).any()
     assert np.unique(np.asarray(cells.age)).size > 1
 

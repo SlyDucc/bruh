@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import jax.numpy as jnp
-import numpy as np
+import torch
 
-from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies, BodyConfig
 
 
 def _widen_inventory(bodies: Bodies, size: int) -> Bodies:
@@ -17,24 +16,20 @@ def _widen_inventory(bodies: Bodies, size: int) -> Bodies:
         return bodies
     names = ("inv_mat", "inv_temp", "inv_age", "inv_burn", "inv_moisture", "inv_has")
     fields = {name: getattr(bodies, name) for name in names if getattr(bodies, name) is not None}
-    return bodies.replace(**{name: jnp.pad(values, ((0, 0), (0, extra))) for name, values in fields.items()})
+    return bodies.replace(**{name: torch.nn.functional.pad(values, (0, extra)) for name, values in fields.items()})
 
 
 def resize_bodies(bodies: Bodies, count: int, inventory_size: int) -> Bodies:
     """Pad with dead slots or truncate `bodies` to `count` slots, each with at least `inventory_size` item slots."""
     bodies = _widen_inventory(bodies, inventory_size)
-    current = int(np.asarray(bodies.pos).shape[0])
+    current = bodies.pos.shape[0]
     if current == count:
         return bodies
 
     def fix(arr):
-        values = np.asarray(arr)
-        if current < count:
-            pad = [(0, count - current)] + [(0, 0)] * (values.ndim - 1)
-            values = np.pad(values, pad)
-        else:
-            values = values[:count]
-        return jnp.asarray(values, dtype=values.dtype)
+        if current >= count:
+            return arr[:count]
+        return torch.cat((arr, arr.new_zeros((count - current, *arr.shape[1:]))))
 
     fields: dict[str, Any] = {
         name: None if getattr(bodies, name) is None else fix(getattr(bodies, name))
@@ -46,9 +41,9 @@ def resize_bodies(bodies: Bodies, count: int, inventory_size: int) -> Bodies:
 def place_body(bodies: Bodies, slot: int, pos: tuple[int, int, int], facing: int, cfg: BodyConfig) -> Bodies:
     """Put a newborn body with an empty inventory in `slot`, so that nothing of the last occupant stays."""
     arrays = {
-        name: np.array(value) for name in Bodies.__dataclass_fields__ if (value := getattr(bodies, name)) is not None
+        name: value.clone() for name in Bodies.__dataclass_fields__ if (value := getattr(bodies, name)) is not None
     }
-    arrays["pos"][slot] = pos
+    arrays["pos"][slot] = bodies.pos.new_tensor(pos)
     arrays["facing"][slot] = facing
     arrays["alive"][slot] = True
     arrays["energy"][slot] = cfg.initial_energy
@@ -58,4 +53,4 @@ def place_body(bodies: Bodies, slot: int, pos: tuple[int, int, int], facing: int
     for name in ("grounded", "inv_mat", "inv_temp", "inv_age", "inv_burn", "inv_has", "inv_moisture", "signal"):
         if name in arrays:
             arrays[name][slot] = 0
-    return bodies.replace(**{name: jnp.asarray(value, dtype=value.dtype) for name, value in arrays.items()})
+    return bodies.replace(**arrays)

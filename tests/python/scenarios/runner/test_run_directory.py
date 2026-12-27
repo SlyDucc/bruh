@@ -5,6 +5,7 @@ from argparse import Namespace
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.runner import result_writer, run_record
@@ -20,15 +21,15 @@ def _run(path, seed, no_write=False):
     args = Namespace(out_dir=path, no_write=no_write, seed=seed, gens=1, eval_every=1, elites=1, mut_std=0)
     writer = FileResultWriter(args, "stage1")
     _loop(writer, seed)
-    writer.write_summary({"seed": seed}, matter_brain_config())
+    writer.write_summary({"seed": seed}, matter_brain_config(residual_layers=0))
 
 
 def _loop(writer, seed):
     run_stage_loop(
         args=RunOptions(seed=seed, gens=1, eval_every=1, elites=1, mut_std=0),
-        brain_cfg=matter_brain_config(),
+        brain_cfg=matter_brain_config(residual_layers=0),
         mutate_fn=None,
-        genomes={"node_mask": np.ones((1, 2)), "conn_mask": np.ones((1, 2, 3))},
+        genomes={"node_mask": torch.ones((1, 2)), "conn_mask": torch.ones((1, 2, 3))},
         writer=writer,
         started=time.perf_counter(),
         train_step=lambda *_: (np.array([1]), {"seed": seed}),
@@ -76,8 +77,8 @@ def test_interruption_preserves_improvement(tmp_path):
         _loop(writer, 7)
     genome, config, metadata = load_genome(tmp_path / "best_genome.npz")
     assert metadata == {"seed": 7}
-    assert config == matter_brain_config()
-    np.testing.assert_array_equal(genome["node_mask"], np.ones(2))
+    assert config == matter_brain_config(residual_layers=0)
+    np.testing.assert_array_equal(genome["node_mask"], torch.ones(2))
     assert not (tmp_path / "summary.json").exists()
 
 

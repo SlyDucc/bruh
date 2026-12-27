@@ -16,10 +16,8 @@ if ! command -v uv >/dev/null; then
     export PATH="$HOME/.local/bin:$PATH"
 fi
 
-[[ -x .venv/bin/python ]] || uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -r requirements-gpu.txt
-uv pip install --python .venv/bin/python --reinstall-package evolutionary-neural-networks \
-    -C cmake.define.SIM_ENABLE_CUDA=ON \
-    -C cmake.define.CMAKE_CUDA_ARCHITECTURES=native -e '.[dev,cuda]'
+uv sync --locked --managed-python --python 3.12 --extra cuda --extra dev \
+    --reinstall-package evolutionary-neural-networks \
+    -Ccmake.define.SIM_ENABLE_CUDA=ON -Ccmake.define.CMAKE_CUDA_ARCHITECTURES=native
 
-JAX_PLATFORMS=cuda .venv/bin/python scripts/check_sim_install.py
+.venv/bin/python scripts/check_sim_install.py --device cuda

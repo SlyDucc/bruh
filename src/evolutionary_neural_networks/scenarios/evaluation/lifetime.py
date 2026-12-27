@@ -3,10 +3,10 @@
 import time
 from dataclasses import replace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks.brains.growing.config import config_for_genome
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.brains.sequence import memory_off
@@ -30,7 +30,8 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 )
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
-from sim.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
 
 # Both reward rules of a default generation (64 genomes, 4 agents per world, 4 seeds) fit in one launch.
 # Fewer launches repeat less fixed cost per step. Lower this if a large brain does not fit in device memory.
@@ -76,38 +77,38 @@ def setup(args):
     return ctx
 
 
-@jax.jit(static_argnums=0)
 def _pack(brain, genomes):
-    return jax.vmap(jax.vmap(brain.prepare))(genomes)
+    return torch.vmap(torch.vmap(brain.prepare))(genomes)
 
 
 def paired_choices(ctx, genomes, seeds, keys):
-    """Duplicate already initialized states so only the hidden reward rule differs within a pair."""
+    """Run both hidden rules together because batch width can change the first meal."""
     args = ctx.args
-    groups = jax.tree.leaves(genomes)[0].shape[0]
+    groups = tree_leaves(genomes)[0].shape[0]
     worlds = [build_stage2_cells(ctx.cfg.grid, ctx.chem, s, args.agents_per_world) for s in seeds]
     cells, spawn = zip(*worlds, strict=True)
-    batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells)
-    states = build_batched_states(ctx.cfg, ctx.chem, ctx.brain, batch, jnp.stack(spawn), jnp.stack(keys), groups)
+    batch = tree_stack(cells)
+    states = build_batched_states(
+        ctx.cfg, ctx.chem, ctx.brain, batch, torch.as_tensor(np.stack(spawn)), torch.stack(tuple(keys)), groups
+    )
     starts, rules, colors = zip(*(schedule(s, args.color_periods, args.steps) for s in seeds), strict=True)
 
     def duplicate(x):
-        return jnp.concatenate([x, x])
+        return torch.cat([x, x])
 
     def expand(xs):
-        return jnp.repeat(jnp.asarray(np.stack(xs)), groups, axis=0)
+        return torch.as_tensor(np.stack(xs)).repeat_interleave(groups, dim=0)
 
-    rule = expand(rules)
-    inputs = (
-        jax.tree.map(duplicate, states),
-        repeat_seeds(genomes, 2 * len(seeds)),
-        duplicate(expand(starts)),
-        jnp.concatenate([rule, ~rule]),
-        duplicate(expand(colors)),
-    )
-    choices, alive = run_chunked(ctx.run, inputs, MAX_WORLDS)
-    if not alive.all():
-        raise RuntimeError("Lifetime assay lost an agent")
+    def run_pairs(states, genomes, starts, rules, colors):
+        states, genomes, starts, colors = tree_map(duplicate, (states, genomes, starts, colors))
+        choices, alive = ctx.run(states, genomes, starts, torch.cat([rules, ~rules]), colors)
+        if not alive.all():
+            raise RuntimeError("Lifetime assay lost an agent")
+        return choices.chunk(2)
+
+    inputs = (states, repeat_seeds(genomes, len(seeds)), expand(starts), expand(rules), expand(colors))
+    original, inverted = run_chunked(run_pairs, inputs, MAX_WORLDS // 2)
+    choices = np.stack([original, inverted])
     return choices.reshape(2, len(seeds), groups, args.steps, args.agents_per_world), np.stack(starts)
 
 
@@ -160,9 +161,7 @@ def train_step(ctx, gen, genomes):
         return first, row
     # In rank order the best genomes would compete with each other for food in one world.
     finalists = top_genomes(first, a.finalists)[population_order(a.seed, gen, a.finalists)]
-    batch = grouped(
-        jax.tree.map(lambda x: x[finalists], genomes), a.finalists // a.agents_per_world, a.agents_per_world
-    )
+    batch = grouped(tree_map(lambda x: x[finalists], genomes), a.finalists // a.agents_per_world, a.agents_per_world)
     second, _ = measure(ctx, batch, seeds[a.seeds :], keys[a.seeds :])
     fitness = finalist_fitness(first, second, finalists, (a.seeds, a.finalist_seeds))
     swaps = np.setdiff1d(top_genomes(fitness, a.elites), top_genomes(first, a.elites)).size
@@ -203,7 +202,7 @@ def finalize(ctx, result, writer):
     last = ctx.brain
     config = last.config
     if config.architecture == "growing":
-        config = replace(config, hidden_max=result.best_single["node_mask"].shape[-1] - config.n_outputs)
+        config = config_for_genome(config, result.best_single)
     best = make_brain(config, float_slots=result.best_meta.get("float_slots", 0))
     changed = (best.config, best.slots) != (last.config, last.slots)
     if changed:  # The brain grew after this checkpoint.
@@ -245,7 +244,8 @@ def build_summary(ctx, result, started):
 def format_row(row):
     growth = ""
     if "hidden_capacity" in row:
-        growth = f" hidden={row['hidden_mean']:.1f}/{row['hidden_capacity']} slots={row['sparse_slots']}"
+        growth = f" hidden={row['hidden_mean']:.1f}/{row['hidden_capacity']}"
+        growth += f" layers={row['residual_layers']} slots={row['sparse_slots']}"
     return (
         f"gen {row['gen']} memory={row['memory_score']:.3f} forage={row['forage_alive_frac']:.3f}"
         f" coverage={row['paired_coverage']:.3f} fitness={row['fitness_mean']:.3f}{growth}"

@@ -4,6 +4,7 @@ import urllib.request
 
 import numpy as np
 import pytest
+import torch
 from test_sandbox_server import (
     CELL_KEYS,
     SENSES_KEYS,
@@ -28,11 +29,7 @@ def _sim_cells(sim):
 
 def _bits(arr) -> np.ndarray:
     """Raw bits of a field array so bfloat16 values compare bit-for-bit."""
-    values = np.asarray(arr)
-    try:
-        return values.view(np.uint16)
-    except (TypeError, ValueError):
-        return np.asarray(values, dtype=np.float32).view(np.uint32)
+    return arr.contiguous().view(torch.uint8).cpu().numpy()
 
 
 def _assert_same_cells(first_sim, second_sim, first_base: str, second_base: str) -> None:

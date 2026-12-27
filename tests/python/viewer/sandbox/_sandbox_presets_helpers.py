@@ -2,8 +2,10 @@
 
 import dataclasses
 
-import jax
 import numpy as np
+import torch
+
+from evolutionary_neural_networks.tensors import as_numpy
 
 CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 BODIES_FIELDS = (
@@ -24,12 +26,6 @@ BODIES_FIELDS = (
 _SHELL_MASKS: dict[tuple[int, int, int], np.ndarray] = {}
 
 
-def apply_once_jitted(brain, params, carry, obs):
-    """Apply `brain` once under a single jit and return its action."""
-    action, _carry = jax.jit(brain.apply)(params, carry, obs)
-    return action
-
-
 def _mid(chem, name: str) -> int:
     """Return the catalog id for `name`."""
     return chem.names.index(name)
@@ -37,12 +33,12 @@ def _mid(chem, name: str) -> int:
 
 def _as_int(value) -> int:
     """Return a plain int from a scalar scene field."""
-    return int(np.asarray(value))
+    return int(value)
 
 
 def _counts(material, chem) -> np.ndarray:
     """Return per-material cell counts indexed by catalog id."""
-    return np.bincount(np.asarray(material).ravel(), minlength=len(chem.names))
+    return np.bincount(as_numpy(material).ravel(), minlength=len(chem.names))
 
 
 def _count(counts: np.ndarray, chem, name: str) -> int:
@@ -52,42 +48,31 @@ def _count(counts: np.ndarray, chem, name: str) -> int:
 
 def _centroid_y(material, material_id: int) -> float | None:
     """Return the mean y of cells holding `material_id`, or None when absent."""
-    ys = np.nonzero(np.asarray(material) == material_id)[1]
+    ys = np.nonzero(as_numpy(material) == material_id)[1]
     return float(ys.mean()) if ys.size else None
 
 
 def _shell_mask(grid, chem) -> np.ndarray:
     """Return the shell cells of `grid` as `initial_cells` defines them."""
-    from evolutionary_neural_networks.matter.cells import initial_cells
+    from evolutionary_neural_networks.sim_adapter.cells import initial_cells
 
     key = (grid.size_x, grid.size_y, grid.size_z)
     if key not in _SHELL_MASKS:
         reference = initial_cells(grid, chem)
-        _SHELL_MASKS[key] = np.asarray(reference.material) == _mid(chem, "bedrock")
+        _SHELL_MASKS[key] = as_numpy(reference.material) == _mid(chem, "bedrock")
     return _SHELL_MASKS[key]
 
 
 def assert_shell_intact(material, grid, chem, label: str) -> None:
     shell = _shell_mask(grid, chem)
-    got = np.asarray(material)[shell]
+    got = as_numpy(material)[shell]
     assert bool(np.all(got == _mid(chem, "bedrock"))), label
-
-
-def _bits(arr) -> np.ndarray:
-    """Return raw comparable bits, viewing 2-byte floats as uint16."""
-    out = np.asarray(arr)
-    if out.dtype.itemsize == 2:  # bfloat16 fields (temp, light, odor, sound, inv_temp)
-        return out.view(np.uint16)
-    return out
 
 
 def _assert_bits_equal(first, second, label: str) -> None:
     """Assert two arrays match in shape, dtype, and raw bits."""
-    first_arr = np.asarray(first)
-    second_arr = np.asarray(second)
-    assert first_arr.shape == second_arr.shape, label
-    assert first_arr.dtype == second_arr.dtype, label
-    np.testing.assert_array_equal(_bits(first_arr), _bits(second_arr), err_msg=label)
+    assert first.shape == second.shape and first.dtype == second.dtype, label
+    assert torch.equal(first.view(torch.uint8), second.view(torch.uint8)), label
 
 
 def assert_scene_roundtrip(scene, loaded, name: str) -> None:
@@ -131,9 +116,9 @@ def check_fire_cycle(chem, scene, stepped) -> None:
     before = _counts(scene.cells.material, chem)
     after = _counts(stepped.cells.material, chem)
     assert _count(before, chem, "fire") > 0, "fire_cycle: no fire placed"
-    assert int((np.asarray(scene.cells.burn) > 0).sum()) > 0, "fire_cycle: no burning cells placed"
-    hot_before = int((np.asarray(scene.cells.temp).astype(np.float32) >= 100.0).sum())
-    hot_after = int((np.asarray(stepped.cells.temp).astype(np.float32) >= 100.0).sum())
+    assert int((as_numpy(scene.cells.burn) > 0).sum()) > 0, "fire_cycle: no burning cells placed"
+    hot_before = int((scene.cells.temp.float() >= 100.0).sum())
+    hot_after = int((stepped.cells.temp.float() >= 100.0).sum())
     ash_grew = _count(after, chem, "ash") > _count(before, chem, "ash")
     smoke_grew = _count(after, chem, "smoke") > _count(before, chem, "smoke")
     heat_spread = hot_after > hot_before
@@ -156,7 +141,7 @@ def check_plant_cycle(chem, scene, stepped) -> None:
 def check_support_collapse(chem, scene, stepped) -> None:
     before = _counts(scene.cells.material, chem)
     after = _counts(stepped.cells.material, chem)
-    break_into = np.asarray(chem.break_into)
+    break_into = as_numpy(chem.break_into)
     breakables = [idx for idx in range(len(chem.names)) if int(break_into[idx]) >= 0 and int(before[idx]) > 0]
     assert breakables, "support_collapse: no breakable material placed"
     broke = any(int(after[int(break_into[idx])]) > int(before[int(break_into[idx])]) for idx in breakables)
@@ -164,7 +149,7 @@ def check_support_collapse(chem, scene, stepped) -> None:
 
 
 def check_powder_flow(chem, scene, stepped) -> None:
-    from evolutionary_neural_networks.matter.schema.base import POWDER
+    from evolutionary_neural_networks.sim_adapter.chemistry import POWDER
 
     before = _counts(scene.cells.material, chem)
     powder_ids = [idx for idx in range(len(chem.names)) if int(chem.state[idx]) == POWDER and int(before[idx]) > 0]
@@ -186,12 +171,11 @@ def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
     its fruit on soil, so one fruit is attached above the topmost plant here. `step_fn(scene)` returns the scene
     stepped by the caller ticks.
     """
-    import jax.numpy as jnp
 
     from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
     scene = build_preset_scene("ecosystem", grid, chem, seed=seed, max_agents=max_agents)
-    material = np.asarray(scene.cells.material)
+    material = as_numpy(scene.cells.material)
     plant_id, fruit_id, soil_id = _mid(chem, "plant"), _mid(chem, "fruit"), _mid(chem, "soil")
     plant_coords = np.argwhere(material == plant_id)
     fruit_coords = [tuple(int(v) for v in coord) for coord in np.argwhere(material == fruit_id)]
@@ -213,7 +197,9 @@ def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
     attached = (int(top[0]), int(top[1]) + 1, int(top[2]))
     new_material = material.copy()
     new_material[attached] = fruit_id
-    scene = dataclasses.replace(scene, cells=scene.cells.replace(material=jnp.asarray(new_material, jnp.uint8)))
+    scene = dataclasses.replace(
+        scene, cells=scene.cells.replace(material=torch.as_tensor(new_material, dtype=torch.uint8))
+    )
 
     stepped = step_fn(scene)
     _assert_plant_guard_endstate(stepped, chem, material, fruit_coords, attached, on_soil)
@@ -221,7 +207,7 @@ def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
 
 def _assert_plant_guard_endstate(stepped, chem, material, fruit_coords, attached, on_soil) -> None:
     plant_id, fruit_id, soil_id = _mid(chem, "plant"), _mid(chem, "fruit"), _mid(chem, "soil")
-    after = np.asarray(stepped.cells.material)
+    after = as_numpy(stepped.cells.material)
     # A seed can sprout during the run, so new plants are fine, but each original plant cell must stay.
     assert (after[material == plant_id] == plant_id).all(), "ecosystem: plants disappeared"
     lowest: dict[tuple[int, int], int] = {}

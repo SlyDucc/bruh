@@ -13,10 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  JAX_PLATFORMS: cpu
   UV_PYTHON: "3.12"
-  ENN_GOLDEN_MODE: optimized
-  ENN_TEST_JAX_CACHE_MAX_BYTES: "1073741824"
 
 jobs:
   slow-tests-cpu:

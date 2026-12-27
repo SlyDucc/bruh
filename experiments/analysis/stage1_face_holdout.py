@@ -4,22 +4,24 @@ The paired bootstrap measures variation across layouts for this single genome.
 It cannot estimate variation across independent evolutionary runs.
 """
 
+import argparse
 import json
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, judge_pass
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
-from sim.cells import Config
-from sim.chemistry import compile_catalog
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 RUN = Path(__file__).resolve().parents[1] / "results" / "stage1-face-51acaae"
 SEEDS = list(range(20_000, 20_032))
@@ -41,14 +43,14 @@ def evaluate():
         fluid_flow=args["fluid_flow"],
     )
     evaluator = ForagingEvaluator(compile_catalog(), world, args["steps"])
-    pairs = list(zip(SEEDS, jax.random.split(jax.random.PRNGKey(KEY), len(SEEDS)), strict=True))
+    pairs = list(zip(SEEDS, rng.split(rng.key(KEY), len(SEEDS)), strict=True))
     brain = GrowingBrain(config)
     reactive = ReactiveForager()
     scores = {}
     for name, model, params in (
         ("plastic", brain, single_grouped(genome, agents, 1)),
         ("learning_off", brain, single_grouped(learning_off(genome), agents, 1)),
-        ("random", RandomAgent(), jnp.zeros((1, agents))),
+        ("random", RandomAgent(), torch.zeros((1, agents))),
         ("reactive", reactive, single_grouped(reactive.default_params(), agents, 1)),
     ):
         food, _ = evaluator.episode(model, params, pairs)
@@ -76,4 +78,7 @@ def summarize(scores, generation, fluid_flow):
 
 
 if __name__ == "__main__":
-    print(json.dumps(evaluate(), indent=2, allow_nan=False))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
+    with torch.device(parser.parse_args().device):
+        print(json.dumps(evaluate(), indent=2, allow_nan=False))

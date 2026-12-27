@@ -2,24 +2,25 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _brains_io_helpers import _init_genome, _matter_cfg, _obs, _run_steps
 
+from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, retina_off
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import crossover_growing, mutate_growing
+from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 
-def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
+def test_matter_brain_config_defaults_have_no_legacy_keys() -> None:
     cfg = matter_brain_config().to_dict()
     assert cfg["BRAIN_IO"] == "matter"
     assert cfg["BRAIN_N_OUTPUTS"] == 13
@@ -33,8 +34,8 @@ def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
     assert cfg["GROW_HORMONES"] == 4
     assert cfg["GROW_HORMONES_PHASIC"] is True
     assert cfg["GROW_RETINA"] is True
-    for jaxlife_key in ("TERRAIN_VIEW_RANGE", "MESSAGE_SIZE", "LIFE_COST", "CELL_SIZE"):
-        assert jaxlife_key not in cfg
+    for legacy_key in ("TERRAIN_VIEW_RANGE", "MESSAGE_SIZE", "LIFE_COST", "CELL_SIZE"):
+        assert legacy_key not in cfg
     assert matter_brain_config(GROW_HIDDEN_MAX=8).hidden_max == 8
     brain = GrowingBrain(matter_brain_config())
     assert brain.matter
@@ -44,11 +45,11 @@ def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
 
 
 @pytest.mark.slow
-def test_matter_roundtrip_jit_and_vmap() -> None:
+def test_matter_roundtrip_and_vmap() -> None:
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    genome = brain.init(jax.random.PRNGKey(1), carry, obs)
+    carry = brain.initialize_carry(randomness.key(0), (124,))
+    genome = brain.init(randomness.key(1), carry, obs)
     assert genome["ret_w0"].shape == (10, 2)
     assert carry["ret_w"].shape == (10, 2)
 
@@ -56,43 +57,27 @@ def test_matter_roundtrip_jit_and_vmap() -> None:
         action, carry = brain.apply(genome, carry, obs)
         assert isinstance(action, BrainAction)
         assert action.logits.shape == (13,)
-        assert bool(jnp.all(action.logits > -1.0)) and bool(jnp.all(action.logits < 1.0))
+        assert bool(torch.all(action.logits > -1.0)) and bool(torch.all(action.logits < 1.0))
 
-    def run10(carry_in):
-        def step(_i, c):
-            _a, c_next = brain.apply(genome, c, obs)
-            return c_next
-
-        return jax.lax.fori_loop(0, 10, step, carry_in)
-
-    carry_jit_in = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    carry_jit = jax.jit(run10)(carry_jit_in)
-    assert carry_jit["state"].shape == carry["state"].shape
-
-    batch_genome = jax.tree.map(lambda x: jnp.broadcast_to(x, (4, *x.shape)), genome)
-    batch_carry = jax.tree.map(lambda x: jnp.broadcast_to(x, (4, *x.shape)), carry_jit_in)
-    batch_obs = jax.tree.map(lambda *xs: jnp.stack(xs), *[_obs(10 + i) for i in range(4)])
-    vmapped = jax.vmap(lambda g, c, o: brain.apply(g, c, o))
+    initial = brain.initialize_carry(randomness.key(0), (124,))
+    batch_genome = tree_map(lambda x: x.expand(4, *x.shape), genome)
+    batch_carry = tree_map(lambda x: x.expand(4, *x.shape), initial)
+    batch_obs = tree_stack([obs, *[_obs(10 + i) for i in range(3)]])
+    vmapped = torch.vmap(brain.apply)
     for _ in range(10):
         actions, batch_carry = vmapped(batch_genome, batch_carry, batch_obs)
         assert actions.logits.shape == (4, 13)
-        assert bool(jnp.all(actions.logits > -1.0)) and bool(jnp.all(actions.logits < 1.0))
+        assert bool(torch.all(actions.logits > -1.0)) and bool(torch.all(actions.logits < 1.0))
+    torch.testing.assert_close(batch_carry["state"][0], carry["state"])
 
 
 def test_matter_plasticity_reward_updates_w_and_ret_w() -> None:
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3, reward_delta=4.0)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    carry = brain.initialize_carry(randomness.key(0), (124,))
     genome = _init_genome(brain, 1, carry, obs)
 
-    def run6(carry_in):
-        def step(_i, c):
-            _a, c_next = brain.apply(genome, c, obs)
-            return c_next
-
-        return jax.lax.fori_loop(0, 6, step, carry_in)
-
-    carry = jax.jit(run6)(carry)
+    carry = _run_steps(brain, genome, carry, obs, 6)
     assert carry["ret_w"].shape == (10, 2)
     assert not np.allclose(np.asarray(carry["ret_w"]), np.clip(np.asarray(genome["ret_w0"]), -4.0, 4.0))
     w_start = np.clip(np.asarray(genome["w0"]), -4.0, 4.0) * np.asarray(genome["conn_mask"])
@@ -102,33 +87,45 @@ def test_matter_plasticity_reward_updates_w_and_ret_w() -> None:
 def test_matter_learning_off_freezes_w_and_ret_w_but_retina_off_only_ret_w() -> None:
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3, reward_delta=4.0, born=True)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    carry = brain.initialize_carry(randomness.key(0), (124,))
     genome = _init_genome(brain, 1, carry, obs)
 
-    c_off = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    c_off = brain.initialize_carry(randomness.key(0), (124,))
     c_off = _run_steps(brain, learning_off(genome), c_off, obs, 6)
     w_frozen = np.clip(np.asarray(genome["w0"]), -4.0, 4.0) * np.asarray(genome["conn_mask"])
     np.testing.assert_allclose(np.asarray(c_off["w"]), w_frozen, rtol=0, atol=0)
     np.testing.assert_allclose(np.asarray(c_off["ret_w"]), np.asarray(genome["ret_w0"]), rtol=0, atol=0)
 
-    c_ret = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    c_ret = brain.initialize_carry(randomness.key(0), (124,))
     c_ret = _run_steps(brain, retina_off(genome), c_ret, obs, 6)
     np.testing.assert_allclose(np.asarray(c_ret["ret_w"]), np.asarray(genome["ret_w0"]), rtol=0, atol=0)
     w_start = np.clip(np.asarray(genome["w0"]), -4.0, 4.0) * np.asarray(genome["conn_mask"])
     assert not np.allclose(np.asarray(c_ret["w"]), w_start)
 
 
+def test_crossover_and_mutation_repeat_after_a_genome_round_trip(tmp_path: Path) -> None:
+    brain = GrowingBrain(matter_brain_config())
+    parent = brain.init(randomness.key(728), None, None)
+    other = {name: value + 1 if value.ndim == 0 else value for name, value in parent.items()}
+    path = save_genome(tmp_path / "parent.npz", parent, brain.config)
+    loaded, _, _ = load_genome(path)
+    key = randomness.key(0)
+    expected = crossover_growing(key, parent, other)
+    tree_map(np.testing.assert_array_equal, crossover_growing(key, loaded, other), expected)
+    tree_map(np.testing.assert_array_equal, mutate_growing(key, loaded, 0.1), mutate_growing(key, parent, 0.1))
+
+
 @pytest.mark.slow
 def test_matter_crossover_and_mutate_handle_2d_ret_w0() -> None:
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    g1 = brain.init(jax.random.PRNGKey(1), carry, obs)
-    g2 = brain.init(jax.random.PRNGKey(2), carry, obs)
+    carry = brain.initialize_carry(randomness.key(0), (124,))
+    g1 = brain.init(randomness.key(1), carry, obs)
+    g2 = brain.init(randomness.key(2), carry, obs)
 
-    mutated = mutate_growing(jax.random.PRNGKey(5), g1, 0.1, n_out=13)
+    mutated = mutate_growing(randomness.key(5), g1, 0.1, n_out=13)
     assert mutated["ret_w0"].shape == (10, 2)
-    child = crossover_growing(jax.random.PRNGKey(6), g1, g2, n_out=13)
+    child = crossover_growing(randomness.key(6), g1, g2, n_out=13)
     assert child["ret_w0"].shape == (10, 2)
     same_parent = np.allclose(np.asarray(child["ret_w0"]), np.asarray(g1["ret_w0"])) or np.allclose(
         np.asarray(child["ret_w0"]), np.asarray(g2["ret_w0"])
@@ -140,90 +137,67 @@ def test_matter_without_retina_uses_raw_spatial_inputs() -> None:
     brain = GrowingBrain(_matter_cfg(GROW_RETINA=False))
     assert brain.n_in == 54 * 10 + 16
     obs = _obs(3)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (556,))
+    carry = brain.initialize_carry(randomness.key(0), (556,))
     assert "ret_w" not in carry
     genome = _init_genome(brain, 1, carry, obs)
-    action, _carry = jax.jit(lambda c: brain.apply(genome, c, obs))(carry)
+    action, _carry = brain.apply(genome, carry, obs)
     assert action.logits.shape == (13,)
 
 
-def test_matter_compile_fori_loop_under_3_seconds() -> None:
-    """Full-defaults compile-time guard in the default suite, under 3 s."""
+def test_matter_ten_steps_under_3_seconds() -> None:
+    """Measure the first ten steps with the full default brain."""
     brain = GrowingBrain(matter_brain_config())  # full defaults: hidden 64, hormones 4
     obs = _obs(3)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    carry = brain.initialize_carry(randomness.key(0), (124,))
     genome = _init_genome(brain, 1, carry, obs)
 
-    def run10(carry_in):
-        def step(_i, c):
-            _a, c_next = brain.apply(genome, c, obs)
-            return c_next
-
-        return jax.lax.fori_loop(0, 10, step, carry_in)
-
     start = time.perf_counter()
-    compiled = jax.jit(run10).lower(carry).compile()
-    out = compiled(carry)
-    jax.block_until_ready(out)
+    out = _run_steps(brain, genome, carry, obs, 10)
     elapsed = time.perf_counter() - start
     assert out["state"].shape == (brain.m,)
-    assert elapsed < 3.0, f"compile+run took {elapsed:.2f}s"
+    assert elapsed < 3.0, f"ten steps took {elapsed:.2f}s"
 
 
 @pytest.mark.slow
 def test_matter_import_and_step_with_agent_brains_blocked() -> None:
-    src = Path(__file__).resolve().parents[3] / "src"
     code = (
         "import sys\n"
         "sys.modules['agent_brains'] = None\n"
         "sys.modules['agent_brains.brain'] = None\n"
-        "import jax\n"
-        "import jax.numpy as jnp\n"
+        "from evolutionary_neural_networks import randomness\n"
         "from evolutionary_neural_networks.brains.growing import GrowingBrain\n"
         "from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config\n"
         "brain = GrowingBrain(matter_brain_config())\n"
-        "obs = BrainObs(\n"
-        "    spatial=jnp.zeros((54, 10), jnp.float32),\n"
-        "    scalar=jnp.zeros((16,), jnp.float32),\n"
-        "    aim_features=jnp.zeros((10,), jnp.float32),\n"
-        "    reward_delta=jnp.zeros((), jnp.float32),\n"
-        "    born=jnp.zeros((), jnp.bool_),\n"
-        ")\n"
-        "carry = brain.initialize_carry(jax.random.PRNGKey(0), (brain.n_in,))\n"
-        "genome = brain.init(jax.random.PRNGKey(1), carry, obs)\n"
+        "obs = BrainObs.zeros(brain.config)\n"
+        "carry = brain.initialize_carry(randomness.key(0), (brain.n_in,))\n"
+        "genome = brain.init(randomness.key(1), carry, obs)\n"
         "action, _carry = brain.apply(genome, carry, obs)\n"
         "assert action.logits.shape == (13,)\n"
         "print('OK')\n"
     )
-    env = {**os.environ, "PYTHONPATH": str(src), "JAX_PLATFORMS": "cpu"}
-    result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert "OK" in result.stdout
-
-
-def _fill_like(array, value: float):
-    """A filled copy of `array` built in numpy, so no eager kernel compiles per key."""
-    return jnp.asarray(np.full(np.asarray(array).shape, value, dtype=np.asarray(array).dtype))
 
 
 def _reward_sensitive_genome(brain):
     from evolutionary_neural_networks.brains.growing import _HORMONE_ZERO_KEYS
 
-    carry0 = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    carry0 = brain.initialize_carry(randomness.key(0), (124,))
     genome = _init_genome(brain, 1, carry0, _obs(3, reward_delta=0.0))
     genome = {
         **genome,
-        "hormone_emit": _fill_like(genome["hormone_emit"], 0.5),
-        "hormone_m_emit": _fill_like(genome["hormone_m_emit"], 0.8),
-        "hormone_rec_gain": _fill_like(genome["hormone_rec_gain"], 0.6),
-        "hormone_rec_bias": _fill_like(genome["hormone_rec_bias"], 0.5),
-        "hormone_rec_plast": _fill_like(genome["hormone_rec_plast"], 0.7),
-        "hormone_rec_eta": _fill_like(genome["hormone_rec_eta"], 0.3),
-        "hormone_rec_noise": _fill_like(genome["hormone_rec_noise"], -0.2),
-        "hormone_rec_phasic_plast": _fill_like(genome["hormone_rec_phasic_plast"], 0.8),
-        "hormone_rec_phasic_bias": _fill_like(genome["hormone_rec_phasic_bias"], 0.6),
-        "stdp_f": _fill_like(genome["stdp_f"], 1.5),
-        "log_noise": jnp.asarray(np.float32(np.log(0.5))),
+        "hormone_emit": torch.full_like(genome["hormone_emit"], 0.5),
+        "hormone_m_emit": torch.full_like(genome["hormone_m_emit"], 0.8),
+        "hormone_rec_gain": torch.full_like(genome["hormone_rec_gain"], 0.6),
+        "hormone_rec_bias": torch.full_like(genome["hormone_rec_bias"], 0.5),
+        "hormone_rec_plast": torch.full_like(genome["hormone_rec_plast"], 0.7),
+        "hormone_rec_eta": torch.full_like(genome["hormone_rec_eta"], 0.3),
+        "hormone_rec_noise": torch.full_like(genome["hormone_rec_noise"], -0.2),
+        "hormone_rec_phasic_plast": torch.full_like(genome["hormone_rec_phasic_plast"], 0.8),
+        "hormone_rec_phasic_bias": torch.full_like(genome["hormone_rec_phasic_bias"], 0.6),
+        "stdp_f": torch.full_like(genome["stdp_f"], 1.5),
+        "log_noise": torch.as_tensor(np.float32(np.log(0.5))),
     }
     for k in _HORMONE_ZERO_KEYS:
         assert k in genome and float(np.abs(np.asarray(genome[k])).max()) > 0.0
@@ -241,7 +215,7 @@ def _reward_sensitive_genome(brain):
 def _run_learning_off_case(brain, g_off, reward_delta):
     # Same spatial/scalar/aim senses and the same carry RNG key on every run.
     obs = _obs(3, reward_delta=reward_delta)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    carry = brain.initialize_carry(randomness.key(0), (124,))
     logits, states = [], []
     frozen = None
     for _ in range(6):

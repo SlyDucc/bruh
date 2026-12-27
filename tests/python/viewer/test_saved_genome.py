@@ -1,15 +1,14 @@
 """Check that a saved genome runs with the body, ticks, and pass rates it was trained with."""
 
-import jax
-import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
+from evolutionary_neural_networks.tensors import tree_map
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome
@@ -21,7 +20,7 @@ SPAWN = {"action": "spawn_agent", "x": 3, "y": 3, "z": 3}
 
 def _save(folder, arguments=None, **widths):
     config = matter_brain_config(**widths)
-    genome = jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(config), 1, 0))
+    genome = tree_map(lambda x: x[0], random_population(GrowingBrain(config), 1, 0))
     metadata = {"gen": 0} if arguments is None else {"gen": 0, "arguments": arguments}
     return save_genome(folder / "genome.npz", genome, config, metadata)
 
@@ -44,6 +43,18 @@ def test_saved_settings_reach_both_viewers(tmp_path, chem) -> None:
         sandbox.control(change)
         status = sandbox.status()
         assert (status["physics_ticks"], tuple(status["pass_rates"])) == (1, pass_rates_for_ticks(1))
+
+
+def test_import_wider_inventory_and_step_without_genome(tmp_path, chem) -> None:
+    path = _save(tmp_path, {"inventory_size": 4})
+    source = _sandbox(path, chem)
+    source.control({**SPAWN, "kind": "random"})
+    target = _sandbox(None, chem)
+    target.import_scene_bytes(source.export_scene_bytes())
+    assert target.step_once()
+    assert target._state.bodies.inv_has.shape[1] == 4
+    target.control({"action": "reset"})
+    assert target._state.bodies.inv_has.shape[1] == BodyConfig().inventory_size
 
 
 def test_explicit_options_win_over_saved_settings(tmp_path, chem) -> None:

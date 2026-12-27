@@ -1,14 +1,17 @@
-"""Shared builders for the rigid-body and action test modules."""
+"""Build scenes and probes for the native action and sensor tests."""
 
-import jax
-import jax.numpy as jnp
-import numpy as np
+import torch
 
-from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS, apply_actions
-from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, apply_body_effects
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.scenarios.world import act_step
+from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS, Bodies, BodyConfig, sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import updated
 
+CFG = BodyConfig()
+NEAR_CENTER = 13
+NEAR_AHEAD = 22
 NONE, EAT, PICK_UP, PLACE, DIG, PUSH = 0, 1, 2, 3, 4, 5
 _LOGIT_INDEX = {
     "turn": 0,
@@ -22,187 +25,124 @@ _LOGIT_INDEX = {
 
 
 def _mid(chem: Chemistry, name: str) -> int:
-    """Return the material id for a name in a compiled catalog."""
     return chem.names.index(name)
 
 
 def _cells(chem, placements=None, temps=None, burns=None, ages=None, size=8) -> Cells:
-    """Return initial cells with named materials and fields placed."""
     cells = initial_cells(Config(size, size, size), chem)
-    material = np.array(cells.material)
-    temp = np.array(cells.temp)
-    burn = np.array(cells.burn)
-    age = np.array(cells.age)
     for coord, name in (placements or {}).items():
-        material[coord] = _mid(chem, name)
-    for coord, value in (temps or {}).items():
-        temp[coord] = value
-    for coord, value in (burns or {}).items():
-        burn[coord] = value
-    for coord, value in (ages or {}).items():
-        age[coord] = value
-    return cells.replace(
-        material=jnp.asarray(material, dtype=jnp.uint8),
-        temp=jnp.asarray(temp),
-        burn=jnp.asarray(burn, dtype=jnp.uint8),
-        age=jnp.asarray(age, dtype=jnp.uint8),
-    )
+        cells.material[coord] = _mid(chem, name)
+    for field, values in ((cells.temp, temps), (cells.burn, burns), (cells.age, ages)):
+        for coord, value in (values or {}).items():
+            field[coord] = value
+    return cells
 
 
-def _bodies(positions, facing=None, energy=None, health=None, temps=None, alive=None, inv=None) -> Bodies:
+def _bodies(positions, facing=None, energy=None, health=None, temps=None, alive=None, inv=None, slots=1) -> Bodies:
     count = len(positions)
+    shape = (count, slots)
     bodies = Bodies(
-        pos=jnp.asarray(positions, dtype=jnp.int32),
-        facing=jnp.asarray(facing or [0] * count, dtype=jnp.int32),
-        energy=jnp.asarray(energy or [100.0] * count, dtype=jnp.float32),
-        health=jnp.asarray(health or [100.0] * count, dtype=jnp.float32),
-        body_temp=jnp.asarray(temps or [20.0] * count, dtype=jnp.float32),
-        grounded=jnp.zeros((count,), dtype=jnp.bool_),
-        inv_mat=jnp.zeros((count, 1), dtype=jnp.uint8),
-        inv_temp=jnp.zeros((count, 1), dtype=jnp.bfloat16),
-        inv_age=jnp.zeros((count, 1), dtype=jnp.uint8),
-        inv_burn=jnp.zeros((count, 1), dtype=jnp.uint8),
-        inv_has=jnp.zeros((count, 1), dtype=jnp.bool_),
-        alive=jnp.asarray(alive or [True] * count, dtype=jnp.bool_),
+        pos=torch.tensor(positions, dtype=torch.int32),
+        facing=torch.tensor(facing or [0] * count, dtype=torch.int32),
+        energy=torch.tensor(energy or [100.0] * count, dtype=torch.float32),
+        health=torch.tensor(health or [100.0] * count, dtype=torch.float32),
+        body_temp=torch.tensor(temps or [20.0] * count, dtype=torch.float32),
+        grounded=torch.zeros(count, dtype=torch.bool),
+        inv_mat=torch.zeros(shape, dtype=torch.uint8),
+        inv_temp=torch.zeros(shape, dtype=torch.bfloat16),
+        inv_age=torch.zeros(shape, dtype=torch.uint8),
+        inv_burn=torch.zeros(shape, dtype=torch.uint8),
+        inv_has=torch.zeros(shape, dtype=torch.bool),
+        alive=torch.tensor(alive or [True] * count, dtype=torch.bool),
     )
-    for i, entry in enumerate(inv or [None] * count):
-        if entry is None:
+    for i, item in enumerate(inv or []):
+        if item is None:
             continue
-        mat, temp, age, burn, has = entry
-        bodies = bodies.replace(
-            inv_mat=bodies.inv_mat.at[i, 0].set(jnp.uint8(mat)),
-            inv_temp=bodies.inv_temp.at[i, 0].set(jnp.bfloat16(temp)),
-            inv_age=bodies.inv_age.at[i, 0].set(jnp.uint8(age)),
-            inv_burn=bodies.inv_burn.at[i, 0].set(jnp.uint8(burn)),
-            inv_has=bodies.inv_has.at[i, 0].set(jnp.bool_(has)),
-        )
+        mat, temp, age, burn, has = item
+        bodies.inv_mat[i, 0] = mat
+        bodies.inv_temp[i, 0] = temp
+        bodies.inv_age[i, 0] = age
+        bodies.inv_burn[i, 0] = burn
+        bodies.inv_has[i, 0] = has
     return bodies
 
 
 def _logits(specs, choices=None):
-    """Build a `(A, 13)` logit array from per-agent spec dicts."""
-    arr = np.zeros((len(specs), N_ACTIONS), dtype=np.float32)
+    """Give the named controls and a single preferred interaction per body."""
+    arr = torch.zeros((len(specs), N_ACTIONS))
     for i, spec in enumerate(specs):
         for name, value in spec.items():
             arr[i, _LOGIT_INDEX[name]] = value
         if choices is not None:
             arr[i, 7:13] = -1.0
             arr[i, 7 + choices[i]] = 1.0
-    return jnp.asarray(arr)
+    return arr
 
 
-_JIT_CACHE: dict = {}
-
-
-def _run(cells, bodies, logits, chem, seed=0, runner=None):
-    """Run one action step through `runner`, or a cached jitted wrapper when none is given.
-
-    Callers pass the session canonical apply-actions jit for default-config
-    scenes; the cache compiles once per body count and grid shape otherwise.
-    """
-    if runner is not None:
-        return runner(cells, bodies, logits, jax.random.PRNGKey(seed))
-    key = (id(chem), int(bodies.pos.shape[0]), cells.material.shape)
-    wrapper = _JIT_CACHE.get(key)
-    if wrapper is None:
-        cfg = BodyConfig()
-        wrapper = jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k))
-        _JIT_CACHE[key] = wrapper
-    return wrapper(cells, bodies, logits, jax.random.PRNGKey(seed))
+def _run(cells, bodies, logits, chem, cfg=CFG, *, seed=0, record_events=False):
+    key = rng.key(seed).expand(*bodies.alive.shape[:-1], 2)
+    return act_step(cells, bodies, logits, chem, cfg, key, record_events=record_events).resolved
 
 
 def _pos(bodies: Bodies, i: int) -> tuple[int, int, int]:
-    """Return body `i` position as a plain tuple."""
-    return tuple(int(v) for v in np.array(bodies.pos[i]))
+    return tuple(bodies.pos[i].tolist())
 
 
 def _mat(cells: Cells, chem: Chemistry, coord) -> str:
-    """Return the material name at one cell."""
     return chem.names[int(cells.material[coord])]
 
 
 def _count(cells: Cells, chem: Chemistry, name: str) -> int:
-    """Return how many cells hold a named material."""
-    return int(np.sum(np.array(cells.material) == _mid(chem, name)))
-
-
-def _effects(bodies, cells, chem, energy_before, health_before, expected, cfg=None):
-    """Run body effects with zero extra damage by default."""
-    zeros = jnp.zeros_like(jnp.asarray(health_before, dtype=jnp.float32))
-    return apply_body_effects(
-        bodies,
-        cells,
-        chem,
-        cfg or BodyConfig(),
-        jnp.asarray(energy_before, jnp.float32),
-        jnp.asarray(health_before, jnp.float32),
-        jnp.asarray(expected, jnp.float32),
-        zeros,
-    )
+    return int((cells.material == _mid(chem, name)).sum())
 
 
 def _with_charge(cells: Cells, charges) -> Cells:
-    """Return cells with charge values set at the given coordinates."""
-    charge = np.array(cells.charge)
+    charge = cells.charge.clone()
     for coord, value in charges.items():
         charge[coord] = value
-    return cells.replace(charge=jnp.asarray(charge, dtype=cells.charge.dtype))
+    return cells.replace(charge=charge)
 
 
-def _race_bodies() -> Bodies:
-    """Two bodies facing one shared target cell at `(3, 2, 3)`."""
-    return _bodies([(2, 2, 3), (4, 2, 3)], facing=[0, 2])
+def _lv_world(chem, edits):
+    """Build a world with a soil floor and the supplied material edits."""
+    cells = initial_cells(Config(16, 10, 16), chem)
+    cells.material[1:-1, 1:3, 1:-1] = chem.names.index("soil")
+    for coord, name in edits.items():
+        cells.material[coord] = chem.names.index(name)
+    return cells
 
 
-def _race_cells(chem: Chemistry, target_name: str, target_y: int = 2) -> Cells:
-    """Ground cells plus one shared target both racers aim at."""
-    placements = {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock"}
-    placements[(3, target_y, 3)] = target_name
-    if target_y == 3:
-        placements.update({(2, 2, 3): "rock", (4, 2, 3): "rock"})
-    return _cells(chem, placements)
+def _lv_sense(chem, edits, bodies=None):
+    cells = _lv_world(chem, edits)
+    if bodies is None:
+        bodies = _bodies([(8, 3, 8)], facing=[0])
+    return sense_all(cells, bodies, chem, CFG)
 
 
-def _assert_cells_equal(a: Cells, b: Cells) -> None:
-    """Assert two cell states are bit-identical field by field."""
-    for name in ("material", "temp", "charge", "burn", "age", "light", "odor", "sound"):
-        assert np.array_equal(np.asarray(getattr(a, name)), np.asarray(getattr(b, name))), name
+def _los_probe_scenes(chem: Chemistry, delta, blocker):
+    """Light a single cell and measure visibility before and after swapping the eye and target."""
+    origin = (4, 6, 6)
+    target = tuple(origin[c] + delta[c] for c in range(3))
+    base = _cells(chem, size=12)
+    if blocker is not None:
+        bcoord = tuple(origin[c] + blocker[c] for c in range(3))
+        base.material[bcoord] = chem.names.index("rock")
+
+    def visible(lit, patch_cell, bodies):
+        cells = base.replace(light=updated(base.light, lit, 1.0))
+        spatial = sense_all(cells, bodies, chem, CFG)[0][0]
+        f, u, r = patch_cell
+        if 1 <= f <= 3 and 3 <= u <= 5 and 3 <= r <= 5:
+            return float(spatial[(f - 1) * 9 + (u - 3) * 3 + (r - 3), 6]) != 0.0
+        block = 27 + (f // 3) * 9 + (u // 3) * 3 + (r // 3)
+        return float(spatial[block, 6]) != 0.0
+
+    forward = visible(target, (2 + delta[0], 4 + delta[1], 4 + delta[2]), _bodies([origin], facing=[0]))
+    reversed_seen = visible(origin, (2 + delta[0], 4 - delta[1], 4 + delta[2]), _bodies([target], facing=[2]))
+    return forward, reversed_seen
 
 
-def _assert_bodies_equal(a: Bodies, b: Bodies) -> None:
-    """Assert two body states are bit-identical field by field."""
-    names = ("pos", "facing", "energy", "health", "body_temp", "grounded")
-    names += ("inv_mat", "inv_temp", "inv_age", "inv_burn", "inv_has", "alive")
-    for name in names:
-        assert np.array_equal(np.asarray(getattr(a, name)), np.asarray(getattr(b, name))), name
-
-
-def _bodies_c3(positions) -> Bodies:
-    count = len(positions)
-    return Bodies(
-        pos=jnp.asarray(positions, dtype=jnp.int32),
-        facing=jnp.zeros((count,), dtype=jnp.int32),
-        energy=jnp.full((count,), 100.0, dtype=jnp.float32),
-        health=jnp.full((count,), 100.0, dtype=jnp.float32),
-        body_temp=jnp.full((count,), 20.0, dtype=jnp.float32),
-        grounded=jnp.zeros((count,), dtype=jnp.bool_),
-        inv_mat=jnp.zeros((count, 3), dtype=jnp.uint8),
-        inv_temp=jnp.zeros((count, 3), dtype=jnp.bfloat16),
-        inv_age=jnp.zeros((count, 3), dtype=jnp.uint8),
-        inv_burn=jnp.zeros((count, 3), dtype=jnp.uint8),
-        inv_has=jnp.zeros((count, 3), dtype=jnp.bool_),
-        alive=jnp.ones((count,), dtype=jnp.bool_),
-    )
-
-
-_CFG_CACHE: dict = {}
-
-
-def _run_cfg(cells, bodies, logits, chem, cfg):
-    """Run one action step with an explicit BodyConfig through a cached jit."""
-    key = (id(chem), repr(cfg), int(bodies.pos.shape[0]), cells.material.shape)
-    fn = _CFG_CACHE.get(key)
-    if fn is None:
-        fn = jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k))
-        _CFG_CACHE[key] = fn
-    return fn(cells, bodies, logits, jax.random.PRNGKey(0))
+def _rays(cells, bodies, chem, vision_range):
+    """Read the 27 long-range tiles in place of the pooled far patch."""
+    cfg = BodyConfig(vision_rays=True, vision_range=vision_range)
+    return sense_all(cells, bodies, chem, cfg)[0][..., 27:, :]

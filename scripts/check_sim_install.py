@@ -1,79 +1,81 @@
-"""Exercise an installed Sim binding on the selected JAX backend without the reference checkout."""
+"""Check a bruh installation with PyTorch tensors and the linked Sim library."""
 
 import argparse
 import hashlib
-from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
-import numpy as np
+import torch
 
 import evolutionary_neural_networks as pkg
-import sim
-from evolutionary_neural_networks.matter.world import WorldConfig, environment
-from sim.cells import Cells, Config, initial_cells
-from sim.chemistry import compile_catalog
-from sim.step import run_tick, run_ticks
+from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter import environment, generation, native
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import run_tick, run_ticks
+from evolutionary_neural_networks.tensors import tree_leaves
 
 
 def check_ticks(grid, chem, key):
     cells = initial_cells(grid, chem)
-    program = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 2)).lower(cells, key)
-    assert "sim_ticks" in program.as_text()
-    got = program.compile()(cells, key)
-    if jax.default_backend() == "cpu":
-        # Independent CPU JAX replay at 004bdd89 with the same grid, key and two ticks.
-        digest = hashlib.sha256(b"".join(a.tobytes() for a in jax.tree.leaves(got)))
+    got = run_ticks(cells, chem, key, 0, 2)
+    if key.device.type == "cpu":
+        # Preserve the independent two-tick CPU snapshot from revision 004bdd89.
+        digest = hashlib.sha256(b"".join(t.view(torch.uint8).numpy().tobytes() for t in tree_leaves(got)))
         assert digest.hexdigest() == "392de9d3fc37d74c48bb3778ebb11a4132fbd04350cd6de2fe5fc9fec3e6be24"
     want = run_tick(run_tick(cells, chem, key, 0), chem, key, 1)
-    assert jax.tree.structure(got) == jax.tree.structure(want)
-    for a, b in zip(jax.tree.leaves(got), jax.tree.leaves(want), strict=True):
-        assert a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes()
+    for a, b in zip(tree_leaves(got), tree_leaves(want), strict=True):
+        torch.testing.assert_close(a, b, rtol=0, atol=0)
+
+
+def check_generation(chem):
+    """Exercise the installed preset registry, default world and custom material input."""
+    grid = Config(16, 10, 16)
+    assert generation.default_environment() in generation.world_presets()
+    terrain = generation.generate_world(grid, chem, seed=42)
+    material = terrain.cells.material.clone()
+    material[4, 3, 5] = chem.names.index("ice")
+    custom = generation.generate_world(grid, chem, material=material)
+    assert custom.cells.material.device == chem.state.device
+    assert torch.equal(custom.cells.material, material)
+    torch.testing.assert_close(custom.cells.temp, chem.start_temp[material.long()].bfloat16())
 
 
 def check_agents(grid, chem, key):
     cfg = WorldConfig(grid, max_agents=2, physics_ticks=2)
-
-    def advance(seed):
-        state = environment.reset(cfg, chem, seed)
-        obs = environment.observe(state, chem, cfg.body)
-        motion = jnp.zeros((2, 6), jnp.float32).at[:, 1].set(obs.scalar[:, 0] > 0)
-        actions = environment.Actions(motion, jnp.zeros((2,), jnp.uint8), jnp.zeros((2, 1), jnp.float32))
-        return environment.step(state, actions, chem, cfg)
-
-    program = jax.jit(advance).lower(key)
-    for operation in ("sim_reset", "bruh_observe", "sim_step"):
-        assert f"custom_call @{operation}(" in program.as_text()
-    frame = program.compile()(key)
+    state = environment.reset(cfg, chem, key)
+    obs = environment.observe(state, chem, cfg.body)
+    motion = torch.zeros(2, 6)
+    motion[:, 1] = obs.scalar[:, 0] > 0
+    actions = environment.Actions(motion, torch.zeros(2, dtype=torch.uint8), torch.zeros(2, 1))
+    frame = environment.step(state, actions, chem, cfg)
+    observed, food, cost, _ = environment.step_with_metrics(state, actions, chem, cfg, snapshot=False)
     assert frame.bodies.alive.all() and frame.tick == 2
-    assert frame.bodies.energy.shape == (2,) and np.isfinite(frame.bodies.energy).all()
+    assert (food == 0).all() and (cost > 0).all()
+    for a, b in zip(tree_leaves(frame), tree_leaves(observed), strict=True):
+        torch.testing.assert_close(a, b, rtol=0, atol=0)
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", default="cpu", help="PyTorch device such as cpu, cuda or cuda:1")
+    device = torch.device(parser.parse_args().device)
     root = Path(pkg.__file__).resolve().parent
-    physics = Path(sim.__file__).resolve().parent
     frontend = Path(__file__).resolve().parents[1] / "src/evolutionary_neural_networks/web"
     for asset in frontend.rglob("*"):
         if asset.suffix in {".html", ".css", ".js"}:
             installed = root / "web" / asset.relative_to(frontend)
             assert installed.read_bytes() == asset.read_bytes(), installed
     assert (root / "web/matter_viewer.html").is_file()
-    assert not (root / "matter/catalog").exists()
-    assert import_module("evolutionary_neural_networks.matter.cells").Cells is Cells
-    assert import_module("evolutionary_neural_networks.matter.step").run_tick is run_tick
-    library = find_spec("sim.libenn_physics")
-    assert library and library.origin and Path(library.origin).is_file()
-    for rel in ("catalog/land.toml", "catalog/water.toml", "native.py"):
-        assert (physics / rel).is_file(), f"Missing physics package data: {rel}"
-    chem = compile_catalog()
-    assert chem.names
-    grid, key = Config(8, 8, 8), jax.random.key(7)
-    check_ticks(grid, chem, key)
-    check_agents(grid, chem, key)
-    print(f"Verified {root} and {physics} with JAX {jax.__version__} on {jax.devices()}")
+    with device:
+        chem = compile_catalog()
+        grid, key = Config(8, 8, 8), randomness.key(7)
+        check_generation(chem)
+        check_ticks(grid, chem, key)
+        check_agents(grid, chem, key)
+    print(
+        f"Verified {root} with PyTorch {torch.__version__} on {device} and Sim {native.replay_settings()['revision']}"
+    )
 
 
 if __name__ == "__main__":

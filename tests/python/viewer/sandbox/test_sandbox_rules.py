@@ -1,22 +1,25 @@
-"""Check slots, passes, scenes, brains, and metrics rows of the sandbox without a compiled physics step."""
+"""Check slots, passes, scenes, brains, and metrics rows of the sandbox without stepping the world."""
 
 import json
+from unittest.mock import Mock
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import FluidCells
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.cells import FluidCells
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks
+from evolutionary_neural_networks.tensors import as_numpy, updated
+from evolutionary_neural_networks.viewer.sandbox import runner
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent
 from evolutionary_neural_networks.viewer.sandbox.body_slots import resize_bodies
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
 
 def _sim(chem, **options):
-    return SandboxSimulation(SandboxSimConfig(8, 8, 8, warmup=False, **options), chem=chem)
+    return SandboxSimulation(SandboxSimConfig(8, 8, 8, **options), chem=chem)
 
 
 @pytest.fixture
@@ -34,37 +37,44 @@ def _fields(bodies):
 
 def test_a_new_agent_keeps_nothing_of_the_dead_one_in_its_slot(sim, chem) -> None:
     used = _sim(chem)
-    junk = {name: jnp.full_like(value, 3) for name, value in _fields(used._state._bodies).items()}
+    junk = {name: torch.full_like(value, 3) for name, value in _fields(used._state._bodies).items()}
     used._state._bodies = Bodies(**{**junk, "alive": junk["alive"] & False})
     for world in (sim, used):
         _spawn(world, slot=1)
     for name, value in _fields(sim._state._bodies).items():
-        np.testing.assert_array_equal(getattr(used._state._bodies, name)[1], value[1], err_msg=name)
+        assert torch.equal(getattr(used._state._bodies, name)[1], value[1]), name
     assert bool(sim._state._bodies.grounded[1]) and int(sim._state._bodies.facing[1]) == 2
     with pytest.raises(ValueError, match="occupied"):
         _spawn(sim, slot=1)
     _spawn(sim)
     sim.control({"action": "remove_agent", "slot": 0})
-    assert np.flatnonzero(sim._state._bodies.alive).tolist() == [1]
+    assert sim._state._bodies.alive.nonzero().flatten().tolist() == [1]
 
 
 def test_resized_bodies_keep_the_first_slots_and_items(sim) -> None:
     bodies = sim._state._bodies
     count = bodies.alive.shape[0]
-    bodies = bodies.replace(energy=jnp.arange(count, dtype=jnp.float32), inv_has=bodies.inv_has.at[:, 0].set(True))
-    np.testing.assert_array_equal(resize_bodies(bodies, 2, 1).energy, [0, 1])
+    bodies = bodies.replace(
+        energy=torch.arange(count, dtype=torch.float32), inv_has=updated(bodies.inv_has, (slice(None), 0), True)
+    )
+    assert resize_bodies(bodies, 2, 1).energy.tolist() == [0, 1]
     wide = resize_bodies(bodies, count + 1, 3)
     assert not bool(wide.alive[count]) and wide.inv_has[0].tolist() == [True, False, False]
 
 
-def test_passes_by_name_and_by_list(sim) -> None:
+def test_passes_by_name_and_by_list(sim, monkeypatch) -> None:
     info = sim.info()
     names = info["pass_names"]
     sim.control({"action": "passes", "enabled": {names[2]: False}, "rates": {names[1]: 7}})
     state = sim._state
     assert [i for i, on in enumerate(state._pass_enabled) if not on] == [2] and state._pass_rates[1] == 7
     rates = list(state._pass_rates)
-    assert sim._runner._enabled_rates().tolist() == rates[:2] + rates[3:]
+    simulate = Mock(wraps=runner.run_ticks)
+    monkeypatch.setattr(runner, "run_ticks", simulate)
+    assert sim.step_once()
+    passes, active_rates = simulate.call_args.args[-2:]
+    assert list(passes) == names[:2] + names[3:]
+    assert list(active_rates) == rates[:2] + rates[3:]
     with pytest.raises(ValueError, match="entries"):
         sim.control({"action": "passes", "enabled": [True]})
     sim.control({"action": "set", "physics_ticks": 2})
@@ -104,7 +114,7 @@ def test_a_scene_file_brings_back_the_whole_world(sim, chem) -> None:
     ours, theirs = sim._state, source._state
     for name in ("_pass_enabled", "_pass_rates", "_physics_ticks", "_kinds", "_seed"):
         assert getattr(ours, name) == getattr(theirs, name), name
-    np.testing.assert_array_equal(ours._rng_key, theirs._rng_key)
+    assert torch.equal(ours._rng_key, theirs._rng_key)
     status = sim.status()
     assert (status["undo_depth"], status["epoch"]) == (0, epoch + 1)
     with pytest.raises(ValueError, match="snapshot"):
@@ -152,10 +162,10 @@ class _Counter:
     """Emit the reward plus ten times the carry, so the logits show what each slot was given."""
 
     def initialize_carry(self, key, obs):
-        return jnp.float32(0)
+        return torch.tensor(0.0)
 
     def apply(self, params, carry, obs):
-        return BrainAction(logits=jnp.zeros(13).at[0].set(params + obs.reward_delta + 10 * carry)), carry + 1
+        return BrainAction(logits=(torch.arange(13) == 0) * (params + obs.reward_delta + 10 * carry)), carry + 1
 
 
 class _Other(_Counter):
@@ -166,14 +176,14 @@ def test_each_agent_gets_its_own_reward_and_memory(sim) -> None:
     state = sim._state
     for slot, brain in enumerate((_Counter(), _Counter(), _Other())):
         _spawn(sim, slot=slot, x=2 + slot)
-        state._brains[slot] = (brain, jnp.float32(slot * 100), jnp.float32(slot))
-    state._last_reward = state._last_reward.at[:4].set(jnp.array([1.0, 2.0, 3.0, 4.0]))
-    alive = np.asarray(state._bodies.alive)
-    senses = [jnp.zeros((state._capacity, *shape), jnp.float32) for shape in ((54, 10), (16,), (10,))]
+        state._brains[slot] = (brain, torch.tensor(slot * 100.0), torch.tensor(float(slot)))
+    state._last_reward[:4] = torch.arange(1, 5)
+    alive = as_numpy(state._bodies.alive)
+    senses = [torch.zeros((state._capacity, *shape), dtype=torch.float32) for shape in ((54, 10), (16,), (10,))]
     for age, brains in enumerate((_Counter, _Counter, None)):
         if brains is None:  # A single agent takes the path without a batch.
             alive = alive & (np.arange(state._capacity) == 2)
-        logits = np.asarray(sim._brains.logits(alive, *senses))[:4, 0]
+        logits = as_numpy(sim._brains.logits(alive, *senses))[:4, 0]
         want = np.array([slot * 100 + 10 * (slot + age) + slot + 1 for slot in range(4)]) * alive[:4]
         np.testing.assert_array_equal(logits, want)
     assert [float(state._brains[slot][2]) for slot in range(3)] == [2, 3, 5]

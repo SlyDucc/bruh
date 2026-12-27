@@ -6,15 +6,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain, network_size
-from evolutionary_neural_networks.matter.scripted import BlindForager, RandomAgent, ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import (
     SPAWN_LAYOUTS,
     EnvironmentMix,
@@ -46,6 +45,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     stage_context,
 )
+from evolutionary_neural_networks.scenarios.scripted import BlindForager, RandomAgent, ReactiveForager
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     eval_keys,
@@ -58,13 +58,15 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     train_worlds,
     world_config,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
 EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
 # Holdout worlds start at the worlds of the 2026-12-16 shared holdout report. Train and eval seeds stay below them.
 HOLDOUT_SEED_BASE = 31_000
 # Target this many worlds per seed batch and cap each rollout at this size, even for a single oversized seed.
-MAX_WORLDS = 64  # Match the default Stage 1 training rollout for JIT reuse.
+MAX_WORLDS = 64
 
 
 def _seed_slices(seeds: int, worlds_per_seed: int):
@@ -89,7 +91,8 @@ def spawn_pos(cells, chem, count: int, layout: str = "spread", seed: int = 0) ->
     return spread_spawns(spots, count)
 
 
-_repeat_batch = jax.jit(repeat_seeds, static_argnums=1)
+def _prefetch_enabled() -> bool:
+    return torch.get_default_device().type == "cuda"
 
 
 class ForagingEvaluator:
@@ -110,17 +113,21 @@ class ForagingEvaluator:
         self._prepared = None
 
     def take_stats(self) -> dict:
-        """Return the rollout compile time and step counts since the last call, then reset them."""
+        """Return the rollout step counts since the last call, then reset them."""
         return self._rollout.take_stats()
 
     def _terrain(self, seeds):
-        """Prepare only the seed-dependent cells and spawns, before replication across groups."""
+        """Choose spawn sites on the host before transferring the complete batch to the policy device."""
+        host = self._chem.cpu()
         cells_list, spawns = [], []
         for seed in seeds:
-            cells = self._worlds.build(self._cfg.grid, self._chem, seed)
+            cells = self._worlds.build(self._cfg.grid, host, seed)
             cells_list.append(cells)
-            spawns.append(spawn_pos(cells, self._chem, int(self._cfg.max_agents), self._spawn, seed))
-        return jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list), spawns
+            spawns.append(spawn_pos(cells, host, int(self._cfg.max_agents), self._spawn, seed))
+        batch = tree_stack(cells_list)
+        if host is not self._chem:
+            batch = tree_map(lambda tensor: tensor.to(self._chem.state.device), batch)
+        return batch, spawns
 
     @contextmanager
     def _prefetch(self, seeds):
@@ -129,8 +136,15 @@ class ForagingEvaluator:
         if not seeds or self._prepared is not None:
             yield
             return
+        device = torch.get_default_device()
+
+        def prepare():
+            # PyTorch's default device is thread-local.
+            with torch.device(device):
+                return self._terrain(seeds)
+
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(self._terrain, seeds)
+            future = pool.submit(prepare)
             yield
             self._prepared = (seeds, future)
 
@@ -145,8 +159,8 @@ class ForagingEvaluator:
             cells_batch, spawns = self._terrain(seeds)
         if slot_orders is not None:
             spawns = [spawn[order] for spawn, order in zip(spawns, slot_orders, strict=True)]
-        spawn_batch = jnp.asarray(np.stack(spawns), jnp.int32)
-        keys = jnp.stack([key for _, key in seed_keys])
+        spawn_batch = torch.as_tensor(np.stack(spawns), dtype=torch.int32)
+        keys = torch.stack([key for _, key in seed_keys])
         return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, keys, groups)
 
     def _food_alive(self, brain, states, genomes):
@@ -155,25 +169,25 @@ class ForagingEvaluator:
         def rollout(states, genomes):
             return self._rollout.food_alive(brain, states, genomes)
 
-        if jax.tree.leaves(states)[0].shape[0] <= MAX_WORLDS:
+        if tree_leaves(states)[0].shape[0] <= MAX_WORLDS:
             return rollout(states, genomes)
         return run_chunked(rollout, (states, genomes), MAX_WORLDS)
 
     def episode(
-        self, brain, grouped_genomes, seed_keys: list[tuple[int, jax.Array]], slot_orders=None, *, next_seeds=()
+        self, brain, grouped_genomes, seed_keys: list[tuple[int, torch.Tensor]], slot_orders=None, *, next_seeds=()
     ):
         """Return `(food, alive_steps)` arrays of shape `(seeds, groups, agents)`.
 
         `slot_orders` holds one permutation for each seed: agent slot `k` starts at spawn cell `order[k]`.
         On GPU, prepare the following batch during each rollout, continuing into `next_seeds` when given.
         """
-        groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
+        groups = int(tree_leaves(grouped_genomes)[0].shape[0])
         seeds = len(seed_keys)
         foods, alives = [], []
         for part in _seed_slices(seeds, groups):
             orders = None if slot_orders is None else slot_orders[part]
             upcoming = ()
-            if jax.default_backend() == "gpu":
+            if _prefetch_enabled():
                 width = part.stop - part.start
                 following = seed_keys[part.stop : part.stop + width]
                 upcoming = tuple(seed for seed, _ in following) if following else tuple(next_seeds[:width])
@@ -190,11 +204,11 @@ class ForagingEvaluator:
         """
         states = self._seed_worlds(seed_keys, brain, groups, slot_orders)
         with self._prefetch(upcoming):
-            return self._food_alive(brain, states, _repeat_batch(grouped_genomes, len(seed_keys)))
+            return self._food_alive(brain, states, repeat_seeds(grouped_genomes, len(seed_keys)))
 
     def episode_pair_mean(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float]:
         """Return mean per-agent food for each genome set, evaluated one seed batch at a time."""
-        groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
+        groups = int(tree_leaves(grouped_a)[0].shape[0])
         plastic, knockout = [], []
         for part in _seed_slices(len(seed_keys), 2 * groups):
             a, _a_alive, b = self._paired_food_alive(brain, grouped_a, grouped_b, groups, seed_keys[part])
@@ -204,7 +218,7 @@ class ForagingEvaluator:
 
     def episode_pair_food_alive(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float, np.ndarray]:
         """Return `(mean_food_a, mean_food_b, alive_a)` evaluated one seed batch at a time."""
-        groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
+        groups = int(tree_leaves(grouped_a)[0].shape[0])
         plastic, knockout, alives = [], [], []
         for part in _seed_slices(len(seed_keys), 2 * groups):
             a, a_alive, b = self._paired_food_alive(brain, grouped_a, grouped_b, groups, seed_keys[part])
@@ -222,23 +236,23 @@ class ForagingEvaluator:
         """Return both conditions' food arrays and condition A's alive steps for one seed batch."""
         seeds = len(seed_keys)
         states = self._seed_worlds(seed_keys, brain, groups)
-        both_states = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), states)
+        both_states = tree_map(lambda x: torch.cat((x, x)), states)
 
-        genomes = jax.tree.map(
-            lambda a, b: jnp.concatenate([a, b], axis=0), repeat_seeds(grouped_a, seeds), repeat_seeds(grouped_b, seeds)
+        genomes = tree_map(
+            lambda a, b: torch.cat((a, b)), repeat_seeds(grouped_a, seeds), repeat_seeds(grouped_b, seeds)
         )
         food, alive = self._food_alive(brain, both_states, genomes)
         half = seeds * groups
         return food[:half], alive[:half], food[half:]
 
 
-def holdout_pairs(count: int) -> list[tuple[int, object]]:
+def holdout_pairs(count: int) -> list[tuple[int, torch.Tensor]]:
     """Return the `(world seed, key)` pairs of the first `count` holdout worlds (ADR 0026 rule 4).
 
     The seeds and the keys do not depend on the run seed, so all runs report on the same worlds.
     Selection must not read a score from these worlds.
     """
-    keys = list(jax.random.split(jax.random.PRNGKey(HOLDOUT_SEED_BASE), int(count)))
+    keys = list(rng.split(rng.key(HOLDOUT_SEED_BASE), int(count)))
     return list(zip([HOLDOUT_SEED_BASE + i for i in range(int(count))], keys, strict=True))
 
 
@@ -248,7 +262,7 @@ def _eval_mean_food(evaluator: ForagingEvaluator, brain, grouped_genomes, seed_k
 
 
 def _timed(evaluator: ForagingEvaluator, phase: str, run):
-    """Return `run()` and the phase timings: wall time, rollout compile time, and the fraction of steps run.
+    """Return `run()` and the phase timings: wall time and the fraction of steps run.
 
     The fraction is below 1 when rollouts stopped early because every body of a batch was dead.
     """
@@ -259,7 +273,6 @@ def _timed(evaluator: ForagingEvaluator, phase: str, run):
     planned = stats["steps_planned"]
     return result, {
         f"{phase}_s": round(time.perf_counter() - started, 2),
-        f"{phase}_compile_s": round(stats["compile_s"], 2),
         f"{phase}_steps_frac": round(stats["steps_run"] / planned, 4) if planned else 1.0,
     }
 
@@ -269,15 +282,15 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, groups: int,
 
     The blind control uses `groups` copies of each world, like the evolved genome: one copy is too noisy for a pass bar.
     """
-    random_grouped = jnp.zeros((1, agents_per_world), jnp.float32)
+    random_grouped = torch.zeros((1, agents_per_world), dtype=torch.float32)
     random_food = _eval_mean_food(evaluator, RandomAgent(), random_grouped, eval_pairs)
-    blind_grouped = jnp.zeros((groups, agents_per_world), jnp.float32)
+    blind_grouped = torch.zeros((groups, agents_per_world), dtype=torch.float32)
     blind_food = _eval_mean_food(evaluator, BlindForager(), blind_grouped, eval_pairs)
     cfg = getattr(evaluator, "_cfg", None)
     reactive = ReactiveForager(vision_rays=bool(getattr(getattr(cfg, "body", None), "vision_rays", False)))
     params = single_grouped(reactive.default_params(), agents_per_world, 1)
     reactive_food = _eval_mean_food(evaluator, reactive, params, eval_pairs)
-    return random_food, "matter.scripted.RandomAgent", blind_food, reactive_food
+    return random_food, "scenarios.scripted.RandomAgent", blind_food, reactive_food
 
 
 def setup(args: RunOptions, chem):
@@ -299,20 +312,22 @@ def setup(args: RunOptions, chem):
         args.environment, args.region_side, args.region_biomes, extra_food_density=args.extra_food_density
     )
     evaluator = ForagingEvaluator(chem, world_cfg, args.steps, worlds, args.spawn)
-    shared_evaluator = (
-        ForagingEvaluator(
-            chem, shared_world_config(world_cfg, args.pop, args.eval_grid), args.steps, worlds, args.spawn
-        )
-        if args.eval_mode == "shared"
-        else None
-    )
+    controls, shared_evaluator = evaluator, None
+    if args.eval_mode == "shared":
+        shared_cfg = shared_world_config(world_cfg, args.pop, args.eval_grid)
+        shared_evaluator = ForagingEvaluator(chem, shared_cfg, args.steps, worlds, args.spawn)
+        if not args.skip_baselines and shared_cfg.grid != world_cfg.grid:
+            # ADR 0034 keeps normal group sizes for controls even on the shared evaluation grid.
+            control_cfg = replace(world_cfg, grid=shared_cfg.grid)
+            controls = ForagingEvaluator(chem, control_cfg, args.steps, worlds, args.spawn)
     groups = args.pop // args.agents_per_world
     keys = eval_keys(args.seed, args.eval_seeds)
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], keys, strict=True))
     baselines, baseline_timings = (None, "skipped", None, None), {}
     if not args.skip_baselines:
+        copies = groups if shared_evaluator is not None else args.eval_groups or groups
         baselines, baseline_timings = _timed(
-            evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, groups, eval_pairs)
+            controls, "baseline", lambda: _baselines(controls, args.agents_per_world, copies, eval_pairs)
         )
     random_food, random_name, blind_food, reactive_food = baselines
     return stage_context(
@@ -339,11 +354,6 @@ def setup(args: RunOptions, chem):
     )
 
 
-@jax.jit
-def _place_genomes(genomes, order):
-    return jax.tree.map(lambda x: x[order], genomes)
-
-
 def _placed_episode(ctx, gen: int, genomes, train_pairs, **options):
     """Run a generation with ADR 0026 random placement; return `(food, alive)` in population order.
 
@@ -353,7 +363,7 @@ def _placed_episode(ctx, gen: int, genomes, train_pairs, **options):
     args = ctx.args
     order = population_order(args.seed, gen, args.pop)
     slots = [slot_order(args.seed, gen, seed, args.agents_per_world) for seed, _key in train_pairs]
-    placed = _place_genomes(genomes, order)
+    placed = tree_map(lambda x: x[order], genomes)
     food, alive = ctx.evaluator.episode(
         ctx.brain, grouped(placed, ctx.groups, args.agents_per_world), train_pairs, slot_orders=slots, **options
     )
@@ -375,7 +385,7 @@ def _train_step_race(ctx, gen: int, genomes):
         fin_pairs = []
         options = (
             {"next_seeds": train_world_seeds(args.seed, gen + 1, args.seeds, TRAIN_SEED_MOD)}
-            if jax.default_backend() == "gpu" and gen + 1 < args.gens
+            if _prefetch_enabled() and gen + 1 < args.gens
             else {}
         )
 
@@ -404,8 +414,9 @@ def _non_race_fitness(ctx, args, genomes, food, alive):
     if getattr(args, "food_weight", 1.0) == 1.0 and getattr(args, "neuron_cost", 0.0) == 0.0:
         return food_per, alive_per, food_per + args.survival_weight * alive_per
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
-    scores = stage1_score_matrix(food, alive, np.asarray(hidden, dtype=np.float64), args).mean(axis=0)
-    return food_per, alive_per, scores
+    scores = stage1_score_matrix(food, alive, as_numpy(hidden, dtype=np.float64), args).mean(axis=0)
+    # Rank checkpoint candidates at the same precision as the saved population and the elite sort.
+    return food_per, alive_per, scores.astype(np.float32)
 
 
 def train_step(ctx, gen: int, genomes):
@@ -421,7 +432,7 @@ def train_step(ctx, gen: int, genomes):
     train_seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
     train_pairs = list(zip(train_seeds, train_keys(args.seed, gen, args.seeds), strict=True))
     options = {}
-    if jax.default_backend() == "gpu" and gen + 1 < args.gens:
+    if _prefetch_enabled() and gen + 1 < args.gens:
         options["next_seeds"] = train_world_seeds(args.seed, gen + 1, args.seeds, TRAIN_SEED_MOD)
     if memory_mode:
         (food, alive), timings = _timed(
@@ -504,17 +515,16 @@ def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, pre
     return {f"{prefix}_food_plastic": plastic}, timings
 
 
-def evaluate_best(ctx, gen: int, best_single, genomes):
-    """Score the generation's best genome on validation seeds, with optional knockout and per-eval holdout."""
+def evaluate_best(ctx, gen: int, best_single, genomes, candidate_idx=None):
+    """Use the selected slot in shared worlds because identical genomes can start at different spawns."""
     args = ctx.args
-    foods, timings = _score_worlds(ctx, gen, best_single, genomes, ctx.eval_pairs, phase="validation", prefix="eval")
+    score = partial(_score_worlds, ctx, gen, best_single, genomes, candidate_idx=candidate_idx)
+    foods, timings = score(ctx.eval_pairs, phase="validation", prefix="eval")
     eval_plastic = foods["eval_food_plastic"]
     eval_knockout = foods.get("eval_food_knockout")
     payload: tuple = (eval_plastic, eval_knockout)
     if ctx.holdout_pairs and args.holdout_every_eval:
-        holdout, holdout_timings = _score_worlds(
-            ctx, gen, best_single, genomes, ctx.holdout_pairs, phase="holdout", prefix="holdout"
-        )
+        holdout, holdout_timings = score(ctx.holdout_pairs, phase="holdout", prefix="holdout")
         foods.update(holdout)
         timings.update(holdout_timings)
         payload = (eval_plastic, eval_knockout, holdout["holdout_food_plastic"], holdout.get("holdout_food_knockout"))

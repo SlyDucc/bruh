@@ -2,19 +2,20 @@
 
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.tensors import tree_map
 
 STAGE3_GENOME = Path(__file__).resolve().parents[4] / "tests/fixtures/runs/stage3-run1/best_genome.npz"
 GRID = Config(14, 8, 14)
@@ -28,9 +29,9 @@ def chem() -> Chemistry:
 
 def _one_world(chem, cfg, brain, seed=0, side=0):
     cells, spawn, meta = build_building_cells(cfg.grid, chem, seed=seed, side=side)
-    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
-    states = jax.tree.map(lambda x: x[None, ...], state)
-    masks = (jnp.asarray(meta["breach_mask"])[None, ...], jnp.asarray(meta["pit_mask"])[None, ...])
+    state = init_world(cfg, chem, brain, rng.key(0), spawn_pos=spawn, cells=cells)
+    states = tree_map(lambda x: x[None, ...], state)
+    masks = (torch.as_tensor(meta["breach_mask"])[None, ...], torch.as_tensor(meta["pit_mask"])[None, ...])
     return states, masks
 
 
@@ -45,7 +46,7 @@ def test_stage3_genome_runs_building_rollout(chem: Chemistry) -> None:
     cfg = WorldConfig(grid=GRID, body=BodyConfig(inventory_size=4, allow_place=True), max_agents=1, physics_ticks=4)
     states, masks = _one_world(chem, cfg, brain, seed=7, side=1)
     tiled = tile_genome(genome, 1)
-    genomes = jax.tree.map(lambda x: x.reshape((1, 1) + x.shape[1:]), tiled)
+    genomes = tree_map(lambda x: x.reshape((1, 1) + x.shape[1:]), tiled)
     rollout = make_building_rollout(chem, brain, cfg, steps=2)
     food, alive, _placed, dam, _retained, _verified = rollout(states, genomes, *masks)
     assert np.asarray(food).shape == (1, 1)

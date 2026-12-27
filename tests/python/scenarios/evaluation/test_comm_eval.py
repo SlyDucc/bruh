@@ -1,4 +1,4 @@
-"""Check Stage C1 comm evaluator alignment, causal arms, separate brains, and scoring without compiling physics."""
+"""Check Stage C1 comm evaluator alignment, causal arms, separate brains, and scoring with a scripted rollout."""
 
 from __future__ import annotations
 
@@ -6,18 +6,20 @@ from argparse import Namespace
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-import jax
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.scenarios.evaluation import comm as comm_eval
 from evolutionary_neural_networks.scenarios.runner.stage_runner import StageResult
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.tensors import tree_map
 
-SCHEDULES = [(10, 0, 0, 1), (20, 1, 1, 2)]
+SCHEDULES = [(10, 0, 0, torch.tensor(1)), (20, 1, 1, torch.tensor(2))]
 
 
 @dataclass
@@ -39,22 +41,22 @@ class _FakeState:
 
 @pytest.fixture
 def evaluator(monkeypatch):
-    compiled = []
+    rollouts = []
     seen_cfgs = []
 
     def build_cells(grid, chem, seed, side, food_side):
         assert chem == "comm_chem"
         meta = {"init_facing": np.array([side, food_side], dtype=np.int32), "west_mask": seed, "east_mask": side}
-        return seed, np.zeros((2, 3), dtype=np.int32), meta
+        return torch.tensor(seed), np.zeros((2, 3), dtype=np.int32), meta
 
     def states(world_cfg, chem, b_state, cells_batch, spawn_batch, keys, groups):
         assert chem == "comm_chem"
         seen_cfgs.append(world_cfg)
-        return _FakeState(cells=np.repeat(cells_batch, groups), bodies=_FakeBodies(facing=None))
+        return _FakeState(cells=cells_batch.repeat_interleave(groups), bodies=_FakeBodies(facing=None))
 
     def make_rollout(chem, scout, listener, cfg, steps_per_trial, trials):
         assert chem == "comm_chem" and steps_per_trial == 10 and trials == 2
-        compiled.append((id(scout), id(listener), cfg.body.allow_signal, cfg.body.allow_hear))
+        rollouts.append((id(scout), id(listener), cfg.body.allow_signal, cfg.body.allow_hear))
 
         def run(state, s_gen, l_gen, west, east, food0, rng_keys):
             np.testing.assert_array_equal(west, state.cells)
@@ -72,7 +74,6 @@ def evaluator(monkeypatch):
 
         return run
 
-    monkeypatch.setattr(comm_eval, "jnp", np)
     monkeypatch.setattr(comm_eval.comm, "comm_chem", lambda c: "comm_chem")
     monkeypatch.setattr(comm_eval.comm, "build_comm_cells", build_cells)
     monkeypatch.setattr(comm_eval.comm, "make_comm_rollout", make_rollout)
@@ -80,11 +81,11 @@ def evaluator(monkeypatch):
         comm_eval.comm, "signal_mutual_info_bits", lambda sig, sides: 0.5 * (sig[..., 0] == sides).all()
     )
     monkeypatch.setattr(comm_eval.sc, "build_batched_states", states)
-    return comm_eval.CommEvaluator("base", Config(14, 10, 14), steps=10, trials=2, physics_ticks=1), compiled, seen_cfgs
+    return comm_eval.CommEvaluator("base", Config(14, 10, 14), steps=10, trials=2, physics_ticks=1), rollouts, seen_cfgs
 
 
 def test_comm_evaluator_reuses_configs_and_separates_causal_arms(evaluator):
-    runner, compiled, seen_cfgs = evaluator
+    runner, rollouts, seen_cfgs = evaluator
     scout, listener = object(), object()
     active_1 = runner.episode(SCHEDULES, 2, listener, listener, {}, scout, {}, allow_signal=True, allow_hear=True)
     active_2 = runner.episode(SCHEDULES, 2, listener, listener, {}, scout, {}, allow_signal=True, allow_hear=True)
@@ -93,7 +94,7 @@ def test_comm_evaluator_reuses_configs_and_separates_causal_arms(evaluator):
     assert seen_cfgs[0] is seen_cfgs[1]
     assert seen_cfgs[2].body.allow_signal is False and seen_cfgs[2].body.allow_hear is True
     assert seen_cfgs[3].body.allow_signal is True and seen_cfgs[3].body.allow_hear is False
-    assert len(compiled) == 3
+    assert len(rollouts) == 3
     assert active_1["food"] == active_2["food"] == 6.0
     assert muted["food"] == deaf["food"] == 2.0
     assert active_1["choice_accuracy"] == 1.0 and muted["choice_accuracy"] == 0.0
@@ -108,7 +109,7 @@ def test_training_fitness_pays_for_correct_choices():
     ctx = SimpleNamespace(
         args=args, brain=None, scout_brain=None, evaluator=SimpleNamespace(episode=lambda *_args: out)
     )
-    fitness, row = comm_eval.train_step(ctx, 0, {"g": np.zeros((2, 1))})
+    fitness, row = comm_eval.train_step(ctx, 0, {"g": torch.zeros((2, 1))})
     np.testing.assert_allclose(fitness, [30.0, 10.0])
     assert row["train_correct_frac"] == 0.5
 
@@ -187,9 +188,9 @@ def test_warm_start_keeps_the_saved_brain_settings(saved) -> None:
     """A genome from an earlier stage gets the two signal inputs and output, and keeps every other setting."""
 
     def first(cfg):
-        return jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(cfg), 1, 0))
+        return tree_map(lambda x: x[0], random_population(GrowingBrain(cfg), 1, 0))
 
     loaded = matter_brain_config(**saved)
-    genome, cfg = comm_eval._maybe_upgrade(first(loaded), loaded, jax.random.PRNGKey(0))
+    genome, cfg = comm_eval._maybe_upgrade(first(loaded), loaded, rng.key(0))
     assert cfg == matter_brain_config(**{**saved, "scalar_inputs": 20, "n_outputs": 14})
-    assert jax.tree.map(np.shape, genome) == jax.tree.map(np.shape, first(cfg))
+    assert tree_map(np.shape, genome) == tree_map(np.shape, first(cfg))

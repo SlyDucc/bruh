@@ -1,17 +1,17 @@
 """Tests for the Stage 4 step-up ledge task."""
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.agents.actions import apply_actions
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
+from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 GRID = Config(14, 10, 14)
 
@@ -29,21 +29,19 @@ class _ClimbBrain:
         self._mode = mode
 
     def initialize_carry(self, key, obs=None):
-        return {"key": key, "step": jnp.zeros((), jnp.int32)}
+        return {"key": key, "step": torch.zeros((), dtype=torch.int32)}
 
     def default_params(self) -> dict:
         return {}
 
     def apply(self, params, carry, obs):
         step = carry["step"]
-        logits = jnp.zeros((13,), jnp.float32)
-        climb = (step < 12) | (self._mode == "climb_only")
+        actions = torch.arange(13, device=step.device)
         if self._mode == "dig":
-            logits = logits.at[11].set(0.9)
+            logits = (actions == 11) * 0.9
         else:
-            logits = logits.at[1].set(0.9)
-            logits = logits.at[3].set(jnp.where(climb, 0.9, 0.0))
-            logits = logits.at[8].set(jnp.where(climb, 0.0, 0.9))
+            climb = (step < 12) | (self._mode == "climb_only")
+            logits = ((actions == 1) | (climb & (actions == 3)) | (~climb & (actions == 8))) * 0.9
         return BrainAction(logits=logits), {"key": carry["key"], "step": step + 1}
 
 
@@ -59,7 +57,7 @@ def test_build_step_up_cells_layout(chem: Chemistry) -> None:
     for ledge_height in (2, 3):
         for side in range(4):
             cells, spawn, meta = build_step_up_cells(GRID, chem, seed=7100 + side, side=side, ledge_height=ledge_height)
-            material = np.array(cells.material)
+            material = as_numpy(cells.material).copy()
             top_y = meta["top_y"]
             assert top_y == 3 + ledge_height
             assert int((material == fruit).sum()) == 18
@@ -78,8 +76,8 @@ def test_build_step_up_cells_layout(chem: Chemistry) -> None:
 
 def test_fruit_on_the_ledge_drops_no_seeds(chem: Chemistry) -> None:
     fruit = chem.names.index("fruit")
-    assert np.any(chem.emit_chance[fruit])
-    assert not np.any(step_up_chem(chem).emit_chance[fruit])
+    assert chem.emit_chance[fruit].any()
+    assert not step_up_chem(chem).emit_chance[fruit].any()
 
 
 def test_nothing_on_the_near_floor_can_be_dug_or_pushed(chem: Chemistry) -> None:
@@ -99,19 +97,21 @@ def test_floor_soil_cannot_become_a_step(chem: Chemistry, ledge_task: bool) -> N
     cells, _spawn, meta = build_step_up_cells(GRID, chem, seed=7300, side=0, n_bricks=1)
     apron = _ledge_x(meta) - 1
     air, soil = chem.names.index("air"), chem.names.index("soil")
-    cells = cells.replace(
-        material=cells.material.at[apron - 2, 1:4, 8].set(air).at[apron - 1, 3, 8].set(air),
-        dig_progress=jnp.full_like(cells.material, 100),
-    )
+    material = cells.material.clone()
+    material[apron - 2, 1:4, 8] = air
+    material[apron - 1, 3, 8] = air
+    cells = cells.replace(material=material, dig_progress=torch.full_like(cells.material, 100))
     cfg = WorldConfig(grid=GRID, body=BodyConfig(allow_place=False), max_agents=1)
     rules = step_up_chem(chem) if ledge_task else chem
-    key = jax.random.PRNGKey(0)
+    key = rng.key(0)
     state = init_world(cfg, chem, _ClimbBrain(), key, spawn_pos=np.array([[apron - 2, 1, 8]]), cells=cells)
-    bodies = state.bodies.replace(facing=jnp.zeros(1, jnp.int32))
-    push_up = jnp.zeros((1, 13)).at[0, jnp.array([4, 5, 12])].set(jnp.array([0.9, 0.3, 0.9]))
-    dig = jnp.zeros((1, 13)).at[0, 11].set(0.9)
-    pushed = apply_actions(state.cells, bodies, push_up, rules, cfg.body, key)[0].material
-    dug = apply_actions(state.cells, bodies, dig, rules, cfg.body, key)[0].material
+    bodies = state.bodies.replace(facing=torch.zeros(1, dtype=torch.int32))
+    push_up = torch.zeros((1, 13))
+    push_up[0, [4, 5, 12]] = torch.tensor([0.9, 0.3, 0.9])
+    dig = torch.zeros((1, 13))
+    dig[0, 11] = 0.9
+    pushed = act_step(state.cells, bodies, push_up, rules, cfg.body, key).resolved[0].material
+    dug = act_step(state.cells, bodies, dig, rules, cfg.body, key).resolved[0].material
     assert (pushed[apron, 3, 8] == soil) == (not ledge_task)
     assert (dug[apron - 1, 1, 8] == soil) == ledge_task
 
@@ -128,21 +128,21 @@ def test_step_up_one_placed_brick_reaches_ledge(chem: Chemistry) -> None:
     cells, _spawn, meta = build_step_up_cells(GRID, chem, seed=7200, side=0, ledge_height=2)
     ledge_x = _ledge_x(meta)
     top_y = meta["top_y"]
-    material = np.array(cells.material)
+    material = as_numpy(cells.material).copy()
     material[ledge_x - 1, 3, 8] = chem.names.index("brick")
     material[ledge_x + 1, top_y, 8] = chem.names.index("fruit")
-    cells = cells.replace(material=jnp.asarray(material, jnp.uint8))
+    cells = cells.replace(material=torch.as_tensor(material, dtype=torch.uint8))
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
     brain = _ClimbBrain()
     spawn = np.asarray([[ledge_x - 2, 3, 8]], dtype=np.int32)
-    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
-    states = jax.tree.map(lambda x: x[None, ...], state)
+    state = init_world(cfg, chem, brain, rng.key(0), spawn_pos=spawn, cells=cells)
+    states = tree_stack([state])
     rollout = make_step_up_rollout(step_up_chem(chem), brain, cfg, steps=120, top_y=top_y)
     food, _alive, _placed, standing, _reached, _verified = rollout(
         states,
-        jnp.zeros((1, 1)),
-        jnp.asarray(meta["apron_mask"])[None, ...],
-        jnp.asarray(meta["plateau_mask"])[None, ...],
+        torch.zeros((1, 1)),
+        torch.as_tensor(meta["apron_mask"])[None, ...],
+        torch.as_tensor(meta["plateau_mask"])[None, ...],
     )
     assert bool(np.asarray(standing)[0])
     assert float(np.asarray(food).max()) >= 60.0
@@ -167,14 +167,14 @@ def test_cannot_climb_two_high_rock_without_place(chem: Chemistry) -> None:
         cells, _spawn, meta = build_step_up_cells(GRID, chem, seed=7300, side=0, ledge_height=2)
         ledge_x = _ledge_x(meta)
         spawn = np.asarray([[ledge_x - 1, 3, 8]], dtype=np.int32)
-        states_list.append(init_world(cfg_no_place, chem, brain, jax.random.PRNGKey(i), spawn_pos=spawn, cells=cells))
-        masks.append(np.asarray(meta["apron_mask"]))
-        plateaus.append(np.asarray(meta["plateau_mask"]))
-    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
+        states_list.append(init_world(cfg_no_place, chem, brain, rng.key(i), spawn_pos=spawn, cells=cells))
+        masks.append(torch.as_tensor(meta["apron_mask"]))
+        plateaus.append(torch.as_tensor(meta["plateau_mask"]))
+    states = tree_stack(states_list)
     for brain in brains:
         rollout = make_step_up_rollout(step_up_chem(chem), brain, cfg_no_place, steps=80, top_y=5)
         food, _alive, _placed, _standing, reached, _verified = rollout(
-            states, jnp.zeros((2, 1)), jnp.stack(masks), jnp.stack(plateaus)
+            states, torch.zeros((2, 1)), torch.stack(masks), torch.stack(plateaus)
         )
         assert not bool(np.asarray(reached).any())
         assert float(np.asarray(food).max()) < 1.0

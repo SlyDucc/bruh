@@ -10,8 +10,8 @@ tags:
   - viewer
 generated:
   by: human+agent
-  at: "2026-12-11T00:00:00Z"
-stale_after: "2027-06-11"
+  at: "2026-12-27T00:00:00Z"
+stale_after: "2027-06-27"
 ---
 
 # How to use the physics sandbox
@@ -56,7 +56,6 @@ The sandbox uses the vision, eat cost, inventory, signal, and fluid settings of 
 An older file without these settings gets the default values.
 A scene file keeps its own ticks, rates, and fluid solver.
 
-Pass `--no-warmup` to turn off background warmup at start.
 Do not pass `--cpu` and `--gpu` together.
 The command gives exit code `2` and prints an error to stderr.
 
@@ -71,24 +70,14 @@ The command gives exit code `2` and prints an error to stderr.
 ## Choose a device
 
 The server prints the chosen device and the reason at start.
-With `--sandbox`, the server probes the GPU first.
-The probe reads the card name, used memory, total memory, and util.
-The server chooses the GPU only when both limits hold.
+Use [the CUDA install](../../README.md#cuda-physics) for GPU support in both PyTorch and Sim.
+Pass `--gpu` for the GPU or `--cpu` for the CPU.
 
-Free memory stays at 3000 MB or more.
-Free memory also covers 0.20 of the total memory plus 1024 MB.
-The card util stays at or under 20 percent.
-The server falls back to the CPU when a limit fails.
-`--cpu` forces the CPU.
-
-`--gpu` forces a GPU.
-When you pass neither flag, a non-empty `JAX_PLATFORMS` wins.
-Without `--sandbox`, the default device is the CPU.
-Pass `--gpu` to opt in to a GPU for the non-sandbox viewer.
-
-For the sandbox, the server caps viewer VRAM at a fraction of 0.20.
-The cap uses `XLA_PYTHON_CLIENT_MEM_FRACTION`.
-The server keeps a value that you set in the environment.
+Without a device flag, the sandbox checks for an available GPU.
+It needs at least 3000 MB free and at least 20 percent of the total memory plus 1024 MB free.
+GPU use must be at most 20 percent.
+If the checks fail, the sandbox uses the CPU.
+The viewer starts on the CPU by default outside sandbox mode.
 
 ```bash
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --cpu
@@ -97,31 +86,6 @@ The server keeps a value that you set in the environment.
 ```bash
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --gpu --physics-ticks 2
 ```
-
-## Use the compile cache and warmup
-
-The server sets `JAX_COMPILATION_CACHE_DIR` to `.cache/jax` in the repository root.
-The cache persists across runs on the same machine.
-Repeat starts then reuse compiled kernels from disk.
-The server sets `JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS` to `0`.
-The server sets `JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES` to `-1`.
-These two values cache each compile, even a fast one.
-
-Set `ENN_NO_JAX_CACHE=1` to turn the cache off.
-The fallback cache path is `~/.cache/enn-jax`.
-
-```bash
-ENN_NO_JAX_CACHE=1 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox
-```
-
-At start, the server warms up the physics path in a background thread.
-Warmup compiles and dry-runs one physics tick.
-Warmup never blocks edits or status requests.
-Warmup never changes the step count or the tick count.
-
-Pass `--no-warmup` to skip warmup.
-The first step then pays the compile cost.
-Read the compile banner section for the warmup state.
 
 ## Pick a safe port
 
@@ -326,7 +290,6 @@ Ticks/step offers 1, 2, or 4 physics ticks.
 The server accepts physics ticks from 1 to 16.
 
 Change Ticks/step at any time, even while the world runs.
-The change triggers no new physics compile.
 The play bar shows a one-line CPU hint near Ticks/step on the CPU.
 
 Steps/tick and Ticks/step do different jobs.
@@ -348,16 +311,6 @@ The cleared world comes back in one snapshot round trip.
 Pending edits show in the ghost preview on the click frame.
 Undo and Redo still wait for pending edits, by design.
 
-### Read the compile banner
-
-The compile banner appears in the 3D panel while the server compiles.
-The banner names the current job, such as `physics` or `agents`.
-A brain job reads as `brain:<kind>`.
-The banner shows the elapsed seconds for the current job.
-The state runs from warming to compiling to ready.
-The banner hides at the ready state.
-
-Edits and status requests still work during a compile.
 The status line shows the device and the last step time in ms.
 
 ### Read the perf panel
@@ -434,7 +387,7 @@ Save a scene with `save_scene`.
 Run ticks with `step_scene_ticks`.
 
 ```python
-from evolutionary_neural_networks.matter.sandbox import apply_edit, load_scene
+from evolutionary_neural_networks.viewer.sandbox.scene_io import apply_edit, load_scene
 
 scene = load_scene("saved-scene.npz", chem)
 edit = {"op": "paint", "x": 4, "y": 2, "z": 4, "material": soil_id}
@@ -445,7 +398,7 @@ Use `load_scene` as a `pytest` fixture:
 
 ```python
 import pytest
-from evolutionary_neural_networks.matter.sandbox import load_scene
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene
 
 
 @pytest.fixture
@@ -467,12 +420,7 @@ The shell guard applies in Python code too.
 - **The plane stays out of view:** Press `F` on a cell, and check the plane index in the toolbar.
 - **A box does not commit:** Drag up or down to set a height, and click again to commit.
 - **Undo does nothing:** Undo acts on edits only, so restore a snapshot for a full scene reset.
-- **The server picks the CPU for `--sandbox`:** The probe found free memory under 3000 MB.
-  The probe found free memory under 0.20 of the total plus 1024 MB, or util over 20 percent.
-  Free the card, or pass `--gpu`.
-- **The first step takes long:** Start without `--no-warmup`, so background warmup pays the compile cost first.
-- **The compile banner stays open:** Read the job label and the elapsed seconds, and wait for the ready state.
-  Copies of the cache speed up later starts.
+- If the sandbox chooses the CPU, check [GPU support and available memory](#choose-a-device).
 - **Frame p95 stays high in the perf panel:** Lower Ticks/step, shrink the grid, or pause agents before you paint.
 - **A manual check port fails:** Bind port 0 for tests, or use `--port` with 8090 or a higher value.
   Never use port 8080 for checks.

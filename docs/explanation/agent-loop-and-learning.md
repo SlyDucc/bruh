@@ -10,8 +10,8 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
-stale_after: "2027-06-12"
+  at: "2026-12-27T06:08:00Z"
+stale_after: "2027-06-27"
 ---
 
 # Agent loop and learning
@@ -21,20 +21,22 @@ It also separates learning within a life from evolution across generations.
 Within-life learning changes weights and carries.
 When lifetime growth is on, it also changes active synapses.
 Evolution changes genomes.
-The project aims to evolve agents that learn during their lives, not only agents with effective inherited behavior.
-[ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires in-life plasticity and a learning-off control at each stage.
+
+The project aims to evolve agents that learn during their lives.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) describes plasticity and the learning control.
+Stage 1 runs with plasticity and skips the control by default.
 
 ```text
-sense_all -> BrainObs -> GrowingBrain -> logits -> apply_actions
+sense_all -> BrainObs -> GrowingBrain -> logits -> commands -> Sim
     -> physics ticks -> burial and body effects -> reward_delta
     -> next step BrainObs
 ```
 
 ## The step in one pass
 
-One step runs in `matter/world/step.py:step_world`.
+One step runs in `scenarios/world/step.py:step_world`.
 Senses read cells and bodies first.
-One brain applies per body under `jax.vmap`.
+The world applies one brain per body with `torch.vmap`.
 Dead bodies emit zero logits.
 
 Dead carries stay frozen.
@@ -44,7 +46,7 @@ Physics ticks then run on the acted cells.
 Default steps run 4 physics ticks.
 Burial resolution runs after physics.
 Body effects run last.
-Effects store `reward_delta` for the next step.
+The world computes `reward_delta` for the next step from the changes in body state.
 The `born` flag reads false in this layer.
 
 This layer creates no bodies.
@@ -55,7 +57,7 @@ Each body senses one 9 by 9 by 9 patch.
 The patch center shifts two cells forward from the body.
 Rotation turns world axes into a facing frame.
 The body cell sits at patch index `(2, 4, 4)`.
-`sense_all` in `matter/agents/senses.py` returns three arrays.
+`sense_all` in `sim_adapter/agents/senses.py` returns three arrays.
 
 | Output | Shape | Holds |
 | :--- | :--- | :--- |
@@ -110,7 +112,7 @@ Carried values read zero for an empty slot.
 
 ## Actions: thirteen logits
 
-`apply_actions` in `matter/agents/actions.py` reads 13 logits per body.
+The adapter in `scenarios/world/brain_io.py` decodes 13 logits per body by default.
 Vocal configs read one extra logit per extra channel.
 Logit 0 turns the body.
 Logits 1 and 2 move forward, back, side, or back-side.
@@ -126,17 +128,17 @@ Logits 7 to 12 choose one interact action.
 Choices run none, eat, pick up, place, dig, and push.
 
 Argmax picks the choice.
-Ties keep `none`.
+A tie goes to the first maximum. Equal scores for all six choices give `none`.
 
 An earlier body in drawn order wins contested cells.
 Two bodies cannot enter one cell.
 Two bodies cannot take one cell payload.
 Interact actions target one aim step from the body.
-Eat needs a nonempty target with hardness at most 15.
+Eat accepts an edible target with hardness at most 15 or an edible held item when the target is empty.
 Eat gains catalog energy and loses catalog toxicity.
 
 Pickup needs carryable matter and one free slot.
-Pickup stores material, temp, age, and burn.
+Pickup stores material, temperature, age, burn, and moisture.
 Place writes the top carried item into an empty target.
 Dig needs hardness at most 60.
 Push needs mass at most 30 and an empty destination.
@@ -146,42 +148,73 @@ Default life cost measures 0.25 energy.
 Move costs 0.35 only on an actual cell change.
 
 A turn costs 0.05, and each eat choice costs 0.1.
+
 A full dig costs the `dig_energy` of the material, spread over its `dig_steps`.
 Most materials cost 0.5, and wood costs 15.
 Push costs 0.5 on success.
 Pickup and place charge no action cost.
 Signal costs 0.1 times absolute logit value.
 
-Costs come from `BodyConfig` in `matter/agents/bodies.py`.
+`BodyConfig` in `sim_adapter/fields.py` sets the body costs.
+The [material tables](../reference/matter-materials.md) give the cost per dig action.
 
 ## The growing brain in matter mode
 
 `GrowingBrain` in `brains/growing/brain.py` runs in matter mode from `BrainObs`.
 `matter_brain_config` in `brains/io.py` builds the config.
-Defaults read 54 spatial cells and 10 channels.
 
-Defaults read 16 scalar inputs and 13 outputs.
-The brain holds up to 64 hidden slots by default.
+The default brain uses a shared 10 × 2 matrix to read each of 54 spatial cells.
+These 108 visual values and 16 scalar readings give the brain 124 current inputs.
+With the retina off, the brain reads all 540 spatial values and the 16 scalar readings.
 
-All hidden slots stay off at birth.
-Outputs stay always active.
-One matrix `w` connects nodes to computational nodes.
-Each computational node reads all nodes once per step.
-Cycles and self-loops stay legal.
-`node_mask` and `conn_mask` gate inactive parts.
+Each row of the weight matrix `w` computes the drive for one hidden node or output.
+Each column supplies either a current input or a node value from the previous step.
+This lets a node read its own previous value.
 
-Array shapes stay fixed while the network grows.
+| Part of the default matrix | Calculation | Size |
+| :--- | :--- | ---: |
+| Rows | 64 hidden slots + 13 outputs | 77 |
+| Columns | 124 current inputs + 77 previous values | 201 |
+| Possible connections | 77 × 201 | 15,477 |
 
-A shared retinal encoder reads spatial cells.
-The encoder applies the same weights to each cell.
-Matter defaults turn the retina on.
-The retina emits 2 features per cell by default.
-Retina off reads all 10 channels per cell instead.
-Evolution sets encoder weights.
+The 13 outputs give six motion and aim values, one signal, and six scores for the interaction choice.
+The eligibility trace has the same shape as `w`.
+The initial population starts with 16 active input-to-output connections and no active hidden nodes per brain.
+All outputs stay active. Mutation changes `node_mask` and `conn_mask` within the current capacity.
+Hebbian learning can change the active recurrent weights and the shared retinal weights during a life.
 
-No code hand-wires a cell type to a neuron.
-This sharing keeps input size small.
-It also lets one rule transfer across positions.
+### How the brain grows in depth
+
+A new growing brain starts with two residual layers by default.
+In lifetime runs, `experiments/evolve/stage2.py` uses `--auto-grow` to widen the matrices and add two more layers.
+With 124 sensory inputs and 13 action outputs, the first two expansions give these shapes.
+
+| Hidden slots | Recurrent matrix `w` | Residual layers | Matrix per layer | Total residual weights |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 77 × 201 | 2 | 77 × 77 | 11,858 |
+| 96 | 109 × 233 | 4 | 109 × 109 | 47,524 |
+| 144 | 157 × 281 | 6 | 157 × 157 | 147,894 |
+
+At the first expansion, the 13 output rows and columns move from indices 64 through 76 to indices 96 through 108.
+Both original layers keep the weights between those outputs and the original hidden slots.
+
+The recurrent matrix reads the senses and the previous state.
+Each residual layer reads only the current drive `h` for the hidden slots and outputs.
+With matrix `W` and gate `g`, the layer adds `g * tanh(W @ h)` to `h`.
+The brain masks inactive slots between layers so they cannot relay signals.
+Hormone gain, bias, exploration noise, and the final `tanh` follow the last layer.
+
+`BrainConfig.residual_layers` stores the layer count `L` under `GROW_RESIDUAL_LAYERS` in checkpoints.
+Checkpoints without this field load with zero layers. For `L > 0`, the genome has two top-level arrays.
+With `m` hidden slots and outputs combined, `layer_w` has shape `(L, m, m)` and `layer_gate` has shape `(L,)`.
+
+Each new matrix starts as an identity and its gate starts at zero.
+At fixed width, the zero gate preserves the parent's computation.
+Moving the outputs during expansion can change which noise samples they receive.
+
+Gaussian mutation changes the matrices and gates. Crossover takes each matrix and its gate from the same parent.
+The layers stay fixed during a life and add no recurrent steps or Hebbian updates.
+[Proposed ADR 0037](../adr/0037-grow-residual-layers.md) explains how expansion preserves earlier layers.
 
 ## Other brains for comparison
 
@@ -352,6 +385,7 @@ Each stage opens after physics gates pass.
 
 Stage 1 runs a fixed-weight knockout control only when you ask for it.
 The Stage 2 lifetime task has none, and the other stages always run one.
+
 `learning_off` freezes plasticity and decay.
 It also stops growth, pruning, retina, and predictive coding.
 It zeroes STDP and all hormone emission and receptors.

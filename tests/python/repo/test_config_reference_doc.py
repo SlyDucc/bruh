@@ -7,19 +7,17 @@ from pathlib import Path
 
 import pytest
 
-import sim
 from evolutionary_neural_networks.brains.growing import config as growing_config
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.sandbox.scene import PASS_NAMES, SCENE_FORMAT_VERSION
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
-from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 from evolutionary_neural_networks.viewer.sandbox.presets import AGENT_KINDS, PRESET_NAMES
+from evolutionary_neural_networks.viewer.sandbox.scene_io.scene import PASS_NAMES, SCENE_FORMAT_VERSION
 
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = ROOT / "src" / "evolutionary_neural_networks"
-PHYSICS = Path(sim.__file__).resolve().parent
 GENERATOR_PATH = ROOT / "scripts" / "gen_config_reference.py"
 CONFIG_PATH = ROOT / "docs" / "reference" / "config-and-presets.md"
 CONFIG_DOC = CONFIG_PATH.read_text(encoding="utf-8")
@@ -94,7 +92,7 @@ def test_render_rejects_unknown_and_missing_blocks() -> None:
     ("block", "cls"),
     [("grid-config", Config), ("world-config", WorldConfig), ("body-config", BodyConfig)],
 )
-def test_matter_blocks_list_every_field_default(block: str, cls: type) -> None:
+def test_matter_blocks_list_every_field_default(block: str, cls: type[Config | WorldConfig | BodyConfig]) -> None:
     """Each field and its default are in the block. This check does not use the generator field list."""
     text = _block(CONFIG_DOC, block)
     for field in dataclasses.fields(cls):
@@ -112,9 +110,14 @@ def test_brain_blocks_list_every_field() -> None:
 
 def test_brain_validation_rules_match_code() -> None:
     """The stated limits on `synapse_levels`, `init_conns`, and the mutation chances raise in code."""
-    for kwargs in ({"synapse_levels": 128}, {"init_conns": 0}, {"candidates": 0}, {"mut_add_conn": 1.5}):
-        with pytest.raises(ValueError):
-            BrainConfig(**kwargs)
+    with pytest.raises(ValueError):
+        BrainConfig(synapse_levels=128)
+    with pytest.raises(ValueError):
+        BrainConfig(init_conns=0)
+    with pytest.raises(ValueError):
+        BrainConfig(candidates=0)
+    with pytest.raises(ValueError):
+        BrainConfig(mut_add_conn=1.5)
     with pytest.raises(ValueError):
         BrainConfig(synapse_slots=4)
     assert "from 0 to 127" in CONFIG_DOC and "`init_conns` and `candidates` must be at least 1" in CONFIG_DOC
@@ -129,7 +132,10 @@ def test_growing_constants_match_code() -> None:
 
 
 def test_pass_names_match_default_passes() -> None:
-    assert PASS_NAMES == tuple(pass_fn.__name__.removesuffix("_pass") for pass_fn in DEFAULT_PASSES)
+    rows = re.findall(r"\| (\d+) \| `(\w+)` \| (\d+) \|", _block(CONFIG_DOC, "pass-table"))
+    assert tuple(int(i) for i, _, _ in rows) == tuple(range(1, len(DEFAULT_PASSES) + 1))
+    assert tuple(name for _, name, _ in rows) == PASS_NAMES == DEFAULT_PASSES
+    assert tuple(int(rate) for _, _, rate in rows) == DEFAULT_PASS_RATES
 
 
 def test_presets_and_agent_kinds_match_code() -> None:
@@ -145,11 +151,7 @@ def test_guide_code_references_resolve() -> None:
     refs = re.findall(r"`((?:[\w/]+/)?\w+\.py):(\w+)`", GUIDE_DOC)
     assert refs, "matter-guide.md holds no code references"
     for path, name in refs:
-        if path.startswith("sim/"):
-            source = PHYSICS / path.removeprefix("sim/")
-            files = [source] if source.is_file() else []
-        else:
-            files = [f for f in PACKAGE.rglob("*.py") if str(f).endswith("/" + path)]
+        files = [f for f in PACKAGE.rglob("*.py") if str(f).endswith("/" + path)]
         assert files, f"matter-guide.md reference `{path}:{name}`: no such file"
         pattern = re.compile(rf"^(?:def|class) {name}\b|^{name}\b\s*[:=]", re.MULTILINE)
         found = any(pattern.search(f.read_text(encoding="utf-8")) for f in files)
