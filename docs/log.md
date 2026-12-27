@@ -390,3 +390,9 @@ Entries before 2026-12-15 record changes one at a time.
   The [benchmark](../README.md#measure-native-performance) and the native flow tests run without the old Git commit.
 - Corrected the dam and irrigation layouts. The tests check each gate with and without evaporation.
   The irrigation check tracks changes in liquid water and vapor on both sides of the berm.
+
+## 2026-12-27
+
+- Accepted [ADR 0036](adr/0036-liquids-stop-on-level-ground.md), which amends [ADR 0012](adr/0012-material-world.md).
+  In block movement, a liquid moves sideways only toward a drop at most 8 cells away.
+  Liquids move before warm air rises.

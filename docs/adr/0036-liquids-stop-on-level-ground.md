@@ -2,7 +2,7 @@
 type: ADR
 title: "0036: liquids stop on level ground"
 description: "Lets a liquid in block movement go sideways only toward a drop that is near, so that puddles and pools come to rest."
-status: proposed
+status: accepted
 tags:
   - environment
   - matter
@@ -19,9 +19,9 @@ sources:
 
 # ADR 0036: Liquids stop on level ground
 
-- **Status:** Proposed
-- **Implementation:** [Sim](https://github.com/SlyDucc/sim/blob/main/src/movement/movement.h) applies the rules.
-  [Liquid tests](../../tests/python/matter/physics/test_liquids_settle.py) check them.
+- **Status:** Accepted
+- **Implementation:** [Sim][move] applies the rules.
+  The [movement test][test] checks drops at 8 and 9 cells.
 - **Date:** 2026-12-25
 - **Changes:** Revises the sideways rule for liquids in section 3 of [ADR 0012](0012-material-world.md). The face solver of [ADR 0020](0020-fluid-flow.md) does not change.
 - **Discussion:** [Issue 395](https://github.com/SlyDucc/bruh/issues/395)
@@ -43,7 +43,7 @@ Keep block movement as the default, and change these rules.
 
 1. **A liquid goes sideways only toward a drop.** A drop is a cell at the same height that is lighter than the liquid and has a lighter cell below it.
    The liquid must reach the drop through cells that are lighter than the liquid. It takes a shortest path.
-2. **The search stops after 8 cells.** `DROP_REACH` sets this limit. A liquid with no drop in reach stays in its place.
+2. **The search stops after 8 cells.** `kDropReach` sets this limit. A liquid with no drop in reach stays in its place.
 3. **Liquids move before gases in each tick.** Cells that sink go first, then liquids slide and spread.
    Warm air rises next, then powders slide, and gases mix last. Rising air thus still holds back powders, as before.
 
@@ -71,8 +71,11 @@ The spread chance of the liquid still sets its speed.
 - A thin layer of water on a floor does not drain fully through an opening. Only water within 8 cells of the drop flows out.
 - Block movement does not level water through a pipe. Use the face solver for pressure.
   A diagonal slide in Sim needs an open route through cell faces.
-  The [parcel tests](../../tests/python/matter/physics/test_cells_move_fields.py) check for leaks at corners.
-- The search adds work to each tick. In the Stage 1 cost checks, a training step has 3.1% more GPU launches and 39% more CPU arithmetic. With 4 ticks in each step, which Stages 2 to 4 use, it has 10.0% more GPU launches. GPU time is not measured.
+  The [slide proof][slide] checks that a diagonal slide cannot cross a sealed corner.
+- The search adds work to each tick. The original JAX cost checks counted 3.1% more GPU launches
+  and 39% more CPU arithmetic per Stage 1 training step.
+  With 4 ticks per step, the GPU launch count rose by 10.0%.
+  These checks did not measure GPU time.
 - Results change for the same seed, and fewer plants live away from the water. Stray water used to wet the land, and settled water does not.
   The table gives the plant cells after 4,000 ticks, as the sum of 16 worlds of 32 by 16 by 32 cells for each type.
 
@@ -83,3 +86,7 @@ The spread chance of the liquid still sets its speed.
   | Arid | 163 | 114 |
   | Forest | 1262 | 781 |
   | Highlands | 304 | 210 |
+
+[move]: https://github.com/SlyDucc/sim/blob/63b000dd401230ba61ed76153a5c4862b27ea3b7/src/movement/movement.h
+[test]: https://github.com/SlyDucc/sim/blob/63b000dd401230ba61ed76153a5c4862b27ea3b7/tests/movement/movement_test.cpp
+[slide]: https://github.com/SlyDucc/sim/blob/63b000dd401230ba61ed76153a5c4862b27ea3b7/tests/movement/slide_proof.cpp
