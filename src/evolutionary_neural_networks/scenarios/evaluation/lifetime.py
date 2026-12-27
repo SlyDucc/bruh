@@ -82,7 +82,7 @@ def _pack(brain, genomes):
 
 
 def paired_choices(ctx, genomes, seeds, keys):
-    """Duplicate already initialized states so only the hidden reward rule differs within a pair."""
+    """Run both hidden rules together because batch width can change the first meal."""
     args = ctx.args
     groups = jax.tree.leaves(genomes)[0].shape[0]
     worlds = [build_stage2_cells(ctx.cfg.grid, ctx.chem, s, args.agents_per_world) for s in seeds]
@@ -97,17 +97,17 @@ def paired_choices(ctx, genomes, seeds, keys):
     def expand(xs):
         return jnp.repeat(jnp.asarray(np.stack(xs)), groups, axis=0)
 
-    rule = expand(rules)
-    inputs = (
-        jax.tree.map(duplicate, states),
-        repeat_seeds(genomes, 2 * len(seeds)),
-        duplicate(expand(starts)),
-        jnp.concatenate([rule, ~rule]),
-        duplicate(expand(colors)),
-    )
-    choices, alive = run_chunked(ctx.run, inputs, MAX_WORLDS)
+    def run_pairs(states, genomes, starts, rules, colors):
+        states, genomes, starts, colors = jax.tree.map(duplicate, (states, genomes, starts, colors))
+        choices, alive = ctx.run(states, genomes, starts, jnp.concatenate([rules, ~rules]), colors)
+        original, inverted = np.split(np.asarray(choices), 2)
+        return original, inverted, alive
+
+    inputs = (states, repeat_seeds(genomes, len(seeds)), expand(starts), expand(rules), expand(colors))
+    original, inverted, alive = run_chunked(run_pairs, inputs, MAX_WORLDS // 2)
     if not alive.all():
         raise RuntimeError("Lifetime assay lost an agent")
+    choices = np.stack([original, inverted])
     return choices.reshape(2, len(seeds), groups, args.steps, args.agents_per_world), np.stack(starts)
 
 
