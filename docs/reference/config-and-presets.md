@@ -65,6 +65,7 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
 | `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | Chance per child to add one retina channel |
 | `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | Chance per child to delete one retina channel |
+| `residual_layers` | `GROW_RESIDUAL_LAYERS` | 0 | 0 | Number of gated residual layers in each decision |
 
 <!-- generated:end brain-config -->
 

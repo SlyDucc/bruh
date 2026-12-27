@@ -164,7 +164,7 @@ def _sparse_drive(values, syn):
     return torch.diff(totals[counts], prepend=totals[:1]).to(values.dtype)
 
 
-def _recurrent_step(brain, x, state_prev, w, horm: dict, node_mask, retain, syn: dict, k_n) -> dict:
+def _recurrent_step(brain, genome: dict, x, state_prev, w, horm: dict, node_mask, retain, syn: dict, k_n) -> dict:
     """Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort)."""
     pre = torch.cat([x, state_prev])
     n_vec = horm["noise_eff"] * randomness.normal(k_n, (brain.m,)) * node_mask
@@ -179,6 +179,11 @@ def _recurrent_step(brain, x, state_prev, w, horm: dict, node_mask, retain, syn:
     else:
         pre_s = None
         drive = w @ pre
+    if brain.config.residual_layers:
+        drive = drive * node_mask
+        for layer in range(brain.config.residual_layers):
+            residual = torch.tanh(genome["layer_w"][layer] @ drive)
+            drive = (drive + genome["layer_gate"][layer] * residual) * node_mask
     raw = torch.tanh(horm["h_gain"] * drive + horm["h_bias"] + n_vec)
     state = (retain * state_prev + (1.0 - retain) * raw) * node_mask
     return {"pre": pre, "state": state, "y": state[brain.h_max :], "pre_s": pre_s, "n_vec": n_vec}
