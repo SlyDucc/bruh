@@ -97,6 +97,12 @@ class Chemistry:
         """Share unchanged tables when a task varies material rewards or colors."""
         return replace(self, **updates)
 
+    def cpu(self) -> Self:
+        """Reuse CPU tables or copy the current task tables to the host for world generation."""
+        if self.state.device.type == "cpu":
+            return self
+        return self.replace(**{name: getattr(self, name).detach().cpu() for name in catalog_tables()})
+
 
 class _Table(ct.Structure):
     _fields_ = [("name", ct.c_char_p), ("dtype", ct.c_char_p), ("data", ct.c_void_p), ("shape", ct.c_int * 3)]

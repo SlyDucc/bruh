@@ -28,21 +28,22 @@ class _NoStats:
 
 
 @pytest.fixture
-def evaluator(monkeypatch):
+def evaluator(monkeypatch, chem):
+    catalog = chem
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
     launches = []
     brains = []
 
     def cells(name, grid, chem, seed, **options):
-        assert chem == "chem" and name == "ecosystem"
+        assert chem is catalog and name == "ecosystem"
         return torch.tensor(seed)
 
     def spawns(world_cells, chem, count, layout, seed):
-        assert chem == "chem" and count == 2 and layout == "spread"
+        assert chem is catalog and count == 2 and layout == "spread"
         return np.full((count, 3), world_cells, dtype=np.int32)
 
     def states(world_cfg, chem, brain, cells_batch, spawn_batch, keys, groups):
-        assert world_cfg == cfg and chem == "chem"
+        assert world_cfg == cfg and chem is catalog
         np.testing.assert_array_equal(keys, cells_batch // 10)
         assert spawn_batch.shape == (len(keys), 2, 3)
         assert len(keys) * groups <= max(groups, foraging.MAX_WORLDS)
@@ -60,7 +61,7 @@ def evaluator(monkeypatch):
     monkeypatch.setattr(environment_registry, "build_environment_cells", cells)
     monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", states)
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5)
     runner._rollout = FakeRollout()
     return runner, launches, brains
 
@@ -157,7 +158,7 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
 
 
-def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch):
+def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch, chem):
     """World seed `s` uses `names[s % len(names)]`, and the spawn layout and seed pass through (ADR 0024)."""
     built, spawned = [], []
 
@@ -174,13 +175,13 @@ def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch):
     monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[3])
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
     worlds = EnvironmentMix(names=("wetland", "arid"))
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5, worlds=worlds, spawn="cluster")
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5, worlds=worlds, spawn="cluster")
     runner._seed_worlds([(4, torch.tensor(1)), (7, torch.tensor(2))], object(), 1)
     assert built == [("wetland", 4), ("arid", 7)]
     assert spawned == [("cluster", 4), ("cluster", 7)]
 
 
-def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
+def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch, chem):
     """Agent slot `k` of seed `i` starts at spawn cell `slot_orders[i][k]` (ADR 0026 rule 3)."""
     cells = np.arange(9).reshape(3, 3)
     monkeypatch.setattr(
@@ -189,7 +190,7 @@ def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
     monkeypatch.setattr(foraging, "spawn_pos", lambda world_cells, chem, count, layout, seed: cells + 100 * seed)
     monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[4])
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=3, physics_ticks=1)
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
+    runner = foraging.ForagingEvaluator(chem, cfg, steps=5)
     plain = runner._seed_worlds([(1, torch.tensor(0)), (2, torch.tensor(0))], object(), 1)
     np.testing.assert_array_equal(plain, [cells + 100, cells + 200])
     monkeypatch.setattr(foraging, "MAX_WORLDS", 1)

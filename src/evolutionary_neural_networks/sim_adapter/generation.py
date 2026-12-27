@@ -13,7 +13,7 @@ import torch
 from evolutionary_neural_networks._native import function
 from evolutionary_neural_networks.sim_adapter._buffers import Buffers, _Buffers, _Field
 from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, catalog_tables
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
 
@@ -138,8 +138,9 @@ def _host_buffers(shape, chem: Chemistry) -> Buffers:
     shape = tuple(_integer(n, "grid dimension") for n in shape)
     if len(shape) != 3 or math.prod(shape) >= 2**31:
         raise ValueError(f"expected a 3D grid with int32 indices, got {shape}")
-    tables = {name: getattr(chem, name).detach().cpu() for name in catalog_tables()}
-    return Buffers(shape, chem.replace(**tables))
+    # Refresh the cached contiguous views after edits to strided tables. See test_generation.py.
+    host = chem.replace() if chem.state.device.type == "cpu" else chem.cpu()
+    return Buffers(shape, host)
 
 
 def _fields(buf):

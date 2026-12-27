@@ -117,13 +117,17 @@ class ForagingEvaluator:
         return self._rollout.take_stats()
 
     def _terrain(self, seeds):
-        """Prepare only the seed-dependent cells and spawns, before replication across groups."""
+        """Choose spawn sites on the host before transferring the complete batch to the policy device."""
+        host = self._chem.cpu()
         cells_list, spawns = [], []
         for seed in seeds:
-            cells = self._worlds.build(self._cfg.grid, self._chem, seed)
+            cells = self._worlds.build(self._cfg.grid, host, seed)
             cells_list.append(cells)
-            spawns.append(spawn_pos(cells, self._chem, int(self._cfg.max_agents), self._spawn, seed))
-        return tree_stack(cells_list), spawns
+            spawns.append(spawn_pos(cells, host, int(self._cfg.max_agents), self._spawn, seed))
+        batch = tree_stack(cells_list)
+        if host is not self._chem:
+            batch = tree_map(lambda tensor: tensor.to(self._chem.state.device), batch)
+        return batch, spawns
 
     @contextmanager
     def _prefetch(self, seeds):

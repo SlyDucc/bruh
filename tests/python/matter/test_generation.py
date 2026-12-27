@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.sim_adapter import environment, generation, native
 from evolutionary_neural_networks.sim_adapter.cells import Config
@@ -50,6 +51,21 @@ def test_default_terrain_supplies_safe_positions_for_observations(chem):
     assert readings.scalar.shape == (3, 16)
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda"] if native.cuda_available() else ["cpu"])
+def test_terrain_batch_uses_the_current_catalog_and_policy_device(device):
+    config = WorldConfig(Config(16, 10, 16), max_agents=3)
+    chem = compile_catalog(device=device)
+    evaluator = ForagingEvaluator(chem, config, steps=1)
+    first, spawn = evaluator._terrain((7, 42))
+    chem.start_temp[chem.names.index("air")] = -12
+    second, replay = evaluator._terrain((7, 42))
+    assert all(field.device == chem.state.device for field in tree_leaves(second))
+    assert torch.equal(first.material, second.material)
+    assert not torch.equal(first.temp, second.temp)
+    torch.testing.assert_close(second.temp, chem.start_temp[second.material.long()].bfloat16())
+    np.testing.assert_array_equal(spawn, replay)
+
+
 def test_room_layout_matches_the_generated_cells(chem):
     world = generation.generate_world(Config(16, 8, 16), chem, preset="stage3", side=2)
     assert world.spawn.shape == (1, 3)
@@ -63,6 +79,16 @@ def test_room_layout_matches_the_generated_cells(chem):
     x, y, z = world.metadata["berm"].T
     assert mask.sum() == len(x)
     assert (world.cells.material[x, y, z] == chem.names.index("clay")).all()
+
+
+def test_each_generation_reads_edits_to_strided_catalog_tables(chem):
+    temperatures = torch.stack((chem.start_temp, chem.start_temp), dim=1)[:, 1]
+    catalog = chem.replace(start_temp=temperatures)
+    original = generation.generate_world(GRID, catalog, preset="blank")
+    temperatures[chem.names.index("air")] = -12
+    edited = generation.generate_world(GRID, catalog, preset="blank")
+    assert original.cells.temp[1, 1, 1] != edited.cells.temp[1, 1, 1]
+    assert edited.cells.temp[1, 1, 1] == -12
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"] if native.cuda_available() else ["cpu"])
