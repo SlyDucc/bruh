@@ -1,6 +1,8 @@
 """Check CUDA layout and symbol compatibility before any FFI target reaches JAX."""
 
 import ctypes
+import hashlib
+from pathlib import Path
 from types import SimpleNamespace
 
 import jax
@@ -70,3 +72,45 @@ def test_accepts_matching_layout_once(supplement):
     native.register_cuda_backend(candidate)
     native.register_cuda_backend(candidate)
     assert installed == [(name, "CUDA") for name in (*_HANDLERS, "enn_downhill")]
+
+
+def test_registration_records_the_loaded_binary(monkeypatch):
+    path = Path(native._library._name)
+    monkeypatch.setenv("SIM_LIBRARY", "a-different-library")
+    info = native.replay_settings()
+    assert info["libraries"]["cpu"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    if native._cuda_library is native._library:
+        assert info["libraries"]["cuda"] == info["libraries"]["cpu"]
+    if jax.default_backend() == "gpu":
+        assert info["multiply_add"] == "separate"
+    with native.reference():
+        reference = native.replay_settings()
+        assert reference["reference"] and reference["multiply_add"] is None
+
+
+def test_replay_uses_registered_bytes_even_after_replacement(supplement, tmp_path):
+    library, _ = supplement
+    path = tmp_path / "lib.so"
+    library._name = str(path)
+    path.write_bytes(b"original")
+    native.register_cuda_backend(library)
+    path.write_bytes(b"replacement")
+    cuda = native.replay_settings()["libraries"]["cuda"]
+    assert cuda["sha256"] == hashlib.sha256(b"original").hexdigest()
+    assert cuda["sim_revision"] is None
+
+
+def test_unregistered_device_has_no_native_policy(monkeypatch):
+    monkeypatch.setattr(native, "_library", None)
+    monkeypatch.setattr(native, "_cuda_library", None)
+    assert native.replay_settings() == {"libraries": {}, "reference": False, "multiply_add": None}
+
+
+@pytest.mark.skipif(jax.default_backend() != "cpu", reason="CPU tracing policy")
+@pytest.mark.parametrize("fuses", [False, True])
+def test_replay_describes_the_cpu_option_actually_sent_to_sim(monkeypatch, fuses):
+    monkeypatch.setattr(native, "_cpu_fuses_multiply_add", lambda: fuses)
+    with jax.disable_jit(False):
+        assert native.replay_settings()["multiply_add"] == ("fused" if fuses else "separate")
+    with jax.disable_jit():
+        assert native.replay_settings()["multiply_add"] == "separate"
