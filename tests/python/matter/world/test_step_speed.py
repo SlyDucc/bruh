@@ -8,9 +8,9 @@ from _schedule_helpers import _assert_same_tree
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps, step_world
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
 from evolutionary_neural_networks.tensors import tree_stack
 
 pytestmark = pytest.mark.xdist_group("world")

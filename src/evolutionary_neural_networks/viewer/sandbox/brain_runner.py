@@ -6,8 +6,8 @@ import logging
 
 import torch
 
-from evolutionary_neural_networks.matter.agents.actions import n_actions_for
-from evolutionary_neural_networks.matter.world.brain_io import brain_step, observations
+from evolutionary_neural_networks.scenarios.world.brain_io import brain_step, observations
+from evolutionary_neural_networks.sim_adapter.agents.actions import n_actions_for
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState, SlotBrain
 

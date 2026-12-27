@@ -6,12 +6,12 @@ import pytest
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter import native
-from evolutionary_neural_networks.matter.agents import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, environment
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter import environment, native
+from evolutionary_neural_networks.sim_adapter.agents import BodyConfig, compute_grounded
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map
 
 
@@ -97,6 +97,19 @@ def test_learning_preserves_every_field(device, ticks, flow, rates):
         assert empty == ()
         _same_bytes((lean, credit, charges), (expected, meals, costs))
         state = expected
+
+
+def test_grounding_after_edits_checks_world_bounds(device):
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(8, 8, 8), BodyConfig(inventory_size=3, signal_channels=4), max_agents=4)
+    state = environment.reset(cfg, chem, rng.split(rng.key(0), 2))
+    spots = torch.tensor([[2, 4, 2], [2, 3, 2], [8, 1, 2], [2, 3, -1]], dtype=torch.int32)
+    bodies = state.bodies.replace(pos=spots.expand(2, 4, 3))
+    bodies.alive[1, 1] = False
+    state.cells.material[1, 2, 3, 2] = chem.names.index("water")
+    grounded = compute_grounded(bodies, state.cells, chem)
+    expected = torch.tensor([[True, False, False, False], [False, True, False, False]], device=device)
+    torch.testing.assert_close(grounded, expected)
 
 
 def test_held_meal_with_negative_gain_and_no_poison(device):

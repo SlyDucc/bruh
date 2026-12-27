@@ -23,7 +23,7 @@ stale_after: "2027-06-27"
 
 # Matter guide for PyTorch policies
 
-The [environment API](../../src/evolutionary_neural_networks/matter/world/environment.py) exposes the current
+The [environment API](../../src/evolutionary_neural_networks/sim_adapter/environment.py) exposes the current
 Sim state as PyTorch tensors.
 The [install check](../../scripts/check_sim_install.py) uses these calls with two agents and no learned parameters.
 
@@ -67,9 +67,10 @@ Gravity and other physical effects still apply.
 import torch
 
 from evolutionary_neural_networks import randomness
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, environment
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter import environment
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 chem = compile_catalog()
 config = WorldConfig(Config(8, 8, 8), max_agents=2)
@@ -86,10 +87,66 @@ print(readings.spatial.shape, frame.step.item(), frame.tick.item())
 
 The output is `torch.Size([2, 54, 10]) 1 4`.
 
+## World generation
+
+[`generate_world`](../../src/evolutionary_neural_networks/sim_adapter/generation.py) builds a grid on the CPU with Sim.
+With no preset or material grid, Sim generates an `ecosystem` world.
+The `blank` preset gives an air interior and a bedrock shell.
+Call `world_presets()` in the same module for the full list.
+The [sandbox](config-and-presets.md#sandbox-presets-and-scenes) offers a subset of that list.
+Only the environment presets in `environment_names()` accept extra food through `extra_food_density`.
+
+The result holds `cells` on the same device as the catalog, an array of spawn positions, and a `metadata` dictionary.
+The `spawn` array has shape `(N, 3)` and contains NumPy `int32` coordinates.
+Presets without fixed spawn positions return an empty array.
+The default terrain can block the floor row that `reset` uses when you omit `spawn_pos`.
+Use Sim to choose safe positions on the finished terrain.
+
+```python
+from evolutionary_neural_networks.sim_adapter.generation import choose_spawns, generate_world, safe_spawn_spots
+
+config = WorldConfig(Config(16, 10, 16), max_agents=3)
+world = generate_world(config.grid, chem, seed=42)
+sites = safe_spawn_spots(world.cells, chem)
+spawn = choose_spawns(sites, config.max_agents)
+frame = environment.reset(config, chem, randomness.key(42), spawn_pos=spawn, cells=world.cells)
+```
+
+For a custom grid, pass a complete integer tensor or NumPy array of catalog IDs in `(X, Y, Z)` order.
+Keep bedrock on all six outer faces.
+With `material`, the adapter uses `blank` by default and rejects any other preset.
+Sim sets each cell to its material's starting temperature.
+
+This example copies the material grid of the `empty` sandbox preset and adds fruit beside one agent.
+
+```python
+import torch
+
+from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter import environment
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.generation import generate_world
+
+chem = compile_catalog()
+grid = Config(8, 8, 8)
+starter = generate_world(grid, chem, preset="empty")
+material = starter.cells.material.clone()
+material[4, 3, 5] = chem.names.index("fruit")
+world = generate_world(grid, chem, preset="blank", material=material)
+config = WorldConfig(grid, max_agents=1)
+spawn = torch.tensor([[4, 3, 4]], dtype=torch.int32)
+frame = environment.reset(config, chem, randomness.key(42), spawn_pos=spawn, cells=world.cells)
+print(frame.bodies.pos.tolist())
+```
+
+The output is `[[4, 3, 4]]`. The fruit occupies the next cell along the z-axis.
+
 ## Material catalog
 
-`matter/chemistry.py:compile_catalog` reads <!-- generated:begin catalog-count -->24<!-- generated:end catalog-count -->
-materials from the linked Sim library.
+`sim_adapter/chemistry.py:compile_catalog`
+reads <!-- generated:begin catalog-count -->24<!-- generated:end catalog-count --> materials from Sim.
 `chem.names` lists material names in id order.
 For example, `chem.names.index("soil")` gives the soil id.
 Each cell stores its id as a byte. Tensor indexing uses integer indices, as in `chem.color[cells.material.long()]`.
@@ -97,7 +154,7 @@ The [material tables](matter-materials.md) list the default properties, reaction
 
 ## Sensor readings
 
-`matter/agents/senses.py:sense_all` returns three tensors.
+`sim_adapter/agents/senses.py:sense_all` returns three tensors.
 These shapes apply to the default [body configuration](config-and-presets.md#body-config-defaults).
 
 | Reading | Shape per world | Meaning |
@@ -128,7 +185,7 @@ Extra vocal channels follow score 12.
 
 ## Ticks and passes
 
-`matter/step.py:run_ticks` runs physics without agents.
+`sim_adapter/step.py:run_ticks` runs physics without agents.
 The default `rates=None` runs all requested passes on each tick.
 Agent worlds use `WorldConfig.use_pass_rates=True` by default.
 At four physics ticks per step, the [pass table](config-and-presets.md#step-passes-and-rates) gives the order for
@@ -137,14 +194,14 @@ A pass with rate `r` runs when the schedule clock is a multiple of `r`.
 
 Block movement is the default.
 `WorldConfig.fluid_flow=True` adds pressure and fluid transport.
-For grids without agents, `matter/flow.py:enable_flow` adds the fluid fields.
+For grids without agents, `sim_adapter/flow.py:enable_flow` adds the fluid fields.
 See [Sim material physics](https://github.com/SlyDucc/sim/blob/main/docs/reference/material-physics.md)
 for the storage layout and movement rules.
 
 ## Learning and rollouts
 
-`matter/world/step.py:step_world` combines the environment with the brain and learning signals.
+`scenarios/world/step.py:step_world` combines the environment with the brain and learning signals.
 Each world keeps its own brain memory and previous reward per agent.
-`matter/world/rollout.py:run_steps` returns the final world state and metrics.
+`scenarios/world/rollout.py:run_steps` returns the final world state and metrics.
 A per-agent metric for a batch of `W` worlds and `T` steps has shape `(W, T, A)`.
 A per-world metric has shape `(W, T)`.

@@ -5,7 +5,7 @@ import pytest
 import torch
 from _bodies_helpers import NONE, PICK_UP, _bodies, _cells, _logits, _mid, _pos, _run
 
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 
 START = (3, 1, 3)
 AIR = (3, 3, 3)  # Nothing below it holds a body up.

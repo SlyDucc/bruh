@@ -48,7 +48,7 @@ The list holds no line-count entries, because line counts are review targets ([A
 
 A body is one rigid agent in the material world.
 Bodies are not material cells.
-The `Bodies` record in `matter/agents/bodies.py` holds the state.
+The `Bodies` record in `sim_adapter/fields.py` holds the state.
 
 Each body has a position, a facing, and an alive flag.
 Each body also has energy, health, and body temperature.
@@ -78,7 +78,7 @@ Argmax picks the interact choice for a step.
 ## Cell
 
 A cell is one position in the material grid.
-The `Cells` record in `matter/cells.py` holds cell fields.
+The `Cells` record in `sim_adapter/fields.py` holds cell fields.
 Each cell holds one material id and field values.
 
 Fields cover temperature, charge, burn, age, moisture, and dig progress.
@@ -178,16 +178,10 @@ The controller code lives in `web/matter/playbar_controller.js`.
 
 ## Preset
 
-A preset is a named starter scene.
-Presets build cells from catalog material names.
-`viewer/sandbox/presets.py` owns the preset builders.
-
-A preset name chooses one builder function.
-The same seed builds the same preset cells.
-Presets start with no living agents.
-
-The sandbox preset control loads a preset by name.
-See [configuration and presets](config-and-presets.md).
+A preset names a world layout that Sim generates for a grid and seed.
+The sandbox lists its presets in `viewer/sandbox/presets.py`.
+Each sandbox scene starts with no living agents.
+See the [sandbox presets](config-and-presets.md#sandbox-presets-and-scenes) for the available layouts.
 
 ## Slice
 
@@ -195,7 +189,7 @@ A slice is one bounded subset of a patch.
 The senses code uses slice for one part of a cell patch.
 One body slices one 9 by 9 by 9 patch per step.
 
-See `matter/agents/senses.py` for the patch meaning.
+See `sim_adapter/agents/senses.py` for the patch meaning.
 
 ## Snapshot
 
@@ -219,7 +213,7 @@ Each stage has a pass bar and a knockout control.
 ## Step and tick
 
 A tick runs the physics passes due at that time.
-`run_tick` in `matter/step.py` runs one tick.
+`run_tick` in `sim_adapter/step.py` runs one tick.
 A step is one full agent cycle in the matter world.
 
 One step senses and applies brains.

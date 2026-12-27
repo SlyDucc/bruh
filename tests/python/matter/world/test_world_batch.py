@@ -7,8 +7,7 @@ import torch
 from _schedule_helpers import _assert_same_tree
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.world import (
+from evolutionary_neural_networks.scenarios.world import (
     WorldConfig,
     advance_world,
     init_world,
@@ -16,7 +15,8 @@ from evolutionary_neural_networks.matter.world import (
     run_steps,
     step_world,
 )
-from evolutionary_neural_networks.matter.world.step import observe_world
+from evolutionary_neural_networks.scenarios.world.step import observe_world
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 CFG = WorldConfig(Config(8, 8, 8), max_agents=2, physics_ticks=1)

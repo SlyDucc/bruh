@@ -5,11 +5,11 @@ from __future__ import annotations
 import io
 import threading
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.publish import Capture, SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene, save_scene
 from evolutionary_neural_networks.viewer.sandbox.settings import MAX_PHYSICS_TICKS
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 from evolutionary_neural_networks.viewer.sandbox.step_gate import StepGate

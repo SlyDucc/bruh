@@ -10,11 +10,11 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, reset_bodies
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 GRID = Config(12, 8, 12)

@@ -15,10 +15,10 @@ from evolutionary_neural_networks.brains.io import (
     matter_brain_config,
 )
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.agents import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.world import WorldConfig, act_step, init_world, resolve_step
-from evolutionary_neural_networks.matter.world.brain_io import brain_actions, brain_step, observations
+from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world, resolve_step
+from evolutionary_neural_networks.scenarios.world.brain_io import brain_actions, brain_step, observations
+from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_map
 
 

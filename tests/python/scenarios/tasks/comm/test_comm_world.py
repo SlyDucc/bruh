@@ -17,21 +17,20 @@ from _comm_helpers import (
     _min_fruit_dist,
     _StubBrain,
 )
+from _rotation_reference import QUARTER_TURNS, rot_point, rotate_xz
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.flow import enable_flow
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     _CommCtx,
     _eligibility,
-    _rot_facing,
     _trial_reset,
     build_comm_cells,
 )
-from evolutionary_neural_networks.scenarios.tasks.grid_ops import rot_point, rotate_grid, rotate_mask
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig, is_passable
+from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
 from evolutionary_neural_networks.tensors import as_numpy, tree_map, updated
 
 
@@ -133,12 +132,7 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
 
 
 def _assert_rotation_matches_side0(chem_c, food_side) -> None:
-    """Assert side `k` is side 0 rotated, same seed, for k = 1, 2, 3.
-
-    Same seed and `food_side` keep the pre-rotation layout identical, so the full material grid of side `k` must equal
-    the builder's own `rotate_grid` of side 0; that one equality covers the glass row, the baffle, and the shaft step.
-    Masks, spawn, and `init_facing` rotate through the builder's `rotate_mask`, `rot_point`, and `_rot_facing`.
-    """
+    """Compare each seeded room and its metadata with an independent rotation of side 0."""
     seed = 9100 + food_side
     base_cells, base_spawn, base_meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=0, food_side=food_side)
     base_mat = np.asarray(base_cells.material)
@@ -146,19 +140,16 @@ def _assert_rotation_matches_side0(chem_c, food_side) -> None:
     for k in (1, 2, 3):
         cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=k, food_side=food_side)
         assert meta["side"] == k and meta["food_side"] == food_side
-        np.testing.assert_array_equal(np.asarray(cells.material), rotate_grid(base_mat, k))
-        np.testing.assert_array_equal(np.asarray(meta["west_mask"]), rotate_mask(np.asarray(base_meta["west_mask"]), k))
-        np.testing.assert_array_equal(np.asarray(meta["east_mask"]), rotate_mask(np.asarray(base_meta["east_mask"]), k))
+        np.testing.assert_array_equal(np.asarray(cells.material), rotate_xz(base_mat, k))
+        np.testing.assert_array_equal(np.asarray(meta["west_mask"]), rotate_xz(np.asarray(base_meta["west_mask"]), k))
+        np.testing.assert_array_equal(np.asarray(meta["east_mask"]), rotate_xz(np.asarray(base_meta["east_mask"]), k))
         want_rows = []
         for pos in base_spawn:
             rx, rz = rot_point(int(pos[0]), int(pos[2]), k, n)
             want_rows.append([rx, int(pos[1]), rz])
         want_spawn = np.asarray(want_rows, dtype=np.int32)
         np.testing.assert_array_equal(spawn, want_spawn)
-        want_facing = np.asarray(
-            [_rot_facing(int(dx), int(dz), k) for dx, dz in (_FWD_XZ[int(f)] for f in base_meta["init_facing"])],
-            dtype=np.int32,
-        )
+        want_facing = (base_meta["init_facing"] + QUARTER_TURNS[k]) % 4
         np.testing.assert_array_equal(np.asarray(meta["init_facing"]), want_facing)
 
 

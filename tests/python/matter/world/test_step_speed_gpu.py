@@ -11,13 +11,13 @@ from _schedule_helpers import _assert_same_tree
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.native import cuda_available
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
-from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.stage_common import grouped, random_population
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps, step_world
+from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.native import cuda_available
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 

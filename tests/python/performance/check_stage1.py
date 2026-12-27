@@ -15,13 +15,13 @@ from torch.profiler import ProfilerActivity, profile
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
-from evolutionary_neural_networks.matter.world import WorldConfig, act_step, init_world, run_steps, step_world
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, holdout_pairs
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import chunk_length
 from evolutionary_neural_networks.scenarios.stage_common import random_population, world_config
+from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world, run_steps, step_world
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.tensors import tree_leaves, tree_stack
 
 HERE = Path(__file__).resolve().parent

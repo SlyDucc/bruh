@@ -9,9 +9,9 @@ import pytest
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 SCRIPT = Path(__file__).resolve().parents[3] / "experiments/benchmarks/sim_physics.py"

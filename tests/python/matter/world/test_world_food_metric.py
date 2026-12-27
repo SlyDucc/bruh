@@ -4,8 +4,8 @@ import pytest
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 
 pytestmark = pytest.mark.xdist_group("world")
 

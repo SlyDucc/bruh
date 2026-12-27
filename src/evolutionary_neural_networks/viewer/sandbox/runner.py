@@ -8,10 +8,10 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
-from evolutionary_neural_networks.matter.world import act_step, alive_means, settle_step
+from evolutionary_neural_networks.scenarios.world import act_step, alive_means, settle_step
+from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Cells
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASSES, run_ticks
 from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer.sandbox.brain_runner import SandboxBrainRunner
 from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher

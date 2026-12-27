@@ -8,12 +8,12 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.sandbox import Scene, empty_bodies
-from evolutionary_neural_networks.matter.step import run_tick
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.step import run_tick
 from evolutionary_neural_networks.tensors import as_numpy
+from evolutionary_neural_networks.viewer.sandbox.scene_io import Scene, empty_bodies
 
 SIZE = 8
 CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")

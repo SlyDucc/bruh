@@ -7,11 +7,8 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.scripted import ChainAgent
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evaluator
+from evolutionary_neural_networks.scenarios.scripted import ChainAgent
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     eval_keys,
@@ -20,6 +17,9 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     single_grouped,
 )
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout, stage3_flags
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack, updated
 
 GRID = Config(12, 8, 12)

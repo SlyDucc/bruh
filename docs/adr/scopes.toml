@@ -12,20 +12,28 @@
 0003 = ["src/evolutionary_neural_networks/brains", "tests/python/brains"]
 0006 = ["src/evolutionary_neural_networks/brains", "tests/python/brains"]
 0011 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
-0012 = ["bindings", "src/evolutionary_neural_networks/matter", "tests/python/matter", "tests/cpp"]
+0012 = [
+  "bindings", "src/evolutionary_neural_networks/sim_adapter", "tests/python/matter", "tests/cpp",
+  "src/evolutionary_neural_networks/scenarios/world",
+  "src/evolutionary_neural_networks/scenarios/health",
+  "src/evolutionary_neural_networks/scenarios/scripted",
+  "src/evolutionary_neural_networks/viewer/render.py",
+  "src/evolutionary_neural_networks/viewer/sandbox/scene_io",
+]
 0013 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0015 = []
 0017 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0018 = [
   "src/evolutionary_neural_networks/brains", "tests/python/brains",
-  "bindings/events.h", "src/evolutionary_neural_networks/matter/fields.py",
-  "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
-  "src/evolutionary_neural_networks/matter/sandbox", "tests/python/matter/sandbox",
+  "bindings/events.h", "src/evolutionary_neural_networks/sim_adapter/fields.py",
+  "src/evolutionary_neural_networks/sim_adapter/agents", "tests/python/matter/agents",
+  "src/evolutionary_neural_networks/viewer/sandbox/scene_io", "tests/python/matter/sandbox",
   "src/evolutionary_neural_networks/viewer", "tests/python/viewer",
 ]
 0019 = [
-  "src/evolutionary_neural_networks/matter/world",
-  "src/evolutionary_neural_networks/matter/step.py",
+  "src/evolutionary_neural_networks/scenarios/world",
+  "src/evolutionary_neural_networks/sim_adapter/environment.py",
+  "src/evolutionary_neural_networks/sim_adapter/step.py",
   "bindings/environment.cpp",
   "tests/python/matter/world",
   "scripts/bench_step_speed.py",
@@ -34,25 +42,29 @@
   "tests/python/matter/test_native.py",
 ]
 0020 = [
-  "src/evolutionary_neural_networks/matter/flow.py",
-  "src/evolutionary_neural_networks/matter/world/state.py",
-  "src/evolutionary_neural_networks/matter/sandbox/scene.py",
+  "src/evolutionary_neural_networks/sim_adapter/flow.py",
+  "src/evolutionary_neural_networks/scenarios/world/state.py",
+  "src/evolutionary_neural_networks/viewer/sandbox/scene_io/scene.py",
   "tests/python/matter/sandbox/test_sandbox_scene.py",
   "tests/python/matter/test_native.py",
 ]
 0021 = ["AGENTS.md", "CONTRIBUTING.md", "docs/adr", "docs/how-to/add-an-adr.md", ".github", "tests/python/repo",
         "scripts/adr_context.py", "scripts/check_code_size.py"]
 0022 = [
-  "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
-  "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
-  "src/evolutionary_neural_networks/matter/fields.py", "bindings/feedback.h",
+  "src/evolutionary_neural_networks/sim_adapter/agents", "tests/python/matter/agents",
+  "src/evolutionary_neural_networks/sim_adapter/environment.py", "tests/python/matter/world",
+  "src/evolutionary_neural_networks/sim_adapter/fields.py", "bindings/feedback.h",
   "tests/python/matter/test_catalog.py",
   "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis",
 ]
-0024 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
+0024 = [
+  "bindings/generation.cpp", "src/evolutionary_neural_networks/sim_adapter/generation.py",
+  "tests/python/matter/test_generation.py",
+  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis",
+]
 0025 = [
-  "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
-  "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
+  "src/evolutionary_neural_networks/sim_adapter/agents", "tests/python/matter/agents",
+  "src/evolutionary_neural_networks/sim_adapter/environment.py", "tests/python/matter/world",
   "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis", "experiments/gates",
   "experiments/benchmarks",
 ]
@@ -62,22 +74,22 @@
   "tests/python/proofs",
 ]
 0028 = [
-  "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
-  "src/evolutionary_neural_networks/matter/fields.py", "bindings/feedback.h",
+  "src/evolutionary_neural_networks/sim_adapter/agents", "tests/python/matter/agents",
+  "src/evolutionary_neural_networks/sim_adapter/fields.py", "bindings/feedback.h",
 ]
 0029 = [
-  "src/evolutionary_neural_networks/matter/agents/senses.py",
-  "src/evolutionary_neural_networks/matter/render.py",
+  "src/evolutionary_neural_networks/sim_adapter/agents/senses.py",
+  "src/evolutionary_neural_networks/viewer/render.py",
   "tests/python/matter",
 ]
 0030 = [
-  "src/evolutionary_neural_networks/matter/__init__.py",
+  "src/evolutionary_neural_networks/sim_adapter/__init__.py",
   "tests/python/matter/test_import_layers.py",
 ]
 0031 = ["src/evolutionary_neural_networks/scenarios/tasks/stage3.py", "tests/python/scenarios/tasks/test_stage3.py"]
 0032 = [
-  "src/evolutionary_neural_networks/matter/step.py",
-  "src/evolutionary_neural_networks/matter/world/step.py",
+  "src/evolutionary_neural_networks/sim_adapter/step.py",
+  "src/evolutionary_neural_networks/scenarios/world/step.py",
   "tests/python/matter/world/test_tick_schedule.py",
 ]
 0033 = [
@@ -87,7 +99,8 @@
 ]
 0034 = [
   "src/evolutionary_neural_networks/scenarios/evaluation/foraging.py", "src/evolutionary_neural_networks/scenarios/evaluation/foraging_summary.py",
-  "src/evolutionary_neural_networks/scenarios/evaluation/stage3.py", "src/evolutionary_neural_networks/matter/scripted/agents.py",
+  "src/evolutionary_neural_networks/scenarios/evaluation/stage3.py",
+  "src/evolutionary_neural_networks/scenarios/scripted/agents.py",
   "tests/python/scenarios/evaluation/test_stage_checkpoints.py",
   "tests/python/scenarios/evaluation/test_stage3_eval.py",
 ]

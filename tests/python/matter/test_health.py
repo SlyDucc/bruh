@@ -6,10 +6,7 @@ Tests may name materials to look ids up. The module under test names none: every
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.flow import enable_flow
-from evolutionary_neural_networks.matter.health import (
+from evolutionary_neural_networks.scenarios.health import (
     CycleCounts,
     build_health_masks,
     check_move_conservation,
@@ -21,6 +18,9 @@ from evolutionary_neural_networks.matter.health import (
     measure_health,
     measure_recovery,
 )
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
 from evolutionary_neural_networks.tensors import tree_leaves, tree_stack
 
 _FIELDS = ("evap", "condense", "ignitions", "burnouts", "post_fire_growth", "sprouts", "seed_emits", "maturations")

@@ -1,8 +1,7 @@
-"""Stage 3 tool/terrain-use task family and verified chain rollout (ADR 0013).
+"""Run the Stage 3 irrigation task and check the dig, flood, plant and sprout sequence (ADR 0013).
 
-Solo worlds on a rotated irrigation depth task. The basin side and berm offset vary per seed, so no blind route can be
-memorized. Material names live only here. Fitness downstream is food plus survival only; the rollout also verifies the
-causal chain dig -> flood -> plant -> sprout with terrace and berm masks for each orientation.
+Sim varies the basin side and berm offset by seed. The rollout uses the rotated masks to verify the sequence.
+Only food and survival count toward fitness.
 """
 
 from __future__ import annotations
@@ -10,20 +9,13 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig, step_world
-from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
-    cells_from_material,
-    mask_at,
-    rot_point,
-    rotate_grid,
-    rotate_mask,
-    validate_square_side,
-)
-from evolutionary_neural_networks.tensors import as_numpy
+from evolutionary_neural_networks.scenarios.tasks.grid_ops import mask_at
+from evolutionary_neural_networks.scenarios.world import WorldConfig, step_world
+from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.generation import generate_world
 
 __all__ = ["build_stage3_cells", "make_stage3_rollout", "stage3_flags"]
 
@@ -39,58 +31,8 @@ def build_stage3_cells(
     and a shallow drain. The berm column jitters by one cell from `seed`. Returns
     `(cells, spawn_pos, meta)` with `y = 3` berm and terrace masks.
     """
-    validate_square_side(grid, "stage3", 12, 6)
-    rng = np.random.default_rng(int(seed))
-    if side is None:
-        side = int(rng.integers(0, 4))
-    side = int(side)
-    if side not in (0, 1, 2, 3):
-        raise ValueError(f"side must be 0, 1, 2, or 3, not {side}")
-    berm_x = 6 + int(rng.integers(-1, 2))
-    zb0 = max(2, grid.size_z // 2 - 4)
-    zb1 = min(grid.size_z - 3, grid.size_z // 2 + 3)
-    base = initial_cells(grid, chem)
-    material = as_numpy(base.material).copy()
-    material[1:-1, 1:3, 1:-1] = material_id(chem, "soil")
-    rock = material_id(chem, "rock")
-    material[1 : berm_x + 1, 1:3, zb0 - 1 : zb1 + 2] = rock
-    material[2:berm_x, 3:5, zb0 : zb1 + 1] = material_id(chem, "water")
-    material[1, 3:5, zb0 : zb1 + 1] = rock
-    material[1 : berm_x + 1, 3:5, zb0 - 1] = rock
-    material[1 : berm_x + 1, 3:5, zb1 + 1] = rock
-    material[berm_x, 4, zb0 : zb1 + 1] = rock
-    material[berm_x, 3, zb0 : zb1 + 1] = material_id(chem, "clay")
-    spawn_x = grid.size_x // 2 + 2
-    spawn_z = (zb0 + zb1) // 2
-    cols = [
-        (x, z) for x in range(berm_x + 2, grid.size_x - 2) for z in range(zb0, zb1 + 1) if (x, z) != (spawn_x, spawn_z)
-    ]
-    if not cols:
-        raise ValueError("no terrace column left for the dry seed on this grid")
-    seed_x, seed_z = cols[int(rng.permutation(len(cols))[0])]
-    material[seed_x, 3, seed_z] = material_id(chem, "seed")
-    drain_x, drain_z = berm_x + 2, grid.size_z // 2
-    if (drain_x, drain_z) == (seed_x, seed_z):
-        drain_x += 1
-    material[drain_x, 2, drain_z] = material_id(chem, "air")
-    berm_mask = np.zeros((grid.size_x, grid.size_z), dtype=bool)
-    berm_mask[berm_x, zb0 : zb1 + 1] = True
-    terrace_mask = np.zeros_like(berm_mask)
-    terrace_mask[berm_x + 1 : grid.size_x - 1, 1 : grid.size_z - 1] = True
-    berm_coords = np.asarray([[berm_x, 3, z] for z in range(zb0, zb1 + 1)], dtype=np.int32)
-    material = rotate_grid(material, side)
-    berm_mask = rotate_mask(berm_mask, side)
-    terrace_mask = rotate_mask(terrace_mask, side)
-    n = grid.size_x
-    berm_coords = np.asarray(
-        [[rx, y, rz] for x, y, z in berm_coords for rx, rz in [rot_point(int(x), int(z), side, n)]],
-        dtype=np.int32,
-    )
-    spawn_rx, spawn_rz = rot_point(spawn_x, spawn_z, side, n)
-    cells = cells_from_material(base, chem, material)
-    spawn = np.asarray([[spawn_rx, 3, spawn_rz]], dtype=np.int32)
-    meta = {"berm_mask": berm_mask, "terrace_mask": terrace_mask, "side": side, "berm": berm_coords}
-    return cells, spawn, meta
+    world = generate_world(grid, chem, seed, preset="stage3", side=side)
+    return world.cells, world.spawn, world.metadata
 
 
 def _flooded(before, after, chem, berm_mask, terrace_mask):

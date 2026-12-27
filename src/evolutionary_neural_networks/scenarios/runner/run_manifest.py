@@ -14,8 +14,8 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter import native
-from evolutionary_neural_networks.matter.world.rollout import growing_rollout_backend
+from evolutionary_neural_networks.scenarios.world.rollout import growing_rollout_backend
+from evolutionary_neural_networks.sim_adapter import native
 
 
 def _git_state() -> tuple[str | None, bool | None]:

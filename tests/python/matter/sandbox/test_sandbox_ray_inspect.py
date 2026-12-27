@@ -19,12 +19,14 @@ from _sandbox_core_helpers import (
     _snap,
 )
 
-from evolutionary_neural_networks.matter import sandbox
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.sandbox import (
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASSES
+from evolutionary_neural_networks.tensors import as_numpy, updated
+from evolutionary_neural_networks.viewer.sandbox import scene_io as sandbox
+from evolutionary_neural_networks.viewer.sandbox.scene_io import (
     agent_vision_mask,
     apply_edit,
     decode_action_logits,
@@ -32,8 +34,6 @@ from evolutionary_neural_networks.matter.sandbox import (
     inspect_cell,
     ray_pick_voxel,
 )
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
-from evolutionary_neural_networks.tensors import as_numpy, updated
 
 pytestmark = pytest.mark.xdist_group("passes")
 

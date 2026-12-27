@@ -5,9 +5,9 @@ import pytest
 import torch
 from _bodies_helpers import CFG, NEAR_AHEAD, NEAR_CENTER, _bodies, _cells, _mid, _rays
 
-from evolutionary_neural_networks.matter.agents import BodyConfig, material_features, sense_all
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.agents import BodyConfig, material_features, sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_stack
 
 

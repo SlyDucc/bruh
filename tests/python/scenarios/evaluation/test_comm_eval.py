@@ -13,10 +13,10 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.scenarios.evaluation import comm as comm_eval
 from evolutionary_neural_networks.scenarios.runner.stage_runner import StageResult
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_map
 
 SCHEDULES = [(10, 0, 0, torch.tensor(1)), (20, 1, 1, torch.tensor(2))]

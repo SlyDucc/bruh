@@ -31,8 +31,7 @@ extern "C" const char* bruh_feedback(bool cuda, void* stream, const Settings* se
     (void)stream;
     if (cuda) throw std::runtime_error("build with SIM_ENABLE_CUDA=ON to run on a GPU");
 #endif
-    if (options[0] < 0) return settle(Host{}, *settings, buffers);
-    training_step(Host{}, *settings, buffers, options);
+    feedback(Host{}, *settings, buffers, options);
   });
 }
 

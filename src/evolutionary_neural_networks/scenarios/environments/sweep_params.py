@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from evolutionary_neural_networks.matter.chemistry import Chemistry, rate_to_chance
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, rate_to_chance
 from evolutionary_neural_networks.tensors import updated
 
 from .ecosystem import material_id

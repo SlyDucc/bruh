@@ -3,12 +3,12 @@
 Pinned API:
 
 - `BodyConfig(signal_channels=0, allow_signal=True, allow_hear=True,`
-  `hearing_radius=12.0)` in `matter/agents/bodies.py`; `Bodies.signal` has
+  `hearing_radius=12.0)` in `sim_adapter/agents/bodies.py`; `Bodies.signal` has
   shape `(A, max(1, K))` float32 and is zero-initialised by
-  `matter.world.init_world`. Vocal deadband is `abs(v) > 0.2` per
+  `scenarios.world.init_world`. Vocal deadband is `abs(v) > 0.2` per
   channel; sub-threshold channels store 0 and charge nothing.
-- `n_actions_for(cfg)` in `matter/agents/actions.py` returns
-  `13 + max(0, K - 1)`; `scalar_inputs_for(cfg)` in `matter/agents/senses.py`
+- `n_actions_for(cfg)` in `sim_adapter/agents/actions.py` returns
+  `13 + max(0, K - 1)`; `scalar_inputs_for(cfg)` in `sim_adapter/agents/senses.py`
   returns `16` when `K == 0`, else `16 + K + 2`. Ear scalars are
   `[heard_sig(K), heard_dir_fwd, heard_dir_right]` from other living
   bodies with attenuation `1 / (1 + d / R)` cut off beyond `2 * R`,
@@ -17,7 +17,7 @@ Pinned API:
   `brains/genome_io.py`, where both cfgs are `matter_brain_config`
   dicts. It raises `ValueError` on shrink or `h_max` change.
 - `ScriptedScout(flip=False)` and `ScriptedListener()` in
-  `matter/scripted/comm.py` (layer 7), duck-typed like `scripted/agents.py`
+  `scenarios/scripted/comm.py`, duck-typed like `scripted/agents.py`
   agents with `default_params()`. `flip=True` negates the scout's
   emitted vocal logits (the code-flip probe knob).
 - `comm_chem(chem)`, `build_comm_cells(grid, chem, seed, side=None,`
@@ -62,12 +62,12 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS, n_actions_for
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.agents.senses import SCALAR_INPUTS, scalar_inputs_for, sense_all
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.agents.actions import N_ACTIONS, n_actions_for
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.agents.senses import SCALAR_INPUTS, scalar_inputs_for, sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import updated
 
 

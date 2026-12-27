@@ -38,7 +38,7 @@ Before planning, pass the target files or directories to the lookup. Include new
 For example, run these commands from the repository root to look up a world change and then check the whole diff.
 
 ```bash
-python scripts/adr_context.py src/evolutionary_neural_networks/matter/world/step.py
+python scripts/adr_context.py src/evolutionary_neural_networks/scenarios/world/step.py
 python scripts/adr_context.py --diff origin/main
 ```
 
@@ -51,20 +51,18 @@ Skip ADR 0015 and `docs/log.md` unless a task asks for history.
 Discuss a new design in an issue with the `design` label before you write its ADR, and link the issue from the ADR.
 Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md`).
 
-### `matter/` layers (ADR 0012, ADR 0030)
+### Sim and its clients
 
-[Sim](https://github.com/SlyDucc/sim/tree/main/src) supplies the material catalog and runs the world in C++ and CUDA.
-Sim accepts physical commands and writes only the current state.
+[Sim](https://github.com/SlyDucc/sim/tree/main/src) supplies the material catalog, generates worlds, and runs physics.
 The native bindings and sensors live in `bindings/`.
-The Python modules under `matter/` expose PyTorch tensors and connect the brains to Sim.
+The Python packages under `src/evolutionary_neural_networks/` have these roles.
 
 | Path | Role |
 | :--- | :--- |
-| `cells.py`, `chemistry.py`, `flow.py` | Grid state, material tables from Sim, and fluid state |
-| `native.py`, `step.py` | Native calls and tick schedules |
-| `agents/` | Body settings, action sizes, and sensor readings |
-| `world/` | Frames, brain inputs, action choices, learning signals, and rollouts |
-| `render.py`, `health/`, `sandbox/`, `scripted/` | Viewer encoding, checks, headless sandbox, and baselines |
+| `sim_adapter/` | PyTorch access to the catalog, world generation, frames, commands, and sensors |
+| `scenarios/world/` | Brain inputs, action choices, learning signals, and rollouts |
+| `scenarios/scripted/`, `scenarios/health/` | Baseline agents and world checks |
+| `viewer/render.py`, `viewer/sandbox/scene_io/` | Viewer encoding and headless scene tools |
 
 ## Documentation
 

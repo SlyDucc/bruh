@@ -15,12 +15,12 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains import plasticity
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
-from evolutionary_neural_networks.matter.agents import actions, senses
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
-from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.agents import actions, senses
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 
 Notes = dict[str, str]
 Renderer = Callable[[Notes], str]

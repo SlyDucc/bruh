@@ -6,14 +6,14 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.runner import chunked_rollout
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import (
     ChunkedRollout,
     chunk_length,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import TensorRecord, as_numpy, tensor_record, tree_map, tree_stack
 
 pytestmark = pytest.mark.xdist_group("world")

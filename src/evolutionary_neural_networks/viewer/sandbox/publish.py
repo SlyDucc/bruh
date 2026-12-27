@@ -7,10 +7,10 @@ import threading
 from collections import deque
 from typing import NamedTuple
 
-from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import Cells
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.cells import Cells
 from evolutionary_neural_networks.tensors import as_numpy
+from evolutionary_neural_networks.viewer import render
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 
 

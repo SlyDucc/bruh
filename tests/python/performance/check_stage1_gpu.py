@@ -15,9 +15,9 @@ def launches_per_step(events, steps):
 def main():
     from check_stage1 import BUDGET, check, inputs, stage1_world
 
-    from evolutionary_neural_networks.matter.native import cuda_available
-    from evolutionary_neural_networks.matter.world import run_steps
     from evolutionary_neural_networks.scenarios.runner.chunked_rollout import chunk_length
+    from evolutionary_neural_networks.scenarios.world import run_steps
+    from evolutionary_neural_networks.sim_adapter.native import cuda_available
     from evolutionary_neural_networks.tensors import tree_stack
 
     if not cuda_available():

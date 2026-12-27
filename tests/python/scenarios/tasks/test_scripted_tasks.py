@@ -5,11 +5,8 @@ import pytest
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.scripted import AdaptiveForager, ChainAgent
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.scripted import AdaptiveForager, ChainAgent
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     build_adaptation_task,
     build_depth_task,
@@ -19,6 +16,9 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     make_trace_fn,
     phase_chems,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 
 
 @pytest.fixture(scope="module")

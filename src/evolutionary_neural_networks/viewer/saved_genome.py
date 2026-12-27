@@ -7,10 +7,10 @@ from pathlib import Path
 
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.agents.senses import signal_channels_for
-from evolutionary_neural_networks.matter.world.brain_io import check_brain_config
 from evolutionary_neural_networks.scenarios.stage_common import sensing_body
+from evolutionary_neural_networks.scenarios.world.brain_io import check_brain_config
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.agents.senses import signal_channels_for
 
 
 @dataclass(frozen=True)

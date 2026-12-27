@@ -8,11 +8,11 @@ import torch
 
 import evolutionary_neural_networks as pkg
 from evolutionary_neural_networks import randomness
-from evolutionary_neural_networks.matter import native
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import run_tick, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, environment
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter import environment, native
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.step import run_tick, run_ticks
 from evolutionary_neural_networks.tensors import tree_leaves
 
 

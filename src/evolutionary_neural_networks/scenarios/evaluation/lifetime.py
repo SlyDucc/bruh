@@ -9,7 +9,6 @@ import torch
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.brains.sequence import memory_off
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, holdout_pairs
 from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity
@@ -30,6 +29,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 )
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
 
 # Both reward rules of a default generation (64 genomes, 4 agents per world, 4 seeds) fit in one launch.

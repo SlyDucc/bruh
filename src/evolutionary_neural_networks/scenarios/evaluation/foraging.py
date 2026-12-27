@@ -14,8 +14,6 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain, network_size
-from evolutionary_neural_networks.matter.scripted import BlindForager, RandomAgent, ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import (
     SPAWN_LAYOUTS,
     EnvironmentMix,
@@ -47,6 +45,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     stage_context,
 )
+from evolutionary_neural_networks.scenarios.scripted import BlindForager, RandomAgent, ReactiveForager
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     eval_keys,
@@ -59,6 +58,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     train_worlds,
     world_config,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
 EVAL_SEED_BASE = 10_000
@@ -286,7 +286,7 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, groups: int,
     reactive = ReactiveForager(vision_rays=bool(getattr(getattr(cfg, "body", None), "vision_rays", False)))
     params = single_grouped(reactive.default_params(), agents_per_world, 1)
     reactive_food = _eval_mean_food(evaluator, reactive, params, eval_pairs)
-    return random_food, "matter.scripted.RandomAgent", blind_food, reactive_food
+    return random_food, "scenarios.scripted.RandomAgent", blind_food, reactive_food
 
 
 def setup(args: RunOptions, chem):

@@ -27,13 +27,13 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.scripted import DamBuilder, ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps
 from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted import DamBuilder, ReactiveForager
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, reset_bodies, run_steps
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_map, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_building_gate.json"

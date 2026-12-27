@@ -3,10 +3,10 @@
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents import N_ACTIONS, Bodies, BodyConfig, sense_all
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import act_step
+from evolutionary_neural_networks.scenarios.world import act_step
+from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS, Bodies, BodyConfig, sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import updated
 
 CFG = BodyConfig()

@@ -23,10 +23,10 @@ from _sandbox_perf_helpers import (
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
-from evolutionary_neural_networks.matter.agents import BodyConfig
-from evolutionary_neural_networks.matter.native import cuda_available
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks
-from evolutionary_neural_networks.matter.world.brain_io import brain_step
+from evolutionary_neural_networks.scenarios.world.brain_io import brain_step
+from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
+from evolutionary_neural_networks.sim_adapter.native import cuda_available
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks
 from evolutionary_neural_networks.tensors import tree_leaves
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent
 from evolutionary_neural_networks.viewer.sandbox.brain_runner import _capture_script

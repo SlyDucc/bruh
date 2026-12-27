@@ -21,10 +21,7 @@ from _comm_helpers import (
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs, matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedPeeker, ScriptedScout
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedListener, ScriptedPeeker, ScriptedScout
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     EVAL_SEED_BASE,
     TRAIN_SEED_MOD,
@@ -36,6 +33,9 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     signal_mutual_info_bits,
     trial_context,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_leaves, tree_stack, updated
 
 

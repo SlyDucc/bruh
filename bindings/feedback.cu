@@ -21,8 +21,7 @@ struct Device {
 
 void feedback_cuda(void* stream, const Settings& settings, Buffers buffers, const int* options) {
   const Device device{static_cast<cudaStream_t>(stream)};
-  if (options[0] < 0) return settle(device, settings, buffers);
-  training_step(device, settings, buffers, options);
+  feedback(device, settings, buffers, options);
 }
 
 }  // namespace bruh

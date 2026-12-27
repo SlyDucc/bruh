@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 ROOT = Path(__file__).resolve().parents[3]
 GENERATOR_PATH = ROOT / "scripts" / "gen_matter_reference.py"

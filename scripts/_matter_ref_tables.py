@@ -6,7 +6,7 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-from evolutionary_neural_networks.matter.chemistry import (
+from evolutionary_neural_networks.sim_adapter.chemistry import (
     DIRECTION_BY_NAME,
     STATE_BY_NAME,
     UNSUPPORTED_BY_NAME,

@@ -9,12 +9,12 @@ import pytest
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.sandbox import load_scene
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, resolve_step
+from evolutionary_neural_networks.scenarios.world import WorldConfig, WorldState, resolve_step
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, updated
 from evolutionary_neural_networks.viewer.sandbox import runner
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
 pytestmark = pytest.mark.xdist_group("world")

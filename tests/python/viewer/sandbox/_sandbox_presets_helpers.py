@@ -54,7 +54,7 @@ def _centroid_y(material, material_id: int) -> float | None:
 
 def _shell_mask(grid, chem) -> np.ndarray:
     """Return the shell cells of `grid` as `initial_cells` defines them."""
-    from evolutionary_neural_networks.matter.cells import initial_cells
+    from evolutionary_neural_networks.sim_adapter.cells import initial_cells
 
     key = (grid.size_x, grid.size_y, grid.size_z)
     if key not in _SHELL_MASKS:
@@ -149,7 +149,7 @@ def check_support_collapse(chem, scene, stepped) -> None:
 
 
 def check_powder_flow(chem, scene, stepped) -> None:
-    from evolutionary_neural_networks.matter.chemistry import POWDER
+    from evolutionary_neural_networks.sim_adapter.chemistry import POWDER
 
     before = _counts(scene.cells.material, chem)
     powder_ids = [idx for idx in range(len(chem.names)) if int(chem.state[idx]) == POWDER and int(before[idx]) > 0]

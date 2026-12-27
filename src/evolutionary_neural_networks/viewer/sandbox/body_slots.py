@@ -6,7 +6,7 @@ from typing import Any
 
 import torch
 
-from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies, BodyConfig
 
 
 def _widen_inventory(bodies: Bodies, size: int) -> Bodies:
