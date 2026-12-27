@@ -18,6 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from sim.cells import Cells, FluidCells
+from sim.provenance import library_identity, registered_digest
 
 
 class Operation(IntEnum):
@@ -80,6 +81,7 @@ def _targets(library, *platforms):
             targets[platform, name] = jax.ffi.pycapsule(symbol)
         if platform == "CUDA":
             targets[platform, "enn_downhill"] = jax.ffi.pycapsule(library.enn_downhill)
+    registered_digest(library._name)
     for (platform, name), capsule in targets.items():
         jax.ffi.register_ffi_target(name, capsule, platform=platform)
 
@@ -145,6 +147,24 @@ def reference():
 def using_reference():
     """True when replaying the original operations without the new input validation."""
     return _reference.get()
+
+
+def replay_settings() -> dict:
+    """Report the native trace policy and registered binaries, without assuming every pass uses them."""
+    libraries = {"cpu": _library, "cuda": _cuda_library}
+    backend = jax.default_backend()
+    rounding = None
+    if not using_reference():
+        if backend == "cpu" and _library is not None:
+            separate = _state_flags(None, None, False) & _Flag.SEPARATE_ROUNDING
+            rounding = "separate" if separate else "fused"
+        elif backend == "gpu" and _cuda_library is not None:
+            rounding = "separate"
+    return {
+        "reference": using_reference(),
+        "multiply_add": rounding,
+        "libraries": {key: library_identity(lib) for key, lib in libraries.items() if lib is not None},
+    }
 
 
 @cache

@@ -37,6 +37,7 @@ _PHYSICS_MODULES = (
     "physics.move",
     "physics.move.cuda",
     "physics.support",
+    "provenance",
     "schema",
     "schema.base",
     "schema.checks",

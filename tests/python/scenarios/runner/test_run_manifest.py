@@ -4,13 +4,17 @@ import argparse
 import importlib.util
 import json
 import subprocess
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import jax
+import jaxlib
 import pytest
 
-from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.brains.genome_io import load_archive
+from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
 from evolutionary_neural_networks.scenarios.runner import result_writer, run_manifest, stage_runner
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -102,3 +106,44 @@ def test_capture_environment_preserves_command_arguments(monkeypatch):
     assert result["python_version"] and result["jax_version"] and result["numpy_version"]
     assert result["devices"][0]["platform"]
     assert result["devices"][0]["kind"]
+
+
+def test_replay_settings_survive_interruption_and_stay_out_of_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("XLA_FLAGS", "--xla_dump_to=/private/path")
+    args = argparse.Namespace(grid=[8, 8, 8], no_write=False, out_dir=tmp_path)
+    config = matter_brain_config()
+    writer = result_writer.FileResultWriter(args, "stage1")
+    writer.reserve()
+    writer.save_checkpoint({}, config, {"gen": 0})
+    metadata = load_archive(tmp_path / "best_genome.npz")[2]
+    replay = metadata["replay"]
+    assert "replay" not in metadata["arguments"]
+    assert replay["schema"] == 1 and replay["backend"] == jax.default_backend()
+    assert replay["device_kinds"] == [device.device_kind for device in jax.devices()]
+    assert replay["jaxlib"] == jaxlib.__version__ and replay["jax"] == jax.__version__
+    assert replay["jit"] is not jax.config.jax_disable_jit and replay["x64"] == jax.config.x64_enabled
+    assert replay["prng"] == jax.config.jax_default_prng_impl
+    assert replay["threefry_partitionable"] == jax.config.jax_threefry_partitionable
+    assert replay["matmul_precision"] == jax.config.jax_default_matmul_precision
+    assert len(replay["xla_flags_sha256"]) == 64 and "/private" not in json.dumps(replay)
+    monkeypatch.delenv("XLA_FLAGS")
+    assert run_manifest.capture_replay()["xla_flags_sha256"] != replay["xla_flags_sha256"]
+    writer.save_final({}, {}, config, {"gen": 1}, {"kind": "population"})
+    for name in ("last_genome.npz", "population.npz"):
+        assert load_archive(tmp_path / name)[2]["replay"] == replay
+    writer.write_summary({}, config)
+    actual = json.loads((tmp_path / "summary.json").read_text())["manifest"]
+    assert actual["replay"] == replay
+    assert actual["config_sha256"] == run_manifest.complete_run_manifest({}, args, config)["config_sha256"]
+
+
+def test_resume_warns_only_about_changed_settings():
+    current = run_manifest.capture_replay()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run_manifest.check_replay(None, current)
+        run_manifest.check_replay(json.loads(json.dumps(current)), current)
+    with pytest.warns(UserWarning, match="backend, jit"):
+        run_manifest.check_replay({**current, "backend": "other", "jit": not current["jit"]}, current)
+    with pytest.warns(UserWarning, match="schema"):
+        run_manifest.check_replay({"schema": 42}, current)
