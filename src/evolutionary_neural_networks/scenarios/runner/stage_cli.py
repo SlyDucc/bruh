@@ -25,10 +25,9 @@ def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -
             raise ValueError("Population output count does not match this stage")
         if options.resume_population and saved.state.get("stage") != spec.name:
             raise ValueError("Resume a population in its original stage")
-    writer = FileResultWriter(_record_brain_options(options, args), spec.name, argv)
-    if saved is not None and options.resume_population:
-        check_replay(saved.state.get("replay"), writer.environment.get("replay") or capture_replay())
-    return run_stage(spec, options, writer)
+        if options.resume_population and "replay" in saved.state:
+            check_replay(saved.state["replay"], capture_replay())
+    return run_stage(spec, options, FileResultWriter(_record_brain_options(options, args), spec.name, argv))
 
 
 def _record_brain_options(options: RunOptions, args: argparse.Namespace) -> argparse.Namespace:
