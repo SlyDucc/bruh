@@ -14,9 +14,6 @@ from evolutionary_neural_networks.brains.genome_io import load_archive, load_gen
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate.structure import add_connection
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity, checked_list_metrics
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
@@ -29,6 +26,9 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, single_grouped
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_map, updated
 
 

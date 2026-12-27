@@ -14,15 +14,15 @@ import argparse
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.scripted import BlindForager, CarefulForager, RandomAgent
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, ForagingEvaluator
 from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted import BlindForager, CarefulForager, RandomAgent
 from evolutionary_neural_networks.scenarios.stage_common import eval_keys, single_grouped
 from evolutionary_neural_networks.scenarios.stages import STAGES
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 BLIND_FACTOR, RANDOM_FACTOR = 1.5, 3.0
 AGENTS = {

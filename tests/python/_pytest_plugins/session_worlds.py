@@ -7,8 +7,8 @@ import torch
 
 
 def _canonical_config():
-    from evolutionary_neural_networks.matter.cells import Config
-    from evolutionary_neural_networks.matter.world import WorldConfig
+    from evolutionary_neural_networks.scenarios.world import WorldConfig
+    from evolutionary_neural_networks.sim_adapter.cells import Config
 
     return WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
 
@@ -30,7 +30,7 @@ class _GenomeLogitBrain:
 @pytest.fixture(scope="session")
 def chem():
     """Return the shipped catalog compiled once for the whole session."""
-    from evolutionary_neural_networks.matter.chemistry import compile_catalog
+    from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
     return compile_catalog()
 
@@ -55,20 +55,20 @@ def canonical_logit_brain():
 
 @pytest.fixture(scope="session")
 def canonical_step_world(chem, canonical_brain):
-    from evolutionary_neural_networks.matter.world import step_world
+    from evolutionary_neural_networks.scenarios.world import step_world
 
     return partial(step_world, chem=chem, brain=canonical_brain, config=_canonical_config())
 
 
 @pytest.fixture(scope="session")
 def canonical_step_logit(chem, canonical_logit_brain):
-    from evolutionary_neural_networks.matter.world import step_world
+    from evolutionary_neural_networks.scenarios.world import step_world
 
     return partial(step_world, chem=chem, brain=canonical_logit_brain, config=_canonical_config())
 
 
 @pytest.fixture(scope="session")
 def canonical_run_tick(chem):
-    from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
+    from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, run_tick
 
     return lambda cells, key, tick: run_tick(cells, chem, key, tick, rates=DEFAULT_PASS_RATES)

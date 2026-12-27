@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 EXPECTED_NAMES = (
     "air",

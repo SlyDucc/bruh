@@ -1,4 +1,4 @@
-// Record learning signals between native action resolution and the first physics tick.
+// Collect learning signals and query Sim body effects at sandbox and scenario edit boundaries.
 #pragma once
 
 #include "adapter.h"
@@ -127,6 +127,38 @@ void settle(const Backend& backend, const Settings& settings, Buffers buffers) {
   backend.each("settle bodies", env.grid.worlds, 1, [=] SIM_DEVICE(int w, int) {
     sim::agents::settle(sim::agents::world(env, frame, w), scratch + static_cast<size_t>(w) * env.agents);
   });
+}
+
+template <class Backend>
+void grounding(const Backend& backend, const Settings& settings, Buffers buffers) {
+  const auto env = settings.environment();
+  const size_t worlds = env.grid.worlds, rows = worlds * env.agents;
+  if (rows > std::numeric_limits<int>::max()) throw std::invalid_argument("too many bodies");
+  const auto* material = buffers.take<uint8_t>(worlds * env.grid.n);
+  const auto* pos = buffers.take<int32_t>(3 * rows);
+  const auto* alive = buffers.take<uint8_t>(rows);
+  auto* grounded = buffers.take<uint8_t>(rows);
+  buffers.finish();
+  backend.each("grounded bodies", env.grid.worlds, env.agents, [=] SIM_DEVICE(int w, int agent) {
+    const size_t base = static_cast<size_t>(w) * env.agents;
+    sim::agents::ReadScene scene{};
+    scene.grid = env.grid;
+    scene.chem = env.chem;
+    scene.agents = env.agents;
+    scene.cells.material = material + static_cast<size_t>(w) * env.grid.n;
+    scene.bodies.pos = pos + 3 * base;
+    scene.bodies.alive = alive + base;
+    const auto* p = scene.bodies.pos + 3 * static_cast<size_t>(agent);
+    const actions::Point point{p[0], p[1], p[2]};
+    grounded[base + agent] = point == point.clipped(env.grid) && sim::agents::grounded(scene, agent);
+  });
+}
+
+template <class Backend>
+void feedback(const Backend& backend, const Settings& settings, Buffers buffers, const int* options) {
+  if (options[0] == -2) return grounding(backend, settings, buffers);
+  if (options[0] < 0) return settle(backend, settings, buffers);
+  training_step(backend, settings, buffers, options);
 }
 
 }  // namespace bruh

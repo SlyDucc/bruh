@@ -10,11 +10,11 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.tensors import tree_map
 
 STAGE3_GENOME = Path(__file__).resolve().parents[4] / "tests/fixtures/runs/stage3-run1/best_genome.npz"

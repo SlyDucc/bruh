@@ -5,7 +5,7 @@ The tests pin only these signatures:
 - `build_preset_scene(name, grid, chem, seed=42, max_agents=8)`
 - the `PRESET_NAMES` and `AGENT_KINDS` registry tuples
 - `make_sandbox_agent(kind, loaded_genome=None, loaded_brain_cfg=None)` returning a `(brain, params)` pair whose brain
-  obeys the duck interface (`initialize_carry` / `apply` / `default_params`) that `matter.world.step_world` consumes.
+  obeys the duck interface (`initialize_carry` / `apply` / `default_params`) that `scenarios.world.step_world` consumes.
 
 The physics assertions accept any catalog path that shows the named phenomenon: each starter cycle must contain its
 ingredients up front and must move material counts in the expected direction after 16 seeded physics ticks.
@@ -32,12 +32,11 @@ from _sandbox_presets_helpers import (
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer.sandbox.presets import (
     AGENT_KINDS,
@@ -45,6 +44,7 @@ from evolutionary_neural_networks.viewer.sandbox.presets import (
     build_preset_scene,
     make_sandbox_agent,
 )
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene, save_scene, step_scene_ticks
 
 pytestmark = pytest.mark.xdist_group("passes")
 

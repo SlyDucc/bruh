@@ -387,7 +387,7 @@ Save a scene with `save_scene`.
 Run ticks with `step_scene_ticks`.
 
 ```python
-from evolutionary_neural_networks.matter.sandbox import apply_edit, load_scene
+from evolutionary_neural_networks.viewer.sandbox.scene_io import apply_edit, load_scene
 
 scene = load_scene("saved-scene.npz", chem)
 edit = {"op": "paint", "x": 4, "y": 2, "z": 4, "material": soil_id}
@@ -398,7 +398,7 @@ Use `load_scene` as a `pytest` fixture:
 
 ```python
 import pytest
-from evolutionary_neural_networks.matter.sandbox import load_scene
+from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene
 
 
 @pytest.fixture

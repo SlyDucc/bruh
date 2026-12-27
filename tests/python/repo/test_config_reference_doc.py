@@ -9,12 +9,12 @@ import pytest
 
 from evolutionary_neural_networks.brains.growing import config as growing_config
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.sandbox.scene import PASS_NAMES, SCENE_FORMAT_VERSION
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
-from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 from evolutionary_neural_networks.viewer.sandbox.presets import AGENT_KINDS, PRESET_NAMES
+from evolutionary_neural_networks.viewer.sandbox.scene_io.scene import PASS_NAMES, SCENE_FORMAT_VERSION
 
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = ROOT / "src" / "evolutionary_neural_networks"

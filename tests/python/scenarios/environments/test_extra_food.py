@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import POWDER, SOLID
 from evolutionary_neural_networks.scenarios.environments import EXTRA_FOODS, EnvironmentMix, add_extra_food
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
 
 
 def test_extra_food_zero_density_is_identity(chem):
@@ -21,10 +21,11 @@ def test_extra_food_zero_density_is_identity(chem):
     assert add_extra_food(raw, chem, seed=7, density=0.0) is raw
 
 
-def test_extra_food_is_deterministic_and_places_on_dry_ground(chem):
+@pytest.mark.parametrize("name", ["highlands", "sinkholes"])
+def test_extra_food_is_deterministic_and_places_on_dry_ground(chem, name):
     grid = Config(16, 10, 16)
-    base_mix = EnvironmentMix.from_options("highlands")
-    rich_mix = EnvironmentMix.from_options("highlands", extra_food_density=0.05)
+    base_mix = EnvironmentMix.from_options(name)
+    rich_mix = EnvironmentMix.from_options(name, extra_food_density=0.05)
     base_mat = np.asarray(base_mix.build(grid, chem, seed=11).material)
     rich_a = np.asarray(rich_mix.build(grid, chem, seed=11).material)
     rich_b = np.asarray(rich_mix.build(grid, chem, seed=11).material)

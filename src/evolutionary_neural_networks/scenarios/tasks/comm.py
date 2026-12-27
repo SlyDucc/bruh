@@ -9,28 +9,21 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS
-from evolutionary_neural_networks.matter.agents.bodies import compute_grounded, signal_array, signal_width
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.flow import refresh_flow
-from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, resolve_step
-from evolutionary_neural_networks.matter.world.brain_io import brain_step
-from evolutionary_neural_networks.matter.world.step import observe_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
-    cells_from_material,
-    mask_at,
-    rot_point,
-    rotate_grid,
-    rotate_mask,
-    validate_square_side,
-)
-from evolutionary_neural_networks.tensors import as_numpy, tree_map, updated
+from evolutionary_neural_networks.scenarios.tasks.grid_ops import mask_at
+from evolutionary_neural_networks.scenarios.world import WorldConfig, WorldState, resolve_step
+from evolutionary_neural_networks.scenarios.world.brain_io import brain_step
+from evolutionary_neural_networks.scenarios.world.step import observe_world
+from evolutionary_neural_networks.sim_adapter.agents.actions import N_ACTIONS
+from evolutionary_neural_networks.sim_adapter.agents.bodies import compute_grounded, signal_array, signal_width
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.flow import refresh_flow
+from evolutionary_neural_networks.sim_adapter.generation import generate_world
+from evolutionary_neural_networks.tensors import tree_map, updated
 
 __all__ = ["build_comm_cells", "comm_chem", "food_side_draw", "make_comm_rollout", "signal_mutual_info_bits"]
 EVAL_SEED_BASE, VAL_SEED_BASE, TRAIN_SEED_MOD = 50000, 51000, 10000
-_FACING = {(1, 0): 0, (0, 1): 1, (-1, 0): 2, (0, -1): 3}
 
 
 def comm_chem(chem: Chemistry) -> Chemistry:
@@ -48,11 +41,6 @@ def comm_chem(chem: Chemistry) -> Chemistry:
     )
 
 
-def _rot_facing(dx: int, dz: int, side: int) -> int:
-    """Return the facing code of a canonical direction rotated by `side`."""
-    return _FACING[((dx, dz), (-dx, -dz), (-dz, dx), (dz, -dx))[side]]
-
-
 def build_comm_cells(
     grid: Config, chem: Chemistry, seed: int, side: int | None = None, food_side: int | None = None
 ) -> tuple[Cells, np.ndarray, dict]:
@@ -60,74 +48,8 @@ def build_comm_cells(
 
     The scout sees both sunken chambers through glass. Opaque screens hide fruit from the listener at the doors.
     """
-    validate_square_side(grid, "comm", 14, 8)
-    draw = np.random.default_rng(int(seed))
-    side = int(draw.integers(0, 4)) if side is None else int(side)
-    food_side = int(draw.integers(0, 2)) if food_side is None else int(food_side)
-    if side not in (0, 1, 2, 3) or food_side not in (0, 1):
-        raise ValueError(f"side must be 0..3 and food_side 0..1, got {side}, {food_side}")
-    n, cx = grid.size_x, grid.size_x // 2
-    gz = 5 if n >= 16 else 4
-    z0, z1 = gz + 1, gz + (5 if n >= 16 else 4)
-    bz = z1 + 1
-    wx0, wx1 = 2, cx - 2
-    ex0, ex1 = cx + 1, n - 3
-    # Center the booth on the scout so both chambers are equally visible.
-    bx0, bx1, bz0, bz1 = cx - 2, cx + 2, gz - 2, gz - 1
-    door_w, door_e = (cx - 3, cx - 2), (cx + 1, cx + 2)
-    col_w, col_e = (cx - 4, cx - 2), (cx + 1, cx + 3)
-    base = initial_cells(grid, chem)
-    material = as_numpy(base.material).copy()
-    rock, air = material_id(chem, "rock"), material_id(chem, "air")
-    fruit = material_id(chem, "fruit")
-    # The listener could push a soft floor into steps, climb the baffle, and look down at the fruit.
-    material[1:-1, 1:3, 1:-1] = rock
-    material[wx0 : wx1 + 1, 1:3, z0 : z1 + 1] = air
-    material[ex0 : ex1 + 1, 1:3, z0 : z1 + 1] = air
-    material[cx - 1 : cx + 1, 1:6, z0 : z1 + 1] = rock
-    material[1:-1, 1:6, gz] = rock
-    material[bx0 : bx1 + 1, 3:6, gz] = material_id(chem, "glass")
-    material[1:-1, 1:6, bz] = rock
-    # Without side walls the listener can walk along the chamber rim and look down at the fruit.
-    material[1:wx0, 1:6, z0:bz] = rock
-    material[ex1 + 1 : -1, 1:6, z0:bz] = rock
-    screen_z = z1 - 1
-    material[wx0 + 1 : ex1, 1:6, screen_z] = rock
-    for d0, d1 in (door_w, door_e):
-        material[d0 : d1 + 1, 1:6, bz] = air
-        # Shaft floor at y=2: the listener drops off it into the chamber,
-        # but from the chamber floor the 2-high step (shaft fill plus
-        # walkway floor) cannot be jumped or climbed.
-        material[d0 : d1 + 1, 1:3, bz] = rock
-    material[bx0 - 1, 3:6, bz0 : bz1 + 1] = rock
-    material[bx1 + 1, 3:6, bz0 : bz1 + 1] = rock
-    material[bx0 - 1 : bx1 + 2, 3:6, gz - 3] = rock
-    # The lane behind the screen gap stays empty, because the doorway of a 14-wide grid sees into it.
-    fx0, fx1 = (wx0 + 1, wx1) if food_side == 0 else (ex0, ex1 - 1)
-    cols = [(x, z) for x in range(fx0, fx1 + 1) for z in range(z0, screen_z)]
-    for idx in draw.permutation(len(cols))[:8]:
-        material[cols[int(idx)][0], 1, cols[int(idx)][1]] = fruit
-    col_x = range(col_w[0], col_w[1] + 1) if food_side == 0 else range(col_e[0], col_e[1] + 1)
-    for fx in col_x:
-        material[fx, 1:6, z0 : z0 + 2] = fruit
-    west_mask = np.zeros((n, n), dtype=bool)
-    east_mask = np.zeros((n, n), dtype=bool)
-    west_mask[wx0 : wx1 + 1, z0 : z1 + 1] = True
-    east_mask[ex0 : ex1 + 1, z0 : z1 + 1] = True
-    material = rotate_grid(material, side)
-    west_mask, east_mask = rotate_mask(west_mask, side), rotate_mask(east_mask, side)
-    sx, sz = rot_point(cx, bz1, side, n)
-    lx, lz = rot_point(cx, n - 2, side, n)  # back row: the first call arrives before a door is in reach
-    cells = cells_from_material(base, chem, material)
-    spawn = np.asarray([[sx, 3, sz], [lx, 3, lz]], dtype=np.int32)
-    meta = {
-        "west_mask": west_mask,
-        "east_mask": east_mask,
-        "food_side": food_side,
-        "side": side,
-        "init_facing": np.asarray([_rot_facing(0, 1, side), _rot_facing(0, -1, side)], dtype=np.int32),
-    }
-    return cells, spawn, meta
+    world = generate_world(grid, chem, seed, preset="comm", side=side, food_side=food_side)
+    return world.cells, world.spawn, world.metadata
 
 
 def signal_mutual_info_bits(scout_sig_mean: np.ndarray, food_sides: np.ndarray) -> float:

@@ -8,12 +8,12 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.evaluation import lifetime as evaluator
 from evolutionary_neural_networks.scenarios.tasks import lifetime
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack, updated
 
 

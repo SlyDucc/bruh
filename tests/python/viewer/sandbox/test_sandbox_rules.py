@@ -8,9 +8,9 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import FluidCells
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.cells import FluidCells
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks
 from evolutionary_neural_networks.tensors import as_numpy, updated
 from evolutionary_neural_networks.viewer.sandbox import runner
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent

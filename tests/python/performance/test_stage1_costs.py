@@ -10,8 +10,8 @@ from check_stage1 import GridOutputs, check, cost, scheduled_ticks, stage1_args
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 from evolutionary_neural_networks.tensors import tree_leaves
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 

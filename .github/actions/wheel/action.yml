@@ -10,7 +10,7 @@ runs:
     - shell: bash
       run: |
         uv lock --check
-        uv build
+        uv build --python 3.12
         uv export --locked --extra cpu --no-dev --no-emit-project --no-hashes -o /tmp/constraints.txt
         uv venv /tmp/wheel-venv --python 3.12
         uv pip install --torch-backend cpu --python /tmp/wheel-venv/bin/python -c /tmp/constraints.txt dist/*.whl

@@ -9,7 +9,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, REGION_SIDE, EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.building import DAM, STEP_UP, BuildingTask
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
@@ -20,6 +19,7 @@ from evolutionary_neural_networks.scenarios.stage_common import sensing_body
 from evolutionary_neural_networks.scenarios.tasks.comm import build_comm_cells
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 
 __all__ = ["CLASSIC_STEPS", "STAGES", "Stage", "stage_from_summary"]
 

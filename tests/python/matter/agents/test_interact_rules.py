@@ -16,9 +16,9 @@ from _bodies_helpers import (
     _run,
 )
 
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.flow import enable_flow
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Cells
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
 
 BODY, TARGET, BEYOND = (2, 1, 3), (3, 1, 3), (4, 1, 3)
 FIELDS = ("material", "temp", "burn", "age", "dig_progress")

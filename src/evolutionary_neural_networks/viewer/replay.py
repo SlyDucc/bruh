@@ -9,13 +9,13 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
-from evolutionary_neural_networks.matter.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
 from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD
+from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stage_common import train_worlds
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
+from evolutionary_neural_networks.scenarios.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.runs import integer
 

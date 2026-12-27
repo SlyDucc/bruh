@@ -10,9 +10,6 @@ import torch
 from torch.utils._pytree import keystr, tree_flatten_with_path
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
-from evolutionary_neural_networks.matter.world import WorldState
 from evolutionary_neural_networks.scenarios import stage_common
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation import building
@@ -21,8 +18,11 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingE
 from evolutionary_neural_networks.scenarios.evaluation.stage2 import Stage2Evaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evaluator
 from evolutionary_neural_networks.scenarios.evolution.placement import slot_order
+from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
+from evolutionary_neural_networks.scenarios.world import WorldState
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_leaves
 from evolutionary_neural_networks.viewer import replay, runs
 

@@ -5,8 +5,8 @@ import torch
 from _schedule_helpers import _assert_same_tree
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
 from evolutionary_neural_networks.tensors import tree_stack
 
 pytestmark = pytest.mark.xdist_group("world")

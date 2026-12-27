@@ -5,9 +5,9 @@ import pytest
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
 from evolutionary_neural_networks.tensors import tree_map
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation

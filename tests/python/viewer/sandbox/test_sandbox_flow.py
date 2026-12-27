@@ -51,7 +51,7 @@ def test_flow_undo_snapshot_and_import(chem):
 
 @pytest.mark.parametrize("flags", [[], ["--fluid-flow"], ["--no-fluid-flow"]])
 def test_solver_precedence_across_import_reset_and_preset(chem, flags):
-    from evolutionary_neural_networks.matter.cells import FluidCells
+    from evolutionary_neural_networks.sim_adapter.cells import FluidCells
     from evolutionary_neural_networks.viewer.matter import parse_args
 
     def sandbox(choice):

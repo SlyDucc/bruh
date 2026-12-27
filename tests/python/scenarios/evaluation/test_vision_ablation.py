@@ -14,11 +14,6 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.scripted import ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     ABLATION_MODES,
@@ -27,7 +22,12 @@ from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     format_ablation_table,
     run_vision_ablation,
 )
+from evolutionary_neural_networks.scenarios.scripted import ReactiveForager
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
 ROOT = Path(__file__).resolve().parents[4]

@@ -7,10 +7,10 @@ from _bodies_helpers import _bodies, _cells, _mid, _rays
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.agents import BodyConfig, sense_all
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.scripted import ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.scenarios.scripted import ReactiveForager
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.sim_adapter.agents import BodyConfig, sense_all
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 from evolutionary_neural_networks.tensors import updated
 
 _CENTER_RAY = 13

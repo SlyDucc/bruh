@@ -12,11 +12,6 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.scripted import RandomAgent
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import stage_common as sc
 from evolutionary_neural_networks.scenarios.evolution.population import with_brain_options
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
@@ -24,7 +19,12 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     stage_context,
 )
+from evolutionary_neural_networks.scenarios.scripted import RandomAgent
+from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.tasks import comm
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 MAX_WORLDS = 256

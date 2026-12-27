@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import evolutionary_neural_networks
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 REPO = Path(__file__).resolve().parents[3]
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"

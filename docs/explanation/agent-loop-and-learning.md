@@ -34,7 +34,7 @@ sense_all -> BrainObs -> GrowingBrain -> logits -> commands -> Sim
 
 ## The step in one pass
 
-One step runs in `matter/world/step.py:step_world`.
+One step runs in `scenarios/world/step.py:step_world`.
 Senses read cells and bodies first.
 The world applies one brain per body with `torch.vmap`.
 Dead bodies emit zero logits.
@@ -57,7 +57,7 @@ Each body senses one 9 by 9 by 9 patch.
 The patch center shifts two cells forward from the body.
 Rotation turns world axes into a facing frame.
 The body cell sits at patch index `(2, 4, 4)`.
-`sense_all` in `matter/agents/senses.py` returns three arrays.
+`sense_all` in `sim_adapter/agents/senses.py` returns three arrays.
 
 | Output | Shape | Holds |
 | :--- | :--- | :--- |
@@ -112,7 +112,7 @@ Carried values read zero for an empty slot.
 
 ## Actions: thirteen logits
 
-The adapter in `matter/world/brain_io.py` decodes 13 logits per body by default.
+The adapter in `scenarios/world/brain_io.py` decodes 13 logits per body by default.
 Vocal configs read one extra logit per extra channel.
 Logit 0 turns the body.
 Logits 1 and 2 move forward, back, side, or back-side.
@@ -155,37 +155,33 @@ Push costs 0.5 on success.
 Pickup and place charge no action cost.
 Signal costs 0.1 times absolute logit value.
 
-`BodyConfig` in `matter/fields.py` sets the body costs.
+`BodyConfig` in `sim_adapter/fields.py` sets the body costs.
 The [material tables](../reference/matter-materials.md) give the cost per dig action.
 
 ## The growing brain in matter mode
 
 `GrowingBrain` in `brains/growing/brain.py` runs in matter mode from `BrainObs`.
 `matter_brain_config` in `brains/io.py` builds the config.
-Defaults read 54 spatial cells and 10 channels.
 
-Defaults read 16 scalar inputs and 13 outputs.
-The brain holds up to 64 hidden slots by default.
+The default brain uses a shared 10 × 2 matrix to read each of 54 spatial cells.
+These 108 visual values and 16 scalar readings give the brain 124 current inputs.
+With the retina off, the brain reads all 540 spatial values and the 16 scalar readings.
 
-All hidden slots stay off at birth.
-Outputs stay always active.
-One matrix `w` connects nodes to computational nodes.
-Each computational node reads all nodes once per step.
-Cycles and self-loops stay legal.
-`node_mask` and `conn_mask` gate inactive parts.
+Each row of the weight matrix `w` computes the next value of one hidden node or output.
+Each column supplies either a current input or a node value from the previous step.
+This lets a node read its own previous value.
 
-Array shapes stay fixed while the network grows.
+| Part of the default matrix | Calculation | Size |
+| :--- | :--- | ---: |
+| Rows | 64 hidden slots + 13 outputs | 77 |
+| Columns | 124 current inputs + 77 previous values | 201 |
+| Possible connections | 77 × 201 | 15,477 |
 
-A shared retinal encoder reads spatial cells.
-The encoder applies the same weights to each cell.
-Matter defaults turn the retina on.
-The retina emits 2 features per cell by default.
-Retina off reads all 10 channels per cell instead.
-Evolution sets encoder weights.
-
-No code hand-wires a cell type to a neuron.
-This sharing keeps input size small.
-It also lets one rule transfer across positions.
+The 13 outputs give six motion and aim values, one signal, and six scores for the interaction choice.
+The eligibility trace has the same shape as `w`.
+The initial population starts with 16 active input-to-output connections and no active hidden nodes per brain.
+All outputs stay active. Evolution changes `node_mask` and `conn_mask` without resizing the arrays.
+Hebbian learning can change the active weights and the shared retinal weights during a life.
 
 ## Other brains for comparison
 

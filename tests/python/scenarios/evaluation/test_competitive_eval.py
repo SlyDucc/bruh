@@ -13,8 +13,6 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation import competitive as comp
 from evolutionary_neural_networks.scenarios.evaluation import foraging
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, slot_order
@@ -24,6 +22,8 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     run_stage,
     run_stage_loop,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
 
 
 class _SharedWorldProbe:

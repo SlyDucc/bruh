@@ -20,12 +20,8 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.scripted import RandomAgent
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.scripted import RandomAgent
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     EVAL_SEED_BASE,
     build_comm_cells,
@@ -33,6 +29,10 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     make_comm_rollout,
     signal_mutual_info_bits,
 )
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _execute(args: argparse.Namespace) -> int:
-    from evolutionary_neural_networks.matter.scripted.comm import (  # noqa: PLC0415
+    from evolutionary_neural_networks.scenarios.scripted.comm import (  # noqa: PLC0415
         ScriptedListener,
         ScriptedPeeker,
         ScriptedScout,

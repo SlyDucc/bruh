@@ -5,12 +5,14 @@ import pytest
 import torch
 from _bodies_helpers import CFG, NONE, _bodies, _cells, _logits, _mid, _pos, _run
 
-from evolutionary_neural_networks.matter.agents import (
+from evolutionary_neural_networks.scenarios.world import settle_step
+from evolutionary_neural_networks.scenarios.world.step import learning_signal
+from evolutionary_neural_networks.sim_adapter import environment
+from evolutionary_neural_networks.sim_adapter.agents import (
     N_ACTIONS,
     BodyConfig,
     compute_grounded,
     is_passable,
-    learning_signal,
     n_actions_for,
     occupancy_mask,
     scalar_inputs_for,
@@ -19,8 +21,7 @@ from evolutionary_neural_networks.matter.agents import (
     signal_channels_for,
     signal_width,
 )
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import environment, settle_step
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_stack
 
 AWAY = (3, 3, 3)

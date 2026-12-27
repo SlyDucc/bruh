@@ -6,10 +6,10 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents import is_passable
-from evolutionary_neural_networks.matter.world import WorldState, advance_world
-from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.tasks.stage2 import select_rule, stage2_chems
+from evolutionary_neural_networks.scenarios.world import WorldState, advance_world
+from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.sim_adapter.agents import is_passable
 from evolutionary_neural_networks.tensors import tensor_record, updated
 
 

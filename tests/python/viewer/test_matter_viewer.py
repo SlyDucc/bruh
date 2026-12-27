@@ -15,10 +15,10 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer import matter as matter_cli
+from evolutionary_neural_networks.viewer import render
 from evolutionary_neural_networks.viewer.matter_sim import (
     MAX_SEED,
     MatterSimConfig,

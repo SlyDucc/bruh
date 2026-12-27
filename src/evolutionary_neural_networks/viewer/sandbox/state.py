@@ -9,16 +9,16 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, compute_grounded
-from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.flow import enable_flow
-from evolutionary_neural_networks.matter.sandbox import PASS_NAMES, Scene, apply_edit, empty_bodies
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies, BodyConfig, compute_grounded
+from evolutionary_neural_networks.sim_adapter.cells import Cells, Config, FluidCells, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.tensors import as_numpy, updated
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, check_int
 from evolutionary_neural_networks.viewer.sandbox.body_slots import place_body, resize_bodies
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
+from evolutionary_neural_networks.viewer.sandbox.scene_io import PASS_NAMES, Scene, apply_edit, empty_bodies
 from evolutionary_neural_networks.viewer.sandbox.settings import (
     DEFAULT_CAPACITY_FLOOR,
     DEFAULT_PHYSICS_TICKS,

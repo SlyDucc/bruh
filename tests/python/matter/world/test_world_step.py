@@ -8,10 +8,7 @@ from _schedule_helpers import _assert_same_tree
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.agents.bodies import is_passable
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
-from evolutionary_neural_networks.matter.world import (
+from evolutionary_neural_networks.scenarios.world import (
     WorldConfig,
     act_step,
     alive_means,
@@ -22,6 +19,9 @@ from evolutionary_neural_networks.matter.world import (
     run_steps,
     settle_step,
 )
+from evolutionary_neural_networks.sim_adapter.agents.bodies import is_passable
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
 
 pytestmark = pytest.mark.xdist_group("worldstep")

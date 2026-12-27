@@ -1,4 +1,4 @@
-"""Tests for the matter viewer payload encoder (ADR 0012, layer 7)."""
+"""Tests for the matter viewer payload encoder."""
 
 import base64
 import json
@@ -7,10 +7,12 @@ import numpy as np
 import pytest
 import torch
 
-from evolutionary_neural_networks.matter.agents.bodies import Bodies
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import GAS, LIQUID, POWDER, SOLID, Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.render import (
+from evolutionary_neural_networks.scenarios.world import WorldState
+from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
+from evolutionary_neural_networks.sim_adapter.chemistry import GAS, LIQUID, POWDER, SOLID, Chemistry, compile_catalog
+from evolutionary_neural_networks.tensors import as_numpy, updated
+from evolutionary_neural_networks.viewer.render import (
     OVERLAY_NAMES,
     STATE_NAMES,
     encode_agents,
@@ -21,8 +23,6 @@ from evolutionary_neural_networks.matter.render import (
     quantize_field,
     top_view,
 )
-from evolutionary_neural_networks.matter.world import WorldState
-from evolutionary_neural_networks.tensors import as_numpy, updated
 
 
 @pytest.fixture(scope="module")

@@ -6,8 +6,6 @@ import numpy as np
 import pytest
 import torch
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import (
     ENVIRONMENTS,
     EnvironmentMix,
@@ -21,6 +19,8 @@ from evolutionary_neural_networks.scenarios.environments import (
 from evolutionary_neural_networks.scenarios.environments.biomes import BIOMES
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 GRIDS = (Config(8, 8, 8), Config(12, 10, 12), Config(32, 16, 32))
 FOOD = ("plant", "seed", "fruit")

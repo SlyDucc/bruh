@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 
 import torch
 
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.flow import refresh_flow
+from evolutionary_neural_networks.sim_adapter.cells import Cells
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.flow import refresh_flow
 
 _FIELDS = ("material", "temp", "charge", "burn", "age", "dig_progress")
 

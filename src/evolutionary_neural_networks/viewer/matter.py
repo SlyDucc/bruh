@@ -74,7 +74,7 @@ def _apply_device(args: argparse.Namespace) -> bool:
     """Choose a supported device before constructing the viewer."""
     import torch
 
-    from evolutionary_neural_networks.matter.native import cuda_available
+    from evolutionary_neural_networks.sim_adapter.native import cuda_available
     from evolutionary_neural_networks.viewer.device import select_viewer_device
 
     try:

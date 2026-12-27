@@ -17,7 +17,7 @@ from _sandbox_perf_helpers import (
     _spawn,
 )
 
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
+from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer.sandbox import sim as sandbox_sim_module
 

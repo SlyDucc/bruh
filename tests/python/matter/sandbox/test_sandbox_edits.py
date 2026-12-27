@@ -16,16 +16,16 @@ from _sandbox_core_helpers import (
     _snap,
 )
 
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.flow import enable_flow
-from evolutionary_neural_networks.matter.sandbox import (
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.flow import enable_flow
+from evolutionary_neural_networks.tensors import as_numpy
+from evolutionary_neural_networks.viewer.sandbox.scene_io import (
     MAX_BRUSH_RADIUS,
     TEMP_MAX,
     TEMP_MIN,
     apply_edit,
     edits,
 )
-from evolutionary_neural_networks.tensors import as_numpy
 
 pytestmark = pytest.mark.xdist_group("passes")
 
