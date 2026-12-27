@@ -10,6 +10,7 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evaluation import lifetime
+from evolutionary_neural_networks.scenarios.runner import stage_runner
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult
 from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds, train_worlds
 from evolutionary_neural_networks.sim_adapter.cells import Config
@@ -108,8 +109,7 @@ def setup(monkeypatch):
         lifetime, "make_rollout", lambda chem, brain, cfg, steps, meal_rest: ("run", brain, cfg.grid, meal_rest)
     )
     monkeypatch.setattr(lifetime, "ForagingEvaluator", lambda chem, cfg, steps, mix: worlds.append((cfg, steps, mix)))
-    context = lambda args, brain, config, init, **fields: SimpleNamespace(brain=brain, **fields)  # noqa: E731
-    monkeypatch.setattr(lifetime, "stage_context", context)
+    monkeypatch.setattr(stage_runner, "initial_population", lambda *args: None)
     return lifetime.setup, worlds
 
 
@@ -180,7 +180,6 @@ def test_first_scores_cover_every_landscape_equally(run_seed):
 def test_holdout_uses_the_saved_depth_then_restores_the_last_rollout(setup, monkeypatch):
     args = _options(grid=(20, 10, 20), agents_per_world=2, holdout_seeds=3, auto_grow=True)
     ctx = setup[0](args)
-    ctx.args = args
     earlier = GrowingBrain(matter_brain_config(hidden_max=6, residual_layers=2))
     last = GrowingBrain(matter_brain_config(hidden_max=9, residual_layers=4))
     ctx.capacity.rebuild(last)

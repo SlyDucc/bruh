@@ -13,6 +13,7 @@ from evolutionary_neural_networks.brains.growing.config import add_residual_laye
 from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
+from evolutionary_neural_networks.scenarios.evolution.layer_trial import LayerTrials
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves
 
 
@@ -110,6 +111,7 @@ def _check_resume(state, config, args):
         "out_dir",
         "no_write",
         "mix_fresh_frac",
+        "auto_grow",
         *BRAIN_OPTIONS,  # The saved brain config holds them, also for archives from before an option.
     }
     for name in BRAIN_OPTIONS:
@@ -165,6 +167,7 @@ class Evolution:
         self.elites = args.elites
         self.mut_std = args.mut_std
         self.mutate = mutate_fn
+        self.layers = LayerTrials(args, self.saved)
 
     def start(self, genomes):
         if self.saved is None:
@@ -177,6 +180,8 @@ class Evolution:
         device = tree_leaves(genomes)[0].device
         key = rng.key(self.seed + 555_000 + gen, device=device)
         fitness = torch.as_tensor(scores, dtype=torch.float32, device=device)
-        children, elite_idx = evolve_with_elites(genomes, fitness, key, self.elites, self.mut_std, self.mutate)
+        children, elite_idx = evolve_with_elites(
+            genomes, fitness, key, self.elites, self.mut_std, self.mutate, prepare_children=self.layers.mutation
+        )
         self.selection.advance(elite_idx)
         return children

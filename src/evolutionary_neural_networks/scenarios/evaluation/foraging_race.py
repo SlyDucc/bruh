@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from evolutionary_neural_networks.brains.registry import network_size
+from evolutionary_neural_networks.scenarios.evolution.layer_cost import layer_cost
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.selection import top_genomes
 from evolutionary_neural_networks.scenarios.stage_common import grouped
@@ -94,12 +95,14 @@ def run_stage1_paired(ctx, genomes, food, alive):
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
     hidden_arr = as_numpy(hidden, dtype=np.float64).reshape(-1)
     scores = stage1_score_matrix(food, alive, hidden_arr, args)
+    scores -= layer_cost(args, genomes)
     food_m = np.asarray(food, dtype=np.float64).reshape(scores.shape)
     surv_m = np.asarray(alive, dtype=np.float64).reshape(scores.shape) / float(args.steps)
     fitness, race_metrics = ctx.paired_race.observe(scores, np.arange(args.pop, dtype=np.int64), args.pop)
+    means = scores.mean(axis=0)
     metrics = {
         "fitness_mean": float(scores.mean()),
-        "fitness_best": float(scores.mean(axis=0).max()),
+        "fitness_best": float(means.max()),
         "alive_champ": float(surv_m[:, 0].mean()),
         "alive_elites": float(surv_m[:, 1 : args.elites].mean()) if args.elites > 1 else float(surv_m[:, 0].mean()),
         "alive_children": float(surv_m[:, args.elites :].mean()),
@@ -108,6 +111,8 @@ def run_stage1_paired(ctx, genomes, food, alive):
         "neuron_cost_mean": float(getattr(args, "neuron_cost", 0.0) * hidden_arr.mean()),
         **race_metrics,
     }
+    if hasattr(ctx, "capacity"):
+        metrics["parent_fitness"] = means
     return fitness, metrics
 
 
@@ -117,6 +122,8 @@ def run_stage1_race(ctx, gen: int, genomes, fin_pairs, screen_food, screen_alive
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
     hidden_arr = as_numpy(hidden, dtype=np.float64).reshape(-1)
     screen_scores = stage1_score_matrix(screen_food, screen_alive, hidden_arr, args)
+    cost = layer_cost(args, genomes)
+    screen_scores -= cost
     screen_mean = screen_scores.mean(axis=0)
     n_challengers = args.finalists - args.elites
     elite_idx = np.arange(args.elites, dtype=np.int64)
@@ -127,11 +134,13 @@ def run_stage1_race(ctx, gen: int, genomes, fin_pairs, screen_food, screen_alive
     alive_fa = np.asarray(alive_f, dtype=np.float64).reshape(len(fin_pairs), len(finalists))
     fin_args = replace(args, pop=len(finalists))
     score_f = stage1_score_matrix(food_fa, alive_fa, hidden_arr[finalists], fin_args)
+    score_f -= cost[finalists]
     fitness, race_metrics = ctx.paired_race.observe(score_f, finalists, args.pop)
     surv_f = alive_fa / float(args.steps)
+    means = score_f.mean(axis=0)
     metrics = {
         "fitness_mean": float(score_f.mean()),
-        "fitness_best": float(score_f.mean(axis=0).max()),
+        "fitness_best": float(means.max()),
         "alive_champ": float(surv_f[:, 0].mean()),
         "alive_elites": float(surv_f[:, 1 : args.elites].mean()) if args.elites > 1 else float(surv_f[:, 0].mean()),
         "alive_children": float(surv_f[:, args.elites :].mean()),
@@ -140,4 +149,8 @@ def run_stage1_race(ctx, gen: int, genomes, fin_pairs, screen_food, screen_alive
         "neuron_cost_mean": float(getattr(args, "neuron_cost", 0.0) * hidden_arr.mean()),
         **race_metrics,
     }
+    if hasattr(ctx, "capacity"):
+        parent_fitness = np.full(args.pop, -np.inf)
+        parent_fitness[finalists] = means
+        metrics["parent_fitness"] = parent_fitness
     return fitness, metrics

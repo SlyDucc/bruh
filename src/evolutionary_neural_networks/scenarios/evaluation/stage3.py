@@ -10,6 +10,7 @@ import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
+from evolutionary_neural_networks.scenarios.evolution.layer_cost import layer_cost
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
@@ -179,9 +180,10 @@ def train_step(ctx, gen: int, genomes):
     seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
     schedules = [(seed_val, s % 4, keys[s]) for s, seed_val in enumerate(seeds)]
     food, alive, flags = ctx.evaluator.episode_grouped(ctx.brain, grouped(genomes, ctx.groups, ctx.agents), schedules)
-    food_per = food.mean(axis=0).reshape(-1)
-    alive_per = alive.mean(axis=0).reshape(-1)
+    food_per = food.mean(axis=0, dtype=np.float64).reshape(-1)
+    alive_per = alive.mean(axis=0, dtype=np.float64).reshape(-1)
     fitness = food_per + args.survival_weight * alive_per
+    fitness = (fitness - layer_cost(args, genomes)).astype(np.float32)
     flag_means = flags.mean(axis=(0, 1))
     row = {
         "food_mean": float(food_per.mean()),

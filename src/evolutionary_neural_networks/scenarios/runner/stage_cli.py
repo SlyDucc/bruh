@@ -87,6 +87,7 @@ def add_common_stage_args(
         parser.add_argument("--agents-per-world", type=int)
     parser.add_argument("--elites", type=int)
     parser.add_argument("--mut-std", type=float)
+    _add_growth_args(parser)
     parser.add_argument("--seeds", type=int)
     for add in before_eval_seeds:
         add(parser)
@@ -103,6 +104,73 @@ def add_common_stage_args(
         add(parser)
     _add_tail_args(parser, survival_position, out_dir, smoke_help)
     return parser
+
+
+def _growth_patience(value: str) -> int:
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be at least 1 generation")
+    return count
+
+
+def _layer_window(value: str) -> int:
+    length = int(value)
+    if length < 2:
+        raise argparse.ArgumentTypeError("must be at least 2 generations")
+    return length
+
+
+def _layer_probability(value: str) -> float:
+    probability = float(value)
+    if not 0.0 <= probability <= 1.0:
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return probability
+
+
+def _layer_cost(value: str) -> float:
+    cost = float(value)
+    if not math.isfinite(cost) or cost < 0:
+        raise argparse.ArgumentTypeError("must be finite and nonnegative")
+    return cost
+
+
+def _add_growth_args(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("growing brain")
+    group.add_argument(
+        "--auto-grow",
+        action="store_true",
+        default=RunOptions.auto_grow,
+        help="accepted for compatibility (growth is always enabled)",
+    )
+    group.add_argument(
+        "--growth-patience",
+        type=_growth_patience,
+        default=RunOptions.growth_patience,
+        help="consecutive generations near the hidden neuron limit before widening (default %(default)s)",
+    )
+    group.add_argument(
+        "--layer-window",
+        type=_layer_window,
+        default=RunOptions.layer_window,
+        help="generations per fitness block. Depth trials need four blocks or more (default %(default)s)",
+    )
+    group.add_argument(
+        "--mut-add-layers",
+        type=_layer_probability,
+        default=RunOptions.mut_add_layers,
+        help="chance per eligible child to propose one layer after fitness levels off (default %(default)s)",
+    )
+    group.add_argument(
+        "--mut-del-layers",
+        type=_layer_probability,
+        default=RunOptions.mut_del_layers,
+        help="probability of removing one hidden layer if none was added (default %(default)s)",
+    )
+    group.add_argument(
+        "--layer-cost",
+        type=_layer_cost,
+        help="training fitness deducted per hidden layer beyond the first (default depends on the stage)",
+    )
 
 
 def _add_tail_args(parser, survival_position, out_dir, smoke_help):
@@ -147,7 +215,8 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--residual-layers",
         type=int,
-        help="gated residual layers at the start (default: as in the starting file, else 2 for the growing brain)",
+        help="initial hidden layer count including the input projection. "
+        "Defaults to the starting file or one 128-neuron layer for a new growing brain. Use 0 for a direct readout.",
     )
     parser.add_argument(
         "--mutation-effect",
@@ -161,6 +230,8 @@ def check_brain_options(parser: argparse.ArgumentParser, args: argparse.Namespac
     """Stop with a usage error when the mutation effect limit or the layer count is out of range."""
     if args.residual_layers is not None and args.residual_layers < 0:
         parser.error("--residual-layers must be 0 or more")
+    if args.residual_layers and args.architecture not in (None, "growing"):
+        parser.error("--residual-layers above 0 requires --architecture growing")
     if not math.isfinite(args.mutation_effect) or args.mutation_effect < 0.0:
         parser.error("--mutation-effect must be finite and 0 or more")
 

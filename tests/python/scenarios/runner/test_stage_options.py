@@ -9,6 +9,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.evaluation import building, foraging, stage2
 from evolutionary_neural_networks.scenarios.runner import stage_cli
+from evolutionary_neural_networks.scenarios.runner.run_manifest import plain_arguments
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -26,6 +27,15 @@ def _script(name):
         *((name, ["--elites", "65"], "--elites") for name in ("stage1", "stage2", "stage3", "stage4", "stage4_stepup")),
         *((name, ["--pop", "66", "--agents-per-world", "4"], "multiple") for name in ("stage1", "stage2")),
         *((name, ["--agents-per-world", "2"], "solo-only") for name in ("stage3", "stage4", "stage4_stepup")),
+        ("stage1", ["--growth-patience", "0"], "--growth-patience"),
+        ("stage1", ["--layer-window", "1"], "--layer-window"),
+        ("stage2", ["--mut-add-layers", "1.01"], "--mut-add-layers"),
+        ("stage3", ["--mut-del-layers", "-0.1"], "--mut-del-layers"),
+        ("stage4", ["--mut-add-layers", "nan"], "--mut-add-layers"),
+        *(("comm", ["--layer-cost", cost], "--layer-cost") for cost in ("-1", "nan", "inf")),
+        ("stage1", ["--architecture", "gru", "--residual-layers", "2"], "--architecture growing"),
+        ("stage2", ["--architecture", "gru", "--scale-connections"], "--architecture growing"),
+        ("stage2", ["--curriculum", "classic", "--sparse-synapses"], "--curriculum lifetime"),
         *(("stage2", ["--forage-weight", weight], "--forage-weight") for weight in ("0", "-1", "nan")),
         *(("stage2", ["--finalists", count], "--finalists") for count in ("4", "18", "68", "-4")),
         ("stage2", ["--finalist-seeds", "8"], "--finalists"),
@@ -72,6 +82,46 @@ def test_stage1_starts_with_its_final_holdout_and_hashable_grids(monkeypatch):
     spec, options = _started(monkeypatch, _script("stage1"), argv)
     assert spec.finalize is foraging.finalize
     assert (options.grid, options.eval_grid) == ((16, 10, 16), (32, 10, 32))
+
+
+@pytest.mark.parametrize("name", ["stage1", "stage2", "stage3", "stage4", "stage4_stepup", "comm"])
+def test_all_stages_start_with_growth_and_accept_layer_settings(monkeypatch, name):
+    script = _script(name)
+    recorded = []
+
+    def capture(spec, options, writer):
+        recorded.append((options, plain_arguments(writer.args)))
+        return 0
+
+    monkeypatch.setattr(stage_cli, "run_stage", capture)
+    script.main(["--no-write"])
+    defaults, args = recorded.pop()
+    assert args["auto_grow"] and args["layer_cost"] is None
+    assert defaults.auto_grow and defaults.growth_patience == 10
+    assert defaults.layer_window == args["layer_window"] == 64
+    assert (defaults.mut_add_layers, defaults.mut_del_layers, defaults.layer_cost) == (0.02, 0.01, None)
+    argv = ["--growth-patience", "1", "--mut-add-layers", "0", "--mut-del-layers", "1", "--layer-cost", "0.25"]
+    script.main(["--no-write", *argv, "--layer-window", "4"])
+    options, args = recorded.pop()
+    assert options.layer_window == args["layer_window"] == 4
+    assert (args["growth_patience"], args["mut_add_layers"], args["mut_del_layers"], args["layer_cost"]) == (
+        1,
+        0,
+        1,
+        0.25,
+    )
+    assert options.auto_grow and options.growth_patience == 1
+    assert (options.mut_add_layers, options.mut_del_layers, options.layer_cost) == (0.0, 1.0, 0.25)
+
+
+def test_classic_stage2_also_grows_and_accepts_the_old_flag():
+    parse = _script("stage2").parse_args
+    argv = ["--curriculum", "classic", "--layer-cost", "0"]
+    options = parse(argv)
+    assert options.auto_grow and options.layer_cost == 0
+    assert parse([*argv, "--auto-grow"]) == options
+    with pytest.raises(SystemExit):
+        parse(["--no-auto-grow"])
 
 
 def test_stage2_starts_with_one_hidden_layer(monkeypatch):

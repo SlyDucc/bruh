@@ -34,6 +34,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
     survival_stats,
 )
 from evolutionary_neural_networks.scenarios.evaluation.foraging_summary import build_summary, judge_pass
+from evolutionary_neural_networks.scenarios.evolution.layer_cost import layer_cost
 from evolutionary_neural_networks.scenarios.evolution.mutation_probe import record_probe
 from evolutionary_neural_networks.scenarios.evolution.paired_race import PairedRace
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
@@ -43,6 +44,7 @@ from evolutionary_neural_networks.scenarios.runner.chunked_rollout import Chunke
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
     RunOptions,
+    checkpoint_brain,
     stage_context,
 )
 from evolutionary_neural_networks.scenarios.scripted import BlindForager, RandomAgent, ReactiveForager
@@ -409,12 +411,15 @@ def _train_step_race(ctx, gen: int, genomes):
 
 
 def _non_race_fitness(ctx, args, genomes, food, alive):
-    food_per = food.mean(axis=0).reshape(-1)
-    alive_per = alive.mean(axis=0).reshape(-1)
+    food_per = food.mean(axis=0, dtype=np.float64).reshape(-1)
+    alive_per = alive.mean(axis=0, dtype=np.float64).reshape(-1)
+    cost = 0.0 if getattr(args, "selection", None) == "memory" else layer_cost(args, genomes)
     if getattr(args, "food_weight", 1.0) == 1.0 and getattr(args, "neuron_cost", 0.0) == 0.0:
-        return food_per, alive_per, food_per + args.survival_weight * alive_per
+        fitness = food_per + args.survival_weight * alive_per
+        return food_per, alive_per, (fitness - cost).astype(np.float32)
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
     scores = stage1_score_matrix(food, alive, as_numpy(hidden, dtype=np.float64), args).mean(axis=0)
+    scores -= cost
     # Rank checkpoint candidates at the same precision as the saved population and the elite sort.
     return food_per, alive_per, scores.astype(np.float32)
 
@@ -453,8 +458,11 @@ def train_step(ctx, gen: int, genomes):
         **timings,
     }
     if memory_mode:
-        gated = foraging_rank_inputs(food, alive, args.survival_weight)
-        fitness = rank_scores(gated.reshape(len(train_pairs), -1))
+        gated = foraging_rank_inputs(food, alive, args.survival_weight).reshape(len(train_pairs), -1)
+        if hasattr(ctx, "capacity"):
+            row["parent_fitness"] = gated.mean(axis=0)
+            row["layer_fitness_mean"] = float(gated.mean())
+        fitness = rank_scores(gated)
     return fitness, row
 
 
@@ -553,20 +561,21 @@ def finalize(ctx, result, writer):
         or result.best_single is None
     ):
         return result
-    holdout, timings = _score_worlds(
-        ctx,
-        int(result.best_gen or 0),
-        result.best_single,
-        result.best_genomes,
-        ctx.holdout_pairs,
-        phase="holdout",
-        prefix="holdout",
-        candidate_idx=result.best_idx,
-    )
-    outcome = {**holdout, **timings}
-    updated_meta = None if result.best_meta is None else {**result.best_meta, **holdout}
-    if writer is not None and updated_meta is not None:
-        writer.save_checkpoint(result.best_single, ctx.brain_cfg, updated_meta)
+    with checkpoint_brain(ctx, result):
+        holdout, timings = _score_worlds(
+            ctx,
+            int(result.best_gen or 0),
+            result.best_single,
+            result.best_genomes,
+            ctx.holdout_pairs,
+            phase="holdout",
+            prefix="holdout",
+            candidate_idx=result.best_idx,
+        )
+        outcome = {**holdout, **timings}
+        updated_meta = None if result.best_meta is None else {**result.best_meta, **holdout}
+        if writer is not None and updated_meta is not None:
+            writer.save_checkpoint(result.best_single, ctx.brain_cfg, updated_meta)
     return replace(result, holdout_outcome=outcome, best_meta=updated_meta)
 
 

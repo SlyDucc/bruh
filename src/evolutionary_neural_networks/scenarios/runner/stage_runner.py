@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from pathlib import Path
@@ -14,9 +15,12 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.brains.growing.config import config_for_genome
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
-from evolutionary_neural_networks.brains.registry import make_mutator
-from evolutionary_neural_networks.scenarios.evolution.capacity import checked_list_metrics
+from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
+from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity, checked_list_metrics
+from evolutionary_neural_networks.scenarios.evolution.layer_cost import layer_cost, layer_counts
+from evolutionary_neural_networks.scenarios.evolution.layer_trial import trial_score
 from evolutionary_neural_networks.scenarios.evolution.population import (
     Evolution,
     Population,
@@ -27,6 +31,7 @@ from evolutionary_neural_networks.scenarios.evolution.selection import (
     DEFAULT_LCB_WEIGHT,
     DEFAULT_SELECTION,
     SELECTION_MODES,
+    MemorySelection,
     make_selection,
 )
 from evolutionary_neural_networks.scenarios.stage_common import (
@@ -42,6 +47,7 @@ __all__ = [
     "StageSpec",
     "RunOptions",
     "ResultWriter",
+    "checkpoint_brain",
     "initial_population",
     "stage_context",
     "run_stage",
@@ -76,7 +82,7 @@ class StageResult:
     last_payload: object
     best_gen: int | None
     last_best_single: object
-    best_single: object = None
+    best_single: dict | None = None
     best_genomes: object = None
     best_idx: int | None = None
     best_meta: dict | None = None
@@ -151,8 +157,12 @@ class RunOptions:
     val_seeds: int = 1
     pre_weight: float = 0.0
     curriculum: str = "classic"
-    auto_grow: bool = False
+    auto_grow: bool = True
     growth_patience: int = 10
+    layer_window: int = 64
+    mut_add_layers: float = 0.02
+    mut_del_layers: float = 0.01
+    layer_cost: float | None = None
     scale_connections: bool = False
     sparse_synapses: bool = False
     # None keeps the setting of the starting genome or population.
@@ -250,10 +260,11 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
 
 
 def stage_context(
-    args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, probe=None, **fields
+    args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, probe=None, bind_brain=None, **fields
 ) -> SimpleNamespace:
     """Return the context the stage hooks read: brain, mutator, starting population, and the stage's own `fields`.
 
+    `bind_brain` sets up stage-specific rollouts initially and after each change in brain shape.
     `probe` holds the observations for `--mutation-effect` (see `mutation_probe.py`).
     """
     mutate = make_mutator(
@@ -267,7 +278,7 @@ def stage_context(
         genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac)
     else:
         genomes = population.genomes
-    return SimpleNamespace(
+    ctx = SimpleNamespace(
         args=args,
         brain_cfg=brain_cfg,
         brain=brain,
@@ -276,6 +287,37 @@ def stage_context(
         h_max=brain_cfg.hidden_max,
         **fields,
     )
+
+    def rebuild(updated):
+        ctx.brain, ctx.brain_cfg, ctx.h_max = updated, updated.config, updated.h_max
+        if bind_brain is not None:
+            bind_brain(ctx)
+
+    if getattr(brain_cfg, "architecture", None) == "growing" or getattr(args, "sparse_synapses", False):
+        ctx.capacity = Capacity(args, brain_cfg, rebuild)
+    if bind_brain is not None:
+        bind_brain(ctx)
+    return ctx
+
+
+@contextmanager
+def checkpoint_brain(ctx, result: StageResult):
+    """Replay the winner at its saved width, depth and sparse capacity, then restore the final rollouts."""
+    capacity = getattr(ctx, "capacity", None)
+    if capacity is None or result.best_single is None:
+        yield
+        return
+    last = ctx.brain
+    config = config_for_genome(last.config, result.best_single)
+    slots = (result.best_meta or {}).get("float_slots", 0)
+    if (config, slots or config.synapse_slots) == (last.config, last.slots):
+        yield
+        return
+    try:
+        capacity.rebuild(make_brain(config, float_slots=slots))
+        yield
+    finally:
+        capacity.rebuild(last)
 
 
 def dead_outputs(genome, n_out: int) -> int:
@@ -348,6 +390,30 @@ class _Checkpoints:
         self.result = result
 
 
+def _observe_selection(args, selection, genomes, fitness, row):
+    """Keep memory ranks raw and record the charge in the units each stage uses to select parents."""
+    if isinstance(genomes, dict) and "node_mask" in genomes:
+        counts = layer_counts(genomes, args.pop)
+        cost = layer_cost(args, genomes, lifetime=args.curriculum == "lifetime")
+        row.update(
+            layers_min=int(counts.min()),
+            layers_mean=float(counts.mean()),
+            layers_max=int(counts.max()),
+            layer_cost_mean=float(cost.mean()),
+        )
+        if isinstance(selection, MemorySelection):
+            return selection.observe(fitness, cost=cost)
+    return selection.observe(fitness)
+
+
+def _candidate_metrics(genome, n_out):
+    """Report the selected genome's own depth, independent of unused storage in its batch."""
+    row = {"dead_outputs": dead_outputs(genome, n_out)}
+    if "node_mask" in genome:
+        row["champion_layers"] = int(genome.get("layer_count", 0))
+    return row
+
+
 def run_stage_loop(
     *,
     args: RunOptions,
@@ -362,6 +428,7 @@ def run_stage_loop(
     h_max: int,
     n_out: int = N_ACTIONS,
     capacity=None,
+    score_trial: Callable | None = None,
     evaluate_shared: Callable[[int, Any, Any, int], CheckpointOutcome] | None = None,
 ) -> StageResult:
     """Score and evolve each generation, retaining the best and final candidates.
@@ -377,8 +444,9 @@ def run_stage_loop(
     start, genomes = evolution.start(genomes)
     for gen in range(start, args.gens):
         generation_start = time.perf_counter()
+        trial_row = {}
         if capacity is not None:
-            genomes = capacity.prepare(genomes)
+            genomes, trial_row = evolution.layers.prepare(gen, genomes, capacity, score_trial)
             if brain_cfg != capacity.config:
                 evaluate_candidate = _CandidateEvaluation(evaluate_best, evaluate_shared)
                 brain_cfg = checkpoints.brain_cfg = capacity.config
@@ -387,12 +455,13 @@ def run_stage_loop(
         if slots := getattr(brain_cfg, "synapse_slots", 0):
             metrics = checked_list_metrics(genomes, h_max, n_out, slots)
         fitness, train_row = train_step(gen, genomes)
-        row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
+        row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row, **trial_row}
         row.update(metrics or capacity_metrics(genomes, h_max, n_out=n_out))
+        fitness, selection_row = _observe_selection(args, selection, genomes, fitness, row)
+        row.update(selection_row)
         if capacity is not None:
             capacity.observe(row)
-        fitness, selection_row = selection.observe(fitness)
-        row.update(selection_row)
+            evolution.layers.observe(row, fitness, capacity)
         if gen % args.eval_every == 0 or gen == args.gens - 1:
             best_idx, candidate_row, identity = selection.candidate(fitness)
             best_single = tree_map(lambda x, i=best_idx: x[i], genomes)
@@ -402,7 +471,7 @@ def run_stage_loop(
             row.update(outcome.row_updates)
             if evaluate_candidate.fresh:
                 row.update(outcome.timings)
-            row["dead_outputs"] = dead_outputs(best_single, n_out)
+            row.update(_candidate_metrics(best_single, n_out))
             checkpoints.offer(gen, best_single, outcome, genomes=genomes, best_idx=best_idx)
         if capacity is not None:
             row["generation_s"] = round(time.perf_counter() - generation_start, 3)
@@ -416,7 +485,11 @@ def run_stage_loop(
             meta = {**outcome.checkpoint_meta, "gen": gen}
             state = population_state(gen, best_idx, fitness, selection)
             if capacity is not None:
-                state.update(capacity_streak=capacity.streak, sparse_slots=capacity.slots)
+                state.update(
+                    capacity_streak=capacity.streak,
+                    sparse_slots=capacity.slots,
+                    depth_progress=evolution.layers.snapshot(),
+                )
             writer.save_final(best_single, genomes, brain_cfg, meta, state)
     return checkpoints.result
 
@@ -443,6 +516,7 @@ def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
         h_max=ctx.h_max,
         n_out=spec.n_out,
         capacity=getattr(ctx, "capacity", None),
+        score_trial=partial(trial_score, spec.train_step, ctx),
     )
     if spec.finalize is not None:
         result = spec.finalize(ctx, result, writer)
