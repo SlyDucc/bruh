@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.chemistry import Chemistry
+import torch
 
-from evolutionary_neural_networks.brains.genome_io import tile_genome
-from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.matter.agents.senses import material_features, sense_all
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import (
     WorldConfig,
     WorldState,
@@ -18,9 +17,12 @@ from evolutionary_neural_networks.matter.world import (
     init_world,
     resolve_step,
 )
-from evolutionary_neural_networks.matter.world.brain_io import brain_actions, observations
+from evolutionary_neural_networks.matter.world.brain_io import observations
+from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE, spawn_pos
+from evolutionary_neural_networks.scenarios.stage_common import single_grouped
+from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 __all__ = [
     "ABLATION_MODES",
@@ -47,15 +49,15 @@ class AblationSummary:
     eat_rate: float
 
 
-def _const_sand_far_feature(chem: Chemistry, body_cfg) -> jax.Array:
+def _const_sand_far_feature(chem: Chemistry, body_cfg) -> torch.Tensor:
     """Return one constant `sand` far-view feature vector matching the active sensor channel layout."""
     sand_id = chem.names.index("sand")
-    table = _mat_table(chem)
+    table = material_features(chem)
     if getattr(body_cfg, "vision_rays", False):
-        tail = jnp.asarray([0.0, 1.0, 1.0 / 6.0, 0.0, 0.0], jnp.float32)
+        tail = table.new_tensor([0.0, 1.0, 1.0 / 6.0, 0.0, 0.0], dtype=torch.float32)
     else:
-        tail = jnp.asarray([0.0, 0.5, 0.0, 0.0, 0.0], jnp.float32)
-    return jnp.concatenate([table[sand_id], tail])
+        tail = table.new_tensor([0.0, 0.5, 0.0, 0.0, 0.0], dtype=torch.float32)
+    return torch.cat([table[sand_id], tail])
 
 
 def ablate_observation(
@@ -63,36 +65,27 @@ def ablate_observation(
     bodies,
     chem: Chemistry,
     body_cfg,
-    mode_id: jax.Array,
+    mode_id: int,
     sand_id: int,
     air_id: int,
-    const_far_feat: jax.Array,
-) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Return `(spatial, scalar, aim_feat)` after applying traced ablation `mode_id`."""
-    is_edible = chem.edible[cells.material]
-    zero_odor = jnp.zeros_like(cells.odor)
-    sand_temp = chem.start_temp[sand_id].astype(cells.temp.dtype)
-    air_temp = chem.start_temp[air_id].astype(cells.temp.dtype)
-    cells_sand = cells.replace(
-        material=jnp.where(is_edible, jnp.uint8(sand_id), cells.material),
-        temp=jnp.where(is_edible, sand_temp, cells.temp),
-        odor=zero_odor,
-    )
-    cells_air = cells.replace(
-        material=jnp.where(is_edible, jnp.uint8(air_id), cells.material),
-        temp=jnp.where(is_edible, air_temp, cells.temp),
-        odor=zero_odor,
-    )
-    sense_cells = jax.lax.cond(
-        mode_id == 1,
-        lambda: cells_sand,
-        lambda: jax.lax.cond(mode_id == 2, lambda: cells_air, lambda: cells),
-    )
-    spatial, scalar, aim_feat = sense_all(sense_cells, bodies, chem, body_cfg)
-    const_far = jnp.broadcast_to(const_far_feat[None, None, :], spatial[:, 27:, :].shape)
-    spatial = jnp.where(mode_id == 3, spatial.at[:, 27:, :].set(const_far), spatial)
-    spatial = jnp.where(mode_id == 4, jnp.zeros_like(spatial), spatial)
-    aim_feat = jnp.where(mode_id == 4, jnp.zeros_like(aim_feat), aim_feat)
+    const_far_feat: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return `(spatial, scalar, aim_feat)` after applying ablation `mode_id`."""
+    if mode_id in (1, 2):
+        is_edible = chem.edible[cells.material.long()]
+        replacement = sand_id if mode_id == 1 else air_id
+        cells = cells.replace(
+            material=torch.where(is_edible, replacement, cells.material),
+            temp=torch.where(is_edible, chem.start_temp[replacement].to(cells.temp.dtype), cells.temp),
+            odor=torch.zeros_like(cells.odor),
+        )
+    spatial, scalar, aim_feat = sense_all(cells, bodies, chem, body_cfg)
+    if mode_id == 3:
+        spatial = spatial.clone()
+        spatial[..., 27:, :] = const_far_feat
+    elif mode_id == 4:
+        spatial = torch.zeros_like(spatial)
+        aim_feat = torch.zeros_like(aim_feat)
     return spatial, scalar, aim_feat
 
 
@@ -102,21 +95,21 @@ def _ablation_step(
     chem: Chemistry,
     brain,
     config: WorldConfig,
-    mode_id: jax.Array,
+    mode_id: int,
     sand_id: int,
     air_id: int,
-    const_far_feat: jax.Array,
+    const_far_feat: torch.Tensor,
 ):
     """Run one world step under sensing ablation `mode_id` with unmodified world physics."""
 
     senses = ablate_observation(state.cells, state.bodies, chem, config.body, mode_id, sand_id, air_id, const_far_feat)
     obs = observations(senses, state.last_reward_delta)
     alive = state.bodies.alive
-    logits, carry = brain_actions(brain, config.body, genomes, state.brain_carry, obs, alive)
-    next_state, food_eaten, _ = resolve_step(state, logits, carry, chem, config, rate_tick=state.tick)
-    eat_choice = ((jnp.argmax(logits[:, 7:13], axis=-1) == _INTERACT_EAT) & alive).astype(jnp.float32)
+    logits, carry = rollout_actions(brain, config.body, genomes, state.brain_carry, obs, alive)
+    next_state, food_eaten, _ = resolve_step(state, logits, carry, chem, config, rate_tick=state.tick, snapshot=False)
+    eat_choice = (logits[..., 7:13].argmax(dim=-1) == _INTERACT_EAT) & alive
     gain = food_energy_gain(state.bodies, next_state.bodies, food_eaten)
-    return next_state, (gain, next_state.bodies.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
+    return next_state, (gain, next_state.bodies.alive, alive, eat_choice)
 
 
 def _build_seed_states(
@@ -127,19 +120,21 @@ def _build_seed_states(
     brain,
     spawn: str,
 ) -> WorldState:
-    states = []
+    cells, spawns, keys = [], [], []
     for seed in seeds:
-        cells = worlds.build(world_cfg.grid, chem, int(seed))
-        spawns = spawn_pos(cells, chem, int(world_cfg.max_agents), spawn, int(seed))
-        states.append(init_world(world_cfg, chem, brain, jax.random.PRNGKey(int(seed)), spawn_pos=spawns, cells=cells))
-    return jax.tree.map(lambda *xs: jnp.stack(xs), *states)
+        world = worlds.build(world_cfg.grid, chem, seed)
+        cells.append(world)
+        spawns.append(spawn_pos(world, chem, int(world_cfg.max_agents), spawn, seed))
+        keys.append(rng.key(seed))
+    positions = torch.as_tensor(np.stack(spawns), dtype=torch.int32)
+    return init_world(world_cfg, chem, brain, torch.stack(keys), spawn_pos=positions, cells=tree_stack(cells))
 
 
 def _reduce_mode(mode: str, food, alive, pre_alive, eat_choices) -> AblationSummary:
-    af = np.asarray(food, dtype=np.float32).reshape(-1)
-    aa = np.asarray(alive, dtype=np.float32).reshape(-1)
-    ap = np.asarray(pre_alive, dtype=np.float32).reshape(-1)
-    ae = np.asarray(eat_choices, dtype=np.float32).reshape(-1)
+    af = as_numpy(food, dtype=np.float32).reshape(-1)
+    aa = as_numpy(alive, dtype=np.float32).reshape(-1)
+    ap = as_numpy(pre_alive, dtype=np.float32).reshape(-1)
+    ae = as_numpy(eat_choices, dtype=np.float32).reshape(-1)
     return AblationSummary(
         mode=mode,
         mean_food=float(af.mean()),
@@ -162,7 +157,7 @@ def run_vision_ablation(
     spawn: str = "spread",
     modes: tuple[str, ...] = ABLATION_MODES,
 ) -> dict[str, AblationSummary]:
-    """Evaluate `genome` across counterfactual sensing modes on unseen worlds with one compiled rollout."""
+    """Evaluate `genome` across counterfactual sensing modes on the same batch of unseen worlds."""
     unknown = [mode for mode in modes if mode not in _MODE_TO_ID]
     if unknown:
         raise ValueError(f"unknown ablation modes {unknown}; choices: {', '.join(ABLATION_MODES)}")
@@ -175,21 +170,18 @@ def run_vision_ablation(
     sand_id = chem.names.index("sand")
     air_id = chem.names.index("air")
     const_far_feat = _const_sand_far_feature(chem, world_cfg.body)
-    genomes = tile_genome(genome, int(world_cfg.max_agents))
-
-    def rollout_one(s0: WorldState, mode_id: jax.Array):
-        def body(state, _):
-            return _ablation_step(state, genomes, chem, brain, world_cfg, mode_id, sand_id, air_id, const_far_feat)
-
-        _, (foods, alives, pre_alives, eats) = jax.lax.scan(body, s0, None, length=int(steps))
-        return foods.sum(axis=0), alives.sum(axis=0), pre_alives.sum(axis=0), eats.sum(axis=0)
-
-    rollout_batch = jax.jit(jax.vmap(rollout_one, in_axes=(0, None)))
-    states = _build_seed_states(seed_tuple, mix, world_cfg, chem, brain, spawn)
+    genomes = single_grouped(genome, int(world_cfg.max_agents), len(seed_tuple))
+    initial = _build_seed_states(seed_tuple, mix, world_cfg, chem, brain, spawn)
     results: dict[str, AblationSummary] = {}
     for mode in modes:
-        food, alive, pre_alive, eats = rollout_batch(states, jnp.int32(_MODE_TO_ID[mode]))
-        results[mode] = _reduce_mode(mode, food, alive, pre_alive, eats)
+        state = initial
+        totals = torch.zeros((4, *state.bodies.alive.shape), dtype=torch.float32, device=state.bodies.alive.device)
+        for _ in range(int(steps)):
+            state, metrics = _ablation_step(
+                state, genomes, chem, brain, world_cfg, _MODE_TO_ID[mode], sand_id, air_id, const_far_feat
+            )
+            totals += torch.stack(metrics)
+        results[mode] = _reduce_mode(mode, *as_numpy(totals))
     return results
 
 

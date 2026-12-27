@@ -7,19 +7,19 @@ network capacity metrics. Nothing here imports `experiments/`.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig, BrainObs
 from evolutionary_neural_networks.brains.registry import network_size
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map
 
 __all__ = [
     "build_batched_states",
@@ -46,70 +46,57 @@ _TRAIN_KEY_STRIDE = 10_007
 _EVAL_KEY_OFFSET = 999_983
 
 
-def _init_genomes(brain, keys: jax.Array):
-    """Return one fresh genome per key."""
+def random_population(brain, count: int, seed: int):
+    """Return one fresh genome per key using the supplied brain's settings."""
     config = getattr(brain, "config", None)
     obs = BrainObs.zeros(config if isinstance(config, BrainConfig) else BrainConfig())
-    return jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(keys)
+    keys = rng.split(rng.key(seed), count)
+    return torch.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(keys)
 
 
-_compiled_init_genomes = jax.jit(_init_genomes, static_argnums=0)
-
-
-def random_population(brain, count: int, seed: int):
-    """Return `count` fresh random genomes for `brain` from `seed`."""
-    keys = jax.random.split(jax.random.PRNGKey(seed), count)
-    try:
-        hash(brain)
-    except TypeError:
-        # Injected viewer brains can be unhashable, so JAX cannot use them as static arguments.
-        return _init_genomes(brain, keys)
-    return _compiled_init_genomes(brain, keys)
-
-
-def init_population_from_genome(genome: dict, pop: int, key: jax.Array, mutate_fn, mut_std: float) -> dict:
+def init_population_from_genome(genome: dict, pop: int, key: torch.Tensor, mutate_fn, mut_std: float) -> dict:
     """Build a population whose slot 0 is `genome` exactly, the rest mutated."""
     pop = int(pop)
     if pop < 1:
         raise ValueError(f"pop must be 1 or more, not {pop}")
     if pop == 1:
         return tile_genome(genome, 1)
-    kids = jax.vmap(lambda k: mutate_fn(k, genome, float(mut_std)))(jax.random.split(key, pop - 1))
-    return jax.tree.map(lambda g, k: jnp.concatenate([jnp.asarray(g)[None, ...], k], axis=0), genome, kids)
+    parents = tile_genome(genome, pop - 1)
+    kids = torch.vmap(lambda k, g: mutate_fn(k, g, float(mut_std)))(rng.split(key, pop - 1), parents)
+    return tree_map(lambda g, k: torch.cat((g.unsqueeze(0), k)), genome, kids)
 
 
 def grouped(genomes, groups: int, agents: int):
     """Reshape a flat population to `(groups, agents)` genome groups."""
-    return jax.tree.map(lambda x: x.reshape((groups, agents) + x.shape[1:]), genomes)
+    return tree_map(lambda x: x.reshape((groups, agents) + x.shape[1:]), genomes)
 
 
 def single_grouped(single_genome, agents: int, groups: int):
     """Tile one genome to `groups` worlds of `agents` clones, grouped."""
-    tiled = tile_genome(single_genome, groups * agents)
-    return jax.tree.map(lambda x: x.reshape((groups, agents) + x.shape[1:]), tiled)
+    return grouped(tile_genome(single_genome, groups * agents), groups, agents)
 
 
 def repeat_seeds(tree, seeds: int):
     """Repeat each leaf for `seeds` seeds and flatten the two leading axes in seed-major order."""
-    return jax.tree.map(lambda x: jnp.concatenate([jnp.asarray(x)] * seeds, axis=0), tree)
+    return tree_map(lambda x: torch.cat([x] * seeds), tree)
 
 
 def run_chunked(rollout, inputs: tuple, max_worlds: int) -> tuple[np.ndarray, ...]:
-    """Call `rollout(*inputs)` on at most `max_worlds` worlds at a time; return each output joined as float32."""
-    total = int(jax.tree.leaves(inputs)[0].shape[0])
+    """Call `rollout(*inputs)` on at most `max_worlds` worlds at a time and join each output as float32."""
+    total = int(tree_leaves(inputs)[0].shape[0])
     parts = []
     for start in range(0, total, max_worlds):
-        chunk = jax.tree.map(lambda x, start=start: x[start : start + max_worlds], inputs)
-        parts.append([np.asarray(out, dtype=np.float32) for out in rollout(*chunk)])
+        chunk = tree_map(lambda x, start=start: x[start : start + max_worlds], inputs)
+        parts.append([as_numpy(out, dtype=np.float32) for out in rollout(*chunk)])
     return tuple(np.concatenate(column) for column in zip(*parts, strict=True))
 
 
 def run_paired(rollout, states, genomes_a, genomes_b, extras: Iterable = ()) -> tuple[tuple, tuple]:
-    """Run two genome sets on the same worlds in one launch; return the outputs of each set."""
-    both_states, both_extras = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), (states, tuple(extras)))
-    genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b)
+    """Run two genome sets on identical worlds and split their outputs along the batch axis."""
+    both_states, both_extras = tree_map(lambda x: torch.cat((x, x)), (states, tuple(extras)))
+    genomes = tree_map(lambda a, b: torch.cat((a, b)), genomes_a, genomes_b)
     out = rollout(both_states, genomes, *both_extras)
-    half = int(jax.tree.leaves(states)[0].shape[0])
+    half = int(tree_leaves(states)[0].shape[0])
     return tuple(x[:half] for x in out), tuple(x[half:] for x in out)
 
 
@@ -135,12 +122,12 @@ def train_world_seeds(seed: int, gen: int, seeds: int, mod: int) -> list[int]:
     return [(seed + gen * seeds + s) % mod for s in range(seeds)]
 
 
-def train_keys(seed: int, gen: int, seeds: int) -> list[jax.Array]:
+def train_keys(seed: int, gen: int, seeds: int) -> list[torch.Tensor]:
     """Return one PRNG key per train world of generation `gen`."""
-    return list(jax.random.split(jax.random.PRNGKey(seed + _TRAIN_KEY_STRIDE * gen), seeds))
+    return list(rng.split(rng.key(seed + _TRAIN_KEY_STRIDE * gen), seeds))
 
 
-def train_worlds(seed: int, gen: int, seeds: int, finalist_seeds: int, mod: int) -> list[tuple[int, jax.Array]]:
+def train_worlds(seed: int, gen: int, seeds: int, finalist_seeds: int, mod: int) -> list[tuple[int, torch.Tensor]]:
     """Return the `(world seed, key)` pairs of a generation: `seeds` for the population, then the finalist worlds.
 
     The world seed decides the landscape type, by its remainder. Without the rotation, 2 + 8 worlds would give the
@@ -152,9 +139,9 @@ def train_worlds(seed: int, gen: int, seeds: int, finalist_seeds: int, mod: int)
     return worlds[shift:] + worlds[:shift]
 
 
-def eval_keys(seed: int, count: int) -> list[jax.Array]:
+def eval_keys(seed: int, count: int) -> list[torch.Tensor]:
     """Return one PRNG key per eval world, from a stream apart from every train generation."""
-    return list(jax.random.split(jax.random.PRNGKey(seed + _EVAL_KEY_OFFSET), count))
+    return list(rng.split(rng.key(seed + _EVAL_KEY_OFFSET), count))
 
 
 def causal_ratio(numerator: float, denominator: float) -> float:
@@ -164,9 +151,13 @@ def causal_ratio(numerator: float, denominator: float) -> float:
 
 def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
     """Return hidden-neuron and synapse means, maxima, and near-cap fraction."""
-    conns, hidden = network_size(genomes, n_out=n_out)
-    hidden_arr = np.asarray(hidden, dtype=np.float64)
-    conns_arr = np.asarray(conns, dtype=np.float64)
+    return capacity_from_counts(genomes, h_max, *network_size(genomes, n_out=n_out))
+
+
+def capacity_from_counts(genomes, h_max: int, conns, hidden) -> dict:
+    """Build the generation row from the active counts for the chosen wiring layout."""
+    hidden_arr = as_numpy(hidden, dtype=np.float64)
+    conns_arr = as_numpy(conns, dtype=np.float64)
     metrics = {
         "hidden_mean": float(hidden_arr.mean()),
         "hidden_max": float(hidden_arr.max()),
@@ -175,44 +166,22 @@ def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
         "synapses_max": float(conns_arr.max()),
     }
     if isinstance(genomes, dict) and "ret_mask" in genomes:
-        ret_arr = np.asarray(genomes["ret_mask"].sum(axis=-1), dtype=np.float64)
+        ret_arr = as_numpy(genomes["ret_mask"].sum(axis=-1), dtype=np.float64)
         metrics["retina_mean"] = float(ret_arr.mean())
         metrics["retina_max"] = float(ret_arr.max())
     return metrics
 
 
-_BATCH_BUILDERS: dict[tuple[object, WorldConfig, int, int], Callable] = {}
-
-
 def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups: int):
-    """Build `(seeds * groups)` world states under one jit compile.
+    """Build one world per seed, then give each group its own carry and world key in seed-major order."""
+    base = init_world(cfg, chem, brain, keys, spawn_pos=spawn_batch, cells=cells_batch)
+    if groups == 1:
+        return base
 
-    `cells_batch` is a stacked `Cells` pytree with a leading seeds axis, `spawn_batch` has shape `(seeds, agents, 3)`,
-    and `keys` has shape `(seeds, 2)`. Spawn positions stay traced arrays, so no recompilation happens per seed.
-    Batched states are bit-identical to sequential per-seed builds.
-    """
-    groups = int(groups)
-    brain_key = (type(brain), brain.config, brain.slots) if type(brain) is GrowingBrain else id(brain)
-    cache_key = (brain_key, cfg, id(chem), groups)
-    build = _BATCH_BUILDERS.get(cache_key)
-    if build is None:
-        agents = int(cfg.max_agents)
-
-        def one_seed(cells_s, spawn_s, key_s):
-            base = init_world(cfg, chem, brain, key_s, spawn_pos=spawn_s, cells=cells_s)
-            if groups == 1:
-                return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
-            key_a, key_b = jax.random.split(key_s)
-            carry_keys = jax.random.split(key_a, groups * agents).reshape(groups, agents, 2)
-            carries = jax.vmap(lambda kk: jax.vmap(lambda k: brain.initialize_carry(k, None))(kk))(carry_keys)
-            states = jax.tree.map(lambda x: jnp.broadcast_to(x, (groups,) + x.shape), base)
-            return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
-
-        @jax.jit
-        def build(cells_b, spawn_b, keys_b):
-            stacked = jax.vmap(one_seed)(cells_b, spawn_b, keys_b)
-            seeds = int(cells_b.material.shape[0])
-            return jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), stacked)
-
-        _BATCH_BUILDERS[cache_key] = build
-    return build(cells_batch, spawn_batch, keys)
+    # The viewer reconstructs group zero from these two streams (tests/python/viewer/test_replay_matches_training.py).
+    carry_keys, world_keys = rng.split(keys).unbind(-2)
+    agent_keys = rng.split(carry_keys, groups * cfg.max_agents).reshape(-1, 2)
+    carries = torch.vmap(lambda k: brain.initialize_carry(k, None))(agent_keys)
+    carries = tree_map(lambda x: x.unflatten(0, (len(keys) * groups, cfg.max_agents)), carries)
+    states = tree_map(lambda x: x.repeat_interleave(groups, dim=0), base.replace(brain_carry={}))
+    return states.replace(brain_carry=carries, key=rng.split(world_keys, groups).reshape(-1, 2))

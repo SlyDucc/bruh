@@ -33,7 +33,7 @@ def _start_running_sim(size=SMALL, chem=None):
     sim.start()
     code, body, _ = _post_control(base, {"action": "resume"})
     assert code == 200 and body.get("paused") is False, body
-    assert body.get("status") in ("running", "compiling"), body.get("status")
+    assert body.get("status") == "running", body.get("status")
     _assert_status_contract(body)
     _wait_until(lambda: _get_json(base, "/api/status")[1].get("step", 0) >= 1, "first step while running")
     return sim, srv, base
@@ -61,7 +61,7 @@ def _exercise_edits_and_controls(base: str, soil: int, size=SMALL, edits: int = 
         if action == "pause":
             assert body.get("status") == "paused" and body.get("paused") is True, body
         else:
-            assert body.get("status") in ("running", "compiling") and body.get("paused") is False, body
+            assert body.get("status") == "running" and body.get("paused") is False, body
         control_ms.append(elapsed)
     return edit_ms, control_ms
 
@@ -83,11 +83,11 @@ def test_control_responses_return_consistent_status_and_sync_reset(chem) -> None
         code, body, _ = _post_control(base, {"action": "resume"})
         assert code == 200, body
         assert body.get("paused") is False
-        assert body.get("status") in ("running", "compiling"), f"resume status inconsistent: {body.get('status')!r}"
+        assert body.get("status") == "running", f"resume status inconsistent: {body.get('status')!r}"
         _assert_status_contract(body)
         _wait_until(
-            lambda: _get_json(base, "/api/status")[1].get("status") in ("running", "compiling"),
-            "running/compiling status after resume",
+            lambda: _get_json(base, "/api/status")[1].get("status") == "running",
+            "running status after resume",
         )
         _wait_until(lambda: _get_json(base, "/api/status")[1].get("step", 0) >= 1, "first step after resume")
 
@@ -101,7 +101,7 @@ def test_control_responses_return_consistent_status_and_sync_reset(chem) -> None
 
         code, body, _ = _post_control(base, {"action": "resume"})
         assert code == 200, body
-        assert body.get("status") in ("running", "compiling"), f"resume status inconsistent: {body.get('status')!r}"
+        assert body.get("status") == "running", f"resume status inconsistent: {body.get('status')!r}"
         assert body.get("paused") is False
         _wait_until(lambda: _get_json(base, "/api/status")[1].get("step", 0) >= 1, "step counter at least 1")
 

@@ -48,8 +48,9 @@ A successful replay leaves other inputs open.
 Use two linked checks when claiming that an optimization preserves behavior.
 Specify what the algorithm guarantees, then check how the production code implements that specification.
 Start with the fluid cycle search.
-The tests in [`tests/python/proofs/`](../../tests/python/proofs) apply the method to rules with an exact definition.
-They add the `z3-solver` development dependency and run with the other CPU tests.
+The [original tests](https://github.com/SlyDucc/bruh/tree/a8505e9dcf9dd0ed1b60439cb25425c5ce059ff6/tests/python/proofs)
+applied the method to rules with an exact definition.
+They used the `z3-solver` development dependency and ran with the other CPU tests.
 
 ### State the claim and its limits
 

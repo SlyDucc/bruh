@@ -5,7 +5,9 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from matter_physics.schema.base import POWDER, SOLID
+
+from evolutionary_neural_networks.matter.chemistry import POWDER, SOLID
+from evolutionary_neural_networks.tensors import as_numpy
 
 EXTRA_FOODS = ("plant", "fruit", "seed")
 FOOD_SEED_SALT = 7919
@@ -26,9 +28,9 @@ def add_extra_food(
         raise ValueError(f"extra_food_density must be finite and 0 or more, got {density}")
     if density == 0.0:
         return material
-    empty = np.asarray(chem.empty)
-    state = np.asarray(chem.state)
-    edible = np.asarray(chem.edible) > 0
+    empty = as_numpy(chem.empty)
+    state = as_numpy(chem.state)
+    edible = as_numpy(chem.edible) > 0
     inner = material[1:-1, 1:-1, 1:-1]
     filled = ~empty[inner]
     height = inner.shape[1]

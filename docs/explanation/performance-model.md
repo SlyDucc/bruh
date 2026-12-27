@@ -1,92 +1,79 @@
 ---
 type: Explanation
 title: "Performance model"
-description: "Explains compile cost, execute cost, host copies, sandbox threading, memory caps, and the compile cache for JAX and XLA runs."
+description: "Explains PyTorch and Sim measurement boundaries, Gate 5 timing, and historical solver results."
 status: active
 tags:
   - performance
-  - jax
-  - xla
+  - pytorch
+  - sim
 generated:
   by: human+agent
-  at: "2026-12-15T00:00:00Z"
-stale_after: "2027-06-15"
+  at: "2026-12-27T00:00:00Z"
+stale_after: "2027-06-27"
 ---
 
 # Performance model
 
-This document explains where step time goes.
-It cites only numbers committed in this repository.
-Each number names its source file.
+## What a world step costs
 
-## Compile once, execute many times
+A world step reads sensors, applies the brain, chooses commands, and runs Sim.
+The sensor and environment calls operate on whole batches of worlds.
+PyTorch applies the brains over the combined world and agent dimensions.
+The tensors stay on the selected device until code needs a value on the host.
+For example, reading a CUDA tensor with `.item()` waits for the work that produced its value.
 
-JAX compiles a graph once per shape and config.
-Execution then reuses the compiled kernels.
-A scan with `unroll=1` keeps graph size flat.
-Tick counts and step counts stay out of graph size.
-`matter_physics/step.py:run_ticks` uses a scan for static counts.
+On CUDA, a rollout uses `torch.compile` to combine operations in the growing brain.
+The first call for a new configuration can spend time compiling kernels.
+The [latency tests](../../tests/python/matter/world/test_step_speed_gpu.py) time the rollout after warmup.
+They compare it with repeated calls to `step_world`, which runs the brain in eager mode.
+The tests also compare the resulting metrics and brain state on the benchmark worlds.
+For the support and physics checks, a CUDA graph replays a loop of 50 dependent calls.
 
-Traced counts use a `fori_loop` in one compiled call.
+The [pass schedule](../reference/config-and-presets.md#step-passes-and-rates) controls how often Sim runs each pass.
+The default schedule calls 38 passes in eight ticks. Running all nine passes on every tick would call 72.
+Passes have different costs, so those counts alone cannot predict elapsed time.
 
-`matter/world/rollout.py:run_steps` follows the same rule.
-Compile time flat in step count protects long rollouts.
-A fully unrolled loop grows compile time with steps.
+## Why viewer timings differ
 
-Gate 5 files record compile and execute costs apart.
-Each file times full generations on one GPU.
-Compile cost lands once per process.
-Execute cost repeats per generation.
+The sandbox runs the world in a background thread and lets waiting edits run before the next physics call.
+If a reset replaces the scene during an edit, the runner discards the unfinished step.
+The runner captures a snapshot under the step lock, then releases the lock before encoding the frame.
+A sequence number prevents an older snapshot from replacing a newer one.
+When several steps share a frame, only the last step needs a new image of the world.
+The other steps still produce metrics.
 
-## CPU checks in CI
+## What the checks measure
 
-Run the optimized cost check separately from the test suite.
+The [CPU checks](../../tests/python/performance/) count PyTorch tensor allocations and reported floating-point operations.
+They measure peak live tensor memory for a full Stage 1 batch and check how action cost scales.
+The timing report gives the median and range of five samples after warmup for actions, ticks, and steps.
+After each timed call, the check compares its result with the warmup output.
 
-```bash
-JAX_PLATFORMS=cpu .venv/bin/python tests/python/performance/check_stage1.py
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/performance
-```
+PyTorch cannot see the arithmetic inside native Sim kernels.
+A tick that runs entirely in Sim can report zero floating-point operations.
+A change in PyTorch can also affect the counts.
+The [GPU check](../../tests/python/performance/check_stage1_gpu.py) uses the PyTorch profiler on a CUDA device.
 
-The [budgets](../../tests/python/performance/budgets.toml) track CPU estimates for bytes and floating-point operations.
-XLA can count a loop body once for several different trip counts.
-The check also counts world ticks before early exits and full-grid outputs inside the action loop.
-The latter count can catch repeated writes even when the compiler reports fewer bytes.
+The [native benchmark](../../experiments/benchmarks/sim_physics.py) measures elapsed time for repeated inputs.
+[Gate 5](../how-to/profile-world-step-speed.md#time-evolution-generations-with-gate-5) measures full generations.
+Each timed generation includes the population update.
+Gate 5 uses the median generation time for throughput and the mean for its projection.
+On CUDA, `peak_bytes` reports peak tensor memory that the PyTorch allocator tracks.
 
-The holdout check traces the batch sizes for 32 seeds with small placeholder inputs.
-It compiles the largest rollout shape with the Stage 1 brain.
-The memory estimate covers one launch. Use a device run to measure peak GPU memory.
-The viewer and checkpoint tests check reuse on small CPU worlds.
+## Historical results
 
-A second check counts the GPU launches of one Stage 1 step.
-Each launch has a fixed cost, so many small launches make a step slow.
-The check compiles the training rollout of 64 worlds for an A100 and counts the kernels, copies, and library calls in the GPU program.
-It needs the GPU compiler, but no GPU:
+The measurements that follow predate the PyTorch port.
+They document the comparisons in [ADR 0019](../adr/0019-physics-work-scheduling.md)
+and [ADR 0020](../adr/0020-fluid-flow.md).
+See [How to profile world step speed](../how-to/profile-world-step-speed.md) for current commands.
 
-```bash
-uv sync --locked --extra dev --extra gpu-count
-JAX_PLATFORMS=cpu .venv/bin/python tests/python/performance/check_stage1_gpu.py
-```
+### Gate 5 generations
 
-The count does not show how long a launch takes. Use a device run to measure time.
-A new JAX version can change the count without a change to the simulation.
-In that case, measure `main` with the new version, and set `launches_per_step` in the budgets file in the upgrade pull request.
-The owner reviews the new value.
-
-See [issue 278](https://github.com/SlyDucc/bruh/issues/278).
-
-## Verified generation numbers
-
-All rows share one configuration.
-Population reads 256 genomes.
-Each world holds 16 agents.
-Four seeds run 400 steps each.
-Each step runs 4 physics ticks.
-Grid size reads 32 by 16 by 32 cells.
-
-Elites read 32 and mutation size reads 0.05.
-Three generations enter each timed mean.
-File `device` fields read `cuda:0`.
-Plasticity stays on in each run.
+Each run used 256 genomes, 16 agents per world, and four seeds.
+Each world had 32 by 16 by 32 cells and ran for 400 steps of four physics ticks each.
+The runs used 32 elites, mutation size 0.05, and plasticity.
+The mean covers three generations on `cuda:0`.
 
 | Source file | Compile eval | Compile evolve | Mean generation | World steps per second | Projected 600 generations |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -102,34 +89,10 @@ Each file records `meets_bar_on_this_device` as false.
 Each projection excludes compile time.
 Compile adds about 22 to 24 seconds once per process.
 
-Gate 5 records compile cost with no verdict.
+In these three runs, mutation and elite selection took about 0.0025 seconds per generation.
+Evaluation took the rest of the measured time.
 
-## Where generation time goes
-
-Evaluation dominates each generation.
-Mutation and elite selection cost near 0.0025 seconds.
-Mean evolve time stays under 0.003 seconds per generation.
-
-In the three earlier runs, mean generation time ranges from 4.27 to 5.36 seconds.
-Mutation stays under one tenth of one percent.
-Physics, senses, brains, and actions share the rest.
-
-These three files record whole generations.
-The fluid solver comparison also measures individual movement calls.
-
-The rate schedule cuts pass runs by design.
-Rates read `(1, 1, 2, 2, 2, 2, 8, 2, 8)` in pass order.
-Move and support run on each tick.
-React, heat, fire, charge, and fields run every second tick.
-Life and moisture run every eighth tick.
-Eight ticks need 38 pass runs under the schedule.
-
-Eight ticks need 72 pass runs with all rates at 1.
-Schedule arithmetic gives the 38 and 72 counts.
-Runs differ in cost per pass.
-Run counts alone do not predict time shares.
-
-## Fluid solver comparison
+### Fluid solver comparison
 
 At [commit 9591aea](https://github.com/SlyDucc/bruh/commit/9591aea5ba987e7f0aee0de1cdf511c0f9ec7ec6),
 the [ADR 0020](../adr/0020-fluid-flow.md) face solver took **4.57 times as long per generation** as block movement.
@@ -151,7 +114,7 @@ CUDA reported a timer delay during the face run.
 Gate 5 uses a host timer and waits for device work to finish.
 Treat small timing differences with caution.
 
-### Which operations cost the most?
+#### Which operations cost the most?
 
 A [separate measurement](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/flow_components_9591aea.csv) used the same 64 initial worlds.
 Each call started from the same cells.
@@ -178,12 +141,7 @@ The face JSON also records three phase-zero movement times.
 Gate 5 adds pressure iterations first and paths second.
 The separate test omits one operation at a time from the full solver.
 
-### What changed in the simulation?
-
-The [movement tests](../../tests/python/matter/fluids/test_flow.py) check the face solver at 0.125 m and 0.25 m.
-An isolated drop stays still on a level floor.
-An elevated reservoir drives water through a shallow horizontal channel.
-A filled U-shaped pipe settles with the two surfaces at most one cell apart.
+#### What changed in the simulation?
 
 The [scripted comparison in PR 214](https://github.com/SlyDucc/bruh/pull/214) preceded the horizontal channel fix.
 It used 16 matched seeds.
@@ -199,95 +157,6 @@ The irrigation agent never dug the berm with either solver.
 
 These tasks leave the effect on evolved behavior open.
 Repeat them on the same revision before comparing agents.
-
-### Repeat the measurements
-
-Run each command in sequence with the CUDA environment active.
-The [component script](../../experiments/benchmarks/flow_components.py) prints CSV output.
-
-```bash
-export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
-.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
-  --physics-ticks 4 --out block.json
-.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
-  --physics-ticks 4 --fluid-flow --out face.json
-.venv/bin/python experiments/benchmarks/flow_components.py > components.csv
-```
-
-## Host copies stall the device
-
-A device-to-host copy waits for device work.
-Frequent small copies serialize a rollout.
-Training rollouts keep the loop on the device.
-`run_steps` returns final state and last metrics.
-One copy per rollout ends the timed region.
-Gate 5 timing reads device-side generation time.
-
-Viewer rendering needs host state each frame.
-The sandbox batches fields into one copy tuple.
-Encoding runs outside the step lock.
-Stale publishes lose to newer publishes.
-Sequence numbers guard the stored snapshot.
-
-## The sandbox runner: threads and preemption
-
-`SandboxSimulation` steps the world on a background thread.
-Edits apply synchronously under a step lock.
-Step and tick commands queue for the loop thread.
-The loop thread never holds the lock during encoding.
-Capture snapshots inputs under the lock.
-Publish encodes the capture outside the lock.
-
-A sequence guard keeps the newest snapshot only.
-Paused worlds with no living agents skip brain work.
-Physics-only steps never compile brain graphs.
-Brain graphs compile lazily on first spawn.
-Warmup compiles one physics tick in background.
-Warmup never blocks edits or status reads.
-
-Physics ticks check for waiting edits between ticks.
-Progress commits at each preemption point.
-A waiting edit applies to ticks already done.
-Scene resets abort stale steps at yield points.
-Aborted steps publish nothing.
-The newer scene snapshot stands.
-
-Brain function caches key on kind and brain type.
-One physics graph serves each pass config and shape.
-Tick counts never enter the cache key.
-Multi-tick runs loop the one-tick graph.
-
-## Memory caps and the compile cache
-
-Sandbox GPU runs cap memory at fraction 0.20.
-`viewer/device.py` sets `XLA_PYTHON_CLIENT_MEM_FRACTION`.
-A value from the environment stays untouched.
-GPU self-selection needs free memory and low util.
-
-Free memory must cover 3000 MB at minimum.
-Free memory must also cover 20 percent of the card plus 1024 MB.
-
-Util must stay at or under 20 percent.
-Failed probes fall back to CPU.
-For rules and flags, read the [physics sandbox guide](../how-to/use-the-physics-sandbox.md).
-
-The viewer sets a persistent compile cache.
-Default cache path reads `.cache/jax` in the repo root.
-Fallback path reads `~/.cache/enn-jax`.
-Repeat starts reuse kernels from disk.
-
-Minimum compile time and entry size save each compile.
-`ENN_NO_JAX_CACHE=1` turns the cache off.
-
-Cache hits cut restart compile cost only.
-Cache state never changes step results.
-
-## Status note, 2026-12-12
-
-Exact step-speed tables join later.
-Batched-eval tables join later.
-This document cites Gate 5 generation files until then.
-CPU compile bars stay unchecked in committed files.
 
 ## Related decisions
 

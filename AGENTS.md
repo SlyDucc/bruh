@@ -53,25 +53,18 @@ Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md
 
 ### `matter/` layers (ADR 0012, ADR 0030)
 
-Layers 1 to 4 live in [matter-physics](https://github.com/SlyDucc/matter-physics/tree/main/src/matter_physics).
-The package name for imports is `matter_physics`. This repository owns layers 5 to 7 in `matter/`.
-Existing imports under `evolutionary_neural_networks.matter` still resolve to the same physics modules.
+[Sim](https://github.com/SlyDucc/sim/tree/main/src) supplies the material catalog and runs the world in C++ and CUDA.
+Sim accepts physical commands and writes only the current state.
+The native bindings and sensors live in `bindings/`.
+The Python modules under `matter/` expose PyTorch tensors and connect the brains to Sim.
 
-A module imports only its own layer or earlier layers. See `tests/python/matter/test_import_layers.py`.
-
-| Layer | Modules | Role |
-| :--- | :--- | :--- |
-| 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
-| 2 | `cells.py`, `cuda.py` | `Cells`, `FluidCells`, and `Config` state and optional CUDA registration |
-| 3 | `physics/` (`charge`, `heat`, `moisture`, `move/`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
-| 3 | `chemistry/` (`react`, `fire`) | Passes for contact reactions and burning |
-| 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
-| 3 | `signals/` (`fields`) | Pass for odor and sound |
-| 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
-| 4 | `step.py` | Pass scheduler (`run_tick`) |
-| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
-| 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
-| 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
+| Path | Role |
+| :--- | :--- |
+| `cells.py`, `chemistry.py`, `flow.py` | Grid state, material tables from Sim, and fluid state |
+| `native.py`, `step.py` | Native calls and tick schedules |
+| `agents/` | Body settings, action sizes, and sensor readings |
+| `world/` | Frames, brain inputs, action choices, learning signals, and rollouts |
+| `render.py`, `health/`, `sandbox/`, `scripted/` | Viewer encoding, checks, headless sandbox, and baselines |
 
 ## Documentation
 
@@ -95,7 +88,8 @@ This section is advice, not a hard rule (ADR 0021).
 
 - Before you edit a file, run `wc -l <file>` to compare it with the 400-line target.
   When a file has two jobs, plan the split before you start, not after you finish the change.
-- During iteration, run only the test file for your change (`JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/matter/<path>`) and `tests/python/repo/` with the same command.
+- During iteration, run the test file for your change with `.venv/bin/python -m pytest tests/python/matter/<path>`.
+  Run `tests/python/repo/` with the same command.
   Run the full suite one time before you open the pull request (the Python section gives the command).
 - The file `.rgignore` hides `uv.lock` and `docs/log.md` from `rg` (issue 229).
   To search one of them, name the path (`rg <pattern> docs/log.md`), or use `rg --no-ignore-dot` or `git grep`.
@@ -126,27 +120,28 @@ Each language keeps its tooling in its own section. Delete a section when you de
 ### Python
 
 - Package: `src/evolutionary_neural_networks/`. Tests: `tests/python/` (pytest).
+- Install Git, CMake 3.24 or later, and a C++20 compiler for Sim.
 - Environment:
   ```bash
-  uv venv .venv --python 3.12
-  uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-  uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+  uv sync --locked --python 3.12 --extra cpu --extra dev  # CPU
   ```
 
-  Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
   The commands assume Linux or WSL and the `.venv/bin/` folder.
-  macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 - Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
 - Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
 - Types: `ty check` covers `src/`, `scripts/`, and `experiments/`. Settings are in `pyproject.toml`.
   When code is right and the checker is wrong, ignore one line with the rule name: `# ty: ignore[rule-name]`.
-- Test: `JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less; reasons in ADR 0021).
+- Run `.venv/bin/python -m pytest -n 3 --dist loadgroup`.
+  The warm target is under 60 s, the cold target about 4 min or less, and peak memory about 6 GB or less (ADR 0021).
   A plain `.venv/bin/python -m pytest` with no `-n` flag works exactly as before.
 
 ### CUDA physics
 
-- The `matter_physics` package includes the optional C++20 and CUDA sources next to each pass.
-- See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests against JAX, and benchmarks (ADR 0019).
+- CMake fetches the Sim revision in `pyproject.toml` and builds the bindings in `bindings/`.
+- See [CUDA physics](README.md#cuda-physics) for the build and install check.
+- The [native integration tests](tests/python/matter/test_native.py) check the connection to Sim.
+  See [Sim verification](https://github.com/SlyDucc/sim/blob/main/docs/reference/physics-verification.md)
+  for the physics checks.
 
 ### JavaScript
 

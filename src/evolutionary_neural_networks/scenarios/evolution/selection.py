@@ -6,6 +6,8 @@ import math
 
 import numpy as np
 
+from evolutionary_neural_networks.tensors import as_numpy
+
 SELECTION_MODES = ("generation", "memory")
 DEFAULT_SELECTION = "generation"
 MIN_CANDIDATE_SCORES = 3  # ADR 0026 rule 4: a checkpoint candidate has this many scores when any elite has
@@ -56,7 +58,11 @@ def finalist_fitness(first: np.ndarray, second: np.ndarray, finalists: np.ndarra
     """
     before, after = seeds
     pooled = ((first[finalists] * before + second * after) / (before + after)).astype(np.float32)
-    fitness = np.minimum(first.astype(np.float32), np.nextafter(pooled.min(), np.float32(-np.inf)))
+    # Keep zero-score finalists ahead even on devices that flush subnormal values to zero.
+    worst = pooled.min()
+    tiny = np.finfo(np.float32).tiny
+    ceiling = -tiny if abs(worst) < tiny else np.nextafter(worst, np.float32(-np.inf))
+    fitness = np.minimum(first.astype(np.float32), ceiling)
     fitness[finalists] = pooled
     return fitness
 
@@ -95,7 +101,7 @@ class GenerationSelection:
 
     def candidate(self, values) -> tuple[int, dict, None]:
         """Return the genome with the highest fitness of the generation, no history fields, and no identity."""
-        return int(np.argmax(values)), {}, None
+        return int(np.argmax(as_numpy(values))), {}, None
 
     def snapshot(self) -> dict:
         return {}
@@ -145,7 +151,7 @@ class MemorySelection:
         not increment memory counts, so zero-food elites cannot accumulate confidence against the
         first successful forager.
         """
-        scores = np.asarray(fitness, np.float64)
+        scores = as_numpy(fitness, np.float64)
         if not ((scores >= 0.0) & (scores <= 1.0)).all():
             raise ValueError("the memory selection mode needs rank scores from 0 to 1; the stage returned raw fitness")
         if not self._ids.size:
@@ -211,7 +217,7 @@ class MemorySelection:
 
     def advance(self, elite_idx) -> None:
         """Carry the memory of the genomes at `elite_idx` to slots `0..elites-1`; empty the child slots."""
-        elite_idx = np.asarray(elite_idx)
+        elite_idx = as_numpy(elite_idx)
         kids = len(self._ids) - len(elite_idx)
         self._ids = np.concatenate([self._ids[elite_idx], self._new_ids(kids)])
         for name in ("_total", "_count"):

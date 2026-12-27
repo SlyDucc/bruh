@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-import jax.numpy as jnp
-import numpy as np
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import Chemistry
+import torch
+
+from evolutionary_neural_networks.matter.cells import Cells, Config
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import as_numpy
 
 from .biomes import BIOMES, CURRICULUM_ENVIRONMENTS, BiomeBuilder
 from .extra_food import add_extra_food
@@ -83,7 +84,6 @@ class EnvironmentMix:
         else:
             cells = build_environment_cells(name, grid, chem, seed)
         if self.extra_food_density > 0.0:
-            cells = cells.replace(
-                material=jnp.asarray(add_extra_food(np.asarray(cells.material), chem, seed, self.extra_food_density))
-            )
+            material = add_extra_food(as_numpy(cells.material), chem, seed, self.extra_food_density)
+            cells = cells.replace(material=torch.as_tensor(material, device=cells.material.device))
         return cells

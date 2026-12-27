@@ -5,14 +5,36 @@ import math
 from collections.abc import Mapping
 from pathlib import Path
 
+import torch
+
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.scenarios.evolution.population import BRAIN_OPTIONS, stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
+from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_replay, check_replay
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageSpec, run_stage
 
 
+def parse_device(value: str) -> str:
+    """Accept a portable Sim device name without requiring a GPU on the parsing host."""
+    try:
+        device = torch.device(value)
+    except RuntimeError as exc:
+        raise argparse.ArgumentTypeError("expected cpu, cuda or cuda:N") from exc
+    if value != "cpu" and (device.type != "cuda" or str(device) != value):
+        raise argparse.ArgumentTypeError("expected cpu, cuda or cuda:N")
+    return value
+
+
 def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -> int:
-    values = {key: value for key, value in vars(args).items() if key not in {"out_dir", "no_write"}}
+    device = getattr(args, "device", None)
+    if device is None or device == str(torch.get_default_device()):
+        return _run(spec, args, argv)
+    with torch.device(device):
+        return _run(spec, args, argv)
+
+
+def _run(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -> int:
+    values = {key: value for key, value in vars(args).items() if key not in {"out_dir", "no_write", "device"}}
     if "grid" in values:
         values["grid"] = tuple(values["grid"])
     if values.get("eval_grid") is not None:
@@ -24,6 +46,8 @@ def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -
             raise ValueError("Population output count does not match this stage")
         if options.resume_population and saved.state.get("stage") != spec.name:
             raise ValueError("Resume a population in its original stage")
+        if options.resume_population and "replay" in saved.state:
+            check_replay(saved.state["replay"], capture_replay())
     return run_stage(spec, options, FileResultWriter(_record_brain_options(options, args), spec.name, argv))
 
 
@@ -95,6 +119,12 @@ def _add_tail_args(parser, survival_position, out_dir, smoke_help):
         "--architecture",
         choices=ARCHITECTURES,
         help="brain of a new population (default: as in the starting file, else growing)",
+    )
+    parser.add_argument(
+        "--device",
+        type=parse_device,
+        default=str(torch.get_default_device()),
+        help="run the brain and Sim on cpu, cuda or cuda:N (default: current PyTorch device)",
     )
     parser.add_argument("--out-dir", type=Path, default=out_dir)
     parser.add_argument("--no-write", action="store_true")

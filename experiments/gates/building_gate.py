@@ -12,7 +12,7 @@ builder left behind, with a plain forager that cannot place, eats
 more than a forager starting in a fresh undammed world.
 
 Use `--smoke` for a tiny CPU check (2 seeds, 60 steps, small grid).
-Run with `PYTHONPATH=src python experiments/gates/building_gate.py --smoke`.
+Run `.venv/bin/python experiments/gates/building_gate.py --smoke`.
 Prints a table and writes JSON to `experiments/results/matter_building_gate.json`.
 """
 
@@ -23,16 +23,18 @@ import json
 import pathlib
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.tensors import as_numpy, tree_map, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_building_gate.json"
 FULL_GRID = Config(16, 10, 16)
@@ -47,6 +49,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, 60 steps, 14 by 8 by 14 grid")
     parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="JSON output path")
     parser.add_argument("--no-write", action="store_true", help="print the table but do not write JSON")
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if args.smoke:
         args.seeds = min(args.seeds, 2)
@@ -68,91 +71,68 @@ def _cfg(grid: Config, allow_place: bool) -> WorldConfig:
 
 def _build_worlds(chem, grid: Config, seeds: int):
     built = [build_building_cells(grid, chem, seed=s, side=s % 4) for s in range(seeds)]
-    cells_list = [cells for cells, _spawn, _meta in built]
-    spawns = np.concatenate([spawn for _cells, spawn, _meta in built], axis=0)
-    breach = jnp.stack([jnp.asarray(meta["breach_mask"]) for _c, _s, meta in built])
-    pit = jnp.stack([jnp.asarray(meta["pit_mask"]) for _c, _s, meta in built])
-    return cells_list, spawns, breach, pit
+    cells = tree_stack([cells for cells, _spawn, _meta in built])
+    spawns = torch.as_tensor(np.stack([spawn for _cells, spawn, _meta in built]), dtype=torch.int32)
+    breach = torch.as_tensor(np.stack([meta["breach_mask"] for _c, _s, meta in built]))
+    pit = torch.as_tensor(np.stack([meta["pit_mask"] for _c, _s, meta in built]))
+    return cells, spawns, breach, pit
 
 
-def _init_states(chem, agent, cfg: WorldConfig, cells_list, spawns):
-    states = [
-        init_world(cfg, chem, agent, jax.random.PRNGKey(4000 + s), spawn_pos=spawns[s : s + 1], cells=cells)
-        for s, cells in enumerate(cells_list)
-    ]
-    return jax.tree.map(lambda *xs: jnp.stack(xs), *states)
+def _init_states(chem, agent, cfg: WorldConfig, cells, spawns):
+    keys = torch.stack([rng.key(4000 + i, device="cpu") for i in range(len(spawns))]).to(cells.material.device)
+    return init_world(cfg, chem, agent, keys, spawn_pos=spawns, cells=cells)
 
 
 def _genomes(agent, worlds: int):
     """Tile one agent's default params to `(worlds, 1, ...)` genome groups."""
     params = agent.default_params()
-    if not params:
-        return {}
-    return jax.tree.map(lambda x: jnp.broadcast_to(x, (worlds, 1) + x.shape), params)
+    return tree_map(lambda x: torch.broadcast_to(x, (worlds, 1) + x.shape), params)
 
 
 def _run_rollout(chem, grid: Config, seeds: int, steps: int, allow_place: bool, worlds) -> dict:
-    cells_list, spawns, breach, pit = worlds
+    cells, spawns, breach, pit = worlds
     cfg = _cfg(grid, allow_place)
     agent = DamBuilder()
-    states = _init_states(chem, agent, cfg, cells_list, spawns)
+    states = _init_states(chem, agent, cfg, cells, spawns)
     rollout = make_building_rollout(chem, agent, cfg, steps)
     food, alive, placed, dam, retained, verified = rollout(states, _genomes(agent, seeds), breach, pit)
-    jax.block_until_ready(verified)
     return {
-        "food": float(np.asarray(food, dtype=np.float64).mean()),
-        "alive_steps": float(np.asarray(alive, dtype=np.float64).mean()),
-        "placed": float(np.asarray(placed, dtype=np.float64).mean()),
-        "dam_standing": float(np.asarray(dam, dtype=np.float64).mean()),
-        "water_retained": float(np.asarray(retained, dtype=np.float64).mean()),
-        "building_verified": float(np.asarray(verified, dtype=np.float64).mean()),
+        "food": float(as_numpy(food, dtype=np.float64).mean()),
+        "alive_steps": float(as_numpy(alive, dtype=np.float64).mean()),
+        "placed": float(as_numpy(placed, dtype=np.float64).mean()),
+        "dam_standing": float(as_numpy(dam, dtype=np.float64).mean()),
+        "water_retained": float(as_numpy(retained, dtype=np.float64).mean()),
+        "building_verified": float(as_numpy(verified, dtype=np.float64).mean()),
     }
 
 
-def _food_total(metrics) -> jax.Array:
+def _food_total(metrics) -> torch.Tensor:
     """Sum food over steps and average it over agents: `(worlds, steps, agents)` to `(worlds,)`."""
-    return metrics["food_eaten"].sum(axis=1).mean(axis=1)
+    return metrics["food_eaten"].sum(dim=1).mean(dim=1)
 
 
 def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
-    cells_list, spawns, _breach, _pit = worlds
+    cells, spawns, _breach, _pit = worlds
     cfg_place = _cfg(grid, True)
     cfg_life2 = _cfg(grid, False)
     builder = DamBuilder()
-    states = _init_states(chem, builder, cfg_place, cells_list, spawns)
+    states = _init_states(chem, builder, cfg_place, cells, spawns)
     genomes = _genomes(builder, seeds)
 
-    @jax.jit
-    def life1(world_states):
-        def run(s, g):
-            return run_steps(s, g, chem, builder, cfg_place, steps, rate_start_tick=0)
-
-        return jax.vmap(run)(world_states, genomes)
-
-    finals, _hist = life1(states)
-    keys = jax.random.split(jax.random.PRNGKey(777), seeds)
+    finals, _ = run_steps(states, genomes, chem, builder, cfg_place, steps, rate_start_tick=0)
+    keys = rng.split(rng.key(777), seeds)
     forager = ReactiveForager(skip_bricks=True)
-
-    @jax.jit
-    def reset_all(world_states, spawn_batch):
-        reset = lambda st, sp, k: reset_bodies(st, cfg_life2, chem, forager, k, spawn_pos=sp)  # noqa: E731
-        return jax.vmap(reset)(world_states, spawn_batch, keys)
-
-    life2_states = reset_all(finals, jnp.asarray(spawns, jnp.int32).reshape(seeds, 1, 3))
-    fresh_states = _init_states(chem, forager, cfg_life2, cells_list, spawns)
+    life2_states = reset_bodies(finals, cfg_life2, chem, forager, keys, spawn_pos=spawns)
+    fresh_states = _init_states(chem, forager, cfg_life2, cells, spawns)
     forager_genomes = _genomes(forager, seeds)
 
-    @jax.jit
     def life2(world_states):
-        def run(s, g):
-            return run_steps(s, g, chem, forager, cfg_life2, steps, rate_start_tick=0)
-
-        return jax.vmap(run)(world_states, forager_genomes)
+        return run_steps(world_states, forager_genomes, chem, forager, cfg_life2, steps, rate_start_tick=0)
 
     _fin2, metrics2 = life2(life2_states)
     _finf, metrics_fresh = life2(fresh_states)
-    life2_food = float(np.asarray(_food_total(metrics2), dtype=np.float64).mean())
-    fresh_food = float(np.asarray(_food_total(metrics_fresh), dtype=np.float64).mean())
+    life2_food = float(as_numpy(_food_total(metrics2), dtype=np.float64).mean())
+    fresh_food = float(as_numpy(_food_total(metrics_fresh), dtype=np.float64).mean())
     return {
         "life2_food": life2_food,
         "fresh_reactive_food": fresh_food,
@@ -163,6 +143,11 @@ def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
 def main(argv: list[str] | None = None) -> int:
     """Run the building gate, print the table, and write the JSON summary."""
     args = parse_args(argv)
+    with torch.device(args.device):
+        return _execute(args)
+
+
+def _execute(args: argparse.Namespace) -> int:
     chem = compile_catalog()
     grid = SMOKE_GRID if args.smoke else FULL_GRID
     worlds = _build_worlds(chem, grid, args.seeds)

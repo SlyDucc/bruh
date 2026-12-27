@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import Chemistry
+import torch
 
-__all__ = ["cells_from_material", "rot_point", "rotate_grid", "rotate_mask", "validate_square_side"]
+from evolutionary_neural_networks.matter.cells import Cells, Config
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+
+__all__ = ["cells_from_material", "mask_at", "rot_point", "rotate_grid", "rotate_mask", "validate_square_side"]
 
 
 def rot_point(x: int, z: int, side: int, n: int) -> tuple[int, int]:
@@ -66,5 +67,13 @@ def validate_square_side(grid: Config, task: str, min_side: int, min_y: int) -> 
 
 def cells_from_material(base: Cells, chem: Chemistry, material: np.ndarray) -> Cells:
     """Return `base` cells holding `material` with per-material start temperatures."""
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    return base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    ids = torch.as_tensor(material, dtype=torch.uint8, device=base.material.device)
+    temp = chem.start_temp[ids.long()].to(base.temp.dtype)
+    return base.replace(material=ids, temp=temp)
+
+
+def mask_at(mask: torch.Tensor, x: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
+    """Read a floor mask at each agent's coordinates within its own world."""
+    width, depth = mask.shape[-2:]
+    index = x.long().clamp(0, width - 1) * depth + z.long().clamp(0, depth - 1)
+    return mask.flatten(-2).gather(-1, index)

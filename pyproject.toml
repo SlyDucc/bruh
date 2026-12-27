@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "evolutionary-neural-networks"
@@ -8,37 +8,45 @@ version = "0.1.0"
 requires-python = ">=3.12"
 license = {text = "MIT"}
 dependencies = [
-    "matter-physics @ git+https://github.com/SlyDucc/matter-physics.git@d1f228186e5f6877dd2c90dd8d0e57f178fba3bd",
-    "jax>=0.12",
+    "torch>=2.13",
     "numpy>=2.0",
-    "flax>=0.12",
-    "ml-dtypes>=0.5",
 ]
 
 [project.optional-dependencies]
-cuda = ["jax[cuda12]>=0.12"]
-# The GPU compiler without the CUDA runtime: it counts GPU launches on a computer that has no GPU.
-gpu-count = ["jax-cuda12-plugin>=0.12", "nvidia-cuda-nvcc-cu12"]
-dev = ["pytest", "pytest-xdist", "ruff", "ty==1.5.0", "filelock", "z3-solver"]
+cpu = ["torch>=2.13"]
+cuda = ["torch>=2.13"]
+dev = ["pytest", "pytest-xdist", "ruff", "ty==1.5.0", "filelock", "z3-solver", "pyyaml"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]
 
-[tool.setuptools.package-data]
-"evolutionary_neural_networks" = [
-    "web/*.html",
-    "web/css/*.css",
-    "web/matter/*.js",
-    "web/matter/*.css",
-    "web/matter/*/*.js",
-    "web/matter/*/*.css",
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu129", extra = "cuda", marker = "sys_platform != 'darwin'" },
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
+explicit = true
+
+[tool.scikit-build]
+wheel.packages = ["src/evolutionary_neural_networks"]
+sdist.exclude = ["build", "vendor", ".venv", ".cache", "experiments/results"]
+
+[tool.scikit-build.cmake.define]
+SIM_REVISION = "4c81386ba9028707fb6ffd1659a13a9bd54d65d6"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
 markers = [
     "slow: marks tests that take over 10 seconds (skip unless --runslow is given)",
-    "compiled: world-level jit/vmap test allowed to compile",
     "xdist_group: keep the marked tests on one pytest-xdist worker",
 ]
 
@@ -52,7 +60,6 @@ extend-exclude = ["vendor"]
 select = ["E", "F", "W", "I", "B", "UP", "C901", "SLF001"]
 
 [tool.ruff.lint.isort]
-# Previous matter imports resolve through package aliases, so file discovery misses them.
 known-first-party = ["evolutionary_neural_networks"]
 
 [tool.ruff.lint.mccabe]

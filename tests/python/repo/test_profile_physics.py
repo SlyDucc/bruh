@@ -1,86 +1,76 @@
-"""Check that the physics profiler measures a batch and replays the scheduler's pass keys and phases."""
+"""Check the native benchmark's batch schedule, saved inputs and byte-for-byte replay checks."""
 
+import json
 import runpy
 from pathlib import Path
-from types import SimpleNamespace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.step import run_ticks
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
+from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
-SCRIPT = Path(__file__).resolve().parents[3] / "experiments/gates/profile_physics.py"
-
-
-def test_slow_pass_replays_scheduler():
-    isolated_pass = runpy.run_path(str(SCRIPT))["_isolated_pass"]
-    key = jax.random.PRNGKey(7)
-    cells = Cells(*(jnp.zeros(8, jnp.uint32) for _ in range(8)))
-
-    def identity(current, chem, subkey, phase):
-        return current
-
-    def record(current, chem, subkey, phase):
-        return current.replace(age=current.age.at[phase].add(subkey[0]))
-
-    scheduled = run_ticks(cells, None, key, 0, 16, passes=(identity, record), rates=(1, 2))
-    isolated = isolated_pass(record, None, 1, 2, 8)(cells, key)
-    np.testing.assert_array_equal(isolated.age, scheduled.age)
+SCRIPT = Path(__file__).resolve().parents[3] / "experiments/benchmarks/sim_physics.py"
 
 
-def test_batched_timing_omits_compile_and_warmup(monkeypatch):
-    measure = runpy.run_path(str(SCRIPT))["_measure"]
-    clock = iter([0, 10, 10, 11, 11, 14, 14, 16])
-    monkeypatch.setitem(measure.__globals__, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
-    result = measure(lambda x: x + 1, (jnp.zeros(2),), calls=8, reps=3)
-    assert result["compile_s"] == 10
-    assert result["samples_ms"] == [125, 375, 250]
-    assert result["median_ms"] == 250
+@pytest.fixture
+def benchmark():
+    return runpy.run_path(str(SCRIPT))
 
 
-def test_compare_requires_cuda_backend():
-    parse = runpy.run_path(str(SCRIPT))["parse_args"]
-    with pytest.raises(SystemExit):
-        parse(["--compare"])
-    assert parse(["--compare", "--cuda-move", "lib.so"]).cuda_passes == ("move",)
-    assert parse(["--cuda", "lib.so", "--cuda-passes", "heat", "--compare"]).cuda_passes == ("heat",)
+def test_tick_batch_matches_individual_worlds(benchmark):
+    args = benchmark["parse_args"](["--worlds", "2", "--steps", "3", "--ticks", "4", "--out", "unused.json"])
+    chem = compile_catalog()
+    (cells, keys), execute = benchmark["physics"](args, chem, Config(8, 8, 8))
+    expected = []
+    for i in range(2):
+        world = tree_map(lambda x, index=i: x[index], cells)
+        key = rng.key(benchmark["FIRST_SEED"] + i)
+        expected.append(run_ticks(world, chem, key, 0, 12, rates=pass_rates_for_ticks(4)))
+    benchmark["check_replay"](execute(cells, keys), tree_stack(expected), "physics")
 
 
-def test_compare_alternates_paired_measurements(monkeypatch):
-    measure = runpy.run_path(str(SCRIPT))["_measure"]
-    # Two compilations, then candidate/reference and reference/candidate.
-    clock = iter([0, 10, 10, 30, 30, 31, 31, 35, 35, 43, 43, 46])
-    monkeypatch.setitem(measure.__globals__, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
-    cells = Cells(*(jnp.zeros(2, jnp.uint8) for _ in range(8)))
-    result = measure(lambda c: c, (cells,), calls=8, reps=2, reference=lambda c: c)
-    assert result["compile_s"] == 10
-    assert result["reference"]["compile_s"] == 20
-    assert result["samples_ms"] == [125, 375]
-    assert result["reference"]["samples_ms"] == [500, 1000]
-    assert result["speedup"] == 3
-    assert result["parity"] is True
-    assert result["mismatched_fields"] == []
+def test_archive_preserves_bfloat16_bits_and_integer_keys(benchmark, tmp_path):
+    values = torch.tensor([0.0, -0.0, 1.0], dtype=torch.bfloat16)
+    path = tmp_path / "inputs.npz"
+    info = benchmark["save_inputs"]((values, rng.key(42)), path)
+    with np.load(path, allow_pickle=False) as saved:
+        assert len(saved.files) == info["leaves"] == 2
+        np.testing.assert_array_equal(saved["[0]"], np.array([0, 32768, 16256], np.uint16), strict=True)
+        np.testing.assert_array_equal(saved["[1]"], np.array([0, 42], np.int32), strict=True)
 
 
-def test_compare_detects_signed_zero_and_missing_payload():
-    measure = runpy.run_path(str(SCRIPT))["_measure"]
-    cells = Cells(*(jnp.zeros(2) for _ in range(8)))
+@pytest.mark.parametrize(
+    ("changed", "message"),
+    [
+        ({}, "output structure"),
+        ({"temp": torch.tensor([-0.0])}, "temp"),
+        ({"temp": torch.zeros(1, dtype=torch.float64)}, "dtype"),
+        ({"temp": torch.zeros(2)}, "shape"),
+        ({"temp": torch.tensor([torch.nan])}, "nonfinite"),
+    ],
+)
+def test_replay_rejects_changes(benchmark, changed, message):
+    with pytest.raises(ValueError, match=message):
+        benchmark["check_replay"](changed, {"temp": torch.zeros(1)}, "native")
 
-    def candidate(c):
-        return c.replace(temp=-c.temp, moisture=c.age)
 
-    result = measure(candidate, (cells,), calls=1, reps=1, reference=lambda c: c)
-    assert result["parity"] is False
-    assert result["mismatched_fields"] == ["temp", "moisture"]
-
-
-def test_compare_saves_report_and_fails_on_mismatch(monkeypatch, tmp_path):
-    main = runpy.run_path(str(SCRIPT))["main"]
-    monkeypatch.setitem(main.__globals__, "profile", lambda args: {"parity": False})
+def test_warmup_mismatch_is_recorded_and_stops_measurement(benchmark, monkeypatch, tmp_path):
     path = tmp_path / "report.json"
-    with pytest.raises(SystemExit, match="differed from JAX"):
-        main(["--compare", "--cuda", "lib.so", "--out", str(path)])
-    assert '"parity": false' in path.read_text()
+    args = benchmark["parse_args"](["--grid", "8", "8", "8", "--worlds", "1", "--out", str(path)])
+    offsets = iter([1, 2])
+
+    def changed_replay(cells, *args, **kwargs):
+        return cells.replace(material=cells.material + next(offsets))
+
+    run = benchmark["benchmark"]
+    monkeypatch.setitem(run.__globals__, "run_ticks", changed_replay)
+    with pytest.raises(ValueError, match="Replay changed"):
+        run(args)
+    report = json.loads(path.read_text())
+    assert "Replay changed" in report["errors"][0]
+    assert report["native"]["samples_ms"] == []

@@ -1,16 +1,10 @@
-"""Tests for the Slice 8 task builders and evaluators.
+"""Tests for the Slice 8 task builders and evaluators."""
 
-Layout checks run fast on the built grids. The rollout smoke test
-is marked slow because each jitted trace compile takes over ten
-seconds on CPU; it checks shapes and determinism over two seeds
-with short rollouts, plus the berm, terrace, and shift setups.
-"""
-
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, ChainAgent
@@ -122,16 +116,15 @@ def test_adaptation_task_and_phase_shift_setup(chem: Chemistry) -> None:
 
 @pytest.mark.slow
 def test_rollout_smoke_shapes_and_determinism(chem: Chemistry) -> None:
-    """Short jitted rollouts keep their shapes and repeat bit for bit."""
+    """Short rollouts keep their shapes and repeat bit for bit."""
     depth_cfg = WorldConfig(grid=Config(12, 8, 12), max_agents=1, physics_ticks=2)
     chain = ChainAgent()
     trace = make_trace_fn(chain, depth_cfg, chem, 15, record=True)
     foods = []
     for _trial in range(2):
         cells, spawn, meta = build_depth_task(depth_cfg.grid, chem, 0)
-        state = init_state(cells, spawn, chem, chain, depth_cfg, jax.random.PRNGKey(5))
+        state = init_state(cells, spawn, chem, chain, depth_cfg, rng.key(5))
         hist, _final = trace(state)
-        jax.block_until_ready(hist["food"])
         assert hist["food"].shape == (15, 1)
         assert hist["material"].shape == (15, 12, 8, 12)
         parts = chain_parts(hist, np.asarray(cells.material), meta, chem)
@@ -144,7 +137,7 @@ def test_rollout_smoke_shapes_and_determinism(chem: Chemistry) -> None:
     adaptive = AdaptiveForager()
     adapt_trace = make_trace_fn(adaptive, adapt_cfg, chem1, 15, chem2=chem2, shift_step=5)
     cells, spawn = build_adaptation_task(adapt_cfg.grid, chem, 0)
-    state = init_state(cells, spawn, chem1, adaptive, adapt_cfg, jax.random.PRNGKey(5))
+    state = init_state(cells, spawn, chem1, adaptive, adapt_cfg, rng.key(5))
     hist, _final = adapt_trace(state)
     assert hist["food"].shape == (15, 1)
-    assert bool(jnp.all(jnp.isfinite(hist["food"])))
+    assert bool(torch.all(torch.isfinite(hist["food"])))

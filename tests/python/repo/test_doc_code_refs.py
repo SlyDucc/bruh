@@ -11,23 +11,23 @@ from functools import cache
 from pathlib import Path
 from unittest import mock
 
-import matter_physics
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE_NAME = "evolutionary_neural_networks"
 PACKAGE = ROOT / "src" / PACKAGE_NAME
-PHYSICS = Path(matter_physics.__path__[0])
 
 SANDBOX_PAGE = "docs/how-to/use-the-physics-sandbox.md"
 STAGES_PAGE = "docs/how-to/run-matter-evolution-stages.md"
-PHYSICS_PAGE = "docs/explanation/material-world-physics.md"
+MATTER_PAGE = "docs/reference/matter-guide.md"
 AGENT_PAGE = "docs/explanation/agent-loop-and-learning.md"
 # Add a page here to give it every check below.
 PAGES = [
     SANDBOX_PAGE,
     STAGES_PAGE,
-    PHYSICS_PAGE,
+    MATTER_PAGE,
+    "docs/explanation/architecture-overview.md",
+    "docs/tutorials/getting-started.md",
     AGENT_PAGE,
     "docs/how-to/profile-world-step-speed.md",
     "docs/how-to/run-tests-and-checks.md",
@@ -68,10 +68,7 @@ def _tracked_py() -> frozenset[str]:
 
 
 def _files_for(ref: str) -> list[Path]:
-    """Resolve a path in the installed physics package or a tracked path in this repository."""
-    if ref.startswith("matter_physics/"):
-        path = PHYSICS / ref.removeprefix("matter_physics/")
-        return [path] if path.is_file() else []
+    """Resolve a Python file path relative to the package or repository."""
     return [ROOT / p for p in sorted(_tracked_py()) if p == ref or p.endswith("/" + ref)]
 
 
@@ -93,7 +90,7 @@ def _top_names(path: Path) -> frozenset[str]:
 def _class_members() -> dict[str, frozenset[str]]:
     """Return the member names of every top-level class in the package, keyed by class name."""
     members: dict[str, set[str]] = {}
-    for path in (*PACKAGE.rglob("*.py"), *PHYSICS.rglob("*.py")):
+    for path in PACKAGE.rglob("*.py"):
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             if isinstance(node, ast.ClassDef):
                 found = members.setdefault(node.name, set())
@@ -135,7 +132,11 @@ def _ast_flags(path: Path) -> frozenset[str]:
     flags = set()
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "add_argument":
-            flags.update(a.value for a in node.args if isinstance(a, ast.Constant) and str(a.value).startswith("--"))
+            flags.update(
+                a.value
+                for a in node.args
+                if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("--")
+            )
     return frozenset(flags)
 
 
@@ -175,6 +176,7 @@ def _target_flags(target: str) -> frozenset[str] | None:
         if "parse_args" not in _top_names(path):
             return _ast_flags(path)
         spec = importlib.util.spec_from_file_location(f"_doc_refs_{path.stem}", path)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         # Python puts a script's own folder first on the path, so it can import the files beside it.
         with mock.patch.object(sys, "path", [str(path.parent), *sys.path]):
@@ -184,6 +186,7 @@ def _target_flags(target: str) -> frozenset[str] | None:
             module = importlib.import_module(target)
         except ImportError:
             return None
+        assert module.__file__ is not None
         path = Path(module.__file__)
     if callable(getattr(module, "parse_args", None)):
         return _parser_flags(module.parse_args)
@@ -288,6 +291,7 @@ def _registry_presets() -> tuple[str, ...]:
     """Return `PRESET_NAMES` from the sandbox preset module, read without importing it."""
     for node in ast.parse(PRESETS_FILE.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "PRESET_NAMES":
+            assert node.value is not None
             return ast.literal_eval(node.value)
     raise AssertionError("PRESET_NAMES not found in viewer/sandbox/presets.py")
 

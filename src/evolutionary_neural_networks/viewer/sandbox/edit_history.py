@@ -3,11 +3,11 @@
 from collections import deque
 from dataclasses import dataclass, field
 
-import jax.numpy as jnp
-import numpy as np
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.fluids.flow import refresh_flow
+import torch
+
+from evolutionary_neural_networks.matter.cells import Cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.flow import refresh_flow
 
 _FIELDS = ("material", "temp", "charge", "burn", "age", "dig_progress")
 
@@ -16,38 +16,38 @@ _FIELDS = ("material", "temp", "charge", "burn", "age", "dig_progress")
 class _Patch:
     """The cells that one edit changed, with their values before and after it."""
 
-    index: tuple[np.ndarray, ...]
-    before: dict[str, np.ndarray]
-    after: dict[str, np.ndarray]
+    index: tuple[torch.Tensor, ...]
+    before: dict[str, torch.Tensor]
+    after: dict[str, torch.Tensor]
 
     @classmethod
     def between(cls, before: Cells, after: Cells) -> "_Patch":
         pairs = {
-            name: (np.asarray(getattr(before, name)), np.asarray(getattr(after, name)))
+            name: (getattr(before, name), getattr(after, name))
             for name in _FIELDS
             if getattr(before, name) is not getattr(after, name)  # An edit shares the fields that it does not touch.
         }
         if "material" in pairs and before.moisture is not None:
             # An edit leaves the moisture, but the next tick fits it to the new material and so can remove it.
-            pairs["moisture"] = (np.asarray(before.moisture), np.asarray(after.moisture))
-        changed = np.zeros(before.material.shape, dtype=bool)
+            pairs["moisture"] = (before.moisture, after.moisture)
+        changed = torch.zeros_like(before.material, dtype=torch.bool)
         for old, new in pairs.values():
             changed |= old != new
-        index = np.nonzero(changed)
+        index = changed.nonzero(as_tuple=True)
         return cls(
             index,
             {name: old[index] for name, (old, _) in pairs.items()},
             {name: new[index] for name, (_, new) in pairs.items()},
         )
 
-    def write(self, cells: Cells, values: dict[str, np.ndarray], chem: Chemistry) -> Cells:
+    def write(self, cells: Cells, values: dict[str, torch.Tensor], chem: Chemistry) -> Cells:
         arrays = {}
         for name, value in values.items():
-            array = np.array(getattr(cells, name))
+            array = getattr(cells, name).clone()
             if name == "moisture":  # A cell that keeps its material also keeps what the ticks did to its moisture.
-                value = np.where(self.before["material"] != self.after["material"], value, array[self.index])
+                value = torch.where(self.before["material"] != self.after["material"], value, array[self.index])
             array[self.index] = value
-            arrays[name] = jnp.asarray(array)
+            arrays[name] = array
         result = cells.replace(**arrays)
         return refresh_flow(result, chem, (result.material != cells.material) | (result.temp != cells.temp))
 

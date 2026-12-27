@@ -10,52 +10,40 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
-stale_after: "2027-06-12"
+  at: "2026-12-27T00:00:00Z"
+stale_after: "2027-06-27"
 ---
 
 # How to profile world step speed
 
-JAX runs each compiled call on the device.
-Python returns from the call before the device finishes.
-A single timed call then measures host dispatch time.
-The host dispatch time misleads as a step speed.
-Time many steps inside one compiled loop instead.
-Read [How to run matter evolution stages](run-matter-evolution-stages.md) for Gate 5.
+Use the [installed environment](../../README.md#set-up) and start each command from the repository root.
+Keep the grid, agent count, physics ticks, and device fixed when you compare two runs.
+CUDA calls can return before the GPU finishes.
+For a custom timer, call `torch.cuda.synchronize()` before you start the timer and before you stop it.
 
-## Why in-loop timing matters
+## Time one fixed workload
 
-`matter.world.run_steps` runs many steps in one compiled call.
-A traced step count runs as a `jax.lax.fori_loop`.
-The loop runs each step on the device.
-One host call then covers each step in the loop.
-The elapsed host time covers device execution too.
-Standalone call timing misses the device execution time.
+Use the native benchmark to repeat the same inputs.
 
-`jax.block_until_ready` waits for device completion.
-Gate 5 calls `jax.block_until_ready` after each timed generation.
-The bench script times each `step_once` call after warmup.
-Warmup pays the compile cost before timing starts.
+```bash
+.venv/bin/python experiments/benchmarks/sim_physics.py --device cpu --scope physics --steps 20 --reps 5 \
+  --out experiments/results/sim/physics.json
+```
 
-## Prerequisites
-
-- Set up the venv as the `README.md` file shows.
-- Start each command from the repository root.
-- Set `PYTHONPATH=src` for each `scripts/` command.
-- Keep `JAX_PLATFORMS=cpu` for CPU timings.
-- Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
+Pass `--scope generation` for a complete generation, or `--device cuda` for a GPU.
+Use `--profile DIR` to save the trace as `native.trace.json` in that folder.
+To time successive generations, use [Gate 5](#time-evolution-generations-with-gate-5).
 
 ## Time sandbox steps
 
-1. Run the sandbox bench with test values:
+1. Time five steps after one warmup step.
 
    ```bash
-   PYTHONPATH=src JAX_PLATFORMS=cpu .venv/bin/python scripts/bench_sandbox.py --steps 5 --warmup-steps 1
+   .venv/bin/python scripts/bench_sandbox.py --steps 5 --warmup-steps 1
    ```
 
 2. Read the `step_once` median, p95, and max lines.
-3. Read the compile count delta line.
-4. Raise `--steps` for a steadier timing sample.
+3. Raise `--steps` for a steadier timing sample.
 
 The bench defaults suit a quick CPU check.
 The default grid is `8 8 8` with 0 agents.
@@ -71,7 +59,7 @@ Pass `--physics-ticks N` to change physics ticks per step.
 Pass `--preset NAME` to start from a named preset.
 
 ```bash
-PYTHONPATH=src .venv/bin/python scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50
+.venv/bin/python scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50
 ```
 
 ## Break down edit and control latency
@@ -88,50 +76,37 @@ Port 8080 is the viewer default port. Use port 0 or at least 8090 to avoid colli
 The bench rejects port 8080 at start.
 
 ```bash
-PYTHONPATH=src JAX_PLATFORMS=cpu .venv/bin/python scripts/bench_sandbox.py --breakdown
+.venv/bin/python scripts/bench_sandbox.py --breakdown
 ```
 
 ## Time evolution generations with Gate 5
 
-1. Run the Gate 5 smoke check:
+1. Run the Gate 5 smoke check.
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python experiments/gates/gate5_speed.py --smoke --no-write
+   .venv/bin/python experiments/gates/gate5_speed.py --smoke --no-write
    ```
 
 2. Read `mean_eval_s` and `mean_gen_s` in the report.
 3. Read `world_steps_per_sec` for throughput.
 4. Read `projected_minutes` against `--bar-minutes`.
 
-Gate 5 runs one warmup generation first.
-The warmup generation pays each compile cost.
-Each timed generation then measures eval plus selection.
-The report separates compile time from steady-state time.
-Read `compile_eval_s` and `compile_evolve_s` for compile costs.
-Read `mean_eval_s` and `mean_evolve_s` for steady-state costs.
+Gate 5 runs one warmup generation before it starts timing.
+Each timed generation includes grouping, rollouts, fitness calculation, selection, and mutation.
+Read `mean_eval_s` and `mean_evolve_s` to compare evaluation and evolution.
+The projection uses mean generation time. The throughput uses the median.
 
-The full check defaults to pop 64.
-The full check defaults to 3 timed generations.
+The full check uses 64 genomes and 3 timed generations by default.
 The projection target defaults to `--target-gens 600`.
 The bar defaults to `--bar-minutes 20.0`.
 Pass `--out FILE` to choose the JSON report path.
 
-## Read warmup correctly
+See [the stage guide](run-matter-evolution-stages.md#run-gate-5-and-the-matter-gates) for the original gate workload.
 
-Warmup runs before each timing sample.
-Warmup triggers each compile on the chosen shapes.
-Timed steps then measure execution without compile stalls.
-Report warmup counts with each timing result.
-Report grid, agents, physics ticks, and preset too.
-Compare timings only on the same shapes and device.
+## Compare rollout implementations
 
-Record each result and device in the project results log.
-
-## Bench scripts
-
-`scripts/bench_step_speed.py` adds exact step timing.
-`scripts/bench_sandbox.py` times the sandbox simulation.
-Gate 5 times full evolution generations.
+Use `scripts/bench_step_speed.py` to compare `run_steps` with an explicit loop over `step_world`.
+Report the device, dimensions, warmup count, and sample count with the result.
 
 ## Troubleshooting
 

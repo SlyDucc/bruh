@@ -37,7 +37,7 @@ The number after ± is the standard error over the worlds.
 | Scripted agent | `ecosystem` | `sinkholes` |
 | :--- | ---: | ---: |
 | `RandomAgent` | 11.6 ± 3.3 | 16.4 ± 3.9 |
-| `BlindForager`, jumps and bites at the floor | 55.8 ± 9.9 | 28.2 ± 5.7 |
+| `BlindForager`, jumps and bites at the floor | 56.1 ± 10.1 | 28.2 ± 5.7 |
 | `BlindForager(patrol=True)`, long lines with timed turns | 28.4 ± 7.1 | 65.3 ± 10.0 |
 | `CarefulForager`, sees food and gaps | 42.8 ± 8.9 | 207.5 ± 12.8 |
 

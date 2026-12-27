@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config
-from matter_physics.chemistry import Chemistry
+
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 from .biomes import BIOMES
-from .canvas import Canvas
 
 __all__ = [
     "MIN_REGION_SIDE",
@@ -83,13 +82,11 @@ def build_patchwork_cells(
     across a region border, so a border can be a ledge that a body must climb, dig, or build past.
     Soil moisture and plant ages come with each region.
     """
-    canvas = Canvas.blank(grid, chem)
-    pasted = {"material": canvas.material, "burn": canvas.burn}
-    pasted.update({name: np.array(getattr(canvas.base, name)) for name in ("moisture", "age")})
+    world = initial_cells(grid, chem)
     for region in patchwork_plan(grid, seed, biomes, side):
         (x0, x1), (z0, z1) = region.span_x, region.span_z
         sub = Config(x1 - x0 + 2, grid.size_y, z1 - z0 + 2, grid.cell_size_m, grid.tick_s)
         cells = BIOMES[region.biome](sub, chem, region.seed)
-        for name, field in pasted.items():
-            field[x0:x1, :, z0:z1] = np.asarray(getattr(cells, name))[1:-1, :, 1:-1]
-    return canvas.cells().replace(moisture=jnp.asarray(pasted["moisture"]), age=jnp.asarray(pasted["age"]))
+        for name in ("material", "temp", "burn", "moisture", "age"):
+            getattr(world, name)[x0:x1, :, z0:z1] = getattr(cells, name)[1:-1, :, 1:-1]
+    return world

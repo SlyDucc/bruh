@@ -10,8 +10,8 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
-stale_after: "2027-06-12"
+  at: "2026-12-27T00:00:00Z"
+stale_after: "2027-06-27"
 ---
 
 # Agent loop and learning
@@ -21,11 +21,13 @@ It also separates learning within a life from evolution across generations.
 Within-life learning changes weights and carries.
 When lifetime growth is on, it also changes active synapses.
 Evolution changes genomes.
-The project aims to evolve agents that learn during their lives, not only agents with effective inherited behavior.
-[ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires in-life plasticity and a learning-off control at each stage.
+
+The project aims to evolve agents that learn during their lives.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) describes plasticity and the learning control.
+Stage 1 runs with plasticity and skips the control by default.
 
 ```text
-sense_all -> BrainObs -> GrowingBrain -> logits -> apply_actions
+sense_all -> BrainObs -> GrowingBrain -> logits -> commands -> Sim
     -> physics ticks -> burial and body effects -> reward_delta
     -> next step BrainObs
 ```
@@ -34,7 +36,7 @@ sense_all -> BrainObs -> GrowingBrain -> logits -> apply_actions
 
 One step runs in `matter/world/step.py:step_world`.
 Senses read cells and bodies first.
-One brain applies per body under `jax.vmap`.
+The world applies one brain per body with `torch.vmap`.
 Dead bodies emit zero logits.
 
 Dead carries stay frozen.
@@ -44,7 +46,7 @@ Physics ticks then run on the acted cells.
 Default steps run 4 physics ticks.
 Burial resolution runs after physics.
 Body effects run last.
-Effects store `reward_delta` for the next step.
+The world computes `reward_delta` for the next step from the changes in body state.
 The `born` flag reads false in this layer.
 
 This layer creates no bodies.
@@ -110,7 +112,7 @@ Carried values read zero for an empty slot.
 
 ## Actions: thirteen logits
 
-`apply_actions` in `matter/agents/actions.py` reads 13 logits per body.
+The adapter in `matter/world/brain_io.py` decodes 13 logits per body by default.
 Vocal configs read one extra logit per extra channel.
 Logit 0 turns the body.
 Logits 1 and 2 move forward, back, side, or back-side.
@@ -126,17 +128,17 @@ Logits 7 to 12 choose one interact action.
 Choices run none, eat, pick up, place, dig, and push.
 
 Argmax picks the choice.
-Ties keep `none`.
+A tie goes to the first maximum. Equal scores for all six choices give `none`.
 
 An earlier body in drawn order wins contested cells.
 Two bodies cannot enter one cell.
 Two bodies cannot take one cell payload.
 Interact actions target one aim step from the body.
-Eat needs a nonempty target with hardness at most 15.
+Eat accepts an edible target with hardness at most 15 or an edible held item when the target is empty.
 Eat gains catalog energy and loses catalog toxicity.
 
 Pickup needs carryable matter and one free slot.
-Pickup stores material, temp, age, and burn.
+Pickup stores material, temperature, age, burn, and moisture.
 Place writes the top carried item into an empty target.
 Dig needs hardness at most 60.
 Push needs mass at most 30 and an empty destination.
@@ -146,13 +148,15 @@ Default life cost measures 0.25 energy.
 Move costs 0.35 only on an actual cell change.
 
 A turn costs 0.05, and each eat choice costs 0.1.
+
 A full dig costs the `dig_energy` of the material, spread over its `dig_steps`.
 Most materials cost 0.5, and wood costs 15.
 Push costs 0.5 on success.
 Pickup and place charge no action cost.
 Signal costs 0.1 times absolute logit value.
 
-Costs come from `BodyConfig` in `matter/agents/bodies.py`.
+`BodyConfig` in `matter/fields.py` sets the body costs.
+The [material tables](../reference/matter-materials.md) give the cost per dig action.
 
 ## The growing brain in matter mode
 
@@ -352,6 +356,7 @@ Each stage opens after physics gates pass.
 
 Stage 1 runs a fixed-weight knockout control only when you ask for it.
 The Stage 2 lifetime task has none, and the other stages always run one.
+
 `learning_off` freezes plasticity and decay.
 It also stops growth, pruning, retina, and predictive coding.
 It zeroes STDP and all hormone emission and receptors.

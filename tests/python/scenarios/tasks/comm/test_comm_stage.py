@@ -26,7 +26,7 @@ Pinned API:
   `scenarios/tasks/comm.py`, plus constants `EVAL_SEED_BASE = 50000`,
   `VAL_SEED_BASE = 51000`, and `TRAIN_SEED_MOD = 10000`.
 - `make_comm_rollout(chem, brain_scout, brain_listener, cfg,`
-  `steps_per_trial=60, trials=6)` returns a jitted
+  `steps_per_trial=60, trials=6)` returns a batched
   `run(states, scout_genomes, listener_genomes, west_masks,`
   `east_masks, food_sides, rng_keys)` (multi-trial life). Genomes
   carry a leading worlds axis per role. Trial 0 uses the passed
@@ -43,34 +43,32 @@ Pinned API:
   are the final-trial flags.
 """
 
-import jax
-import jax.numpy as jnp
-import ml_dtypes
 import numpy as np
 import pytest
+import torch
 from _comm_helpers import (
     NEAR_AHEAD,
-    _apply_jit,
+    _apply,
     _fresh_genome,
-    _init_world_jit,
     _logits,
     _make_chem,
     _make_chem_c,
     _matter_obs,
     _mid,
-    _sense_jit,
     _StubBrain,
 )
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS, n_actions_for
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.agents.senses import SCALAR_INPUTS, scalar_inputs_for
+from evolutionary_neural_networks.matter.agents.senses import SCALAR_INPUTS, scalar_inputs_for, sense_all
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.tensors import updated
 
 
 @pytest.fixture(scope="module")
@@ -84,17 +82,16 @@ def chem_c(chem: Chemistry) -> Chemistry:
 
 
 def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
-    """Build a `size` cube world through the cached jitted `init_world` with chosen bodies."""
+    """Build a `size` cube world with chosen bodies."""
     cells = initial_cells(Config(size, size, size), chem)
-    material = np.array(cells.material)
+    material = cells.material.clone()
     for coord, name in (placements or {}).items():
         material[coord] = _mid(chem, name)
-    temp = np.asarray(chem.start_temp)[material].astype(ml_dtypes.bfloat16)
-    cells = cells.replace(material=jnp.asarray(material, jnp.uint8), temp=jnp.asarray(temp))
+    cells = cells.replace(material=material, temp=chem.start_temp[material.long()].bfloat16())
     wcfg = WorldConfig(grid=Config(size, size, size), body=cfg_body, max_agents=len(spawns), physics_ticks=1)
     brain = _StubBrain()
-    state = _init_world_jit(chem, wcfg, brain)(cells, jnp.asarray(spawns, dtype=jnp.int32), jax.random.PRNGKey(0))
-    bodies = state.bodies.replace(facing=jnp.asarray(facing, dtype=jnp.int32))
+    state = init_world(wcfg, chem, brain, rng.key(0), torch.tensor(spawns, dtype=torch.int32), cells)
+    bodies = state.bodies.replace(facing=torch.as_tensor(facing, dtype=torch.int32))
     return wcfg, cells, bodies
 
 
@@ -129,9 +126,9 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
     assert n_actions_for(BodyConfig(signal_channels=2)) == 14
     placements = {(2, 1, 2): "rock", (5, 1, 5): "rock", (3, 2, 2): "fruit"}
     _wcfg, cells, bodies = _small_world(chem, cfg, placements, [(2, 2, 2), (5, 2, 5)], facing=[0, 1])
-    assert bodies.signal.shape == (2, 1) and bodies.signal.dtype == jnp.float32
-    assert bool(jnp.all(bodies.signal == 0.0))
-    spatial, scalar, aim = _sense_jit(chem, cfg)(cells, bodies)
+    assert bodies.signal.shape == (2, 1) and bodies.signal.dtype == torch.float32
+    assert bool(torch.all(bodies.signal == 0.0))
+    spatial, scalar, aim = sense_all(cells, bodies, chem, cfg)
     assert spatial.shape == (2, 54, 10) and scalar.shape == (2, 16) and aim.shape == (2, 10)
     for row, facing in enumerate((0, 1)):
         want = np.zeros(16, dtype=np.float32)
@@ -145,15 +142,15 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
     fruit_rgb = np.asarray(chem.color[fruit], dtype=np.float32) / 255.0
     np.testing.assert_allclose(np.asarray(spatial[0, NEAR_AHEAD, 0:3]), fruit_rgb, atol=1e-6)
     logits = _logits([{6: 1.0}, {6: 0.1}], width=13)
-    cells2, bodies2, expected = _apply_jit(chem, cfg)(cells, bodies, logits, jax.random.PRNGKey(1))
+    cells2, bodies2, expected = _apply(cells, bodies, logits, rng.key(1), chem=chem, cfg=cfg)
     assert float(cells2.sound[1, 1, 1]) == pytest.approx(cfg.signal_amp, abs=0.01)
     assert float(cells2.sound[2, 1, 2]) == 0.0
     assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost)
     assert float(expected[1]) == pytest.approx(cfg.life_cost)
-    assert bool(jnp.all(bodies2.signal == 0.0))
+    assert bool(torch.all(bodies2.signal == 0.0))
     np.testing.assert_allclose(np.asarray(bodies2.energy), 100.0 - np.asarray(expected), atol=1e-4)
     muted = BodyConfig(allow_signal=False)
-    cells3, bodies3, expected3 = _apply_jit(chem, muted)(cells, bodies, logits, jax.random.PRNGKey(1))
+    cells3, bodies3, expected3 = _apply(cells, bodies, logits, rng.key(1), chem=chem, cfg=muted)
     assert float(cells3.sound[1, 1, 1]) == 0.0
     assert float(expected3[0]) == pytest.approx(cfg.life_cost)
     assert float(bodies3.signal[0, 0]) == 0.0
@@ -167,21 +164,21 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry)
     """
     cfg = BodyConfig(signal_channels=2)
     cells, bodies = _pair_world(chem, cfg, size=6)
-    assert bodies.signal.shape == (2, 2) and bool(jnp.all(bodies.signal == 0.0))
+    assert bodies.signal.shape == (2, 2) and bool(torch.all(bodies.signal == 0.0))
     move_only = _logits([{1: 0.9}, {}], width=14)
-    cells1, bodies1, _exp1 = _apply_jit(chem, cfg)(cells, bodies, move_only, jax.random.PRNGKey(2))
+    cells1, bodies1, _exp1 = _apply(cells, bodies, move_only, rng.key(2), chem=chem, cfg=cfg)
     assert float(cells1.sound.max()) > 0.2
-    assert bool(jnp.all(bodies1.signal == 0.0))
-    _sp, scalar1, _aim1 = _sense_jit(chem, cfg)(cells1, bodies1)
+    assert bool(torch.all(bodies1.signal == 0.0))
+    _sp, scalar1, _aim1 = sense_all(cells1, bodies1, chem, cfg)
     assert scalar1.shape == (2, 20)
     np.testing.assert_allclose(np.asarray(scalar1[:, 16:20]), 0.0, atol=1e-6)
     vocal = _logits([{6: 0.9, 13: -0.5}, {}], width=14)
-    cells2, bodies2, expected2 = _apply_jit(chem, cfg)(cells, bodies, vocal, jax.random.PRNGKey(2))
+    cells2, bodies2, expected2 = _apply(cells, bodies, vocal, rng.key(2), chem=chem, cfg=cfg)
     np.testing.assert_allclose(np.asarray(bodies2.signal[0]), [0.9, -0.5], atol=1e-6)
     np.testing.assert_allclose(np.asarray(bodies2.signal[1]), [0.0, 0.0], atol=1e-6)
     assert float(expected2[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost * 1.4)
     assert float(cells2.sound[2, 1, 2]) == 0.0
-    _sp2, scalar2, _aim2 = _sense_jit(chem, cfg)(cells2, bodies2)
+    _sp2, scalar2, _aim2 = sense_all(cells2, bodies2, chem, cfg)
     att = 1.0 / (1.0 + float(np.sqrt(2.0)) / cfg.hearing_radius)
     want_heard = np.tanh(att * np.asarray([0.9, -0.5], dtype=np.float32))
     np.testing.assert_allclose(np.asarray(scalar2[1, 16:18]), want_heard, atol=2e-3)
@@ -202,29 +199,29 @@ def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
     loud = _logits([{6: 0.9, 13: -0.5}, {}], width=14)
     mute_cfg = BodyConfig(signal_channels=2, allow_signal=False)
     cells, bodies = _pair_world(chem, mute_cfg, size=6)
-    cells_m, bodies_m, expected_m = _apply_jit(chem, mute_cfg)(cells, bodies, loud, jax.random.PRNGKey(3))
+    cells_m, bodies_m, expected_m = _apply(cells, bodies, loud, rng.key(3), chem=chem, cfg=mute_cfg)
     np.testing.assert_allclose(np.asarray(bodies_m.signal), 0.0, atol=1e-6)
     assert float(expected_m[0]) == pytest.approx(mute_cfg.life_cost)
     assert float(cells_m.sound.max()) == 0.0
-    _sp_m, scalar_m, _aim_m = _sense_jit(chem, mute_cfg)(cells_m, bodies_m)
+    _sp_m, scalar_m, _aim_m = sense_all(cells_m, bodies_m, chem, mute_cfg)
     np.testing.assert_allclose(np.asarray(scalar_m[:, 16:20]), 0.0, atol=1e-6)
     deaf_cfg = BodyConfig(signal_channels=2, allow_hear=False)
     cells_d, bodies_d = _pair_world(chem, deaf_cfg, size=6)
-    _cells_d2, bodies_d2, expected_d = _apply_jit(chem, deaf_cfg)(cells_d, bodies_d, loud, jax.random.PRNGKey(3))
+    _cells_d2, bodies_d2, expected_d = _apply(cells_d, bodies_d, loud, rng.key(3), chem=chem, cfg=deaf_cfg)
     np.testing.assert_allclose(np.asarray(bodies_d2.signal[0]), [0.9, -0.5], atol=1e-6)
     assert float(expected_d[0]) == pytest.approx(deaf_cfg.life_cost + deaf_cfg.signal_cost * 1.4)
-    _sp_d, scalar_d, _aim_d = _sense_jit(chem, deaf_cfg)(cells_d, bodies_d2)
+    _sp_d, scalar_d, _aim_d = sense_all(cells_d, bodies_d2, chem, deaf_cfg)
     np.testing.assert_allclose(np.asarray(scalar_d[:, 16:20]), 0.0, atol=1e-6)
     cfg = BodyConfig(signal_channels=2)
     cells_b, bodies_b = _pair_world(chem, cfg, size=6)
     quiet = _logits([{6: 0.19, 13: -0.19}, {}], width=14)
-    _cells_b2, bodies_b2, expected_b = _apply_jit(chem, cfg)(cells_b, bodies_b, quiet, jax.random.PRNGKey(3))
+    _cells_b2, bodies_b2, expected_b = _apply(cells_b, bodies_b, quiet, rng.key(3), chem=chem, cfg=cfg)
     np.testing.assert_allclose(np.asarray(bodies_b2.signal[0]), [0.0, 0.0], atol=1e-6)
     assert float(expected_b[0]) == pytest.approx(cfg.life_cost)
-    _sp_b, scalar_b, _aim_b = _sense_jit(chem, cfg)(cells_b, bodies_b2)
+    _sp_b, scalar_b, _aim_b = sense_all(cells_b, bodies_b2, chem, cfg)
     np.testing.assert_allclose(np.asarray(scalar_b[1, 16:20]), 0.0, atol=1e-6)
     mixed = _logits([{6: 0.9, 13: 0.1}, {}], width=14)
-    _cells_b3, bodies_b3, expected_b3 = _apply_jit(chem, cfg)(cells_b, bodies_b, mixed, jax.random.PRNGKey(3))
+    _cells_b3, bodies_b3, expected_b3 = _apply(cells_b, bodies_b, mixed, rng.key(3), chem=chem, cfg=cfg)
     np.testing.assert_allclose(np.asarray(bodies_b3.signal[0]), [0.9, 0.0], atol=1e-6)
     assert float(expected_b3[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost * 0.9)
 
@@ -232,8 +229,8 @@ def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
 def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
     """Fast sibling of the slow output-preservation test: structure, errors, one apply.
 
-    Pins the upgraded `node_mask` shape and values and the shrink and `h_max` errors. One jitted comparison (old
-    apply, new apply, driven apply in one graph): with the four new scalar inputs zeroed the first 13 logits match the
+    Pins the upgraded `node_mask` shape and values and the shrink and `h_max` errors.
+    With the four new scalar inputs zeroed the first 13 logits match the
     old genome, and driving the new inputs leaves every output unchanged.
     """
     del chem
@@ -241,22 +238,21 @@ def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
     new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
     old_brain, genome = _fresh_genome(old_cfg, seed=0)
     new_brain = GrowingBrain(new_cfg)
-    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
+    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, rng.key(7))
     h_max = old_cfg.hidden_max
     assert np.asarray(upgraded["node_mask"]).shape == (h_max + 14,)
-    assert bool(jnp.all(np.asarray(upgraded["node_mask"])[h_max:] > 0.5))
+    assert bool(torch.all(upgraded["node_mask"][h_max:] > 0.5))
     obs_old = _matter_obs(16, seed=21)
-    obs_new = _matter_obs(20, seed=22).replace(scalar=jnp.concatenate([obs_old.scalar, jnp.zeros((4,))]))
+    obs_new = _matter_obs(20, seed=22).replace(scalar=torch.cat([obs_old.scalar, torch.zeros((4,))]))
     obs_new = obs_new.replace(spatial=obs_old.spatial)
-    carry_key = jax.random.PRNGKey(11)
+    carry_key = rng.key(11)
     carry_old = old_brain.initialize_carry(carry_key, None)
     carry_new = new_brain.initialize_carry(carry_key, None)
 
-    @jax.jit
     def compare(g_old, c_old, o_old, g_new, c_new, o_new):
         act_old, _co = old_brain.apply(g_old, c_old, o_old)
         act_new, _cn = new_brain.apply(g_new, c_new, o_new)
-        driven = o_new.replace(scalar=o_new.scalar.at[16:20].set(jnp.asarray([1.0, -1.0, 0.5, -0.5])))
+        driven = o_new.replace(scalar=updated(o_new.scalar, slice(16, 20), torch.as_tensor([1.0, -1.0, 0.5, -0.5])))
         act_driven, _cd = new_brain.apply(g_new, c_new, driven)
         return act_old.logits, act_new.logits, act_driven.logits
 
@@ -264,10 +260,10 @@ def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
     np.testing.assert_allclose(np.asarray(logits_new[:13]), np.asarray(logits_old), atol=1e-5)
     np.testing.assert_allclose(np.asarray(logits_driven), np.asarray(logits_new), atol=1e-5)
     with pytest.raises(ValueError):
-        upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
+        upgrade_genome_io(upgraded, new_cfg, old_cfg, rng.key(7))
     bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=2, GROW_INIT_CONNS=6)
     with pytest.raises(ValueError, match="h_max shrinks"):
-        upgrade_genome_io(genome, old_cfg, bad_cfg, jax.random.PRNGKey(7))
+        upgrade_genome_io(genome, old_cfg, bad_cfg, rng.key(7))
 
 
 @pytest.mark.slow
@@ -285,22 +281,22 @@ def test_upgrade_genome_io_preserves_existing_outputs(chem: Chemistry) -> None:
     new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
     old_brain, genome = _fresh_genome(old_cfg, seed=0)
     new_brain = GrowingBrain(new_cfg)
-    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
+    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, rng.key(7))
     h_max = old_cfg.hidden_max
     assert np.asarray(upgraded["node_mask"]).shape == (h_max + 14,)
-    assert bool(jnp.all(np.asarray(upgraded["node_mask"])[h_max:] > 0.5))
+    assert bool(torch.all(upgraded["node_mask"][h_max:] > 0.5))
     obs_old = _matter_obs(16, seed=21)
-    act_old, _carry_old = old_brain.apply(genome, old_brain.initialize_carry(jax.random.PRNGKey(11), None), obs_old)
-    obs_new = _matter_obs(20, seed=22).replace(scalar=jnp.concatenate([obs_old.scalar, jnp.zeros((4,))]))
+    act_old, _carry_old = old_brain.apply(genome, old_brain.initialize_carry(rng.key(11), None), obs_old)
+    obs_new = _matter_obs(20, seed=22).replace(scalar=torch.cat([obs_old.scalar, torch.zeros((4,))]))
     obs_new = obs_new.replace(spatial=obs_old.spatial)
-    act_new, _carry_new = new_brain.apply(upgraded, new_brain.initialize_carry(jax.random.PRNGKey(11), None), obs_new)
+    act_new, _carry_new = new_brain.apply(upgraded, new_brain.initialize_carry(rng.key(11), None), obs_new)
     assert act_new.logits.shape == (14,)
     np.testing.assert_allclose(np.asarray(act_new.logits[:13]), np.asarray(act_old.logits), atol=1e-5)
-    driven = obs_new.replace(scalar=obs_new.scalar.at[16:20].set(jnp.asarray([1.0, -1.0, 0.5, -0.5])))
-    act_driven, _carry_d = new_brain.apply(upgraded, new_brain.initialize_carry(jax.random.PRNGKey(11), None), driven)
+    driven = obs_new.replace(scalar=updated(obs_new.scalar, slice(16, 20), torch.as_tensor([1.0, -1.0, 0.5, -0.5])))
+    act_driven, _carry_d = new_brain.apply(upgraded, new_brain.initialize_carry(rng.key(11), None), driven)
     np.testing.assert_allclose(np.asarray(act_driven.logits), np.asarray(act_new.logits), atol=1e-5)
     with pytest.raises(ValueError):
-        upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
+        upgrade_genome_io(upgraded, new_cfg, old_cfg, rng.key(7))
     bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=2, GROW_INIT_CONNS=6)
     with pytest.raises(ValueError, match="h_max shrinks"):
-        upgrade_genome_io(genome, old_cfg, bad_cfg, jax.random.PRNGKey(7))
+        upgrade_genome_io(genome, old_cfg, bad_cfg, rng.key(7))

@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
@@ -38,9 +37,10 @@ from evolutionary_neural_networks.scenarios.tasks.stage2 import (
     make_stage2_rollout,
     stage2_chems,
 )
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
 EVAL_SEED_BASE, TRAIN_SEED_MOD = 20_000, 10_000
-MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
+MAX_WORLDS = 256
 
 
 def checkpoint_key(eval_post_plastic: float) -> tuple[float]:
@@ -66,22 +66,24 @@ class Stage2Evaluator:
         return self._rollouts[id(brain)]
 
     def _seed_worlds(self, schedules, brain, groups: int):
-        """Build stacked states for all seeds under one traced-spawn jit."""
+        """Build the initial states and schedules in seed-major order."""
         cells_list, spawns, keys = [], [], []
         for seed, key, _p, _s in schedules:
             cells, spawn = build_stage2_cells(self._cfg.grid, self._chem_a, int(seed), int(self._cfg.max_agents))
             cells_list.append(cells)
             spawns.append(spawn)
             keys.append(key)
-        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
-        spawn_batch = jnp.asarray(np.stack(spawns), jnp.int32)
-        states = build_batched_states(self._cfg, self._chem_a, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
-        pol = jnp.repeat(jnp.asarray([s[2] for s in schedules], jnp.int32), groups)
-        shifts = jnp.repeat(jnp.asarray([s[3] for s in schedules], jnp.int32), groups)
+        cells_batch = tree_stack(cells_list)
+        spawn_batch = torch.as_tensor(np.stack(spawns))
+        states = build_batched_states(
+            self._cfg, self._chem_a, brain, cells_batch, spawn_batch, torch.stack(keys), groups
+        )
+        pol = torch.tensor([s[2] for s in schedules], dtype=torch.int32).repeat_interleave(groups)
+        shifts = torch.tensor([s[3] for s in schedules], dtype=torch.int32).repeat_interleave(groups)
         return states, pol, shifts
 
     def episode_grouped(self, brain, grouped_genomes, schedules):
-        groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
+        groups = int(tree_leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
         states, pol, shifts = self._seed_worlds(schedules, brain, groups)
         inputs = (states, repeat_seeds(grouped_genomes, seeds), pol, shifts)
@@ -90,7 +92,7 @@ class Stage2Evaluator:
 
     @staticmethod
     def _means(out) -> tuple[float, ...]:
-        return tuple(float(np.asarray(x).mean()) for x in out)
+        return tuple(float(as_numpy(x).mean()) for x in out)
 
     def episode_worlds(self, brain, world_genomes, schedules):
         states, pol, shifts = self._seed_worlds(schedules, brain, 1)
@@ -106,12 +108,12 @@ class Stage2Evaluator:
 def _baselines(evaluator: Stage2Evaluator, agents: int, eval_seeds: int, eval_schedules):
     """Return `(random_pre, random_post, baselines)` on the eval schedules."""
     random_pre, random_post, _ra = evaluator.episode_worlds(
-        RandomAgent(), jnp.zeros((eval_seeds, agents), jnp.float32), eval_schedules
+        RandomAgent(), torch.zeros((eval_seeds, agents)), eval_schedules
     )
     baselines = {}
     for name, agent in (("fixed", FixedForager()), ("adaptive", AdaptiveForager())):
         params = batched_params(agent.default_params(), agents)
-        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (eval_seeds,) + x.shape), params)
+        genomes = tree_map(lambda x: x.expand(eval_seeds, *x.shape), params)
         pre, post, _alive = evaluator.episode_worlds(agent, genomes, eval_schedules)
         baselines[f"{name}_pre_food"] = pre
         baselines[f"{name}_post_food"] = post

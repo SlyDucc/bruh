@@ -4,13 +4,12 @@ import random
 import statistics
 import time
 
-import jax
 import pytest
+import torch
 from _sandbox_perf_helpers import (
     LARGE,
     MIXED_KINDS,
     _assert_status_contract,
-    _compile_count,
     _get_json,
     _make_sim,
     _p95_ms,
@@ -22,7 +21,38 @@ from _sandbox_perf_helpers import (
     _wait_until,
 )
 
+from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.matter.agents import BodyConfig
+from evolutionary_neural_networks.matter.native import cuda_available
 from evolutionary_neural_networks.matter.step import pass_rates_for_ticks
+from evolutionary_neural_networks.matter.world.brain_io import brain_step
+from evolutionary_neural_networks.tensors import tree_leaves
+from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent
+from evolutionary_neural_networks.viewer.sandbox.brain_runner import _capture_script
+
+
+@pytest.fixture
+def cuda_device():
+    if not cuda_available():
+        pytest.skip("GPU sandbox checks require CUDA builds of PyTorch and Sim")
+    with torch.device("cuda"):
+        yield
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", MIXED_KINDS)
+def test_replay_keeps_separate_slot_memory(cuda_device, kind):
+    brain, params = make_sandbox_agent(kind)
+    apply = brain_step(brain, BodyConfig())
+    obs = BrainObs.zeros(matter_brain_config())
+    first = params, brain.initialize_carry(randomness.key(2)), obs
+    second = params, brain.initialize_carry(randomness.key(9)), obs.replace(scalar=torch.ones_like(obs.scalar))
+    replay = _capture_script(apply, first)
+    actual = replay(first), replay(second)
+    expected = apply(*first), apply(*second)
+    for value, reference in zip(tree_leaves(actual), tree_leaves(expected), strict=True):
+        assert torch.equal(value, reference)
 
 
 def _measure_steps(sim, count: int) -> list[float]:
@@ -40,9 +70,7 @@ def _measure_gpu_step_bars(sim, kinds, rng) -> None:
     _spawn(sim, kinds, LARGE, rng)
     sim.step_once()
     sim.step_once()
-    before = _compile_count(sim)
     samples = _measure_steps(sim, 50)
-    assert _compile_count(sim) == before, "GPU stepping must not recompile"
     median = statistics.median(samples)
     assert median < 60.0, f"GPU median step {median:.1f} ms >= 60 ms"
     assert _p95_ms(samples) < 75.0, f"GPU step p95 {_p95_ms(samples):.1f} ms >= 75 ms"
@@ -55,6 +83,7 @@ def _run_gpu_http_latency_bars(sim, rng) -> None:
         sim.control({"action": "set", "max_tps": 10.0})
         sim.start()
         started = True
+        _post_control(base, {"action": "resume"})
         _wait_until(lambda: _get_json(base, "/api/status")[1].get("step", 0) >= 1, "GPU first step")
         soil = _soil_id(sim)
         undo_before = int(_get_json(base, "/api/status")[1]["undo_depth"])
@@ -94,10 +123,7 @@ def _run_gpu_http_latency_bars(sim, rng) -> None:
 
 
 @pytest.mark.slow
-def test_gpu_step_and_control_bars_with_8_agents() -> None:
-    """GPU 32x16x32 bars; skips unless JAX sees a GPU."""
-    if jax.default_backend() != "gpu":
-        pytest.skip(f"GPU bars need a gpu backend, got {jax.default_backend()!r}")
+def test_gpu_step_and_control_bars_with_8_agents(cuda_device) -> None:
     rng = random.Random(505)
     homo_sim = _make_sim(LARGE, preset="water_cycle", num_agents=8, physics_ticks=4)
     try:
@@ -132,17 +158,13 @@ def test_cpu_32x16x32_step_and_edit_latency_bars() -> None:
         sim.control({"action": "set", "physics_ticks": 1})
         sim.step_once()
         sim.step_once()
-        before = _compile_count(sim)
         samples1 = _measure_steps(sim, 20)
-        assert _compile_count(sim) == before, "CPU 1-tick stepping must not recompile"
         median1 = statistics.median(samples1)
         assert median1 < 120.0, f"CPU 1-tick median {median1:.1f} ms >= 120 ms"
 
         sim.control({"action": "set", "physics_ticks": 4})
         sim.step_once()
-        before = _compile_count(sim)
         samples4 = _measure_steps(sim, 10)
-        assert _compile_count(sim) == before, "CPU 4-tick stepping must not recompile"
         median4 = statistics.median(samples4)
         assert median4 < 400.0, f"CPU 4-tick median {median4:.1f} ms >= 400 ms"
 

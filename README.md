@@ -14,69 +14,93 @@ Agents sense, eat, build, and talk inside a voxel world of physical materials.
 
 ## Set up
 
-Install Git before you set up Python.
-The Python installer fetches [matter-physics](https://github.com/SlyDucc/matter-physics) at the commit in `pyproject.toml`.
-That package contains the material catalog, JAX physics, and optional CUDA kernels.
-This repository contains the agents, training code, and viewer.
+Install Git, CMake 3.24 or later, and a C++20 compiler.
+The installer fetches [Sim](https://github.com/SlyDucc/sim) at the commit in `pyproject.toml`.
+Sim applies physical commands, advances the world and returns the current state.
+Sim also supplies the material catalog.
+This repository supplies the sensors, PyTorch brains, training code, and viewer.
 
 ### Python
 
 ```bash
-uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
-uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+uv sync --locked --python 3.12 --extra cpu --extra dev
 ```
 
-Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
 The commands assume Linux or WSL and the `.venv/bin/` folder.
-macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 
-To try a development checkout, install it after the project with
-`uv pip install --python .venv/bin/python --no-deps -e ../matter-physics`.
-Run `uv sync --locked --extra dev` to restore the pinned CPU environment.
-Add `--extra cuda` to restore the GPU environment. Rebuild the CUDA library after changing native sources.
+The installer builds the CPU bindings and installs PyTorch.
+Check the installation with a two-agent policy.
+
+```bash
+.venv/bin/python scripts/check_sim_install.py --device cpu
+```
+
+Each brain receives the same observation fields and returns an action vector.
+The training loop keeps brain memory, chooses physical commands and computes feedback.
+
+The [matter guide](docs/reference/matter-guide.md) lists the policy calls and tensor shapes.
+Call `reset` to get a frame. Read its fields directly or use `observe` for the sensors in this repository.
+Pass `Actions(motion, interaction, signal)` to `step` to get the next frame.
+Both frames contain only cells, bodies, the random key, tick and step.
+For example, `frame.bodies.energy` gives each body's current reserve.
+
+The [install check](scripts/check_sim_install.py) shows how a policy calls the environment.
+See [Sim's native interface](https://github.com/SlyDucc/sim/blob/main/docs/reference/agent-interface.md)
+for shapes, action indices and a link to the C++ and CUDA headers.
+
+For an NVIDIA GPU, follow [CUDA physics](#cuda-physics).
+The [integration tests](tests/python/matter/test_native.py) check the connection to Sim.
+The [replay record](docs/how-to/run-matter-evolution-stages.md#read-the-result-files) identifies the software and device.
+
+To use a local Sim checkout, add these options to the install command.
+Replace `/path/to/sim` with the full path to the checkout.
+
+```text
+--reinstall-package evolutionary-neural-networks -Ccmake.define.FETCHCONTENT_SOURCE_DIR_SIM=/path/to/sim
+```
+
+Run the install command with `--reinstall-package evolutionary-neural-networks` to restore the pinned revision.
 
 ### CUDA physics
 
-JAX is the default physics engine and the reference for the optional CUDA kernels.
-You can choose movement, structural support, contact reactions, heat, fire, and charge separately.
-JAX supplies the random draws and runs the other passes.
-
-CUDA searches for downhill paths and chooses cell swaps. JAX applies the swaps.
-When a horizontal plane has more than 1,024 cells (`X × Z`), JAX searches for paths and CUDA chooses swaps.
-JAX handles support when the grid has more than 32 rows along the Y axis.
-
-Install the NVIDIA GPU Python dependencies first.
-The build needs CMake 3.24 or later, a C++20 compiler, and the CUDA Toolkit with `nvcc`.
-The project tested this build with CUDA Toolkit 12.9.
-
-From the repository root, build the library from the installed `matter_physics` package.
-The tests compare individual passes and complete ticks with JAX on the same GPU.
+On Linux, install the CUDA 12.9 toolkit with `nvcc`.
+If `nvcc` is outside `PATH`, set `CUDACXX` to its full path.
+Build the CPU and CUDA code together for the local GPU.
 
 ```bash
-physics=$(.venv/bin/python -c 'import matter_physics; print(matter_physics.__path__[0])')
-cmake --fresh -S "$physics" -B build/physics \
-  -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_CUDA_ARCHITECTURES=native -DCMAKE_BUILD_TYPE=Release
-cmake --build build/physics
-ENN_CUDA_LIBRARY="$PWD/build/physics/libenn_physics.so" JAX_PLATFORMS=cuda \
-  .venv/bin/python -m pytest tests/python/matter/test_cuda_*.py
+uv sync --locked --managed-python --python 3.12 --extra cuda --extra dev \
+  --reinstall-package evolutionary-neural-networks \
+  -Ccmake.define.SIM_ENABLE_CUDA=ON -Ccmake.define.CMAKE_CUDA_ARCHITECTURES=native
+.venv/bin/python scripts/check_sim_install.py --device cuda
 ```
 
-Use `--cuda` to run all available kernels. Add `--cuda-passes react` to choose only contact reactions.
-With `--compare`, the profiler checks the output against JAX and alternates the timing order.
-The profiler times each pass separately and measures complete scheduled ticks without agents.
-Gate 5 measures full generations with agents. With `--compare`, it checks fitness before each population update.
+Use `--device cuda` for a stage run or `--gpu` for the viewer.
+The stage runners use the CPU by default.
+The [sandbox](docs/how-to/use-the-physics-sandbox.md#choose-a-device) can choose a free GPU automatically.
+
+PyTorch compiles the growing brain on the first CUDA rollout.
+This needs Triton and the Python headers that come with the managed Python installation.
+If either is missing, the rollout uses eager PyTorch.
+Set `TORCH_COMPILE_DISABLE=1` before a run to choose eager execution yourself.
+Use the same setting when you replay a run.
+
+### Measure native performance
+
+Time the same generation on fixed inputs with the [benchmark](experiments/benchmarks/sim_physics.py).
 
 ```bash
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py --compare --cuda build/physics/libenn_physics.so
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py --compare --cuda build/physics/libenn_physics.so
+.venv/bin/python experiments/benchmarks/sim_physics.py --device cuda --scope generation \
+  --steps 4000 --reps 7 --out experiments/results/sim/generation.json
 ```
+
+Use `--architecture` with `--scope generation` or with `experiments/gates/gate5_speed.py`.
+Choose `growing` (the default), `gru`, `gru_memory`, `lstm`, or `transformer`.
+Gate 5 passes the new population to the next generation.
+See [How to profile world step speed](docs/how-to/profile-world-step-speed.md) for the timing procedure.
 
 ## Run the 3D physics sandbox
 
-Start the physics sandbox viewer in your browser:
+Start the sandbox server, then open the address it prints in your browser.
 
 ```bash
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --port 8091
@@ -84,7 +108,7 @@ Start the physics sandbox viewer in your browser:
 
 Port `8080` is the viewer default port, so benchmarks and tests use port 0 or at least 8090 to avoid colliding with a running viewer.
 Use `--port 8091` or a higher free port instead.
-Add `--cpu` to force JAX onto the CPU.
+Add `--cpu` to run the sandbox on the CPU.
 See [Getting started](docs/tutorials/getting-started.md) for a guided first run.
 
 ## Run matter evolution
@@ -101,10 +125,10 @@ Choose **Tiny test** for a two-generation run.
 To view a saved checkpoint, choose a run, generation, and world. Click **Load training world**, then **Resume**.
 See [Training controls](docs/reference/http-apis.md#training-controls) for details about playback.
 
-Run a short CPU smoke check of stage 1 evolution:
+Run a short CPU smoke check of stage 1 evolution.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --smoke
+.venv/bin/python experiments/evolve/stage1.py --smoke
 ```
 
 The stage runners are `experiments/evolve/stage1.py`, `experiments/evolve/stage2.py`, `experiments/evolve/stage3.py`, `experiments/evolve/stage4.py`, `experiments/evolve/stage4_stepup.py`, and `experiments/evolve/comm.py`.
@@ -113,7 +137,7 @@ It saves the best genome, final champion, and full population in separate files.
 See [Continue evolution](docs/how-to/run-matter-evolution-stages.md#continue-evolution) to use a saved population.
 The default output directory for stage 1 is `runs/stage1/`, which Git ignores.
 
-Run the gate 5 speed benchmark over full evolution generations:
+Run the Gate 5 speed benchmark over full evolution generations.
 
 ```bash
 .venv/bin/python experiments/gates/gate5_speed.py
@@ -121,18 +145,18 @@ Run the gate 5 speed benchmark over full evolution generations:
 
 ## Run the checks
 
-Run the Python tests and the linters before you open a pull request:
+Run the Python tests and the linters before you open a pull request.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
+.venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/python scripts/check_code_size.py --require-empty
-JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
-JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_config_reference.py --check
+.venv/bin/python scripts/gen_project_reference.py --check
+.venv/bin/python scripts/gen_config_reference.py --check
 vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 
-The default test suite runs on the CPU only, because bit-exact tests fail on a GPU.
+The default test suite runs on the CPU.
 The `vale` command needs [Vale](https://vale.sh/docs/install) and only matters for documentation edits.
 
 ## Documentation

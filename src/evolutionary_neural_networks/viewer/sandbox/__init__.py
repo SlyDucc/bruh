@@ -5,7 +5,6 @@ Start at `sim.py`, the entry point the server uses. It builds these parts, and e
 - `state.py` owns the world: cells, bodies, agent slots, random key, pass settings, and undo history.
 - `step_gate.py` owns the step lock, and lets page edits go ahead of a running step.
 - `run_control.py` owns the run flags, queued work, and speed.
-- `compile_tracker.py` owns the compile count and progress.
 - `publish.py` owns the page snapshot, the metrics rows, and the epoch.
 
 These modules act on the parts through their public methods:

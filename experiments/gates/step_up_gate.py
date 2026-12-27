@@ -7,7 +7,7 @@ and the limited-vision Stage 1 best genome zero-shot under the
 current senses. The bar applies at ledge height 2; height 3 is
 reported only. Exits 1 when the bar fails so no evolution starts.
 
-Run with `PYTHONPATH=src python experiments/gates/step_up_gate.py`.
+Run `.venv/bin/python experiments/gates/step_up_gate.py`.
 Prints a table and writes JSON to `experiments/results/matter_step_up_gate.json`.
 """
 
@@ -18,20 +18,22 @@ import json
 import pathlib
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, StepBuilder
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
+from evolutionary_neural_networks.tensors import as_numpy, tree_map, tree_stack
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_step_up_gate.json"
@@ -47,6 +49,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, 60 steps, 12 by 10 by 12 grid")
     parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="JSON output path")
     parser.add_argument("--no-write", action="store_true", help="print the table but do not write JSON")
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if args.smoke:
         args.seeds = min(args.seeds, 2)
@@ -67,27 +70,22 @@ def _worlds(chem, grid: Config, ledge_height: int, seeds: int):
     built = [
         build_step_up_cells(grid, chem, seed=SEED_BASE + s, side=s % 4, ledge_height=ledge_height) for s in range(seeds)
     ]
-    cells_list = [cells for cells, _spawn, _meta in built]
-    spawns = np.concatenate([spawn for _cells, spawn, _meta in built], axis=0)
-    aprons = jnp.stack([jnp.asarray(meta["apron_mask"]) for _c, _s, meta in built])
-    plateaus = jnp.stack([jnp.asarray(meta["plateau_mask"]) for _c, _s, meta in built])
-    return cells_list, spawns, aprons, plateaus, int(built[0][2]["top_y"])
+    cells = tree_stack([cells for cells, _spawn, _meta in built])
+    spawns = torch.as_tensor(np.stack([spawn for _cells, spawn, _meta in built]), dtype=torch.int32)
+    aprons = torch.as_tensor(np.stack([meta["apron_mask"] for _c, _s, meta in built]))
+    plateaus = torch.as_tensor(np.stack([meta["plateau_mask"] for _c, _s, meta in built]))
+    return cells, spawns, aprons, plateaus, int(built[0][2]["top_y"])
 
 
-def _states(chem, agent, cfg: WorldConfig, cells_list, spawns):
-    states = [
-        init_world(cfg, chem, agent, jax.random.PRNGKey(4000 + s), spawn_pos=spawns[s : s + 1], cells=cells)
-        for s, cells in enumerate(cells_list)
-    ]
-    return jax.tree.map(lambda *xs: jnp.stack(xs), *states)
+def _states(chem, agent, cfg: WorldConfig, cells, spawns):
+    keys = torch.stack([rng.key(4000 + i, device="cpu") for i in range(len(spawns))]).to(cells.material.device)
+    return init_world(cfg, chem, agent, keys, spawn_pos=spawns, cells=cells)
 
 
 def _scripted_genomes(agent, worlds: int):
     """Tile one scripted agent's default params to `(worlds, 1, ...)`."""
     params = batched_params(agent.default_params(), 1)
-    if not params:
-        return {}
-    return jax.tree.map(lambda x: jnp.broadcast_to(x, (worlds,) + x.shape), params)
+    return tree_map(lambda x: torch.broadcast_to(x, (worlds,) + x.shape), params)
 
 
 def _evolved(path: pathlib.Path, worlds: int):
@@ -95,31 +93,35 @@ def _evolved(path: pathlib.Path, worlds: int):
     genome, loaded_cfg, _meta = load_genome(path, defaults=matter_brain_config())
     brain = make_brain(loaded_cfg)
     tiled = tile_genome(genome, worlds)
-    genomes = jax.tree.map(lambda x: x.reshape((worlds, 1) + x.shape[1:]), tiled)
+    genomes = tree_map(lambda x: x.reshape((worlds, 1) + x.shape[1:]), tiled)
     return brain, genomes
 
 
 def _run(
     chem_build, chem_roll, grid: Config, ledge_height: int, seeds: int, steps: int, agent, genomes, allow_place: bool
 ) -> dict:
-    cells_list, spawns, aprons, plateaus, top_y = _worlds(chem_build, grid, ledge_height, seeds)
+    cells, spawns, aprons, plateaus, top_y = _worlds(chem_build, grid, ledge_height, seeds)
     cfg = _cfg(grid, allow_place)
-    states = _states(chem_build, agent, cfg, cells_list, spawns)
+    states = _states(chem_build, agent, cfg, cells, spawns)
     rollout = make_step_up_rollout(chem_roll, agent, cfg, steps, top_y)
     food, alive, placed, standing, reached, verified = rollout(states, genomes, aprons, plateaus)
-    jax.block_until_ready(verified)
     result = {
-        "food": float(np.asarray(food, dtype=np.float64).mean()),
-        "alive_steps": float(np.asarray(alive, dtype=np.float64).mean()),
+        "food": float(as_numpy(food, dtype=np.float64).mean()),
+        "alive_steps": float(as_numpy(alive, dtype=np.float64).mean()),
     }
     for name, flags in zip(FLAG_NAMES, (placed, standing, reached, verified), strict=True):
-        result[name] = float(np.asarray(flags, dtype=np.float64).mean())
+        result[name] = float(as_numpy(flags, dtype=np.float64).mean())
     return result
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run every gate agent at both heights, print the table, and write JSON."""
     args = parse_args(argv)
+    with torch.device(args.device):
+        return _execute(args)
+
+
+def _execute(args: argparse.Namespace) -> int:
     chem = compile_catalog()
     chem_roll = step_up_chem(chem)
     grid = Config(12, 10, 12) if args.smoke else Config(14, 10, 14)

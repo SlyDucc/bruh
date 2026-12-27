@@ -1,6 +1,0 @@
-# Pinned GPU dependencies for a remote box (scripts/remote/setup.sh). The versions match the local working venv.
-# The pins sit inside the ranges that pyproject.toml declares for the `cuda` extra and the core dependencies.
-jax[cuda12]==0.12.1
-flax==0.12.12
-numpy==2.5.5
-ml-dtypes==0.7.0

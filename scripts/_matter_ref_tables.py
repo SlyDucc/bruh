@@ -6,11 +6,11 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-from matter_physics.chemistry import Chemistry
-from matter_physics.schema.base import (
+from evolutionary_neural_networks.matter.chemistry import (
     DIRECTION_BY_NAME,
     STATE_BY_NAME,
     UNSUPPORTED_BY_NAME,
+    Chemistry,
 )
 
 STATE_BY_CODE = {code: name for name, code in STATE_BY_NAME.items()}
@@ -26,7 +26,6 @@ MATERIAL_FIELDS: tuple[str, ...] = (
     "dig_cost",
     "span",
     "start_temp",
-    "conductivity",
     "heat_capacity",
     "transparency",
     "diffusivity",
@@ -41,7 +40,6 @@ MATERIAL_FIELDS: tuple[str, ...] = (
     "toxicity",
     "damage",
     "water_capacity",
-    "water_wicking",
     "evap_rate",
 )
 
@@ -91,12 +89,12 @@ def _materials_table(chem: Chemistry) -> list[str]:
         ("id", "name", "state", "color")
         + ("density", "mass", "viscosity", "hardness", "span", "break_into", "unsupported")
         + ("dig_steps", "dig_energy", "dig_cost", "edible", "submerges")
-        + ("start_temp", "conductivity", "heat_capacity", "transparency", "diffusivity")
+        + ("start_temp", "heat_capacity", "transparency", "diffusivity")
         + ("temp_high", "high_into", "temp_low", "low_into")
         + ("flammability", "burn_ticks", "burn_into", "burn_heat")
         + ("conducts", "charged_into", "max_age", "age_into")
         + ("odor", "energy", "toxicity", "damage", "carryable", "empty", "spread_chance")
-        + ("water_capacity", "water_wicking", "water_source", "evap_rate")
+        + ("water_capacity", "water_source", "evap_rate")
     )
     colors = chem.color.tolist()
     states = chem.state.tolist()
@@ -132,13 +130,11 @@ def _reaction_rows(chem: Chemistry) -> list[tuple[str, ...]]:
     temp_hi = chem.temp_hi.tolist()
     charged_req = chem.charged_req.tolist()
     burning_req = chem.burning_req.tolist()
-    one_way = chem.one_way.tolist()
-    mirror_ok = chem.mirror_ok.tolist()
     rows: list[tuple[str, ...]] = []
     for a, name_a in enumerate(chem.names):
         for b, name_b in enumerate(chem.names):
             for slot in range(len(chance[a][b])):
-                if float(chance[a][b][slot]) <= 0.0 or (a != b and bool(mirror_ok[a][b][slot])):
+                if float(chance[a][b][slot]) <= 0.0:
                     continue
                 rows.append(
                     (
@@ -152,7 +148,6 @@ def _reaction_rows(chem: Chemistry) -> list[tuple[str, ...]]:
                         _float(temp_hi[a][b][slot]),
                         _req(charged_req[a][b][slot]),
                         _req(burning_req[a][b][slot]),
-                        _bool(one_way[a][b][slot]),
                     )
                 )
     return rows

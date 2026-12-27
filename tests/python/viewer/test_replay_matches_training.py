@@ -4,10 +4,10 @@ from argparse import Namespace
 from dataclasses import fields
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
+from torch.utils._pytree import keystr, tree_flatten_with_path
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.matter.cells import Config
@@ -20,8 +20,10 @@ from evolutionary_neural_networks.scenarios.evaluation.comm import CommEvaluator
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage2 import Stage2Evaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evaluator
+from evolutionary_neural_networks.scenarios.evolution.placement import slot_order
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
+from evolutionary_neural_networks.tensors import tree_leaves
 from evolutionary_neural_networks.viewer import replay, runs
 
 ROOT = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
@@ -45,15 +47,15 @@ def _replay(stage, options, source="stage1-face-51acaae"):
 
 def _assert_same(tree, batch, world):
     """Check a world state against one world of a training batch."""
-    left, right = jax.tree.flatten_with_path(tree)[0], jax.tree.leaves(batch)
+    left, right = tree_flatten_with_path(tree)[0], tree_leaves(batch)
     assert len(left) == len(right)
     for (path, value), many in zip(left, right, strict=True):
-        assert jnp.array_equal(value, many[world]), jax.tree_util.keystr(path)
+        assert torch.equal(value, many[world]), keystr(path)
 
 
 def _assert_equal(left, right):
-    for one, other in zip(jax.tree.leaves(left), jax.tree.leaves(right), strict=True):
-        np.testing.assert_array_equal(one, other)
+    for one, other in zip(tree_leaves(left), tree_leaves(right), strict=True):
+        torch.testing.assert_close(one, other, rtol=0, atol=0)
 
 
 def _training_schedule():
@@ -67,6 +69,28 @@ def test_stage1_replay_starts_like_training(chem):
     evaluator = ForagingEvaluator(chem, sim._world_cfg, sim.limit, worlds, options["spawn"])
     states = evaluator._seed_worlds(list(zip(*_training_schedule(), strict=True)), sim._brain, groups=2)
     _assert_same(sim.initial, states, INDEX * 2)
+
+
+@pytest.mark.parametrize(
+    "mode, placement_seed, groups",
+    [
+        ({"selection": "memory"}, SEED, 2),
+        ({"paired_gate": True}, SEED, 2),
+        ({"finalists": 4, "finalist_seeds": 1}, SEED, 2),
+        ({"finalists": 4, "finalist_seeds": 2}, SEED + 101, 1),
+    ],
+    ids=["memory", "paired", "screening", "finalists"],
+)
+def test_stage1_replay_preserves_shuffled_spawns(chem, mode, placement_seed, groups):
+    extra = mode.get("finalist_seeds", 0)
+    options = dict(OPTIONS["stage1"], seed=SEED, seeds=SEEDS - extra, **mode)
+    sim = _replay("stage1", options)
+    worlds = EnvironmentMix.from_options("patchwork", options["region_side"], "")
+    evaluator = ForagingEvaluator(chem, sim._world_cfg, sim.limit, worlds, options["spawn"])
+    seed, key = stage_common.train_worlds(SEED, GEN, options["seeds"], extra, 10_000)[INDEX]
+    order = slot_order(placement_seed, GEN, seed, options["agents_per_world"])
+    states = evaluator._seed_worlds([(seed, key)], sim._brain, groups, slot_orders=[order])
+    _assert_same(sim.initial, states, 0)
 
 
 def test_stage3_replay_starts_like_training(chem):
@@ -94,8 +118,8 @@ def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
     shift = stage2.draw_shift_schedule(seeds[INDEX], sim.limit, INDEX % 2)[1]
     # World 1 starts with the second food rule and changes to the first one at the shift.
     for step, rule in ((shift - 1, chem_b), (shift, chem_a)):
-        energy = sim._step_fn(sim.initial.replace(step=jnp.int32(step)), None)
-        np.testing.assert_array_equal(energy, rule.energy)
+        energy = sim._step_fn(sim.initial.replace(step=torch.tensor(step, dtype=torch.int32)), None)
+        assert torch.equal(energy, rule.energy)
 
 
 class _Busy:
@@ -109,9 +133,10 @@ class _Busy:
 
     def apply(self, genome, carry, obs):
         action, carry = self.brain.apply(genome, carry, obs)
-        view = (jnp.sum(obs.spatial) * 7) % 1
-        act = jnp.array([8, 9, 11])[(view * 3).astype(int)]
-        logits = jnp.zeros_like(action.logits).at[1].set(1.0).at[0].set(view * 5 % 1).at[act].set(1.0)
+        view = (torch.sum(obs.spatial) * 7) % 1
+        act = torch.where(view < 1 / 3, 8, torch.where(view < 2 / 3, 9, 11))
+        indices = torch.arange(action.logits.shape[-1])
+        logits = torch.where(indices == 0, view * 5 % 1, ((indices == 1) | (indices == act)).float())
         return action.replace(logits=logits), carry
 
 
@@ -123,10 +148,10 @@ def test_lifetime_replay_plays_like_training(monkeypatch, chem, saved, meal_rest
     options = dict(OPTIONS["stage2"], curriculum="lifetime", steps=steps, color_periods=periods, **saved)
     sim = _replay("stage2", options)
     run = lifetime.make_world_run(chem, sim._brain, sim._world_cfg, steps, meal_rest=meal_rest)
-    plan = map(jnp.asarray, lifetime.schedule(_training_schedule()[0][INDEX], periods, steps))
+    plan = map(torch.as_tensor, lifetime.schedule(_training_schedule()[0][INDEX], periods, steps))
     initial = WorldState(**{field.name: getattr(sim.initial, field.name) for field in fields(WorldState)})
-    expected, choices = jax.jit(run)(initial, sim._genomes, *plan)
-    assert np.any(choices)
+    expected, choices = run(initial, sim._genomes, *plan)
+    assert choices.any()
     sim.reset_state()
     for _ in range(steps):
         sim.step_once()
@@ -157,7 +182,10 @@ def test_building_replay_starts_like_training(chem, stage, task):
     schedules = [(seeds[i], i % 4, keys[i]) for i in range(SEEDS)]
     states, *_ = evaluator._batch(schedules, sim._brain, options["pop"], True)
     _assert_same(sim.initial, states, INDEX * options["pop"])
-    _assert_equal(sim._chem, evaluator._roll_chem)
+    assert sim._chem.names == evaluator._roll_chem.names
+    for field in fields(sim._chem):
+        if field.name != "names":
+            _assert_equal(getattr(sim._chem, field.name), getattr(evaluator._roll_chem, field.name))
 
 
 def test_comm_replay_starts_like_training(monkeypatch, chem):

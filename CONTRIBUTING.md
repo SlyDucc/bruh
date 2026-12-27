@@ -17,42 +17,40 @@ Every change to `main`, code or documentation, goes through a pull request.
 Start each command from the repository root:
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
+.venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/ty check
 npx --yes oxlint@1.99.0 src
 .venv/bin/python scripts/check_code_size.py --require-empty
 .venv/bin/python scripts/check_tracked_files.py
-JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
-JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_config_reference.py --check
+.venv/bin/python scripts/gen_project_reference.py --check
+.venv/bin/python scripts/gen_config_reference.py --check
 vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 
-The default test suite runs on the CPU only, because bit-exact tests fail on a GPU.
+The default test suite runs on the CPU.
 Run `vale` only when you edit documentation.
 [Vale](https://vale.sh/docs/install) is not a Python package.
 The JavaScript lint needs Node.js, which supplies `npx`.
 
 ## Continuous integration
 
-Use `uv sync --locked --extra dev` with Python 3.12 to match the CPU dependencies in CI.
+Use `uv sync --locked --python 3.12 --extra cpu --extra dev` to match the CPU dependencies in CI.
 Run `uv lock` after you change dependencies. Commit the updated `uv.lock`.
 
-GitHub Actions checks pull requests to `main` and pushes to `main`.
+GitHub Actions checks pull requests to any branch and pushes to `main`.
+CI checks the merge against the current target branch each time a pull request opens, reopens, or changes.
+Changing the target branch, title, or description also starts a new run.
 The `CI summary` check confirms that each selected job passed.
 
 - Markdown changes in `docs/` and edits to this file, `README.md`, or `AGENTS.md` run Vale.
   Errors fail the job. Review warnings in the annotations.
   Documentation alone runs repository tests and reference checks without the full simulation or wheel build.
   Changes to issue templates, the pull request template, and `tests/python/repo/` also skip the CPU test suite.
-- Every run starts the static checks. Other test changes run CPU tests. Source, experiment, and script changes also run the wheel smoke test.
+- Every run starts the static checks. Other test changes run CPU tests.
+  Source, experiment, and script changes also run the wheel smoke test.
   Mixed changes combine these checks. Other paths and manual runs start all jobs.
 - New commits cancel older runs for that pull request. Each push to `main` has its own run.
-- CI keeps the JAX compile cache local to each run. The CPU job logs the processor and package versions.
-  Local golden replay needs exact results by default. Choose `exact` on a manual CI run for the same check.
-  Regular CI and release checks allow two float32 steps for `retina/carry/last_pre` only.
-- The weekly suite uses XLA optimizations. It checks float32 carry and logits with absolute tolerance `6e-8`
-  and relative tolerance `3e-7`. Genomes and discrete state still need exact results.
 - Version tag pushes (`v*`) publish a GitHub Release after verification.
   Manual runs build without publishing unless you choose a version tag and clear `dry_run`.
 
@@ -100,6 +98,8 @@ Source: maintainer decision, [pull request 262](https://github.com/SlyDucc/bruh/
 - Do not edit the text between a `<!-- generated:begin NAME -->` marker and its `<!-- generated:end NAME -->` marker.
   Run `scripts/gen_config_reference.py` to write these blocks in `docs/reference/config-and-presets.md` and `docs/reference/matter-guide.md` from the code.
   The last column of a generated table with a `Meaning`, `Rule`, or `Use` header is the exception: write that text by hand, and the script keeps it.
+- Run `scripts/gen_matter_reference.py` to update `docs/reference/matter-materials.md` after a Sim catalog change.
+  The generator uses the Sim library from your installation.
 - Follow the [STE style guide](docs/reference/ste-style-guide.md).
 - Start a new page from a file in `docs/templates/`.
 - Record a design decision as an ADR in `docs/adr/`.

@@ -101,7 +101,6 @@ body.dock-layout .playbar {
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--line);
 }
-body.dock-layout #compile-banner,
 body.dock-layout #perf-panel {
   margin: 0;
   padding-block: var(--space-1);

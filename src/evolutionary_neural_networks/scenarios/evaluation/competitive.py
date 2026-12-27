@@ -4,16 +4,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import jax
-import jax.numpy as jnp
-import numpy as np
-from matter_physics.cells import Config
+import torch
 
 from evolutionary_neural_networks.brains.registry import learning_off
+from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import grouped
+from evolutionary_neural_networks.tensors import tree_leaves, tree_map, updated
 
 EVAL_MODES = ("clone", "shared")
 DEFAULT_EVAL_MODE = "clone"
@@ -39,31 +38,33 @@ def shared_world_config(base_cfg: WorldConfig, pop: int, eval_grid: tuple[int, i
 
 def find_candidate_index(genomes, best_single) -> int:
     """Return the first population index whose leaves match `best_single`."""
-    pop_leaves = [np.asarray(leaf) for leaf in jax.tree.leaves(genomes)]
-    single_leaves = [np.asarray(leaf) for leaf in jax.tree.leaves(best_single)]
-    if not pop_leaves or len(pop_leaves) != len(single_leaves):
+
+    def matches(leaf, target):
+        if leaf.shape[1:] != target.shape:
+            raise ValueError("best_single does not match population genome structure")
+        return (leaf == target).reshape(len(leaf), -1).all(dim=1)
+
+    flags = tree_leaves(tree_map(matches, genomes, best_single))
+    if not flags:
         raise ValueError("best_single does not match population genome structure")
-    pop = int(pop_leaves[0].shape[0])
-    for index in range(pop):
-        if all(np.array_equal(leaf[index], target) for leaf, target in zip(pop_leaves, single_leaves, strict=True)):
-            return index
+    candidates = torch.stack(flags).all(dim=0).nonzero()
+    if len(candidates):
+        return int(candidates[0, 0])
     raise ValueError("best_single was not found in the population genomes")
 
 
 def _with_knockout_slot(genomes, candidate_idx: int):
     """Return a copy of `genomes` with only `candidate_idx` switched to `learning_off`."""
-    candidate = jax.tree.map(lambda x: x[candidate_idx], genomes)
+    candidate = tree_map(lambda x: x[candidate_idx], genomes)
     ko_single = learning_off(candidate)
-    return jax.tree.map(
-        lambda pop_arr, single_arr: jnp.asarray(pop_arr).at[candidate_idx].set(single_arr), genomes, ko_single
-    )
+    return tree_map(lambda pop_arr, single_arr: updated(pop_arr, candidate_idx, single_arr), genomes, ko_single)
 
 
 def _run_shared_episode(evaluator, brain, genomes, seed_keys, *, run_seed: int, gen: int, pop: int):
     """Run all `pop` genomes together once per seed with shuffled slots, restored to population order."""
     order = population_order(run_seed, gen, pop)
     slots = [slot_order(run_seed, gen, int(seed), pop) for seed, _key in seed_keys]
-    placed = jax.tree.map(lambda x: x[order], genomes)
+    placed = tree_map(lambda x: x[order], genomes)
     food, alive = evaluator.episode(brain, grouped(placed, 1, pop), seed_keys, slot_orders=slots)
     seeds = len(seed_keys)
     return (
@@ -87,7 +88,7 @@ def evaluate_shared_population(
     prefix: str = "eval",
 ) -> dict:
     """Score the full population in one shared world per seed and report candidate and competition metrics."""
-    pop = int(jax.tree.leaves(genomes)[0].shape[0])
+    pop = int(tree_leaves(genomes)[0].shape[0])
     food, alive = _run_shared_episode(evaluator, brain, genomes, seed_keys, run_seed=run_seed, gen=gen, pop=pop)
     food_per = food.mean(axis=0)
     alive_per = alive.mean(axis=0)

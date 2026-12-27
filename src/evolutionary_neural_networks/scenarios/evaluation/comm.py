@@ -5,15 +5,15 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import WorldConfig
@@ -25,6 +25,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks import comm
+from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 MAX_WORLDS = 256
 
@@ -35,7 +36,7 @@ def _maybe_upgrade(genome: dict, loaded_cfg: BrainConfig, key):
     if new_cfg == loaded_cfg:
         return genome, loaded_cfg
     upgraded = upgrade_genome_io(genome, loaded_cfg, new_cfg, key)
-    # The upgrade template also holds packed synapses, which the brain builds itself from the saved leaves.
+    # Older checkpoints can omit genes whose defaults differ from a zero-filled template.
     return {name: leaf for name, leaf in upgraded.items() if name in genome}, new_cfg
 
 
@@ -82,32 +83,32 @@ class CommEvaluator:
 
         Each schedule key draws the food sides of its world, so every genome of one world gets the same sides."""
         built = [comm.build_comm_cells(self._grid, self._chem, int(s[0]), int(s[1]), int(s[2])) for s in scheds]
-        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *[b[0] for b in built])
-        spawn_batch = jnp.asarray(np.stack([b[1] for b in built]), jnp.int32)
-        keys = jnp.stack([s[3] for s in scheds])
+        cells_batch = tree_stack([b[0] for b in built])
+        spawn_batch = torch.as_tensor(np.stack([b[1] for b in built]), dtype=torch.int32)
+        keys = torch.stack([s[3] for s in scheds])
         states = sc.build_batched_states(
             self._cfg(allow_signal, allow_hear), self._chem, b_state, cells_batch, spawn_batch, keys, groups
         )
         facing = np.repeat(np.stack([b[2]["init_facing"] for b in built]), groups, axis=0)
-        states = states.replace(bodies=states.bodies.replace(facing=jnp.asarray(facing, jnp.int32)))
+        states = states.replace(bodies=states.bodies.replace(facing=torch.as_tensor(facing, dtype=torch.int32)))
 
         def rep(arrays):
-            return jnp.asarray(np.repeat(np.stack(arrays), groups, axis=0))
+            return torch.as_tensor(np.repeat(np.stack(arrays), groups, axis=0))
 
         west, east = rep([b[2]["west_mask"] for b in built]), rep([b[2]["east_mask"] for b in built])
-        food0 = jnp.asarray(np.repeat([int(s[2]) for s in scheds], groups), jnp.int32)
+        food0 = torch.as_tensor(np.repeat([int(s[2]) for s in scheds], groups), dtype=torch.int32)
         out = self._rollout(s_brain, l_brain, allow_signal, allow_hear)(
-            states, s_gen, l_gen, west, east, food0, jnp.repeat(keys, groups, axis=0)
+            states, s_gen, l_gen, west, east, food0, keys.repeat_interleave(groups, dim=0)
         )
-        food = np.asarray(out[0], dtype=np.float32)
-        alive = np.asarray(out[1], dtype=np.float32)
-        tcorr = np.asarray(out[5])
+        food = as_numpy(out[0], dtype=np.float32)
+        alive = as_numpy(out[1], dtype=np.float32)
+        tcorr = as_numpy(out[5])
         res = {"group_food": food, "alive": alive, "trial_correct": tcorr}
         res.update(
             food=float(food.mean()),
             alive_steps=float(alive.sum(axis=1).mean()),
             choice_accuracy=float(tcorr.astype(np.float64).mean()),
-            signal_mi_bits=comm.signal_mutual_info_bits(np.asarray(out[2]), np.asarray(out[7])),
+            signal_mi_bits=comm.signal_mutual_info_bits(as_numpy(out[2]), as_numpy(out[7])),
         )
         return res
 
@@ -131,7 +132,7 @@ def checkpoint_key(active: dict, muted: dict, deaf: dict, ko: dict) -> tuple:
 
 def _schedules(base: int, count: int, key_seed: int):
     """Return balanced `(seed, side, food_side, key)` schedules from a seed base."""
-    keys = list(jax.random.split(jax.random.PRNGKey(key_seed), count))
+    keys = list(rng.split(rng.key(key_seed), count))
     return [(base + i, (i // 2) % 4, i % 2, keys[i]) for i in range(count)]
 
 
@@ -143,7 +144,7 @@ def setup(args: RunOptions, chem):
         brain_cfg = args.population.config
     elif args.init_genome is not None:
         loaded, loaded_cfg, _meta = load_genome(args.init_genome, defaults=matter_brain_config())
-        init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg, jax.random.PRNGKey(args.seed + 31337))
+        init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg, rng.key(args.seed + 31337))
     init_genome, brain_cfg = with_brain_options(args, init_genome, brain_cfg)
     brain = make_brain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
@@ -191,8 +192,7 @@ def train_step(ctx, gen: int, genomes):
     keys = sc.train_keys(args.seed, gen, args.seeds)
     seeds = sc.train_world_seeds(args.seed, gen, args.seeds, comm.TRAIN_SEED_MOD)
     schedules = [(seed_val, s % 4, (s + gen) % 2, keys[s]) for s, seed_val in enumerate(seeds)]
-    tiled = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.seeds,) + x.shape), genomes)
-    l_flat = jax.tree.map(lambda x: x.reshape((args.seeds * args.pop,) + x.shape[2:]), tiled)
+    l_flat = sc.repeat_seeds(genomes, args.seeds)
     s_flat = tile_genome(ctx.scout_brain.default_params(), args.seeds * args.pop) if args.mode == "listener" else l_flat
     train_out = ctx.evaluator.episode(
         schedules, args.pop, ctx.brain, ctx.brain, l_flat, ctx.scout_brain, s_flat, True, True

@@ -7,7 +7,7 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios.environments import biomes, build_environment_cells
+from evolutionary_neural_networks.scenarios.environments import biomes, build_environment_cells, ecosystem
 from evolutionary_neural_networks.scenarios.environments.canvas import Canvas
 from evolutionary_neural_networks.scenarios.environments.spawn import cluster_spawns, spread_spawns
 from evolutionary_neural_networks.scenarios.environments.sweep_params import SweepParams, apply_sweep_params
@@ -67,6 +67,16 @@ def test_near_uses_chebyshev_distance(canvas):
     targets[4, 4] = True
     near = canvas.near(canvas.columns(), targets, 1)
     assert sorted(near) == [(x, z) for x in (3, 4, 5) for z in (3, 4, 5)]
+
+
+def test_pond_distances_reach_the_nearest_column_without_wrapping():
+    pond = np.zeros((8, 128), bool)
+    pond[2, 1:4] = True
+    pond[6, 12] = True
+    x, z = np.indices(pond.shape)
+    for targets in (pond, ~pond):
+        direct = np.minimum.reduce([np.maximum(abs(x - i), abs(z - j)) for i, j in np.argwhere(targets)])
+        np.testing.assert_array_equal(ecosystem._column_distances(targets), direct)
 
 
 def test_equal_scatter_places_the_remainder(canvas):

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
@@ -52,7 +53,7 @@ def _synthetic_spec():
             args=args,
             brain_cfg=matter_brain_config(),
             mutate=None,
-            genomes={"node_mask": np.ones((1, 2)), "conn_mask": np.ones((1, 2, 3))},
+            genomes={"node_mask": torch.ones((1, 2)), "conn_mask": torch.ones((1, 2, 3))},
             h_max=1,
         )
 
@@ -117,7 +118,7 @@ def test_brain_option_flags_reach_the_run_options(name, option):
 def test_records_hold_the_brain_options_in_use(tmp_path, monkeypatch, option, asked, recorded):
     monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: {})
     config = matter_brain_config(hidden_max=1, **{option: True})
-    start = save_genome(tmp_path / "start.npz", {"w0": np.zeros(1), "node_mask": np.ones(14)}, config)
+    start = save_genome(tmp_path / "start.npz", {"w0": torch.zeros(1), "node_mask": torch.ones(14)}, config)
     parse, spec = _synthetic_spec()
     args = parse(["--out-dir", str(tmp_path / "run")])
     args.init_genome = start
@@ -240,7 +241,7 @@ def test_stage1_curriculum_knob_flags() -> None:
 
 
 def _to_options(args: argparse.Namespace) -> RunOptions:
-    values = {k: v for k, v in vars(args).items() if k not in {"out_dir", "no_write"}}
+    values = {k: v for k, v in vars(args).items() if k not in {"out_dir", "no_write", "device"}}
     values["grid"] = tuple(values["grid"])
     return RunOptions(**values)
 
@@ -284,15 +285,15 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
         True,
     )
     assert cfg_a.init_conns == 64 and ctx_a.evaluator._cfg.body.eat_cost == pytest.approx(2.0)
-    assert int((np.asarray(ctx_a.genomes["conn_mask"][0]) > 0.5).sum()) == 64
-    single_a = {k: np.asarray(v[0]) for k, v in ctx_a.genomes.items()}
+    assert int((ctx_a.genomes["conn_mask"][0] > 0.5).sum()) == 64
+    single_a = {k: v[0] for k, v in ctx_a.genomes.items()}
     assert "sal_q_far0" in single_a and "sal_q_near0" in single_a
     ckpt_a = save_genome(tmp_path / "phase1a" / "best_genome.npz", single_a, cfg_a, {"gen": 0})
 
     argv_b = ["--smoke", "--environment", "ecosystem", "--vision-rays", "--init-genome", str(ckpt_a)]
     ctx_b = foraging_eval.setup(_to_options(stage1.parse_args(argv_b)), chem)
     assert ctx_b.brain_cfg == cfg_a
-    assert np.allclose(np.asarray(ctx_b.genomes["sal_q_far0"][0]), single_a["sal_q_far0"])
+    assert torch.equal(ctx_b.genomes["sal_q_far0"][0], single_a["sal_q_far0"])
 
     phase1b = tmp_path / "phase1b"
     save_genome(phase1b / "best_genome.npz", single_a, cfg_a, {"gen": 0})

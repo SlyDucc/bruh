@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig
@@ -24,7 +25,7 @@ class _Worlds:
         self.config, self.calls = config, []
 
     def take_stats(self):
-        return {"compile_s": 0.0, "steps_run": 0, "steps_planned": 0}
+        return {"steps_run": 0, "steps_planned": 0}
 
     def episode(self, brain, genomes, seed_keys, slot_orders=None):
         tags = np.asarray(genomes["tag"])
@@ -46,7 +47,7 @@ def _options(**changes):
 def test_memory_scores_rank_each_world_with_survival():
     args = _options(seeds=2, agents_per_world=2, survival_weight=0.1, selection="memory")
     ctx = SimpleNamespace(args=args, evaluator=_Worlds(), brain=None, groups=2)
-    fitness, row = foraging.train_step(ctx, 5, {"tag": np.arange(4.0)})
+    fitness, row = foraging.train_step(ctx, 5, {"tag": torch.arange(4.0)})
     # The ranks are 0 1 2 3 and 2 1 0 3: survival lifts the last genome of the second world from a tie to the top.
     np.testing.assert_allclose(fitness, np.array([1.0, 1.0, 1.0, 3.0]) / 3)
     assert row["alive_frac"] == pytest.approx(ALIVE.mean() / 100)
@@ -67,8 +68,8 @@ def _ctx(monkeypatch, mode, **changes):
 def test_shared_scores_belong_to_the_candidate(monkeypatch):
     """The placement is random, so each score must return to its genome, for the candidate and its knockout."""
     ctx, worlds = _ctx(monkeypatch, "shared")
-    genomes = {"tag": np.arange(4.0)}
-    row = foraging.evaluate_best(ctx, 6, {"tag": np.float64(3.0)}, genomes).row_updates
+    genomes = {"tag": torch.arange(4.0)}
+    row = foraging.evaluate_best(ctx, 6, {"tag": torch.tensor(3.0)}, genomes).row_updates
     assert row["eval_food_plastic"] == FOOD[:, 3].mean()
     assert row["eval_food_knockout"] == FOOD[:, 3].mean() / 2
     assert row["eval_alive_frac"] == ALIVE[:, 3].mean() / 100
@@ -90,14 +91,14 @@ def test_end_holdout_scores_and_saves_the_best_checkpoint(monkeypatch, mode):
     ctx, worlds = _ctx(monkeypatch, mode)
     saved = []
     writer = SimpleNamespace(save_checkpoint=lambda *args: saved.append(args))
-    best, last = {"tag": np.float64(2.0)}, {"tag": np.float64(1.0)}
+    best, last = {"tag": torch.tensor(2.0)}, {"tag": torch.tensor(1.0)}
     result = StageResult(
         best_payload=(9.0, 1.0),
         last_payload=(5.0, 1.0),
         best_gen=4,
         last_best_single=last,
         best_single=best,
-        best_genomes={"tag": np.arange(4.0)},
+        best_genomes={"tag": torch.arange(4.0)},
         best_idx=2,
         best_meta={"gen": 4, "eval_food_plastic": 9.0},
     )
@@ -123,6 +124,37 @@ def test_all_baselines_run_in_every_validation_world():
     assert (random_food, blind_food, reactive_food) == (1.0, 3.0, 4.0)
     blind = ("BlindForager", 16, pairs)
     assert calls == [("RandomAgent", 1, pairs), blind, blind, ("ReactiveForager", 1, pairs)]
+
+
+@pytest.mark.parametrize(
+    ("mode", "eval_groups", "grid", "copies"),
+    [
+        ("clone", None, Config(12, 10, 12), 4),
+        ("clone", 2, Config(12, 10, 12), 2),
+        ("shared", 2, Config(16, 10, 16), 4),
+    ],
+)
+def test_controls_use_the_validation_grid_and_blind_copy_count(monkeypatch, mode, eval_groups, grid, copies):
+    calls = []
+
+    def episode(self, brain, genomes, pairs):
+        shape = (genomes["target_rgb"] if isinstance(genomes, dict) else genomes).shape[:2]
+        calls.append((type(brain).__name__, self._cfg.grid, self._cfg.max_agents, shape))
+        return np.zeros((len(pairs), *shape)), None
+
+    monkeypatch.setattr(foraging.ForagingEvaluator, "episode", episode)
+    monkeypatch.setattr(foraging, "stage_context", lambda *args, **fields: SimpleNamespace(**fields))
+    args = _options(
+        pop=8, agents_per_world=2, grid=(12, 10, 12), eval_grid=(16, 10, 16), eval_mode=mode, eval_groups=eval_groups
+    )
+    ctx = foraging.setup(args, "chem")
+    assert ctx.groups == 4 and ctx.evaluator._cfg.grid == Config(12, 10, 12)
+    assert calls == [
+        ("RandomAgent", grid, 2, (1, 2)),
+        ("BlindForager", grid, 2, (copies, 2)),
+        ("BlindForager", grid, 2, (copies, 2)),
+        ("ReactiveForager", grid, 2, (1, 2)),
+    ]
 
 
 def test_setup_wires_the_worlds_of_each_phase(monkeypatch):

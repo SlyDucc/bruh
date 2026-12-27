@@ -53,11 +53,10 @@ def test_frontend_files_exist() -> None:
 def test_matter_frontend_is_in_package_data() -> None:
     pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
     data = tomllib.loads(pyproject.read_text())
-    patterns = data["tool"]["setuptools"]["package-data"]["evolutionary_neural_networks"]
-    assert "web/matter/*.js" in patterns
-    assert "web/matter/*.css" in patterns
-    assert "web/matter/*/*.js" in patterns
-    assert "web/matter/*/*.css" in patterns
+    packages = data["tool"]["scikit-build"]["wheel"]["packages"]
+    assert "src/evolutionary_neural_networks" in packages
+    for pattern in ("matter/*.js", "matter/*.css", "matter/*/*.js", "matter/*/*.css"):
+        assert list(WEB.glob(pattern)), pattern
 
 
 def test_state_fetch_orders_by_request_not_server_version() -> None:
@@ -246,7 +245,7 @@ def test_view3d_framing_mail135() -> None:
 
 
 def _sample_wire_payload() -> dict:
-    """Build a minimal host-encoded snapshot payload without running JAX physics."""
+    """Build a minimal host-encoded snapshot payload without stepping the world."""
     shape = (4, 4, 4)
     coarse = (2, 2, 2)
     cells = Cells(

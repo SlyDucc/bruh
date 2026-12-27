@@ -9,7 +9,7 @@ runs:
         cache-dependency-glob: uv.lock
     - shell: bash
       run: |
-        uv sync --locked --extra dev
+        uv sync --locked --extra cpu --extra dev
         lscpu
         .venv/bin/python -VV
         uv pip list

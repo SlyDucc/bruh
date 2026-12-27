@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios import stages
 from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.viewer import matter, metrics, runs, training
 from evolutionary_neural_networks.viewer.replay import Replay
@@ -37,19 +38,20 @@ def test_training_viewer_offers_the_edit_methods_of_its_world():
 
 
 @pytest.mark.parametrize("stage", runs.STAGES)
-def test_job_ownership_and_cli(monkeypatch, tmp_path, stage):
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_job_ownership_and_cli(monkeypatch, tmp_path, stage, device):
     process = Mock(returncode=None)
     process.poll.return_value = None
     launch = Mock(return_value=process)
     monkeypatch.setattr(runs.subprocess, "Popen", launch)
     manager = runs.Runs(tmp_path, tmp_path / "missing")
-    cmd = dict(stage=stage, seed=12, gens=20, fluid=True, smoke=True)
+    cmd = dict(stage=stage, seed=12, gens=20, fluid=True, smoke=True, device=device)
     job = manager.launch(cmd)
     assert job["state"] == "running"
     argv = launch.call_args.args[0]
     assert Path(argv[2]).name == f"{stage}.py"
     assert "--fluid-flow" in argv and "--smoke" in argv
-    assert launch.call_args.kwargs["env"]["JAX_PLATFORMS"] == "cpu"
+    assert argv[argv.index("--device") + 1] == device
     with pytest.raises(ValueError):
         manager.launch(cmd)
     with pytest.raises(ValueError):
@@ -213,11 +215,38 @@ def test_comm_replay_runs_the_trial_transition():
     bodies = sim._carry[0].bodies
     for name in ("energy", "health"):
         assert row[f"{name}_mean"] == pytest.approx(float(getattr(bodies, name).mean()))
-    assert sim._sps > 0  # The status rounds the speed, so a slow first compile reads 0 there.
+    assert sim._sps > 0
     sim.limit = 1
     sim.unlimited = True
     sim.step_once()
     assert sim.status()["step"] == 2
+
+
+def test_comm_replay_pauses_at_the_last_choice(monkeypatch):
+    build = stages.build_comm_cells
+
+    def start_inside_empty_chamber(grid, chem, seed, side, food):
+        cells, spawn, meta = build(grid, chem, seed, side, food)
+        mask = meta["west_mask" if food else "east_mask"]
+        x, z = np.argwhere(mask)[0]
+        spawn[1] = (x, 1, z)
+        return cells, spawn, meta
+
+    monkeypatch.setattr(stages, "build_comm_cells", start_inside_empty_chamber)
+    root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
+    item = runs.discover([root])[str(root / "comm-c1a-listener")]
+    sim = Replay(dict(item, options={"steps": 5, "trials": 1}), 0, 0)
+    sim.reset_state()
+    sim.step_once()
+    sim.step_once()
+    assert sim.status()["step"] == sim.status()["episode_steps"] == 1
+    assert sim._carry[0].bodies.energy[1] < sim.initial.bodies.energy[1]
+    sim.unlimited = True
+    sim.step_once()
+    assert sim.status()["step"] == 2
+    sim.unlimited = False
+    sim.reset_state()
+    assert sim.status()["episode_steps"] == 5
 
 
 def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):

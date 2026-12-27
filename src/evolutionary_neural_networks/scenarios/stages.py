@@ -13,6 +13,8 @@ from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, REGION_SIDE, EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.building import DAM, STEP_UP, BuildingTask
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
+from evolutionary_neural_networks.scenarios.evaluation.foraging_race import FINALIST_PLACEMENT_OFFSET
+from evolutionary_neural_networks.scenarios.evolution.placement import slot_order
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.stage_common import sensing_body
 from evolutionary_neural_networks.scenarios.tasks.comm import build_comm_cells
@@ -69,7 +71,15 @@ def _foraging_layout(grid, chem, options, seed, index, gen):
         extra_food_density=options.get("extra_food_density", 0.0),
     )
     cells = worlds.build(grid, chem, seed)
-    return cells, spawn_pos(cells, chem, options["agents_per_world"], options["spawn"], seed), {}
+    count = options["agents_per_world"]
+    spawn = spawn_pos(cells, chem, count, options["spawn"], seed)
+    race = options.get("finalists") and options.get("finalist_seeds")
+    if options.get("selection") == "memory" or options.get("paired_gate") or race:
+        placement_seed = options["seed"]
+        if race and index >= options["seeds"]:
+            placement_seed += FINALIST_PLACEMENT_OFFSET
+        spawn = spawn[slot_order(placement_seed, gen, seed, count)]
+    return cells, spawn, {}
 
 
 def _adaptation_layout(grid, chem, options, seed, index, gen):

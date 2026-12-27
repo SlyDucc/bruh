@@ -5,11 +5,12 @@ holds the cell inspector with its neighbor reaction listing, the
 agent vision mask helper, and the action logits decoder.
 """
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
+import torch
+
+from evolutionary_neural_networks.matter.cells import Cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import as_numpy
 
 from ..agents import los, senses
 from ..agents.actions import FWD
@@ -38,13 +39,13 @@ def _neighbor_reactions(
     charge: np.ndarray,
     burn: np.ndarray,
 ) -> list[dict]:
-    chance_t = np.asarray(chem.chance, dtype=np.float32)
-    prod_a = np.asarray(chem.prod_a)
-    prod_b = np.asarray(chem.prod_b)
-    temp_lo_t = np.asarray(chem.temp_lo, dtype=np.float32)
-    temp_hi_t = np.asarray(chem.temp_hi, dtype=np.float32)
-    charged_req = np.asarray(chem.charged_req)
-    burning_req = np.asarray(chem.burning_req)
+    chance_t = as_numpy(chem.chance, dtype=np.float32)
+    prod_a = as_numpy(chem.prod_a)
+    prod_b = as_numpy(chem.prod_b)
+    temp_lo_t = as_numpy(chem.temp_lo, dtype=np.float32)
+    temp_hi_t = as_numpy(chem.temp_hi, dtype=np.float32)
+    charged_req = as_numpy(chem.charged_req)
+    burning_req = as_numpy(chem.burning_req)
     reactions = []
     for dx, dy, dz in _NEIGHBOR_DIRS:
         nx, ny, nz = cx + dx, cy + dy, cz + dz
@@ -99,14 +100,14 @@ def inspect_cell(cells: Cells, chem: Chemistry, x: int, y: int, z: int) -> dict:
     if not all(_is_int(c) for c in coords) or not all(0 <= int(coords[a]) < shape[a] for a in range(3)):
         raise ValueError("inspect coordinates out of bounds")
     cx, cy, cz = (int(v) for v in coords)
-    material = np.asarray(cells.material)
-    temp = np.asarray(cells.temp, dtype=np.float32)
-    charge = np.asarray(cells.charge)
-    burn = np.asarray(cells.burn)
-    age = np.asarray(cells.age)
-    light = np.asarray(cells.light, dtype=np.float32)
-    odor = np.asarray(cells.odor, dtype=np.float32)
-    sound = np.asarray(cells.sound, dtype=np.float32)
+    material = as_numpy(cells.material)
+    temp = as_numpy(cells.temp, dtype=np.float32)
+    charge = as_numpy(cells.charge)
+    burn = as_numpy(cells.burn)
+    age = as_numpy(cells.age)
+    light = as_numpy(cells.light, dtype=np.float32)
+    odor = as_numpy(cells.odor, dtype=np.float32)
+    sound = as_numpy(cells.sound, dtype=np.float32)
     mat_id = int(material[cx, cy, cz])
     reactions = _neighbor_reactions(chem, shape, cx, cy, cz, mat_id, material, temp, charge, burn)
     return {
@@ -115,7 +116,7 @@ def inspect_cell(cells: Cells, chem: Chemistry, x: int, y: int, z: int) -> dict:
         "z": cz,
         "material": mat_id,
         "material_name": chem.names[mat_id],
-        "state": int(np.asarray(chem.state)[mat_id]),
+        "state": int(as_numpy(chem.state)[mat_id]),
         "temp": float(temp[cx, cy, cz]),
         "charge": int(charge[cx, cy, cz]),
         "burn": int(burn[cx, cy, cz]),
@@ -138,25 +139,22 @@ def agent_vision_mask(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyCo
     if not _is_int(slot) or not 0 <= int(slot) < int(bodies.pos.shape[0]):
         raise ValueError("agent slot out of range")
     idx = int(slot)
-    pos_arr = np.asarray(bodies.pos)
+    pos_arr = as_numpy(bodies.pos)
     pos = (int(pos_arr[idx, 0]), int(pos_arr[idx, 1]), int(pos_arr[idx, 2]))
-    facing = int(np.asarray(bodies.facing)[idx])
-    alive = bool(np.asarray(bodies.alive)[idx])
-    fwd = np.asarray(FWD, dtype=np.int64)[facing]
+    facing = int(as_numpy(bodies.facing)[idx])
+    alive = bool(as_numpy(bodies.alive)[idx])
+    fwd = as_numpy(FWD, dtype=np.int64)[facing]
     aim_pos = (pos[0] + int(fwd[0]), pos[1], pos[2] + int(fwd[1]))
-    patch_size = int(senses.PATCH_SIZE)
-    halo = int(senses.HALO)
-    cx = pos[0] + 2 * int(fwd[0])
-    cz = pos[2] + 2 * int(fwd[1])
-    start = (cx + halo - 4, pos[1] + halo - 4, cz + halo - 4)
-    pad_mat = jnp.pad(cells.material, halo, mode="constant", constant_values=0)
-    sliced = jax.lax.dynamic_slice(pad_mat, start, (patch_size, patch_size, patch_size))
-    rot_mat = senses._rotate_patch(sliced[..., None].astype(jnp.int32), jnp.asarray(facing, jnp.int32))[..., 0]
-    see_flat = (chem.transparency[rot_mat] > senses.OPAQUE_THRESHOLD).reshape(patch_size**3)
-    see_flat = see_flat.at[int(los._EYE_FLAT)].set(True)
-    fov = np.asarray(los._FOV_MASK, dtype=bool)
-    vis = np.asarray(los.los_visible(see_flat), dtype=bool).reshape((patch_size,) * 3) & fov
-    touch = vis | np.asarray(los._TOUCH_MASK, dtype=bool)
+    # The eye sits two cells behind the patch center in the facing frame.
+    center = (pos[0] + 2 * int(fwd[0]), pos[1], pos[2] + 2 * int(fwd[1]))
+    halo = los.PATCH_SIZE // 2 + 2
+    padded = torch.nn.functional.pad(cells.material, (halo,) * 6)
+    region = tuple(slice(c + 2, c + 2 + los.PATCH_SIZE) for c in center)
+    patch = torch.rot90(padded[region], -facing, (0, 2))
+    see_flat = (chem.transparency[patch.long()] > senses.OPAQUE_THRESHOLD).flatten()
+    see_flat[los._EYE_FLAT] = True
+    vis = as_numpy(los.los_visible(see_flat))
+    touch = vis | as_numpy(los._TOUCH_MASK)
     _, scalar_all, _ = senses.sense_all(cells, bodies, chem, cfg)
     return {
         "slot": idx,
@@ -166,18 +164,18 @@ def agent_vision_mask(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyCo
         "aim_pos": aim_pos,
         "visible_cells": vis,
         "touch_cells": touch,
-        "scalar": np.asarray(scalar_all[idx], dtype=np.float32),
+        "scalar": as_numpy(scalar_all[idx], dtype=np.float32),
     }
 
 
-def decode_action_logits(logits: np.ndarray | jax.Array) -> dict:
+def decode_action_logits(logits: np.ndarray | torch.Tensor) -> dict:
     """Decode 13 action logits into named fields and an interact name.
 
     Order follows the actions module: turn, move_forward,
     move_side, jump_climb, aim_pitch, aim_yaw, signal, then the
     interact argmax over logits 7..12 with ties to the lowest index.
     """
-    arr = np.asarray(logits, dtype=np.float32).reshape(-1)
+    arr = as_numpy(logits, dtype=np.float32).reshape(-1)
     if arr.size != 13:
         raise ValueError("logits must hold exactly 13 values")
     choice = int(np.argmax(arr[7:13]))

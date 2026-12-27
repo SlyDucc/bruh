@@ -1,14 +1,13 @@
 """Serve a material world in the viewer: python -m evolutionary_neural_networks.viewer.matter --port 8080.
 
 `main` picks the device via `viewer.device` (CPU by default, a free GPU for
-`--sandbox`, `--gpu`/`--cpu` to force) before importing JAX or the simulation.
+`--sandbox`, `--gpu`/`--cpu` to force) before creating the simulation.
 Nothing starts on import.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import pathlib
 import sys
 
@@ -31,15 +30,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="manage local evolution runs and replay checkpoints (default: on for localhost)",
     )
-    p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (opt-in)")
-    p.add_argument("--cpu", action="store_true", help="force JAX onto the CPU")
+    p.add_argument("--gpu", action="store_true", help="require a CUDA device")
+    p.add_argument("--cpu", action="store_true", help="run on the CPU")
     p.add_argument(
         "--physics-ticks",
         type=int,
         default=None,
         help="physics ticks per step, 1..16 (default: the value saved with --genome, else 4)",
     )
-    p.add_argument("--no-warmup", action="store_true", help="skip background sandbox warmup")
     p.add_argument(
         "--fluid-flow", action=argparse.BooleanOptionalAction, help="override the saved sandbox solver (face or block)"
     )
@@ -73,18 +71,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _apply_device(args: argparse.Namespace) -> bool:
-    """Select the JAX device for `args` and apply its env updates. False means `main` should exit 2."""
-    from evolutionary_neural_networks.viewer.device import configure_jax_cache, select_viewer_device
+    """Choose a supported device before constructing the viewer."""
+    import torch
+
+    from evolutionary_neural_networks.matter.native import cuda_available
+    from evolutionary_neural_networks.viewer.device import select_viewer_device
 
     try:
-        device, reason, env_updates = select_viewer_device(
-            sandbox=args.sandbox, gpu=args.gpu, cpu=args.cpu, env=os.environ
+        device, reason = select_viewer_device(
+            sandbox=args.sandbox, gpu=args.gpu, cpu=args.cpu, cuda_available=cuda_available
         )
     except ValueError as e:
         print(e, file=sys.stderr)
         return False
-    os.environ.update(env_updates)
-    configure_jax_cache(os.environ)
+    torch.set_default_device(device)
     print(f"Device: {device} ({reason})")
     return True
 
@@ -106,7 +106,6 @@ def _build_sandbox_sim(args: argparse.Namespace):
             preset=args.preset,
             physics_ticks=args.physics_ticks,
             fluid_flow=args.fluid_flow,
-            warmup=not args.no_warmup,
         )
     )
     if args.scene is not None:
@@ -150,7 +149,7 @@ def _serve(args: argparse.Namespace, sim) -> int:
     from evolutionary_neural_networks.viewer.server import ViewerServer
 
     server = ViewerServer((args.host, args.port), sim, page="matter_viewer.html")
-    print(f"Viewer on http://{args.host}:{args.port}  (first step compiles; the page shows the status)")
+    print(f"Viewer on http://{args.host}:{args.port}")
     if args.start_paused or args.sandbox:
         sim.control({"action": "pause"})
     sim.start()

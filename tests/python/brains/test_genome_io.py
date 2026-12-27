@@ -1,34 +1,30 @@
 """Tests for genome save and load plus the viewer `--genome` flag (ADR 0013)."""
 
+import json
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
+from _brains_io_helpers import _live
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
-from evolutionary_neural_networks.viewer.matter import parse_args
-from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
+from evolutionary_neural_networks.brains.io import BrainConfig, BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 
 def _obs() -> BrainObs:
     """Return the zero matter observation used to initialise genomes."""
-    return BrainObs(
-        spatial=jnp.zeros((54, 10)),
-        scalar=jnp.zeros((16,)),
-        aim_features=jnp.zeros((10,)),
-        reward_delta=jnp.zeros(()),
-        born=jnp.zeros((), jnp.bool_),
-    )
+    return BrainObs.zeros(matter_brain_config())
 
 
-def _genome(brain_config: dict) -> dict:
+def _genome(brain_config: BrainConfig) -> dict:
     """Return one single-agent genome for a brain built from `brain_config`."""
     brain = GrowingBrain(brain_config)
-    return brain.init(jax.random.PRNGKey(0), brain.initialize_carry(jax.random.PRNGKey(0), None), _obs())
+    return brain.init(randomness.key(0), brain.initialize_carry(randomness.key(0), None), _obs())
 
 
 def test_round_trip_exact(tmp_path: Path) -> None:
@@ -38,12 +34,17 @@ def test_round_trip_exact(tmp_path: Path) -> None:
     metadata = {"gen": 3, "eval_food_plastic": 12.5, "seed": 7}
     path = save_genome(tmp_path / "genome.npz", genome, brain_config, metadata)
     assert path.is_file()
+    with np.load(path, allow_pickle=False) as archive:
+        meta = json.loads(str(archive["meta_json"]))
+        assert meta == {"brain_config": brain_config.to_dict(), "leaf_keys": sorted(genome), "metadata": metadata}
+        for name, value in genome.items():
+            np.testing.assert_array_equal(archive[f"leaf__{name}"], value.numpy(), strict=True)
     loaded, loaded_config, loaded_meta = load_genome(path)
     assert loaded_config == brain_config
     assert loaded_meta == metadata
     assert set(loaded) == set(genome)
     for key, value in genome.items():
-        np.testing.assert_array_equal(np.asarray(loaded[key]), np.asarray(value))
+        torch.testing.assert_close(loaded[key], value, rtol=0, atol=0)
 
 
 def test_missing_and_corrupt_files(tmp_path: Path) -> None:
@@ -54,6 +55,13 @@ def test_missing_and_corrupt_files(tmp_path: Path) -> None:
     bad.write_bytes(b"this is not an npz file")
     with pytest.raises(ValueError, match="corrupt genome file"):
         load_genome(bad)
+
+
+def test_genome_refuses_arrays_that_require_pickling(tmp_path: Path) -> None:
+    path = tmp_path / "invalid.npz"
+    with pytest.raises(ValueError, match="pickling"):
+        save_genome(path, {"gene": np.array([None], dtype=object)}, matter_brain_config())
+    assert not path.exists()
 
 
 def test_tile_genome_broadcasts() -> None:
@@ -68,6 +76,8 @@ def test_tile_genome_broadcasts() -> None:
 
 @pytest.mark.slow
 def test_matter_simulation_replays_genome(tmp_path: Path) -> None:
+    from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
+
     brain_config = matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=0)
     path = save_genome(tmp_path / "replay.npz", _genome(brain_config), brain_config)
     config = MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2, seed=0, genome_path=path)
@@ -80,6 +90,8 @@ def test_matter_simulation_replays_genome(tmp_path: Path) -> None:
 
 def test_parse_args_genome() -> None:
     """`--genome` parses to a `Path` and defaults to None."""
+    from evolutionary_neural_networks.viewer.matter import parse_args
+
     assert parse_args(["--genome", "foo.npz"]).genome == Path("foo.npz")
     assert parse_args([]).genome is None
 
@@ -87,8 +99,6 @@ def test_parse_args_genome() -> None:
 @pytest.fixture
 def legacy_checkpoint(tmp_path):
     """Write the original sparse metadata without the lifetime switch."""
-    import json
-
     cfg = matter_brain_config(hidden_max=8)
     genome = _genome(cfg)
     saved = {"GROW_HIDDEN_MAX": 8, "GROW_SOCIAL": True}
@@ -107,20 +117,12 @@ def test_legacy_overlay_and_fixed_seed_rollout(legacy_checkpoint):
     assert load_genome(path)[1].lifetime_rigl is True
     brain = GrowingBrain(actual)
 
-    @jax.jit
-    def rollout(genome):
-        def step(carry, reward):
-            action, carry = brain.apply(genome, carry, _obs().replace(reward_delta=reward))
-            return carry, action.logits
-
-        return jax.lax.scan(step, brain.initialize_carry(jax.random.PRNGKey(17), None), jnp.arange(4.0))
-
-    jax.tree.map(np.testing.assert_array_equal, rollout(original), rollout(loaded))
+    observations = tree_stack([_obs().replace(reward_delta=r) for r in torch.arange(4.0)])
+    before, after = (_live(brain, genome, observations, randomness.key(17)) for genome in (original, loaded))
+    tree_map(np.testing.assert_array_equal, before, after)
 
 
 def test_config_validation():
-    from evolutionary_neural_networks.brains.io import BrainConfig
-
     with pytest.raises(TypeError):
         BrainConfig(hormons=2)
     with pytest.raises(TypeError):
@@ -141,63 +143,75 @@ def test_saved_experiment_checkpoint(path):
     brain = GrowingBrain(config)
     assert genome["node_mask"].shape == (brain.m,)
     assert genome["conn_mask"].shape == (brain.m, brain.n_nodes)
+    carry = brain.initialize_carry(randomness.key(1), None)
+    action, _ = brain.apply(genome, carry, BrainObs.zeros(config))
+    assert action.logits.shape == (config.n_outputs,) and torch.isfinite(action.logits).all()
+
+
+def test_batched_mutation_and_widening_preserve_each_parent() -> None:
+    config = matter_brain_config(hidden_max=4, mut_add_conn=1.0, mut_add_neuron=1.0)
+    wide = matter_brain_config(hidden_max=8)
+    keys = randomness.split(randomness.key(7), 3)
+    brain = GrowingBrain(config)
+    parents = [brain.init(key, None, None) for key in keys]
+    batch = tree_stack(parents)
+    mutate = growing_mutator(config)
+
+    def child(key, parent):
+        return upgrade_genome_io(mutate(key, parent, 0.05), config, wide, keys[0])
+
+    children = torch.vmap(child)(keys, batch)
+    expected = tree_stack([child(k, p) for k, p in zip(keys, parents, strict=True)])
+    torch.testing.assert_close(children, expected, rtol=0, atol=0)
+    torch.testing.assert_close(batch, tree_stack(parents), rtol=0, atol=0)
 
 
 def test_upgrade_genome_io_grows_hidden_max_preserving_rollout() -> None:
-    """Raising `hidden_max` (with active hidden neurons, hormones, and I/O growth) keeps logits bit-exact."""
+    """Widening a brain with active hidden neurons and hormones preserves logits within float32 tolerance."""
     old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=12)
     new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=16, GROW_INIT_CONNS=12)
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
     genome = _genome(old_cfg)
     # Activate two hidden neurons with recurrent & hormone weights, and disable stochastic noise for exact comparison.
-    genome["node_mask"] = genome["node_mask"].at[:2].set(1.0)
-    genome["conn_mask"] = genome["conn_mask"].at[:2, :4].set(1.0).at[4:7, old_brain.n_in : old_brain.n_in + 2].set(1.0)
-    genome["w0"] = (0.3 * jax.random.normal(jax.random.PRNGKey(9), genome["w0"].shape)) * genome["conn_mask"]
-    genome["hormone_emit"] = 0.2 * jax.random.normal(jax.random.PRNGKey(10), genome["hormone_emit"].shape)
-    genome["hormone_rec_bias"] = 0.2 * jax.random.normal(jax.random.PRNGKey(11), genome["hormone_rec_bias"].shape)
-    genome["log_noise"] = jnp.asarray(-jnp.inf, jnp.float32)
+    genome["node_mask"][:2] = 1.0
+    genome["conn_mask"][:2, :4] = 1.0
+    genome["conn_mask"][4:7, old_brain.n_in : old_brain.n_in + 2] = 1.0
+    genome["w0"] = (0.3 * randomness.normal(randomness.key(9), genome["w0"].shape)) * genome["conn_mask"]
+    genome["hormone_emit"] = 0.2 * randomness.normal(randomness.key(10), genome["hormone_emit"].shape)
+    genome["hormone_rec_bias"] = 0.2 * randomness.normal(randomness.key(11), genome["hormone_rec_bias"].shape)
+    genome["log_noise"] = torch.as_tensor(-torch.inf, dtype=torch.float32)
 
-    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
+    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, randomness.key(7))
     assert upgraded["node_mask"].shape == (16 + 14,)
     np.testing.assert_array_equal(np.asarray(upgraded["node_mask"][:4]), np.asarray(genome["node_mask"][:4]))
     np.testing.assert_array_equal(np.asarray(upgraded["node_mask"][4:16]), np.zeros((12,), np.float32))
     np.testing.assert_array_equal(np.asarray(upgraded["node_mask"][16:]), np.ones((14,), np.float32))
 
-    # Multi-step plastic rollout with non-zero rewards: first 13 outputs must match bit-exact.
-    k_sp, k_sc, k_aim = jax.random.split(jax.random.PRNGKey(19), 3)
+    k_sp, k_sc, k_aim = randomness.split(randomness.key(19), 3)
     obs_old = BrainObs(
-        spatial=0.4 * jax.random.normal(k_sp, (54, 10)),
-        scalar=0.4 * jax.random.normal(k_sc, (16,)),
-        aim_features=0.4 * jax.random.normal(k_aim, (10,)),
-        reward_delta=jnp.float32(0.0),
-        born=jnp.bool_(False),
+        spatial=0.4 * randomness.normal(k_sp, (54, 10)),
+        scalar=0.4 * randomness.normal(k_sc, (16,)),
+        aim_features=0.4 * randomness.normal(k_aim, (10,)),
+        reward_delta=torch.tensor(0.0),
+        born=torch.tensor(False),
     )
-    obs_new = obs_old.replace(scalar=jnp.concatenate([obs_old.scalar, jnp.asarray([1.0, -1.0, 0.5, -0.5])]))
-    rewards = jnp.asarray([0.0, 40.0, 0.0, -10.0, 20.0], jnp.float32)
+    obs_new = obs_old.replace(scalar=torch.cat([obs_old.scalar, torch.as_tensor([1.0, -1.0, 0.5, -0.5])]))
+    rewards = torch.as_tensor([0.0, 40.0, 0.0, -10.0, 20.0], dtype=torch.float32)
 
-    @jax.jit
-    def compare(g_old, g_new):
-        def step_old(carry, r):
-            act, nxt = old_brain.apply(g_old, carry, obs_old.replace(reward_delta=r))
-            return nxt, act.logits
+    def logits(brain, g, obs):
+        observations = tree_stack([obs.replace(reward_delta=r) for r in rewards])
+        return _live(brain, g, observations, randomness.key(3))[1]
 
-        def step_new(carry, r):
-            act, nxt = new_brain.apply(g_new, carry, obs_new.replace(reward_delta=r))
-            return nxt, act.logits
-
-        _, lo = jax.lax.scan(step_old, old_brain.initialize_carry(jax.random.PRNGKey(3), None), rewards)
-        _, ln = jax.lax.scan(step_new, new_brain.initialize_carry(jax.random.PRNGKey(3), None), rewards)
-        return lo, ln
-
-    logits_old, logits_new = compare(genome, upgraded)
+    logits_old, logits_new = logits(old_brain, genome, obs_old), logits(new_brain, upgraded, obs_new)
     np.testing.assert_allclose(np.asarray(logits_new[:, :13]), np.asarray(logits_old), atol=1e-5)
 
     with pytest.raises(ValueError, match="h_max shrinks"):
-        upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
+        upgrade_genome_io(upgraded, new_cfg, old_cfg, randomness.key(7))
 
 
-def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain() -> None:
+@pytest.mark.parametrize("packed", [False, True], ids=["raw", "packed"])
+def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain(packed: bool) -> None:
     old_cfg = matter_brain_config(
         GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=32, GROW_LIFETIME_RIGL=False
     )
@@ -207,16 +221,20 @@ def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain() -> None:
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
     genome = _genome(old_cfg)
-    genome["node_mask"] = genome["node_mask"].at[0].set(1.0)
-    genome["conn_mask"] = genome["conn_mask"].at[0, 0].set(1.0).at[4, old_brain.n_in].set(1.0)
-    genome["w0"] = genome["w0"].at[0, 0].set(0.5).at[4, old_brain.n_in].set(-0.5)
-    genome["log_noise"] = jnp.asarray(-jnp.inf, jnp.float32)
-    prepared = old_brain.prepare(genome)
-    upgraded = upgrade_genome_io(prepared, old_cfg, new_cfg, jax.random.PRNGKey(5))
+    genome["node_mask"][0] = 1.0
+    genome["conn_mask"][0, 0] = genome["conn_mask"][4, old_brain.n_in] = 1.0
+    genome["w0"][0, 0], genome["w0"][4, old_brain.n_in] = 0.5, -0.5
+    genome["log_noise"] = torch.as_tensor(-torch.inf, dtype=torch.float32)
+    if packed:
+        genome = old_brain.prepare(genome)
+    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, randomness.key(5))
 
-    obs = _obs().replace(spatial=jnp.ones((54, 10), jnp.float32) * 0.25)
-    act_old, _ = old_brain.apply(prepared, old_brain.initialize_carry(jax.random.PRNGKey(1), None), obs)
-    act_new, _ = new_brain.apply(upgraded, new_brain.initialize_carry(jax.random.PRNGKey(1), None), obs)
-    assert upgraded["syn"]["src"].shape == (64,)
-    assert upgraded["syn"]["dst"].shape == (64,)
+    obs = _obs().replace(spatial=torch.ones((54, 10), dtype=torch.float32) * 0.25)
+    act_old, _ = old_brain.apply(genome, old_brain.initialize_carry(randomness.key(1), None), obs)
+    act_new, _ = new_brain.apply(upgraded, new_brain.initialize_carry(randomness.key(1), None), obs)
+    assert act_old.logits.any()
     np.testing.assert_allclose(np.asarray(act_new.logits), np.asarray(act_old.logits), atol=1e-5)
+    assert upgraded.keys() == genome.keys()
+    if packed:
+        assert upgraded["syn"]["src"].shape == (64,)
+        assert upgraded["syn"]["dst"].shape == (64,)

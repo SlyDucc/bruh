@@ -12,11 +12,15 @@ PKG_DIR = ROOT / "src" / "evolutionary_neural_networks"
 ROOT_PKG = "evolutionary_neural_networks"
 
 # Allowed cross-package imports between top-level packages (ADR 0016).
+COMMON_MODULES = frozenset({"tensors", "randomness", "_native"})
 PACKAGE_ALLOWED_IMPORTS: dict[str, frozenset[str]] = {
-    "brains": frozenset(),
-    "matter": frozenset({"brains"}),
-    "scenarios": frozenset({"brains", "matter"}),
-    "viewer": frozenset({"brains", "matter", "scenarios"}),
+    "_native": frozenset(),
+    "tensors": frozenset(),
+    "randomness": frozenset({"_native"}),
+    "brains": frozenset({"tensors", "randomness"}),
+    "matter": COMMON_MODULES | {"brains"},
+    "scenarios": frozenset({"brains", "matter", "randomness", "tensors"}),
+    "viewer": frozenset({"brains", "matter", "scenarios", "randomness", "tensors"}),
 }
 
 # Only matter/world/ (layer 6) and matter/scripted/* (layer 7) may import brains.io.
@@ -114,7 +118,6 @@ VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer.sandbox.edit_history": 1,
     f"{ROOT_PKG}.viewer.sandbox.step_gate": 1,
     f"{ROOT_PKG}.viewer.sandbox.run_control": 1,
-    f"{ROOT_PKG}.viewer.sandbox.compile_tracker": 1,
     f"{ROOT_PKG}.viewer.sandbox.state": 2,
     f"{ROOT_PKG}.viewer.sandbox.publish": 3,
     f"{ROOT_PKG}.viewer.sandbox.brain_runner": 3,
@@ -206,7 +209,9 @@ def test_old_module_paths_resolve_to_the_moved_module() -> None:
 
 def test_top_level_packages_match_declared_table() -> None:
     actual = {p.name for p in PKG_DIR.iterdir() if p.is_dir() and (p / "__init__.py").is_file()}
-    assert actual == set(PACKAGE_ALLOWED_IMPORTS)
+    modules = {p.stem for p in PKG_DIR.glob("*.py") if p.name != "__init__.py"}
+    assert modules == COMMON_MODULES
+    assert actual | modules == set(PACKAGE_ALLOWED_IMPORTS)
 
 
 def test_cross_package_dependency_direction() -> None:
@@ -221,7 +226,7 @@ def test_cross_package_dependency_direction() -> None:
         allowed = PACKAGE_ALLOWED_IMPORTS[src_pkg]
         for raw in _imports_of(path):
             if src_pkg == "brains":
-                assert raw.split(".")[0] != "matter_physics", f"{src_mod} imports physics via {raw}"
+                assert raw.split(".")[0] != "sim", f"{src_mod} imports physics via {raw}"
             dst_mod = _resolve_internal(raw, known)
             if dst_mod is None or dst_mod == ROOT_PKG:
                 continue

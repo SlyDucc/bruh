@@ -8,18 +8,18 @@ in the document: a renderer gets that prose as `notes` (row name to text) and pu
 from __future__ import annotations
 
 import dataclasses
-import inspect
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from matter_physics import chemistry
-from matter_physics.cells import Config
-from matter_physics.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
+from torch import Tensor
 
 from evolutionary_neural_networks.brains import plasticity
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.matter.agents import actions, senses
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 from evolutionary_neural_networks.matter.world import WorldConfig
 
 Notes = dict[str, str]
@@ -27,8 +27,7 @@ Renderer = Callable[[Notes], str]
 
 REQUIRED = "required"
 PLASTICITY_CONSTANTS = ("M_SCALE", "W_MAX", "REPRODUCE_SIGNAL", "INIT_WEIGHT_STD", "RETAIN_MAX", "OJA_START")
-CHEMISTRY_CONSTANTS = ("SPREAD_RATE_REF", "SPREAD_RATE_MAX_PER_S")
-SENSES_CONSTANTS = ("SPATIAL_CELLS", "SPATIAL_CHANNELS", "SCALAR_INPUTS", "PATCH_SIZE", "HALO", "OPAQUE_THRESHOLD")
+SENSES_CONSTANTS = ("SPATIAL_CELLS", "SPATIAL_CHANNELS", "SCALAR_INPUTS", "PATCH_SIZE", "OPAQUE_THRESHOLD")
 
 
 def field_defaults(cls: type[Any]) -> dict[str, Any]:
@@ -42,11 +41,6 @@ def field_defaults(cls: type[Any]) -> dict[str, Any]:
         else:
             out[field.name] = REQUIRED
     return out
-
-
-def pass_names() -> tuple[str, ...]:
-    """Return the name of each pass in `DEFAULT_PASSES` order."""
-    return tuple(pass_fn.__name__.removesuffix("_pass") for pass_fn in DEFAULT_PASSES)
 
 
 def _code(name: str) -> str:
@@ -116,11 +110,13 @@ def grid_config(notes: Notes) -> str:
 
 
 def chemistry_scalars(notes: Notes) -> str:
-    """Return the table of the `compile_catalog` scalar defaults and the spread rate constants."""
-    params = inspect.signature(chemistry.compile_catalog).parameters.values()
-    rows = {param.name: (param.default,) for param in params if param.name != "path"}
-    rows.update(_constants(chemistry, CHEMISTRY_CONSTANTS))
-    return _noted_table(("Scalar or constant", "Default", "Meaning"), rows, notes)
+    """Return scalar defaults from the linked Sim catalog."""
+    rows = {
+        name: (float(format(value.item(), ".6g")),)
+        for name, value in vars(compile_catalog()).items()
+        if isinstance(value, Tensor) and value.ndim == 0
+    }
+    return _noted_table(("Scalar", "Default", "Meaning"), rows, notes)
 
 
 def world_config(notes: Notes) -> str:
@@ -140,7 +136,7 @@ def body_config(notes: Notes) -> str:
 
 def pass_table(notes: Notes) -> str:
     """Return the table of the passes in run order with their default rates."""
-    rows = zip(pass_names(), DEFAULT_PASS_RATES, strict=True)
+    rows = zip(DEFAULT_PASSES, DEFAULT_PASS_RATES, strict=True)
     return _table(
         ("Order", "Pass", "Default rate"),
         ((str(order), _code(name), str(rate)) for order, (name, rate) in enumerate(rows, start=1)),
@@ -164,7 +160,7 @@ def pass_rates(notes: Notes) -> str:
 
 def catalog_count(notes: Notes) -> str:
     """Return the material count of the shipped catalog."""
-    return str(len(chemistry.load_catalog().materials))
+    return str(len(compile_catalog().names))
 
 
 CONFIG_BLOCKS: dict[str, Renderer] = {

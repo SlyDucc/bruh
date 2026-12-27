@@ -1,4 +1,4 @@
-"""Every package import in experiments/ and scripts/ resolves, including imports inside functions."""
+"""Check package imports in experiment and script sources, including imports inside functions."""
 
 import ast
 import importlib.util
@@ -28,6 +28,9 @@ def test_experiment_and_script_imports_resolve() -> None:
     missing = []
     for root in ("experiments", "scripts"):
         for path in sorted((REPO / root).rglob("*.py")):
+            if path.is_relative_to(REPO / "experiments" / "results"):
+                # Saved experiments can include source snapshots from older revisions.
+                continue
             missing += [f"{path.relative_to(REPO)}: {m}" for m in _package_imports(path) if not _resolves(m)]
     assert not missing, "stale imports:\n" + "\n".join(missing)
 

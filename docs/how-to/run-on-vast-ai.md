@@ -9,14 +9,15 @@ tags:
   - gpu
 generated:
   by: human+agent
-  at: "2026-12-09T00:00:00Z"
-stale_after: "2027-06-09"
+  at: "2026-12-27T00:00:00Z"
+stale_after: "2027-06-27"
 ---
 
 # How to run on a vast.ai box
 
 Use this guide to run a long evolution on a rented GPU.
-The pack script puts the committed code in one file. The box does not need access to the repository.
+The pack script puts the committed code in one file.
+The setup script fetches [Sim](https://github.com/SlyDucc/sim) from GitHub at the commit in `pyproject.toml`.
 
 ## Prerequisites
 
@@ -34,7 +35,7 @@ The pack script puts the committed code in one file. The box does not need acces
    Packing a run folder copies its files. To continue a saved population on the box, use `--resume-population`
    ([Common flags](run-matter-evolution-stages.md#common-flags)).
 
-2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
+2. Choose a CUDA 12.9 development image with `nvcc`, Git, CMake 3.24 or later, and a C++20 compiler.
    Choose 40 GB of disk or more.
 3. Copy the SSH port and address from the **Instances** page.
 4. Copy the file to the box. Use your port, address, and commit:
@@ -51,19 +52,21 @@ The pack script puts the committed code in one file. The box does not need acces
    scripts/remote/setup.sh
    ```
 
-6. Make sure that the last line of the setup shows a `CudaDevice`, not only a `CpuDevice`.
+6. Check that the CUDA install check finishes without errors.
+   The setup script builds Sim with CUDA and tests ticks, reset, sensor readings, and a two-agent step.
 7. Start the run in `tmux`, so that it continues when the SSH connection stops:
 
    ```bash
    tmux new -s run
-   .venv/bin/python experiments/evolve/stage1.py --out-dir runs/<name>
+   .venv/bin/python experiments/evolve/stage1.py --device cuda --out-dir runs/<name>
    ```
 
    To leave the run, push Ctrl+B, then D. To go back to it, run `tmux attach -t run`.
    To start a new Stage 2 run from the packed Stage 1 checkpoint, use a new output directory:
 
    ```bash
-   .venv/bin/python experiments/evolve/stage2.py --init-genome runs/stage1-run1/best_genome.npz --out-dir runs/stage2-warm
+   .venv/bin/python experiments/evolve/stage2.py --device cuda --init-genome runs/stage1-run1/best_genome.npz \
+     --out-dir runs/stage2-warm
    ```
 
    A warm start initializes a new population from the genome. It does not restore the previous population or random state.
@@ -83,8 +86,8 @@ The pack script puts the committed code in one file. The box does not need acces
 2. Write a batch file with one command for each line. Each command runs in `~/repo` on the box, at the same time as the other commands. Write the outputs under `runs/`:
 
    ```text
-   .venv/bin/python experiments/evolve/stage1.py --seed 0 --out-dir runs/<name>-s0
-   .venv/bin/python experiments/evolve/stage1.py --seed 1 --out-dir runs/<name>-s1
+   .venv/bin/python experiments/evolve/stage1.py --device cuda --seed 0 --out-dir runs/<name>-s0
+   .venv/bin/python experiments/evolve/stage1.py --device cuda --seed 1 --out-dir runs/<name>-s1
    ```
 
 3. Check the price and the budget without renting a box:
@@ -99,7 +102,11 @@ The pack script puts the committed code in one file. The box does not need acces
    scripts/remote/vast_batch.sh <batch file> --max-hours 2
    ```
 
-The script does these steps:
+The script sets each PyTorch allocator limit to 90 percent of GPU memory divided by the number of commands.
+For two commands, it sets `PYTORCH_ALLOC_CONF=per_process_memory_fraction:0.45` for each process.
+Include `--device cuda` in each stage command to use the GPU.
+
+The script manages the rental and the results.
 
 - It rents the cheapest verified RTX 5080 with a price of `--max-dph` or less (default `$0.25` for each hour, disk included).
 - It does not start if the spent money in the ledger, plus `--max-hours` at that price, is more than `--budget` (default `$5`).
@@ -118,6 +125,7 @@ To add a file or a folder to the upload, for example a run folder to score, use 
 
 ## Troubleshooting
 
-- **The setup shows only `CpuDevice`:** the NVIDIA driver of the box is too old for CUDA 12. Rent a box with a newer driver.
+- If the CUDA check fails, check the NVIDIA driver and confirm that `nvcc` is on `PATH`.
+  Run `scripts/remote/setup.sh` again after you correct the problem.
 - **The setup cannot reach the internet:** the box cannot install `uv` or the Python packages. Rent a different box.
 - **The pack script shows a warning about uncommitted changes:** commit the changes and pack again.

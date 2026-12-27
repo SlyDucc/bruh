@@ -7,22 +7,23 @@ reached fruit. The layout rotates by `side` quarter turns. Material names live o
 
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
-from matter_physics.schema.base import SOLID
+import torch
 
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import SOLID, Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
+from evolutionary_neural_networks.matter.world.rollout import rollout_actions
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     cells_from_material,
+    mask_at,
     rot_point,
     rotate_grid,
     rotate_mask,
     validate_square_side,
 )
+from evolutionary_neural_networks.tensors import as_numpy, updated
 
 __all__ = ["build_step_up_cells", "make_step_up_rollout", "step_up_chem"]
 
@@ -34,12 +35,12 @@ def step_up_chem(chem: Chemistry) -> Chemistry:
     soft soil from a pit up into the apron as a step, or dig a brick into clay and push the clay there.
     """
     fruit, rock = material_id(chem, "fruit"), material_id(chem, "rock")
-    firm = jnp.asarray([material_id(chem, "soil"), material_id(chem, "brick")])
+    firm = [material_id(chem, "soil"), material_id(chem, "brick")]
     return chem.replace(
-        max_age=chem.max_age.at[fruit].set(0),
-        emit_chance=chem.emit_chance.at[fruit].set(0.0),
-        hardness=chem.hardness.at[firm].set(chem.hardness[rock]),
-        mass=chem.mass.at[firm].set(chem.mass[rock]),
+        max_age=updated(chem.max_age, fruit, 0),
+        emit_chance=updated(chem.emit_chance, fruit, 0.0),
+        hardness=updated(chem.hardness, firm, chem.hardness[rock]),
+        mass=updated(chem.mass, firm, chem.mass[rock]),
     )
 
 
@@ -118,7 +119,7 @@ def build_step_up_cells(
     ledge_x = lay["ledge_x"]
     top_y = lay["top_y"]
     base = initial_cells(grid, chem)
-    material = np.array(base.material)
+    material = as_numpy(base.material).copy()
     _paint_canonical(material, chem, grid, lay)
     apron_mask = np.zeros((n, n), dtype=bool)
     apron_mask[ledge_x - 1, 1 : n - 1] = True
@@ -142,44 +143,12 @@ def build_step_up_cells(
 
 def _apron_solids(material, apron_mask, solid_mat):
     """Return the solid count in apron cells at `y in {3, 4}`."""
-    rows = solid_mat[material[:, 3:5, :]]
-    return (rows & apron_mask[:, None, :]).sum()
-
-
-def _step_update(carry, offset, genomes, chem, brain, cfg, apron_mask, plateau_mask, solid_mat, top_y):
-    cur, food, alive, placed, reached, prev_inv, prev_solids = carry
-    next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
-    inv_now = next_state.bodies.inv_has[0].sum()
-    solids_now = _apron_solids(next_state.cells.material, apron_mask, solid_mat)
-    placed_new = placed | ((inv_now < prev_inv) & (solids_now > prev_solids))
-    pos = next_state.bodies.pos[0]
-    shape_x, shape_z = plateau_mask.shape
-    on_plateau = plateau_mask[jnp.clip(pos[0], 0, shape_x - 1), jnp.clip(pos[2], 0, shape_z - 1)]
-    reached_new = reached | (placed_new & on_plateau & (pos[1] >= top_y))
-    new_carry = (
-        next_state,
-        food + metrics["food_eaten"],
-        alive + metrics["alive"].astype(jnp.float32),
-        placed_new,
-        reached_new,
-        inv_now,
-        solids_now,
-    )
-    return new_carry, None
-
-
-def _finalize_metrics(final, food, alive, placed, reached, apron_mask, solid_mat, top_y):
-    """Return final step-up metrics from the scanned final state."""
-    final_mat = final.cells.material
-    standing = jnp.any(apron_mask & solid_mat[final_mat[:, 3, :]])
-    if top_y >= 6:
-        standing = standing & jnp.any(apron_mask & solid_mat[final_mat[:, 4, :]])
-    verified = placed & standing & reached & (food[0] >= 59.0)
-    return food, alive, placed, standing, reached, verified
+    rows = solid_mat[material[..., 3:5, :].long()]
+    return (rows & apron_mask.unsqueeze(-2)).sum(dim=(-3, -2, -1))
 
 
 def make_step_up_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int, top_y: int):
-    """Return one jitted rollout verifying the step-up chain per world.
+    """Return a batched rollout verifying the step-up chain per world.
 
     Takes `(states, genomes, apron_masks, plateau_masks)` with a
     leading worlds axis and returns `(food, alive_steps,
@@ -196,29 +165,32 @@ def make_step_up_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int, t
     top_y = int(top_y)
     solid_mat = chem.state == SOLID
 
-    def one_world(state, genomes, apron_mask, plateau_mask):
-        def scan_body(carry, offset):
-            return _step_update(carry, offset, genomes, chem, brain, cfg, apron_mask, plateau_mask, solid_mat, top_y)
+    def run(state, genomes, apron_mask, plateau_mask):
+        food = torch.zeros_like(state.bodies.alive, dtype=torch.float32)
+        alive = torch.zeros_like(food)
+        placed = torch.zeros_like(food[..., 0], dtype=torch.bool)
+        reached = torch.zeros_like(placed)
+        inventory = state.bodies.inv_has[..., 0, :].sum(dim=-1)
+        solids = _apron_solids(state.cells.material, apron_mask, solid_mat)
+        for offset in range(steps):
+            state, metrics = step_world(
+                state, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks, policy=rollout_actions
+            )
+            food += metrics["food_eaten"]
+            alive += metrics["alive"]
+            new_inventory = state.bodies.inv_has[..., 0, :].sum(dim=-1)
+            new_solids = _apron_solids(state.cells.material, apron_mask, solid_mat)
+            placed |= (new_inventory < inventory) & (new_solids > solids)
+            x, y, z = state.bodies.pos.unbind(dim=-1)
+            on_plateau = mask_at(plateau_mask, x, z)
+            reached |= placed & on_plateau[..., 0] & (y[..., 0] >= top_y)
+            inventory, solids = new_inventory, new_solids
 
-        count = int(state.bodies.pos.shape[0])
-        zero = jnp.zeros((count,), jnp.float32)
-        false = jnp.zeros((), jnp.bool_)
-        init_carry = (
-            state,
-            zero,
-            zero,
-            false,
-            false,
-            state.bodies.inv_has[0].sum(),
-            _apron_solids(state.cells.material, apron_mask, solid_mat),
-        )
-        (final, food, alive, placed, reached, _inv, _sol), _ = jax.lax.scan(
-            scan_body, init_carry, jnp.arange(steps, dtype=jnp.int32), unroll=1
-        )
-        return _finalize_metrics(final, food, alive, placed, reached, apron_mask, solid_mat, top_y)
-
-    @jax.jit
-    def run(states, genomes, apron_masks, plateau_masks):
-        return jax.vmap(one_world, in_axes=(0, 0, 0, 0))(states, genomes, apron_masks, plateau_masks)
+        final = state.cells.material
+        standing = (apron_mask & solid_mat[final[..., 3, :].long()]).any(dim=(-2, -1))
+        if top_y >= 6:
+            standing &= (apron_mask & solid_mat[final[..., 4, :].long()]).any(dim=(-2, -1))
+        verified = placed & standing & reached & (food[..., 0] >= 59.0)
+        return food, alive, placed, standing, reached, verified
 
     return run

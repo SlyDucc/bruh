@@ -1,10 +1,21 @@
 """Bind each brain to the observations and motor outputs of its world (ADRs 0012 and 0033)."""
 
-import jax
-import jax.numpy as jnp
+import torch
+from torch import Tensor
+
+from evolutionary_neural_networks.tensors import tree_map
 
 from ...brains.io import BrainAction, BrainConfig, BrainObs
 from ..agents import SPATIAL_CELLS, SPATIAL_CHANNELS, BodyConfig, n_actions_for, scalar_inputs_for
+from .environment import Actions
+
+
+def decode_actions(logits: Tensor) -> Actions:
+    """Select one interaction from the six scores, with the first choice winning a tie."""
+    bounded = torch.where(torch.isfinite(logits), logits.clamp(-1, 1), 0)
+    interaction = bounded[..., 7:13].argmax(dim=-1).to(torch.uint8)
+    signal = torch.cat((bounded[..., 6:7], bounded[..., 13:]), dim=-1)
+    return Actions(bounded[..., :6], interaction, signal)
 
 
 def check_brain_config(config: BrainConfig, body: BodyConfig) -> None:
@@ -18,19 +29,25 @@ def check_brain_config(config: BrainConfig, body: BodyConfig) -> None:
         )
 
 
-def observations(senses, reward_delta: jax.Array) -> BrainObs:
+def observations(senses, reward_delta: Tensor) -> BrainObs:
     """Pair the shared sensor readings with each agent's own feedback."""
     spatial, scalar, aim = senses
-    return BrainObs(spatial, scalar, aim, reward_delta, jnp.zeros_like(reward_delta, dtype=jnp.bool_))
+    return BrainObs(spatial, scalar, aim, reward_delta, torch.zeros_like(reward_delta, dtype=torch.bool))
 
 
-def _check(name, array, shape, dtype=jnp.float32):
+def _check(name, array, shape, dtype=torch.float32):
     if array.shape != shape or array.dtype != dtype:
-        raise ValueError(f"expected {name} {shape} {jnp.dtype(dtype)}, got {array.shape} {array.dtype}")
+        raise ValueError(f"expected {name} {shape} {dtype}, got {tuple(array.shape)} {array.dtype}")
+
+
+def motor_actions(logits: Tensor, alive: Tensor, body: BodyConfig) -> Actions:
+    """Check motor outputs before splitting them into native command fields."""
+    _check("logits", logits, (*alive.shape, n_actions_for(body)))
+    return decode_actions(logits)
 
 
 def brain_step(brain, body: BodyConfig):
-    """Return one agent's checked apply function. Shape and dtype checks run when JAX traces it."""
+    """Return one agent's apply function with input and output checks."""
     config = getattr(brain, "config", None)
     if isinstance(config, BrainConfig):
         check_brain_config(config, body)
@@ -44,7 +61,7 @@ def brain_step(brain, body: BodyConfig):
         _check("scalar", obs.scalar, (scalars,))
         _check("aim_features", obs.aim_features, (SPATIAL_CHANNELS,))
         _check("reward_delta", obs.reward_delta, ())
-        _check("born", obs.born, (), jnp.bool_)
+        _check("born", obs.born, (), torch.bool)
         action, next_carry = brain.apply(params, carry, obs)
         if type(action) is not BrainAction:
             raise TypeError("expected BrainAction")
@@ -55,13 +72,20 @@ def brain_step(brain, body: BodyConfig):
 
 
 def brain_actions(brain, body, genomes, carry, obs, alive, can_act=None):
-    """Run one shared interface across the population and freeze the memory of dead agents."""
-    actions, updated = jax.vmap(brain_step(brain, body))(genomes, carry, obs)
+    """Map a single brain over all world and agent axes, freezing the memory of dead agents."""
+
+    def flatten(x):
+        if x.shape[: alive.ndim] != alive.shape:
+            raise ValueError(f"expected world and agent dimensions {tuple(alive.shape)}, got {tuple(x.shape)}")
+        return x.flatten(0, alive.ndim - 1)
+
+    inputs = tree_map(flatten, (genomes, carry, obs))
+    actions, updated = torch.vmap(brain_step(brain, body))(*inputs)
     acting = alive if can_act is None else alive & can_act
-    logits = jnp.where(acting[:, None], actions.logits, jnp.zeros_like(actions.logits))
+    logits = torch.where(acting[..., None], actions.logits.reshape(*alive.shape, -1), 0.0)
 
     def freeze(new, old):
-        cond = alive.reshape((-1,) + (1,) * (new.ndim - 1))
-        return jnp.where(cond, new, old)
+        mask = alive.reshape(alive.shape + (1,) * (old.ndim - alive.ndim))
+        return torch.where(mask, new.reshape(old.shape), old)
 
-    return logits, jax.tree.map(freeze, updated, carry)
+    return logits, tree_map(freeze, updated, carry)

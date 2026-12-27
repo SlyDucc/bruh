@@ -5,10 +5,11 @@ import time
 from argparse import Namespace
 from dataclasses import asdict, replace
 
-import jax
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -20,6 +21,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     run_stage_loop,
     stage_context,
 )
+from evolutionary_neural_networks.tensors import tree_map
 
 
 def _run(path, args):
@@ -34,7 +36,7 @@ def _run(path, args):
         writer=writer,
         started=time.perf_counter(),
         train_step=lambda gen, _: (scores[[0, 3, 1, 2]] if gen == 1 else np.roll(scores, gen), {}),
-        mutate_fn=lambda key, g, std: {**g, "retain": g["retain"] + std * jax.random.normal(key, g["retain"].shape)},
+        mutate_fn=lambda key, g, std: {**g, "retain": g["retain"] + std * rng.normal(key, g["retain"].shape)},
         evaluate_best=lambda gen, *_: CheckpointOutcome({}, (-gen,), None, {"gen": gen}),
         format_row=str,
         h_max=config.hidden_max,
@@ -43,9 +45,7 @@ def _run(path, args):
 
 
 def _equal(a, b):
-    assert jax.tree.structure(a) == jax.tree.structure(b)
-    for x, y in zip(jax.tree.leaves(a), jax.tree.leaves(b), strict=True):
-        np.testing.assert_array_equal(x, y, strict=True)
+    torch.testing.assert_close(a, b, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("selection", ["generation", "memory"])
@@ -57,8 +57,8 @@ def test_split_run_preserves_evolution(tmp_path, selection):
     best, _, best_meta = load_genome(first / "best_genome.npz")
     last, _, last_meta = load_genome(first / "last_genome.npz")
     assert best_meta["gen"] == 0 and last_meta["gen"] == meta["gen"] == 1
-    _equal(last, jax.tree.map(lambda x: x[meta["champion_index"]], pop))
-    assert any(np.any(x != y) for x, y in zip(jax.tree.leaves(best), jax.tree.leaves(last), strict=True))
+    _equal(last, tree_map(lambda x: x[meta["champion_index"]], pop))
+    assert any(not torch.equal(best[name], last[name]) for name in best)
     path = first / "population.npz"
     continued = tmp_path / "continued"
     actual, _, saved = _run(continued, replace(args, resume_population=path))
@@ -94,7 +94,7 @@ def test_input_rules_extend_older_starts_but_not_a_resume(tmp_path):
     with pytest.raises(ValueError, match="input_rules"):
         _run(tmp_path / "wrong", replace(args, gens=2, resume_population=path, input_rules=True))
     batch, saved, _ = _run(tmp_path / "batch", replace(args, init_population=path, input_rules=True))
-    assert saved.input_rules and not np.any(batch["rule_offset"])
+    assert saved.input_rules and not batch["rule_offset"].any()
     _equal(old, {k: v for k, v in batch.items() if k != "rule_offset"})
     on = replace(args, init_population=tmp_path / "batch" / "population.npz")
     assert _run(tmp_path / "kept", on)[1].input_rules
@@ -107,7 +107,7 @@ def test_input_rules_extend_older_starts_but_not_a_resume(tmp_path):
     single = replace(args, init_genome=tmp_path / "old" / "best_genome.npz", input_rules=True)
     genomes, saved, _ = _run(tmp_path / "single", single)
     assert saved.input_rules and genomes["rule_offset"].shape == (4, 5, 5, saved.hidden_max + saved.n_outputs)
-    assert not np.any(genomes["rule_offset"][0]) and np.any(genomes["rule_offset"][1:])
+    assert not genomes["rule_offset"][0].any() and genomes["rule_offset"][1:].any()
 
 
 def test_an_older_archive_does_not_resume_with_finalists(tmp_path):

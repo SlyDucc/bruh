@@ -4,15 +4,17 @@ import io
 import threading
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.sandbox import load_scene
 from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, resolve_step
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, updated
+from evolutionary_neural_networks.viewer.sandbox import runner
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
 pytestmark = pytest.mark.xdist_group("world")
@@ -27,8 +29,8 @@ def sim(chem):
 
 
 def _assert_same(actual, expected) -> None:
-    for left, right in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
-        np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
+    for left, right in zip(tree_leaves(actual), tree_leaves(expected), strict=True):
+        torch.testing.assert_close(left, right, atol=0, rtol=0)
 
 
 def _wait_for(condition) -> None:
@@ -38,11 +40,35 @@ def _wait_for(condition) -> None:
         time.sleep(0.001)
 
 
+def test_reset_reuses_only_the_latest_pristine_preset(chem) -> None:
+    sim = SandboxSimulation(SandboxSimConfig(8, 8, 8, preset="water_cycle", physics_ticks=1), chem=chem)
+    state = sim._state
+    original = state.cells
+    saved = sim.export_scene_bytes()
+    assert sim.step_once()
+    edit = {"op": "paint", "x": 2, "y": 5, "z": 2, "material": chem.names.index("rock")}
+    sim.control({"action": "edit", "edit": edit})
+    sim.import_scene_bytes(sim.export_scene_bytes())
+    sim.reset_state()
+    assert state.cells is original
+    assert sim.export_scene_bytes() == saved
+
+    sim.reset_state(seed=7)
+    assert state.seed == 7
+    sim.reset_state(seed=42)
+    assert state.cells is not original
+    assert sim.export_scene_bytes() == saved
+    state.load_preset("empty", state.grid, 42)
+    assert not torch.equal(state.cells.material, original.material)
+    state.load_preset("empty", Config(12, 8, 8), 42)
+    assert state.shape == (12, 8, 8)
+
+
 @pytest.mark.parametrize("save", ["export", "snapshot"])
 def test_save_during_a_step_waits_for_the_whole_step(sim, chem, monkeypatch, save) -> None:
     """The save starts after the agents act, and an edit makes the step release its lock before physics."""
     state = sim._state
-    act = sim._runner._agent_jits()[1]
+    act = runner.act_step
     saved, threads = [], []
 
     def run_save():
@@ -61,8 +87,7 @@ def test_save_during_a_step_waits_for_the_whole_step(sim, chem, monkeypatch, sav
         _wait_for(lambda: sim._gate._boundary_waiting and sim._gate._edits_waiting)
         return result
 
-    sense, _, effects = sim._runner._agent_fns
-    monkeypatch.setattr(sim._runner, "_agent_fns", (sense, act_then_save, effects))
+    monkeypatch.setattr(runner, "act_step", act_then_save)
     step = sim.status()["step"]
     assert sim.step_once()
     for thread in threads:
@@ -71,22 +96,20 @@ def test_save_during_a_step_waits_for_the_whole_step(sim, chem, monkeypatch, sav
     assert (scene.step, scene.tick) == (step + 1, state._tick)
     _assert_same(scene.cells, state._cells)
     _assert_same(scene.bodies.energy, state._bodies.energy)
-    np.testing.assert_array_equal(np.asarray(scene.rng_key), np.asarray(state._rng_key))
+    np.testing.assert_array_equal(as_numpy(scene.rng_key), as_numpy(state._rng_key))
 
 
 @pytest.mark.parametrize("ticks", [1, 2, 4])
 def test_physics_matches_the_training_schedule(sim, chem, ticks) -> None:
-    """Rates passed as an array give the same cells as the static training rates, with no new compile."""
+    """The sandbox rates give the same cells as the training rates."""
     sim.control({"action": "clear_agents"})
     sim.control({"action": "set", "physics_ticks": ticks})
-    compiled = sim.status()["compile_count"]
     for _ in range(3):
         state = sim._state
-        key = jax.random.split(state._rng_key, 3)[2]
+        key = rng.split(state._rng_key, 3)[2]
         expected = run_ticks(state._cells, chem, key, state._tick, ticks, rates=pass_rates_for_ticks(ticks))
         sim.step_once()
         _assert_same(state._cells, expected)
-    assert sim.status()["compile_count"] == compiled
 
 
 def _edit_during_step(sim, monkeypatch, edit, *, at_physics=False) -> None:
@@ -111,7 +134,7 @@ def test_an_edit_or_reset_during_a_step(sim, chem, monkeypatch, at_physics) -> N
     sim.control({"action": "spawn_agent", "kind": "random", "x": 2, "y": 5, "z": 2})
 
     def paint():
-        state._cells = state._cells.replace(material=state._cells.material.at[5, 1, 5].set(bedrock))
+        state._cells = state._cells.replace(material=updated(state._cells.material, (5, 1, 5), bedrock))
 
     _edit_during_step(sim, monkeypatch, paint, at_physics=at_physics)
     assert sim.step_once()
@@ -122,7 +145,7 @@ def test_an_edit_or_reset_during_a_step(sim, chem, monkeypatch, at_physics) -> N
     assert rows and not sim.step_once()
     status = sim.status()
     assert (status["step"], status["tick"], status["seed"]) == (0, 0, 5) and not sim.history()
-    assert not np.asarray(state._bodies.alive).any()
+    assert not as_numpy(state._bodies.alive).any()
     _assert_same(state._cells, state._preset_scene("plant_cycle", state._grid, 5).cells)
 
     monkeypatch.setattr(state, "_preset", None)  # A reset of a world without a preset has its own code.
@@ -135,7 +158,7 @@ def test_new_physics_ticks_wait_for_the_whole_step(sim, chem, monkeypatch) -> No
     sim.control({"action": "reset", "seed": 7})
     sim.control({"action": "set", "physics_ticks": 4})
     state, gate = sim._state, sim._gate
-    key = jax.random.split(state._rng_key, 3)[2]
+    key = rng.split(state._rng_key, 3)[2]
     expected = run_ticks(state._cells, chem, key, state._tick, 4, rates=pass_rates_for_ticks(4))
     run_physics, threads = sim._runner._run_physics, []
 
@@ -155,28 +178,37 @@ def test_new_physics_ticks_wait_for_the_whole_step(sim, chem, monkeypatch) -> No
 
 
 def test_each_step_without_agents_draws_new_random_numbers(sim) -> None:
-    sim.control({"action": "clear_agents"})
-    keys = [np.asarray(sim._state._rng_key)]
+    """The first empty step and standalone ticks reuse the populated step's physics."""
+    sim.reset_state(42)
+    state = sim._state
+    assert not as_numpy(state.bodies.alive).any()
+    keys = [as_numpy(state.rng_key)]
     for _ in range(2):
-        sim.step_once()
-        keys.append(np.asarray(sim._state._rng_key))
+        assert sim.step_once()
+        keys.append(as_numpy(state.rng_key))
     assert len({tuple(key) for key in keys}) == 3
-    tick = sim.status()["tick"]
+    cells, tick, key = state.cells, state.tick, state.rng_key
     sim._runner.run_ticks_once(3)
-    assert sim.status()["tick"] == tick + 3
-    assert tuple(np.asarray(sim._state._rng_key)) not in {tuple(key) for key in keys}
+    status = sim.status()
+    assert (status["step"], status["tick"]) == (2, tick + 3)
+    assert tuple(as_numpy(state.rng_key)) not in {tuple(key) for key in keys}
+    next_key, physics_key = rng.split(key, 2)
+    expected = run_ticks(cells, state.chem, physics_key, tick, 3, rates=state.pass_rates)
+    _assert_same((state.cells, state.rng_key), (expected, next_key))
 
 
 def test_agent_spawned_during_a_step_gets_no_reward_from_the_body_before_it(sim, monkeypatch) -> None:
     state = sim._state
     slot = 1
     bodies = state._bodies
-    state._bodies = bodies.replace(energy=bodies.energy.at[slot].set(5.0), health=bodies.health.at[slot].set(0.0))
+    state._bodies = bodies.replace(energy=updated(bodies.energy, slot, 5.0), health=updated(bodies.health, slot, 0.0))
     sim.control({"action": "spawn_agent", "kind": "random", "slot": 0, "x": 2, "y": 5, "z": 2})
 
     spawn = {"kind": "random", "slot": slot, "x": 5, "y": 5, "z": 5}
+    next_key = rng.split(state.rng_key, 3)[0]
     _edit_during_step(sim, monkeypatch, lambda: sim._controls._apply_spawn(spawn))
     assert sim.step_once()
+    _assert_same(state.rng_key, next_key)
     assert bool(state._bodies.alive[slot]) and float(state._bodies.energy[slot]) > 5.0
     assert float(state._last_reward[slot]) == 0.0 and float(state._last_reward[0]) != 0.0
     sim.step_once()
@@ -221,23 +253,22 @@ def test_agent_step_matches_the_training_step(sim, chem, monkeypatch) -> None:
         max_agents=state._capacity,
         physics_ticks=state._physics_ticks,
     )
-    train_step = jax.jit(lambda world, logits: resolve_step(world, logits, None, chem, config)[0])
     seen = []
     brain_logits = sim._brains.logits
     monkeypatch.setattr(sim._brains, "logits", lambda *args: seen.append(brain_logits(*args)) or seen[-1])
     for _ in range(3):
-        assert np.asarray(state._bodies.alive).any()
+        assert as_numpy(state._bodies.alive).any()
         before = WorldState(
             state._cells,
             state._bodies,
             None,
             state._last_reward,
-            jnp.int32(state._tick),
-            jnp.int32(state._step),
+            torch.tensor(state._tick, dtype=torch.int32),
+            torch.tensor(state._step, dtype=torch.int32),
             state._rng_key,
         )
         assert sim.step_once()
-        expected = train_step(before, seen[-1])
+        expected = resolve_step(before, seen[-1], None, chem, config)[0]
         _assert_same(
             (state._cells, state._bodies, state._last_reward, state._rng_key),
             (expected.cells, expected.bodies, expected.last_reward_delta, expected.key),

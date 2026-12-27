@@ -1,63 +1,27 @@
-"""Import-layer test for the matter package (ADR 0012, section 9, and ADR 0030).
-
-Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes and fluids, 4 step,
-5 agents, 6 world, 7 render/health/scripted. The passes are in `physics/`,
-`biology/`, `signals/`, and `chemistry/` (`react` and `fire` only). A name in
-the layer mapping covers a module file and a package directory, and the
-longest name wins. A module may import its own layer and earlier layers,
-never a later layer. Passes never import other passes or `fluids`; the
-modules of one pass package may import each other. In `fluids/`, only
-`flow` imports a pass, and only `move`. Layer 1 modules import no project
-module from a later layer and no other project package. Imports inside
-layer 1 (`chemistry` importing `schema`) are allowed. The `brains` package
-counts as layer 5, so layer 6 (`world`) may import it.
-"""
+"""Check imports across the material catalog, Sim client and world layers (ADRs 0012 and 0016)."""
 
 import ast
-import importlib
 from pathlib import Path
 
-import matter_physics
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"
-PHYSICS = Path(matter_physics.__path__[0])
 LAYER_BY_STEM = {
-    "catalog": 1,
-    "schema": 1,
     "chemistry": 1,
+    "fields": 1,
     "cells": 2,
-    "cuda": 2,
-    "physics": 3,
-    "chemistry.react": 3,
-    "chemistry.fire": 3,
-    "biology": 3,
-    "signals": 3,
-    "fluids": 3,
-    "passes": 3,
+    "agents": 2,
+    "_buffers": 2,
+    "native": 2,
     "step": 4,
     "flow": 4,
-    "agents": 5,
     "world": 6,
     "render": 7,
     "health": 7,
     "scripted": 7,
     "sandbox": 7,
-}
-SUBJECTS = {"physics", "biology", "signals"}
-CHEMISTRY_PASSES = {"chemistry.react", "chemistry.fire"}
-# Old `matter.passes` path to its new module (ADR 0030, rule 8).
-OLD_PATHS = {
-    "charge": "physics.charge",
-    "fields": "signals.fields",
-    "fire": "chemistry.fire",
-    "heat": "physics.heat",
-    "moisture": "physics.moisture",
-    "pressure": "fluids.pressure",
-    "react": "chemistry.react",
-    "support": "physics.support",
 }
 
 
@@ -81,6 +45,13 @@ def layer_of(path: Path) -> int:
 
 def layer_of_import(module: str) -> int | None:
     """Return the layer of an imported module, or None for external code."""
+    if module in (
+        "evolutionary_neural_networks",
+        "evolutionary_neural_networks.tensors",
+        "evolutionary_neural_networks.randomness",
+        "evolutionary_neural_networks._native",
+    ):
+        return 0
     if module == PACKAGE:
         return 1
     if module.startswith(PACKAGE + "."):
@@ -92,33 +63,11 @@ def layer_of_import(module: str) -> int | None:
     return None
 
 
-def pass_of(module: str) -> str | None:
-    """Return the pass that a module belongs to, such as `physics.move`, or None."""
-    name = ".".join(module.removeprefix(PACKAGE + ".").split(".")[:2])
-    if name in CHEMISTRY_PASSES or ("." in name and name.split(".")[0] in SUBJECTS):
-        return name
-    return None
-
-
-def _layer_name(name: str) -> str:
-    """Resolve imports from either package against the original layer map."""
-    if name == "matter_physics":
-        return PACKAGE
-    if name.startswith("matter_physics."):
-        return PACKAGE + name.removeprefix("matter_physics")
-    return name
-
-
 def is_module(name: str) -> bool:
-    """Return whether a dotted name is a module file or package of matter."""
-    name = _layer_name(name)
     if not name.startswith(PACKAGE + "."):
         return False
-    rel = Path(*name[len(PACKAGE) + 1 :].split("."))
-    return any(
-        (root / rel.with_suffix(".py")).is_file() or (root / rel / "__init__.py").is_file()
-        for root in (MATTER_DIR, PHYSICS)
-    )
+    path = MATTER_DIR.joinpath(*name[len(PACKAGE) + 1 :].split("."))
+    return path.with_suffix(".py").is_file() or (path / "__init__.py").is_file()
 
 
 def imports_of(path: Path, source: str | None = None) -> list[str]:
@@ -137,7 +86,7 @@ def imports_of(path: Path, source: str | None = None) -> list[str]:
                 found.append(module)
                 names = [name for name in names if is_module(name)]
             found += names
-    return [_layer_name(name) for name in found]
+    return found
 
 
 def dotted_name(path: Path) -> str:
@@ -152,23 +101,11 @@ def dotted_name(path: Path) -> str:
 def import_errors(path: Path, source: str | None = None) -> list[str]:
     """Return the import rules that one matter module breaks."""
     own = dotted_name(path)
-    own_layer, own_pass = layer_of(path), pass_of(own)
-    in_fluids = own.startswith(PACKAGE + ".fluids")
-    errors: list[str] = []
+    errors = []
     for module in imports_of(path, source):
-        layer, other_pass = layer_of_import(module), pass_of(module)
-        if layer is None:
-            continue
-        if layer > own_layer:
-            errors.append(f"{own} (layer {own_layer}) imports {module} (layer {layer})")
-        if own_pass and other_pass not in (None, own_pass):
-            errors.append(f"pass {own} imports another pass: {module}")
-        if own_pass and module.startswith((PACKAGE + ".fluids", PACKAGE + ".passes")):
-            errors.append(f"pass {own} imports {module}")
-        if (own_pass or in_fluids) and module.removeprefix(PACKAGE + ".") in SUBJECTS:
-            errors.append(f"{own} imports a whole subject folder, which can hide a pass: {module}")
-        if in_fluids and other_pass and (own, other_pass) != (PACKAGE + ".fluids.flow", "physics.move"):
-            errors.append(f"fluid module {own} imports a pass: {module}")
+        layer = layer_of_import(module)
+        if layer is not None and layer > layer_of(path):
+            errors.append(f"{own} imports {module} from a later layer")
     return errors
 
 
@@ -179,108 +116,21 @@ def test_no_module_imports_a_later_layer() -> None:
 
 
 @pytest.mark.parametrize(
-    ("file", "source"),
+    ("path", "source"),
     [
-        ("cells.py", "from .chemistry import react"),
-        ("cells.py", "from matter_physics.chemistry import react"),
-        ("chemistry/__init__.py", "from . import fire"),
-        ("chemistry/tables.py", "from ..cells import Cells"),
-        ("physics/heat.py", "from .move import move_pass"),
-        ("physics/heat.py", "from . import move"),
-        ("physics/heat.py", "from ..chemistry.fire import fire_pass"),
-        ("physics/heat.py", "from ..biology import life"),
-        ("physics/heat.py", "from ..fluids import gas_diffusion_pass"),
-        ("physics/heat.py", "from ..passes import move"),
-        ("physics/heat.py", "from .. import biology"),
-        ("physics/heat.py", "from ..biology import life_pass"),
-        ("physics/heat.py", "from . import move_pass"),
-        ("biology/life/emit.py", "from ...signals.fields import fields_pass"),
-        ("fluids/flow.py", "from ..physics.heat import heat_pass"),
-        ("fluids/flow.py", "from ..physics import heat_pass"),
-        ("fluids/pipe.py", "from ..physics.move import move_pass"),
+        ("chemistry.py", "from .cells import Cells"),
+        ("cells.py", "from . import step"),
+        ("agents/senses.py", "from ..world import state"),
+        ("_buffers.py", "from evolutionary_neural_networks.brains.io import BrainObs"),
+        ("world/state.py", "from .. import render"),
+        ("world/state.py", "import evolutionary_neural_networks.viewer"),
     ],
 )
-def test_forbidden_import_is_found(file: str, source: str) -> None:
-    assert import_errors(MATTER_DIR / file, source)
+def test_later_layer_imports_fail(path, source):
+    assert import_errors(MATTER_DIR / path, source)
 
 
-@pytest.mark.parametrize(
-    ("file", "source"),
-    [
-        ("chemistry/react.py", "from ..cells import Cells"),
-        ("chemistry/react.py", "from .tables import Chemistry"),
-        ("biology/life/emit.py", "from .plan import emit_plan"),
-        ("fluids/flow.py", "from ..physics.move import move_pass"),
-    ],
-)
-def test_allowed_import_passes(file: str, source: str) -> None:
-    """The check accepts imports that ADR 0030 allows."""
-    assert import_errors(MATTER_DIR / file, source) == []
-
-
-def test_old_pass_paths_reach_the_new_modules() -> None:
-    for old, new in OLD_PATHS.items():
-        assert importlib.import_module(f"{PACKAGE}.passes.{old}") is importlib.import_module(f"{PACKAGE}.{new}")
-    for old, new in {"life": "biology.life", "fluid": "fluids", "move": "physics.move"}.items():
-        module, package = (importlib.import_module(f"{PACKAGE}.{name}") for name in (f"passes.{old}", new))
-        assert module.__all__ == package.__all__
-        for name in package.__all__:
-            assert getattr(module, name) is getattr(package, name)
-
-
-@pytest.mark.parametrize("path", ["life.emit", "fluid.pipe", "move.cuda"])
-def test_old_pass_paths_stop_at_the_pass(path: str) -> None:
-    with pytest.raises(ModuleNotFoundError):
-        importlib.import_module(f"{PACKAGE}.passes.{path}")
-
-
-def test_physics_imports_share_one_module() -> None:
-    """Every previous import resolves to the installed module, including nested passes and CUDA registration."""
-    assert importlib.import_module(f"{PACKAGE}.catalog") is importlib.import_module("matter_physics.catalog")
-    for path in PHYSICS.rglob("*.py"):
-        parts = list(path.relative_to(PHYSICS).with_suffix("").parts)
-        if parts[-1] == "__init__":
-            parts.pop()
-        if parts:
-            name = ".".join(parts)
-            assert importlib.import_module(f"{PACKAGE}.{name}") is importlib.import_module(f"matter_physics.{name}")
-            assert not (MATTER_DIR / path.relative_to(PHYSICS)).exists()
-
-
-def test_layer_one_modules_exist() -> None:
-    assert (PHYSICS / "schema" / "__init__.py").is_file()
-    assert (PHYSICS / "schema" / "base.py").is_file()
-    assert (PHYSICS / "schema" / "materials.py").is_file()
-    assert (PHYSICS / "schema" / "reactions.py").is_file()
-    assert (PHYSICS / "chemistry" / "__init__.py").is_file()
-    assert (PHYSICS / "catalog").is_dir()
-    assert LAYER_BY_STEM["sandbox"] == 7
-    assert (MATTER_DIR / "sandbox" / "__init__.py").is_file()
-
-
-def test_no_import_cycle_in_matter() -> None:
-    modules = sorted(MATTER_DIR.rglob("*.py"))
-    names = {dotted_name(path) for path in modules}
-    graph: dict[str, set[str]] = {}
-    for path in modules:
-        deps: set[str] = set()
-        for module in imports_of(path):
-            matches = [name for name in names if module == name or module.startswith(name + ".")]
-            if matches:
-                deps.add(max(matches, key=len))
-        graph[dotted_name(path)] = deps
-    state: dict[str, int] = {}
-
-    def visit(node: str, trail: list[str]) -> None:
-        state[node] = 1
-        for nxt in sorted(graph.get(node, set())):
-            if state.get(nxt) == 1:
-                cycle = trail[trail.index(nxt) :] + [nxt]
-                raise AssertionError(f"import cycle in matter: {' -> '.join(cycle)}")
-            if nxt not in state:
-                visit(nxt, trail + [nxt])
-        state[node] = 2
-
-    for node in sorted(graph):
-        if node not in state:
-            visit(node, [node])
+def test_shared_tensor_helpers_are_available_to_all_layers():
+    assert not import_errors(
+        MATTER_DIR / "chemistry.py", "from evolutionary_neural_networks.tensors import TensorRecord"
+    )

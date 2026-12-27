@@ -1,16 +1,14 @@
 """Communication-stage rollout, seed-set, and scripted-agent tests."""
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _comm_helpers import (
     GRID_MIN,
     _assert_food_seq,
     _assert_rerun_equal,
     _assert_rollout_outputs,
-    _comm_rollout_jit,
-    _counter_setup,
+    _comm_setup,
     _CounterListener,
     _fresh_genome,
     _fruit_rgb,
@@ -20,8 +18,8 @@ from _comm_helpers import (
     _mid,
 )
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.chemistry import Chemistry
@@ -38,6 +36,7 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     signal_mutual_info_bits,
     trial_context,
 )
+from evolutionary_neural_networks.tensors import tree_leaves, tree_stack, updated
 
 
 @pytest.fixture(scope="module")
@@ -90,67 +89,11 @@ def test_comm_seed_sets_disjoint() -> None:
     assert eval_set.isdisjoint(val_set)
 
 
-_SETUPS: dict = {}
-
-
-def _comm_setup(chem_c, worlds: int):
-    """Build stacked comm states, genomes, masks, and keys for rollouts.
-
-    States are built per world through `init_world` with the listener
-    `GrowingBrain` (its agent-1 carry seeds the rollout listener) and
-    meta facing, then stacked with a leading worlds axis. Scout
-    genomes are the tiled scripted defaults (possibly empty). The
-    build is deterministic per world count, so setups are cached and
-    shared between tests (rollouts never mutate their inputs).
-    """
-    cache_key = (id(chem_c), worlds)
-    if cache_key in _SETUPS:
-        return _SETUPS[cache_key]
-    brain_listener = GrowingBrain(
-        matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6)
-    )
-    wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
-    states_list, west_list, east_list, food_list, init_keys = [], [], [], [], []
-    for w in range(worlds):
-        cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=9200 + w, side=w % 4, food_side=w % 2)
-        key_w = jax.random.PRNGKey(9300 + w)
-        state = init_world(wcfg, chem_c, brain_listener, key_w, spawn_pos=spawn, cells=cells)
-        state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32)))
-        states_list.append(state)
-        west_list.append(np.asarray(meta["west_mask"]))
-        east_list.append(np.asarray(meta["east_mask"]))
-        food_list.append(int(meta["food_side"]))
-        init_keys.append(key_w)
-    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
-    _brain_d, genome = _fresh_genome(brain_listener.config, seed=3)
-    listener_genomes = tile_genome(genome, worlds)
-    scout = ScriptedScout()
-    scout_genomes = tile_genome(scout.default_params(), worlds)
-    rng_keys = jax.random.split(jax.random.PRNGKey(12345), worlds)
-    setup = {
-        "brain_listener": brain_listener,
-        "wcfg": wcfg,
-        "states": states,
-        "scout_genomes": scout_genomes,
-        "listener_genomes": listener_genomes,
-        "west": jnp.asarray(np.stack(west_list)),
-        "east": jnp.asarray(np.stack(east_list)),
-        "food0": jnp.asarray(food_list, dtype=jnp.int32),
-        "rng_keys": rng_keys,
-        "init_keys": init_keys,
-        "worlds": worlds,
-    }
-    _SETUPS[cache_key] = setup
-    return setup
-
-
 def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
-    """Run one pinned multi-trial comm rollout and return its 9-tuple.
-
-    The jitted rollout comes from the cached `_comm_helpers` wrapper,
-    so a rerun in the same test reuses the one compiled graph.
-    """
-    rollout = _comm_rollout_jit(chem_c, setup["brain_listener"], setup["wcfg"], steps_per_trial, trials)
+    """Run one pinned multi-trial comm rollout and return its 9-tuple."""
+    rollout = make_comm_rollout(
+        chem_c, ScriptedScout(), setup["brain_listener"], setup["wcfg"], steps_per_trial, trials
+    )
     return rollout(
         setup["states"],
         setup["scout_genomes"],
@@ -173,7 +116,7 @@ def test_comm_rollout_food_side_sequence_seeded_and_varies() -> None:
     draw) is pinned at tiny size in the carry test below.
     """
     worlds, trials = 8, 6
-    rng_keys = jax.random.split(jax.random.PRNGKey(12345), worlds)
+    rng_keys = rng.split(rng.key(12345), worlds)
     food0 = np.tile(np.asarray([0, 1], dtype=np.int32), worlds // 2)
 
     def draw_sequence():
@@ -196,40 +139,32 @@ def test_comm_rollout_food_side_sequence_seeded_and_varies() -> None:
 
 def _fresh_carry_rng(setup, brain, w):
     """Return the fresh init carry `rng` leaf for world `w` in `setup`."""
-    carry_key = jax.random.split(setup["init_keys"][w], 2)[0]
-    fresh = brain.initialize_carry(jax.random.split(carry_key, 2)[1], None)
+    carry_key = rng.split(setup["init_keys"][w], 2)[0]
+    fresh = brain.initialize_carry(rng.split(carry_key, 2)[1], None)
     return np.asarray(fresh["rng"])
 
 
 def test_listener_brain_carry_evolves_across_applies() -> None:
-    """Brain-level sibling of the rollout carry tests: carry evolves per apply.
-
-    Two chained jitted `GrowingBrain` applies from a fresh carry move
-    the `rng` leaf at each step. The genome is the
-    cached `_fresh_genome` build the slow rollout setup also uses,
-    so this sibling shares that one build instead of recompiling a
-    rollout graph.
-    """
+    """Two steps advance the listener's random key twice."""
     cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6)
     brain, genome = _fresh_genome(cfg, seed=3)
     obs = _matter_obs(20, seed=21)
-    carry0 = brain.initialize_carry(jax.random.PRNGKey(0), None)
-    apply_jit = jax.jit(lambda c: brain.apply(genome, c, obs))
-    _act1, carry1 = apply_jit(carry0)
-    _act2, carry2 = apply_jit(carry1)
+    carry0 = brain.initialize_carry(rng.key(0), None)
+    _act1, carry1 = brain.apply(genome, carry0, obs)
+    _act2, carry2 = brain.apply(genome, carry1, obs)
     assert not np.array_equal(np.asarray(carry1["rng"]), np.asarray(carry0["rng"]))
     assert not np.array_equal(np.asarray(carry2["rng"]), np.asarray(carry1["rng"]))
 
 
 def test_comm_rollout_listener_carry_counter_persists(chem_c: Chemistry) -> None:
-    """Default tier: listener carry persists across trials (one compile).
+    """Default tier: listener carry persists across trials.
 
     One `trials=2, steps_per_trial=2` rollout on one world (the builder-minimum 14 by 8 by 14 grid) with the 1-field
     `_CounterListener` (`carry["n"] + 1` per apply): the final count is 4 only if the carry survives the trial reset
     (a per-trial reset would leave 2). The food sequence pins the production draw wiring, and a rerun reproduces every
     output leaf for leaf. The `GrowingBrain` check at 2 worlds is the slow test below.
     """
-    setup = _counter_setup(chem_c, worlds=1)
+    setup = _comm_setup(chem_c, worlds=1)
     out = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
     assert "n" in out[8]
     np.testing.assert_array_equal(np.asarray(out[8]["n"]), np.asarray([4], dtype=np.int32))
@@ -238,11 +173,25 @@ def test_comm_rollout_listener_carry_counter_persists(chem_c: Chemistry) -> None
     _assert_rerun_equal(out, _run_comm(chem_c, setup, steps_per_trial=2, trials=2))
 
 
+def test_completed_world_stops_while_its_neighbor_keeps_playing(chem_c: Chemistry) -> None:
+    """The first listener enters the empty chamber immediately. The other waits for the timeout."""
+    setup = _comm_setup(chem_c, worlds=2)
+    states = setup["states"]
+    air = states.cells.material[0, :, 1, :] == _mid(chem_c, "air")
+    x, z = np.argwhere(np.asarray(setup["east"][0] & air))[0]
+    bodies = states.bodies.replace(pos=updated(states.bodies.pos, (0, 1), torch.tensor([x, 1, z])))
+    worlds = {**setup, "states": states.replace(bodies=bodies)}
+    out = _run_comm(chem_c, worlds, steps_per_trial=5, trials=1)
+    np.testing.assert_array_equal(out[4], [True, False])
+    np.testing.assert_array_equal(out[1], [[1, 1], [5, 5]])
+    np.testing.assert_array_equal(out[8]["n"], [1, 5])
+
+
 @pytest.mark.slow
 def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
-    """Slow tier: listener carry persists across trials in the compiled rollout.
+    """Slow tier: listener carry persists across trials in the rollout.
 
-    Two rollout graphs on `GRID_MIN`: `trials=1` (`out1`) and `trials=2` (`out2`), 2 steps per trial. Both carry `rng`
+    Two runs on `GRID_MIN`: `trials=1` (`out1`) and `trials=2` (`out2`), 2 steps per trial. Both carry `rng`
     leaves differ from the fresh init carry, and the two-trial leaf differs from the one-trial leaf for every world (4
     applies vs 2; a per-trial reset would leave both at 2). The food sequence pins the production draw wiring (trial 0
     keeps the passed sides, trial 1 equals `food_side_draw(rng_keys[w], 1)`), and a rerun reproduces every output leaf
@@ -251,8 +200,9 @@ def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -
     Fast siblings: `test_comm_rollout_listener_carry_counter_persists`,
     `test_listener_brain_carry_evolves_across_applies` and `test_comm_rollout_food_side_sequence_seeded_and_varies`.
     """
-    setup = _comm_setup(chem_c, worlds=2)
-    brain = setup["brain_listener"]
+    cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6)
+    brain, genome = _fresh_genome(cfg, seed=3)
+    setup = _comm_setup(chem_c, worlds=2, listener=brain, genome=genome)
     out1 = _run_comm(chem_c, setup, steps_per_trial=2, trials=1)
     out2 = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
     final1, final2 = out1[8], out2[8]
@@ -292,11 +242,11 @@ def _scout_obs(chem: Chemistry, side: str) -> BrainObs:
         spatial[idx, 0:3] = fruit_rgb
         spatial[idx, 3] = 0.0
     return BrainObs(
-        spatial=jnp.asarray(spatial),
-        scalar=jnp.zeros((20,), dtype=jnp.float32),
-        aim_features=jnp.zeros((10,), dtype=jnp.float32),
-        reward_delta=jnp.zeros((), dtype=jnp.float32),
-        born=jnp.zeros((), dtype=jnp.bool_),
+        spatial=torch.as_tensor(spatial),
+        scalar=torch.zeros((20,), dtype=torch.float32),
+        aim_features=torch.zeros((10,), dtype=torch.float32),
+        reward_delta=torch.zeros((), dtype=torch.float32),
+        born=torch.zeros((), dtype=torch.bool),
     )
 
 
@@ -313,7 +263,7 @@ def test_scripted_scout_flip_negates_signal(chem: Chemistry) -> None:
         (ScriptedScout(flip=True), left, (-0.9, 0.9)),
         (ScriptedScout(flip=True), right, (0.9, -0.9)),
     ):
-        carry = scout.initialize_carry(jax.random.PRNGKey(0), None)
+        carry = scout.initialize_carry(rng.key(0), None)
         action, _next = scout.apply(scout.default_params(), carry, obs)
         logits = np.asarray(action.logits)
         assert logits.shape == (14,)
@@ -329,13 +279,13 @@ def test_scripted_listener_reacts_to_heard_sign() -> None:
         scalar = np.zeros((20,), dtype=np.float32)
         scalar[16] = heard
         obs = BrainObs(
-            spatial=jnp.zeros((54, 10), dtype=jnp.float32),
-            scalar=jnp.asarray(scalar),
-            aim_features=jnp.zeros((10,), dtype=jnp.float32),
-            reward_delta=jnp.zeros((), dtype=jnp.float32),
-            born=jnp.zeros((), dtype=jnp.bool_),
+            spatial=torch.zeros((54, 10), dtype=torch.float32),
+            scalar=torch.as_tensor(scalar),
+            aim_features=torch.zeros((10,), dtype=torch.float32),
+            reward_delta=torch.zeros((), dtype=torch.float32),
+            born=torch.zeros((), dtype=torch.bool),
         )
-        carry = listener.initialize_carry(jax.random.PRNGKey(0), None)
+        carry = listener.initialize_carry(rng.key(0), None)
         action, _next = listener.apply(listener.default_params(), carry, obs)
         logits = np.asarray(action.logits)
         assert logits.shape == (14,)
@@ -350,18 +300,18 @@ def _scripted_life(chem_c, listener, steps_per_trial: int, trials: int, **body):
     built = [build_comm_cells(GRID_MIN, chem_c, seed=EVAL_SEED_BASE + w, side=w, food_side=w % 2) for w in range(4)]
     states = []
     for w, (cells, spawn, meta) in enumerate(built):
-        state = init_world(wcfg, chem_c, listener, jax.random.PRNGKey(w), spawn_pos=spawn, cells=cells)
-        facing = jnp.asarray(meta["init_facing"], dtype=jnp.int32)
+        state = init_world(wcfg, chem_c, listener, rng.key(w), spawn_pos=spawn, cells=cells)
+        facing = torch.as_tensor(meta["init_facing"], dtype=torch.int32)
         states.append(state.replace(bodies=state.bodies.replace(facing=facing)))
     scout = ScriptedScout()
     out = make_comm_rollout(chem_c, scout, listener, wcfg, steps_per_trial=steps_per_trial, trials=trials)(
-        jax.tree.map(lambda *xs: jnp.stack(xs), *states),
+        tree_stack(states),
         tile_genome(scout.default_params(), 4),
         tile_genome(listener.default_params(), 4),
-        jnp.asarray(np.stack([meta["west_mask"] for _c, _s, meta in built])),
-        jnp.asarray(np.stack([meta["east_mask"] for _c, _s, meta in built])),
-        jnp.asarray([meta["food_side"] for _c, _s, meta in built], dtype=jnp.int32),
-        jax.random.split(jax.random.PRNGKey(7), 4),
+        torch.as_tensor(np.stack([meta["west_mask"] for _c, _s, meta in built])),
+        torch.as_tensor(np.stack([meta["east_mask"] for _c, _s, meta in built])),
+        torch.as_tensor([meta["food_side"] for _c, _s, meta in built], dtype=torch.int32),
+        rng.split(rng.key(7), 4),
     )
     return [np.asarray(x) for x in out[:8]]
 
@@ -382,14 +332,14 @@ class _RestlessScout:
     """Signals, moves, and uses its hands at random with the given strength of every action."""
 
     def __init__(self, strength):
-        self.strength = jnp.asarray(strength, dtype=jnp.float32)
+        self.strength = torch.as_tensor(strength, dtype=torch.float32)
 
     def initialize_carry(self, key, obs=None):
         return key
 
     def apply(self, params, carry, obs):
-        key, draw = jax.random.split(carry)
-        return BrainAction(logits=self.strength * jax.random.uniform(draw, (14,), minval=-1.0)), key
+        key, draw = rng.split(carry)
+        return BrainAction(logits=self.strength * rng.uniform(draw, (14,), minval=-1.0)), key
 
 
 def test_the_scout_changes_nothing_but_its_signal(chem_c: Chemistry) -> None:
@@ -397,24 +347,28 @@ def test_the_scout_changes_nothing_but_its_signal(chem_c: Chemistry) -> None:
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
     cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=1, side=0, food_side=0)
     listener = _CounterListener()
-    state = init_world(wcfg, chem_c, listener, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    state = init_world(wcfg, chem_c, listener, rng.key(0), spawn_pos=spawn, cells=cells)
     signal_only = np.isin(np.arange(14), (6, 13)).astype(np.float32)
     ends = []
     for strength in (np.ones(14), signal_only):
         ctx = trial_context(chem_c, _RestlessScout(strength), listener, wcfg, steps_per_trial=40, trials=1)
         init, scan_body, total = prepare_trial_scan(
             state,
-            jnp.zeros(1),
-            jnp.zeros(1),
-            jnp.asarray(meta["west_mask"]),
-            jnp.asarray(meta["east_mask"]),
-            jnp.int32(0),
-            jax.random.PRNGKey(1),
+            torch.zeros(1),
+            torch.zeros(1),
+            torch.as_tensor(meta["west_mask"]),
+            torch.as_tensor(meta["east_mask"]),
+            torch.tensor(0, dtype=torch.int32),
+            rng.key(1),
             ctx,
         )
-        ends.append(jax.jit(lambda c, f=scan_body, n=total: jax.lax.scan(f, c, jnp.arange(n - 1))[0])(init))
-    jax.tree.map(np.testing.assert_array_equal, ends[0][0], ends[1][0])
-    assert np.abs(np.asarray(ends[0][14])).max() > 0.0
+        carry = init
+        for offset in range(total - 1):
+            carry, _ = scan_body(carry, offset)
+        ends.append(carry)
+    for left, right in zip(tree_leaves(ends[0].world), tree_leaves(ends[1].world), strict=True):
+        assert torch.equal(left, right)
+    assert np.abs(np.asarray(ends[0].signal_sum)).max() > 0.0
 
 
 def test_a_wrong_first_entry_ends_the_trial(chem_c: Chemistry) -> None:
@@ -422,20 +376,20 @@ def test_a_wrong_first_entry_ends_the_trial(chem_c: Chemistry) -> None:
     brain = _CounterListener()
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
     cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=1, side=0, food_side=0)
-    state = init_world(wcfg, chem_c, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
-    west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
+    state = init_world(wcfg, chem_c, brain, rng.key(0), spawn_pos=spawn, cells=cells)
+    west, east = torch.as_tensor(meta["west_mask"]), torch.as_tensor(meta["east_mask"])
     ctx = trial_context(chem_c, brain, brain, wcfg, steps_per_trial=5, trials=2)
     init, scan_body, _total = prepare_trial_scan(
-        state, jnp.zeros(1), jnp.zeros(1), west, east, jnp.int32(0), jax.random.PRNGKey(1), ctx
+        state, torch.zeros(1), torch.zeros(1), west, east, torch.tensor(0, dtype=torch.int32), rng.key(1), ctx
     )
-    step = jax.jit(scan_body)
     material = np.asarray(cells.material)
     for mask, ended in ((east, True), (west, False)):
         x, z = next((x, z) for x, z in np.argwhere(np.asarray(mask)) if material[x, 1, z] == _mid(chem_c, "air"))
-        bodies = init[0].bodies
-        inside = init[0].replace(bodies=bodies.replace(pos=bodies.pos.at[1].set(jnp.asarray([x, 1, z]))))
-        after, _none = step((inside, *init[1:]), jnp.int32(0))
-        trial, correct = int(after[3]), bool(after[8])
+        bodies = init.world.bodies
+        inside = init.world.replace(bodies=bodies.replace(pos=updated(bodies.pos, 1, torch.as_tensor([x, 1, z]))))
+        after, finished = scan_body(init._replace(world=inside), 0)
+        assert not bool(finished)
+        trial, correct = int(after.index), bool(after.correct)
         assert (trial, correct) == ((1, False) if ended else (0, True))
-        np.testing.assert_array_equal(np.asarray(after[0].bodies.pos[1] == spawn[1]).all(), ended)
-        assert not np.asarray(after[10]).any()
+        np.testing.assert_array_equal(np.asarray(after.world.bodies.pos[1] == torch.as_tensor(spawn[1])).all(), ended)
+        assert not np.asarray(after.trial_correct).any()

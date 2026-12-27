@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import time
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population, evolve_with_elites
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
@@ -159,10 +159,10 @@ def test_candidate_is_the_best_elite_with_three_scores_when_one_exists():
 def test_memory_elite_order_matches_the_evolve_step_on_ties():
     """`elite_order` names the genomes `evolve_with_elites` keeps, so the memory follows the right genomes."""
     means = np.array([0.5, 0.75, 0.5, 0.75, 0.25, 0.5], np.float32)
-    genomes = {"w": np.arange(6, dtype=np.float32)}
-    _next, kept = evolve_with_elites(genomes, means, jax.random.PRNGKey(0), elites=4, mut_std=0.1)
-    np.testing.assert_array_equal(MemorySelection(elites=4).elite_order(means), np.asarray(kept))
-    np.testing.assert_array_equal(kept, [1, 3, 0, 2])
+    genomes = {"w": torch.arange(6, dtype=torch.float32)}
+    _next, kept = evolve_with_elites(genomes, means, rng.key(0), elites=4, mut_std=0.1)
+    np.testing.assert_array_equal(MemorySelection(elites=4).elite_order(means), kept.tolist())
+    assert kept.tolist() == [1, 3, 0, 2]
 
 
 def test_make_selection_modes():
@@ -214,36 +214,29 @@ def test_restore_order_returns_results_to_population_order():
     np.testing.assert_array_equal(restore_order(placed, order), [genome_ids, genome_ids + 1])
 
 
-def _legacy_evolve_population(genomes, fitness, key, elites, mut_std):
-    """The evolve step as it was before ADR 0026, kept here to pin the default results."""
-    order = jnp.argsort(-jnp.asarray(fitness), stable=True)
-    elite_pop = jax.tree.map(lambda x: x[order[:elites]], genomes)
-    n_kids = len(fitness) - elites
-    pick_key, mut_key = jax.random.split(key, 2)
-    parent_pop = jax.tree.map(lambda x: x[jax.random.randint(pick_key, (n_kids,), 0, elites)], elite_pop)
-
-    def mutate(rng, params):
-        leaves, treedef = jax.tree.flatten(params)
-        keys = jax.random.split(rng, len(leaves))
-        return jax.tree.unflatten(
-            treedef, [x + jax.random.normal(k, x.shape) * mut_std for x, k in zip(leaves, keys, strict=True)]
-        )
-
-    kids = jax.vmap(mutate)(jax.random.split(mut_key, n_kids), parent_pop)
-    return jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), elite_pop, kids)
+def _reference_population(genomes, fitness, key, elites, mut_std):
+    """Apply the pre-ADR 0026 parent draw and per-leaf mutation to one child at a time."""
+    order = np.argsort(-fitness, kind="stable")[:elites].tolist()
+    count = len(fitness) - elites
+    pick_key, mut_key = rng.split(key)
+    parents = rng.randint(pick_key, (count,), 0, elites)
+    rows = {name: [leaf[i] for i in order] for name, leaf in genomes.items()}
+    for index, child_key in zip(parents.tolist(), rng.split(mut_key, count), strict=True):
+        for name, leaf_key in zip(sorted(genomes), rng.split(child_key, len(genomes)), strict=True):
+            parent = rows[name][index]
+            rows[name].append(parent + rng.normal(leaf_key, parent.shape) * mut_std)
+    return {name: torch.stack(values) for name, values in rows.items()}
 
 
 def test_default_evolve_step_gives_the_same_population_as_before():
-    rng = np.random.default_rng(3)
-    genomes = {"w": rng.normal(size=(8, 4)).astype(np.float32), "b": rng.normal(size=(8,)).astype(np.float32)}
-    fitness = jnp.asarray([0.0, 10.0, 2.0, 9.0, 2.0, 3.0, 4.0, 5.0], jnp.float32)
-    key = jax.random.PRNGKey(11)
-    expected = _legacy_evolve_population(genomes, fitness, key, 3, 0.05)
+    genomes = {"w": torch.arange(32, dtype=torch.float32).reshape(8, 4), "b": torch.arange(8, dtype=torch.float32)}
+    fitness = np.array([0.0, 10.0, 2.0, 9.0, 2.0, 3.0, 4.0, 5.0], np.float32)
+    key = rng.key(11)
+    expected = _reference_population(genomes, fitness, key, 3, 0.05)
     with_elites, kept = evolve_with_elites(genomes, fitness, key, 3, 0.05)
     for got in (evolve_population(genomes, fitness, key, 3, 0.05), with_elites):
-        for leaf in ("w", "b"):
-            np.testing.assert_array_equal(np.asarray(got[leaf]), np.asarray(expected[leaf]))
-    np.testing.assert_array_equal(kept, [1, 3, 7])
+        torch.testing.assert_close(got, expected, rtol=0, atol=0)
+    assert kept.tolist() == [1, 3, 7]
 
 
 class _Recorder:
@@ -276,7 +269,7 @@ def _run_loop(selection: str, scores_by_gen):
     seen = []
 
     def train_step(gen, genomes):
-        seen.append(np.asarray(genomes["tag"]).tolist())
+        seen.append(genomes["tag"].tolist())
         return np.asarray(scores_by_gen[gen], np.float32), {}
 
     writer = _Recorder()
@@ -285,7 +278,11 @@ def _run_loop(selection: str, scores_by_gen):
         args=RunOptions(seed=0, gens=len(scores_by_gen), eval_every=1, elites=2, mut_std=0.0, **options),
         brain_cfg=matter_brain_config(),
         mutate_fn=lambda key, genome, std: {**genome, "tag": genome["tag"] + 100.0},
-        genomes={"tag": np.arange(4, dtype=np.float32), "node_mask": np.ones((4, 2)), "conn_mask": np.ones((4, 2, 3))},
+        genomes={
+            "tag": torch.arange(4, dtype=torch.float32),
+            "node_mask": torch.ones(4, 2),
+            "conn_mask": torch.ones(4, 2, 3),
+        },
         writer=writer,
         started=time.perf_counter(),
         train_step=train_step,
@@ -350,7 +347,7 @@ def test_run_times_of_an_evaluation_appear_only_in_the_row_that_ran_it():
 def test_top_genomes_match_the_elites_of_evolution():
     scores = np.array([1.0, 3.0, 2.0, 3.0, 0.0], np.float32)
     assert top_genomes(scores, 3).tolist() == [1, 3, 2]
-    _, elites = evolve_with_elites({"w": jnp.zeros((5, 1))}, scores, jax.random.PRNGKey(0), 3, 0.0)
+    _, elites = evolve_with_elites({"w": torch.zeros((5, 1))}, scores, rng.key(0), 3, 0.0)
     assert elites.tolist() == [1, 3, 2]
 
 
@@ -362,3 +359,10 @@ def test_finalists_pool_every_world_equally_and_outrank_the_rest():
     np.testing.assert_allclose(fitness[:3], [1.0, 6.0, 5.0])
     assert fitness[3] < fitness[0] and np.isfinite(fitness).all()
     assert top_genomes(fitness, 3).tolist() == [1, 2, 0]
+
+
+def test_zero_score_finalist_still_outranks_a_genome_that_did_not_advance():
+    """Genome 1 wins screening, then loses the same amount on the extra world."""
+    scores = finalist_fitness(np.array([0.0, 0.5]), np.array([-0.5]), np.array([1]), (1, 1))
+    _, kept = evolve_with_elites({"w": torch.zeros((2, 1))}, scores, rng.key(0), 1, 0.0)
+    assert kept.tolist() == [1]

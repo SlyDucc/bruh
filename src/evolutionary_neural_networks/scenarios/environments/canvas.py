@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, Config, initial_cells
-from matter_physics.chemistry import Chemistry
 
-from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id, terrain_cells
+from evolutionary_neural_networks.tensors import as_numpy
 
 __all__ = ["Canvas", "smooth_heights"]
 
@@ -55,7 +55,7 @@ class Canvas:
     def blank(cls, grid: Config, chem: Chemistry) -> Canvas:
         """Return an empty canvas: the bedrock shell around air, no ground yet."""
         base = initial_cells(grid, chem)
-        material = np.asarray(base.material, dtype=np.uint8).copy()
+        material = as_numpy(base.material, dtype=np.uint8).copy()
         shape = (grid.size_x, grid.size_z)
         return cls(
             grid=grid,
@@ -145,7 +145,4 @@ class Canvas:
 
     def cells(self) -> Cells:
         """Return the finished `Cells` with per-material start temperatures."""
-        temp = self.chem.start_temp[jnp.asarray(self.material, jnp.uint8)].astype(jnp.bfloat16)
-        return self.base.replace(
-            material=jnp.asarray(self.material, jnp.uint8), temp=temp, burn=jnp.asarray(self.burn, jnp.uint8)
-        )
+        return terrain_cells(self.base, self.chem, self.material, self.burn)

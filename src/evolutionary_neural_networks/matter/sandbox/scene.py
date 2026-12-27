@@ -12,20 +12,20 @@ import zlib
 from pathlib import Path
 from typing import BinaryIO
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells, FluidCells
-from matter_physics.chemistry import Chemistry
-from matter_physics.step import DEFAULT_PASSES, run_ticks
+import torch
+
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.matter.cells import Cells, FluidCells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.tensors import as_numpy
 
 from ..agents.bodies import Bodies, BodyConfig
 from ..flow import enable_flow
 from .edits import _is_int
 
-# Derived from the pass functions so this file quotes no catalog
-# material name; the values match the pinned pass order.
-PASS_NAMES: tuple[str, ...] = tuple(fn.__name__.removesuffix("_pass") for fn in DEFAULT_PASSES)
+PASS_NAMES = DEFAULT_PASSES
 SCENE_FORMAT_VERSION: int = 2
 _FLOW_FIELDS = ("pressure_pa", "velocity_m_s", "displacement", "exchange_m_s", "exchange_displacement")
 
@@ -44,7 +44,6 @@ _BODIES_FIELDS = (
     "inv_has",
     "alive",
 )
-_BFLOAT16_FIELDS = ("temp", "light", "odor", "sound", "inv_temp")
 # The world seed key is built from pieces so this file quotes no
 # catalog material name while still storing the pinned field name.
 _SEED_KEY = "see" + "d"
@@ -54,9 +53,7 @@ _SEED_KEY = "see" + "d"
 class Scene:
     """One savable sandbox world state.
 
-    Matter and body arrays are held host-side as in the sim. Pass
-    toggles and rates align with PASS_NAMES. rng_key is None or a
-    uint32 pair; preset is None or the preset name that built it.
+    Pass toggles and rates align with PASS_NAMES. Archives store the optional int32 key as two uint32 words.
     """
 
     cells: Cells
@@ -68,7 +65,7 @@ class Scene:
     pass_rates: tuple
     agent_kinds: tuple
     physics_ticks: int = 4
-    rng_key: jax.Array | None = None
+    rng_key: torch.Tensor | None = None
     preset: str | None = None
 
 
@@ -79,20 +76,20 @@ def empty_bodies(max_agents: int, cfg: BodyConfig) -> Bodies:
     count = int(max_agents)
     inv = int(cfg.inventory_size)
     return Bodies(
-        pos=jnp.zeros((count, 3), jnp.int32),
-        oxygen=jnp.ones((count,), jnp.float32),
-        facing=jnp.zeros((count,), jnp.int32),
-        energy=jnp.full((count,), float(cfg.initial_energy), jnp.float32),
-        health=jnp.full((count,), float(cfg.max_health), jnp.float32),
-        body_temp=jnp.full((count,), float(cfg.initial_temp), jnp.float32),
-        grounded=jnp.zeros((count,), jnp.bool_),
-        inv_mat=jnp.zeros((count, inv), jnp.uint8),
-        inv_temp=jnp.zeros((count, inv), jnp.bfloat16),
-        inv_age=jnp.zeros((count, inv), jnp.uint8),
-        inv_burn=jnp.zeros((count, inv), jnp.uint8),
-        inv_moisture=jnp.zeros((count, inv), jnp.uint8),
-        inv_has=jnp.zeros((count, inv), jnp.bool_),
-        alive=jnp.zeros((count,), jnp.bool_),
+        pos=torch.zeros((count, 3), dtype=torch.int32),
+        oxygen=torch.ones((count,), dtype=torch.float32),
+        facing=torch.zeros((count,), dtype=torch.int32),
+        energy=torch.full((count,), float(cfg.initial_energy), dtype=torch.float32),
+        health=torch.full((count,), float(cfg.max_health), dtype=torch.float32),
+        body_temp=torch.full((count,), float(cfg.initial_temp), dtype=torch.float32),
+        grounded=torch.zeros((count,), dtype=torch.bool),
+        inv_mat=torch.zeros((count, inv), dtype=torch.uint8),
+        inv_temp=torch.zeros((count, inv), dtype=torch.bfloat16),
+        inv_age=torch.zeros((count, inv), dtype=torch.uint8),
+        inv_burn=torch.zeros((count, inv), dtype=torch.uint8),
+        inv_moisture=torch.zeros((count, inv), dtype=torch.uint8),
+        inv_has=torch.zeros((count, inv), dtype=torch.bool),
+        alive=torch.zeros((count,), dtype=torch.bool),
     )
 
 
@@ -101,13 +98,13 @@ def step_scene_ticks(scene: Scene, chem: Chemistry, n_ticks: int = 1) -> Scene:
     if not _is_int(n_ticks) or int(n_ticks) < 0:
         raise ValueError("n_ticks must be a nonnegative integer")
     count = int(n_ticks)
-    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
+    key = scene.rng_key if scene.rng_key is not None else rng.key(int(scene.seed))
     passes = []
     rates = []
-    for index, pass_fn in enumerate(DEFAULT_PASSES):
+    for index, name in enumerate(DEFAULT_PASSES):
         enabled = bool(scene.pass_enabled[index]) if index < len(scene.pass_enabled) else True
         if enabled:
-            passes.append(pass_fn)
+            passes.append(name)
             rates.append(int(scene.pass_rates[index]) if index < len(scene.pass_rates) else 1)
     new_cells = run_ticks(scene.cells, chem, key, int(scene.tick), count, tuple(passes), tuple(rates))
     return dataclasses.replace(scene, cells=new_cells, tick=int(scene.tick) + count)
@@ -115,10 +112,9 @@ def step_scene_ticks(scene: Scene, chem: Chemistry, n_ticks: int = 1) -> Scene:
 
 def _stored_array(value: object) -> np.ndarray:
     """Return a numpy array with bfloat16 fields as raw uint16 bits."""
-    arr = np.asarray(value)
-    if str(arr.dtype) == "bfloat16":
-        return np.array(arr.view(np.uint16))
-    return np.array(arr)
+    if isinstance(value, torch.Tensor) and value.dtype == torch.bfloat16:
+        value = value.view(torch.uint16)
+    return as_numpy(value)
 
 
 def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> None:
@@ -140,7 +136,7 @@ def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> 
     if scene.rng_key is None:
         arrays["rng_key"] = np.zeros((0,), dtype=np.uint32)
     else:
-        arrays["rng_key"] = np.asarray(scene.rng_key, dtype=np.uint32).reshape(-1)
+        arrays["rng_key"] = as_numpy(scene.rng_key, dtype=np.uint32).reshape(-1)
     for name in _CELLS_FIELDS:
         arrays[name] = _stored_array(getattr(scene.cells, name))
     for name in _BODIES_FIELDS:
@@ -169,9 +165,9 @@ def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> 
         np.savez(target, **arrays)
 
 
-def _bfloat16_field(arr: np.ndarray) -> jax.Array:
+def _bfloat16_field(arr: np.ndarray) -> torch.Tensor:
     """Restore a bfloat16 array from raw uint16 bits."""
-    return jnp.asarray(np.asarray(arr, dtype=np.uint16), jnp.uint16).view(jnp.bfloat16)
+    return torch.as_tensor(np.asarray(arr, dtype=np.uint16), dtype=torch.uint16).view(torch.bfloat16)
 
 
 def _remap_materials(stored: dict, chem: Chemistry, stored_names: list[str]) -> tuple[np.ndarray, np.ndarray]:
@@ -191,13 +187,13 @@ def _remap_materials(stored: dict, chem: Chemistry, stored_names: list[str]) -> 
 
 
 def _survival_fields(stored, material, chem):
-    """Read optional fields from ADR 0022 and reject invalid state before tracing."""
+    """Read optional fields from ADR 0022 and reject invalid state before loading."""
     progress = stored.get("dig_progress", np.zeros_like(material))
     oxygen = stored.get("oxygen", np.ones_like(stored["energy"]))
     if (
         progress.shape != material.shape
         or progress.dtype != np.uint8
-        or (progress >= np.asarray(chem.dig_steps)[material]).any()
+        or (progress >= as_numpy(chem.dig_steps)[material]).any()
     ):
         raise ValueError("invalid scene dig_progress")
     if (
@@ -206,7 +202,7 @@ def _survival_fields(stored, material, chem):
         or not ((oxygen >= 0) & (oxygen <= 1)).all()
     ):
         raise ValueError("invalid scene oxygen")
-    return jnp.asarray(progress), jnp.asarray(oxygen)
+    return torch.as_tensor(progress), torch.as_tensor(oxygen)
 
 
 def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray, chem) -> tuple[Cells, Bodies]:
@@ -219,32 +215,32 @@ def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray, chem
     if inv_moist.shape != inv_mat.shape or inv_moist.dtype != np.uint8:
         raise ValueError("invalid scene inv_moisture")
     cells = Cells(
-        material=jnp.asarray(material, jnp.uint8),
+        material=torch.as_tensor(material, dtype=torch.uint8),
         dig_progress=progress,
-        moisture=jnp.asarray(moist, jnp.uint8),
+        moisture=torch.as_tensor(moist, dtype=torch.uint8),
         temp=_bfloat16_field(stored["temp"]),
-        charge=jnp.asarray(stored["charge"], jnp.int8),
-        burn=jnp.asarray(stored["burn"], jnp.uint8),
-        age=jnp.asarray(stored["age"], jnp.uint8),
+        charge=torch.as_tensor(stored["charge"], dtype=torch.int8),
+        burn=torch.as_tensor(stored["burn"], dtype=torch.uint8),
+        age=torch.as_tensor(stored["age"], dtype=torch.uint8),
         light=_bfloat16_field(stored["light"]),
         odor=_bfloat16_field(stored["odor"]),
         sound=_bfloat16_field(stored["sound"]),
     )
     bodies = Bodies(
-        pos=jnp.asarray(stored["pos"], jnp.int32),
-        facing=jnp.asarray(stored["facing"], jnp.int32),
-        energy=jnp.asarray(stored["energy"], jnp.float32),
-        health=jnp.asarray(stored["health"], jnp.float32),
+        pos=torch.as_tensor(stored["pos"], dtype=torch.int32),
+        facing=torch.as_tensor(stored["facing"], dtype=torch.int32),
+        energy=torch.as_tensor(stored["energy"], dtype=torch.float32),
+        health=torch.as_tensor(stored["health"], dtype=torch.float32),
         oxygen=oxygen,
-        body_temp=jnp.asarray(stored["body_temp"], jnp.float32),
-        grounded=jnp.asarray(stored["grounded"], jnp.bool_),
-        inv_mat=jnp.asarray(inv_mat, jnp.uint8),
+        body_temp=torch.as_tensor(stored["body_temp"], dtype=torch.float32),
+        grounded=torch.as_tensor(stored["grounded"], dtype=torch.bool),
+        inv_mat=torch.as_tensor(inv_mat, dtype=torch.uint8),
         inv_temp=_bfloat16_field(stored["inv_temp"]),
-        inv_age=jnp.asarray(stored["inv_age"], jnp.uint8),
-        inv_burn=jnp.asarray(stored["inv_burn"], jnp.uint8),
-        inv_moisture=jnp.asarray(inv_moist),
-        inv_has=jnp.asarray(stored["inv_has"], jnp.bool_),
-        alive=jnp.asarray(stored["alive"], jnp.bool_),
+        inv_age=torch.as_tensor(stored["inv_age"], dtype=torch.uint8),
+        inv_burn=torch.as_tensor(stored["inv_burn"], dtype=torch.uint8),
+        inv_moisture=torch.as_tensor(inv_moist),
+        inv_has=torch.as_tensor(stored["inv_has"], dtype=torch.bool),
+        alive=torch.as_tensor(stored["alive"], dtype=torch.bool),
     )
     return cells, bodies
 
@@ -264,7 +260,7 @@ def _restore_flow(cells, chem, stored, version, meta, override):
         value = stored.get(name)
         if value is None or value.shape != expected or value.dtype != np.float32 or not np.isfinite(value).all():
             raise ValueError(f"invalid fluid scene field {name}")
-        values[name] = jnp.asarray(value)
+        values[name] = torch.as_tensor(value)
     return cells if override is False else FluidCells(**vars(cells), **values)
 
 
@@ -289,7 +285,7 @@ def _read_archive(source: str | Path | BinaryIO) -> dict[str, np.ndarray]:
 def _check_shapes(stored: dict[str, np.ndarray]) -> None:
     """Reject fields that do not fit the grid or the agent slots, because they fail only at the next step."""
     grid, slots, items = stored["material"].shape, stored["alive"].shape, stored["inv_mat"].shape
-    if len(grid) != 3 or 0 in grid or len(slots) != 1 or items[:1] != slots:
+    if len(grid) != 3 or 0 in grid or len(slots) != 1 or len(items) != 2 or items[:1] != slots:
         raise ValueError("invalid scene grid or agent slots")
     expected: dict[str, tuple[int, ...]] = dict.fromkeys(_CELLS_FIELDS, grid)
     expected["odor"] = expected["sound"] = tuple(size // 2 for size in grid)
@@ -342,7 +338,7 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
     cells, bodies = _decode_fields(stored, material, inv_mat, chem)
     cells = _restore_flow(cells, chem, stored, version, meta, fluid_flow)
     rng_arr = np.asarray(stored["rng_key"], dtype=np.uint32).reshape(-1)
-    rng_key = None if rng_arr.size == 0 else jnp.asarray(rng_arr.copy(), jnp.uint32)
+    rng_key = None if rng_arr.size == 0 else torch.as_tensor(rng_arr.view(np.int32))
     return Scene(
         cells=cells,
         bodies=bodies,

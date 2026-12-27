@@ -4,15 +4,15 @@ import importlib.util
 import json
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
-import numpy as np
 import pytest
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
-from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.registry import make_brain
+from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain, make_mutator
 from evolutionary_neural_networks.scenarios.runner import result_writer
+from evolutionary_neural_networks.tensors import tree_leaves
 from evolutionary_neural_networks.viewer import runs
 from evolutionary_neural_networks.viewer.replay import Replay
 
@@ -35,6 +35,22 @@ def stage3():
 def _run(stage, folder, *flags):
     assert stage.main(["--smoke", "--out-dir", str(folder), *flags]) == 0
     return folder
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+def test_mutation_keeps_the_checkpoint_layout_in_x64(architecture):
+    default = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        config = matter_brain_config(architecture=architecture)
+        parent = make_brain(config).init(rng.key(1), None, None)
+        child = make_mutator(config)(rng.key(2), parent, 0.05)
+        assert child.keys() == parent.keys()
+        for name, field in parent.items():
+            assert child[name].shape == field.shape
+            assert child[name].dtype == field.dtype
+    finally:
+        torch.set_default_dtype(default)
 
 
 def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monkeypatch):
@@ -67,7 +83,7 @@ def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monke
     with pytest.raises(ValueError, match="gru_memory genome cannot start a run with a growing brain"):
         _run(stage3, tmp_path / "wrong", *start, "--architecture", "growing")
     population, saved, _ = load_archive(first / "population.npz")
-    assert saved == config and np.all(population["keep"] == 1.0)
+    assert saved == config and (population["keep"] == 1.0).all()
     batch = _run(stage3, tmp_path / "batch", "--init-population", str(first / "population.npz"))
     assert load_genome(batch / "best_genome.npz")[1] == config
     with pytest.raises(ValueError, match="cannot start"):
@@ -78,7 +94,7 @@ def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monke
     assert (
         row["brain"] == "gru_memory"
         and row["hidden"] == 16
-        and row["genome"] == sum(int(jnp.size(leaf)) for leaf in jax.tree.leaves(genome))
+        and row["genome"] == sum(leaf.numel() for leaf in tree_leaves(genome))
     )
 
     record = json.loads((first / "summary.json").read_text())
@@ -94,7 +110,7 @@ def test_comparison_treats_inherited_decay_as_another_brain(tmp_path):
     runs_ = []
     for on in (False, True):
         config, folder = matter_brain_config(inherit_decay=on), tmp_path / str(on)
-        genome = make_brain(config).init(jax.random.PRNGKey(0), None, None)
+        genome = make_brain(config).init(rng.key(0), None, None)
         save_genome(folder / "best_genome.npz", genome, config, {"stage": "stage2"})
         manifest = {**STATE, "config": {"arguments": {"inherit_decay": on, "pop": 8}}}
         summary = {"seed": 0, "food": 0.5, "elapsed_s": 1.0, "manifest": manifest}

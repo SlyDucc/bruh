@@ -11,16 +11,16 @@ from __future__ import annotations
 
 import argparse
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
+import torch
 
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import BlindForager, CarefulForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, ForagingEvaluator
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.stage_common import eval_keys, single_grouped
 from evolutionary_neural_networks.scenarios.stages import STAGES
 
@@ -42,6 +42,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--copies", type=int, default=2, help="copies of each world (default: %(default)s)")
     parser.add_argument("--steps", type=int, default=stage["steps"], help="steps per episode (default: %(default)s)")
     parser.add_argument("--grid", type=int, nargs=3, default=stage["grid"], metavar=("X", "Y", "Z"))
+    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = parser.parse_args(argv)
     if min(args.seeds, args.copies, args.steps) < 1:
         parser.error("--seeds, --copies and --steps must be 1 or more")
@@ -56,11 +57,11 @@ def measure(args: argparse.Namespace) -> dict[str, np.ndarray]:
     evaluator = ForagingEvaluator(
         compile_catalog(), cfg, args.steps, EnvironmentMix.from_options(args.environment), stage["spawn"]
     )
-    keys: list[jax.Array] = eval_keys(0, args.seeds)
+    keys = eval_keys(0, args.seeds)
     pairs = [(EVAL_SEED_BASE + index, key) for index, key in enumerate(keys)]
     food = {}
     for name, agent in AGENTS.items():
-        params = agent.default_params() or jnp.zeros(())
+        params = agent.default_params() or torch.zeros(())
         eaten, _alive = evaluator.episode(agent, single_grouped(params, agents, args.copies), pairs)
         food[name] = eaten.mean(axis=(1, 2))
     return food
@@ -69,7 +70,8 @@ def measure(args: argparse.Namespace) -> dict[str, np.ndarray]:
 def main(argv: list[str] | None = None) -> int:
     """Print the food of each agent and return 0 when the senses pay."""
     args = parse_args(argv)
-    food = measure(args)
+    with torch.device(args.device):
+        food = measure(args)
     for name, worlds in food.items():
         error = worlds.std(ddof=1) / len(worlds) ** 0.5 if len(worlds) > 1 else float("nan")
         print(f"{name:8s} food {worlds.mean():6.1f} (standard error {error:.1f})")

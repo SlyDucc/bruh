@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Cells
-from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
+from evolutionary_neural_networks.matter.cells import Cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.tensors import as_numpy
 
 __all__ = ["SPAWN_LAYOUTS", "cluster_spawns", "safe_spawn_cells", "safe_spawn_spots", "spread_spawns"]
 
@@ -19,8 +19,8 @@ def safe_spawn_spots(cells: Cells, chem: Chemistry) -> np.ndarray:
 
     The result is empty when no cell qualifies.
     """
-    material = np.asarray(cells.material, dtype=np.uint8)
-    passable = np.asarray(is_passable(jnp.asarray(material, jnp.uint8), chem), dtype=bool)
+    material = as_numpy(cells.material, dtype=np.uint8)
+    passable = as_numpy(is_passable(cells.material, chem), dtype=bool)
     fire_id = chem.names.index("fire")
     water_id = chem.names.index("water")
     below_passable = np.ones_like(passable)

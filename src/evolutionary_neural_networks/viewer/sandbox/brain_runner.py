@@ -4,90 +4,84 @@ from __future__ import annotations
 
 import logging
 
-import jax
-import jax.numpy as jnp
+import torch
 
 from evolutionary_neural_networks.matter.agents.actions import n_actions_for
 from evolutionary_neural_networks.matter.world.brain_io import brain_step, observations
-from evolutionary_neural_networks.viewer.sandbox.compile_tracker import CompileTracker
+from evolutionary_neural_networks.tensors import tree_map, tree_stack
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState, SlotBrain
 
 logger = logging.getLogger(__name__)
 
 
+def _capture_script(apply, args):
+    """Replay a scripted controller's many small tensor operations in one CUDA submission."""
+    graph = torch.cuda.CUDAGraph()
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        fixed = tree_map(torch.clone, args)
+        apply(*fixed)
+    torch.cuda.current_stream().wait_stream(stream)
+    with torch.cuda.graph(graph, stream=stream, capture_error_mode="thread_local"):
+        result = apply(*fixed)
+
+    def replay(inputs):
+        tree_map(torch.Tensor.copy_, fixed, inputs)
+        graph.replay()
+        # Slots must keep their own memory when another agent uses this controller.
+        return tree_map(torch.clone, result)
+
+    return replay
+
+
 class SandboxBrainRunner:
     """Turn agent senses into action logits and update each slot's carry. Runs with the step lock held."""
 
-    def __init__(self, state: SandboxState, compiles: CompileTracker):
+    def __init__(self, state: SandboxState):
         self._state = state
-        self._compiles = compiles
-        self._fns: dict = {}
-        self._vmap_fns: dict = {}
         self._vmap_bad: set = set()
-
-    def _brain_apply(self, slot: SlotBrain):
-        """Return a jitted `brain.apply`, shared by every brain of the same kind; eager apply is slow."""
-        key = (slot.kind, type(slot.brain))
-        if key not in self._fns:
-            self._fns[key] = self._compiles.jit(brain_step(slot.brain, self._state.body_cfg), f"brain:{slot.kind}")
-        return self._fns[key]
-
-    def _brain_vmap_apply(self, slot: SlotBrain):
-        """Return a counted jit of `vmap(brain.apply)` over the fixed capacity, or None if it failed before."""
-        key = (slot.kind, type(slot.brain))
-        if key in self._vmap_bad:
-            return None
-        if key not in self._vmap_fns:
-            body = jax.vmap(brain_step(slot.brain, self._state.body_cfg))
-            self._vmap_fns[key] = self._compiles.jit(body, f"brain:{slot.kind}")
-        return self._vmap_fns[key]
+        self._scripts: dict = {}
 
     def logits(self, alive, spatial, scalar, aim):
-        """Return stacked `(capacity, actions)` logits, updating the carry of each alive slot.
-
-        A group of at least two alive slots sharing one `(kind, brain type)` runs
-        one cached vmapped apply over the fixed capacity (inactive slots filled
-        from a donor slot and masked back); anything else falls back to per-slot
-        jitted applies. The vmapped path is abandoned for a brain type that
-        raises under `vmap`, so exotic brains keep the per-slot route.
-        """
+        """Run each kind of brain on its living rows, leaving dead slots with zero logits."""
         obs = observations((spatial, scalar, aim), self._state.last_reward)
-        slots = self._state.living_brains(alive)
-        groups: dict = {}
-        for index, slot in slots.items():
+        groups: dict[tuple, dict[int, SlotBrain]] = {}
+        for index, slot in self._state.living_brains(alive).items():
             groups.setdefault((slot.kind, type(slot.brain)), {})[index] = slot
-        largest = max(groups.values(), key=len, default={})
-        logits = self._logits_vmap(largest, alive, obs) if len(largest) >= 2 else None
-        if logits is None:
-            largest = {}
-            logits = jnp.zeros((self._state.capacity, n_actions_for(self._state.body_cfg)), jnp.float32)
-        for index, slot in slots.items():
-            if index in largest:
-                continue
-            slot_obs = jax.tree.map(lambda x, i=index: x[i], obs)
-            action, carry = self._brain_apply(slot)(slot.params, slot.carry, slot_obs)
-            logits = logits.at[index].set(action.logits)
-            self._state.update_carry(index, carry)
+        logits = spatial.new_zeros((self._state.capacity, n_actions_for(self._state.body_cfg)))
+        for key, group in groups.items():
+            apply = brain_step(next(iter(group.values())).brain, self._state.body_cfg)
+            if len(group) > 1 and key not in self._vmap_bad:
+                try:
+                    self._batch(apply, group, obs, logits)
+                    continue
+                except (ValueError, RuntimeError, TypeError):
+                    # A custom brain may use an operation that does not support vmap.
+                    logger.warning("batched brain step failed for %s; using the per-slot path", key, exc_info=True)
+                    self._vmap_bad.add(key)
+            for index, slot in group.items():
+                row = tree_map(lambda x, i=index: x[i], obs)
+                action, carry = self._single(apply, slot, row)
+                logits[index] = action.logits
+                self._state.update_carry(index, carry)
         return logits
 
-    def _logits_vmap(self, group: dict[int, SlotBrain], alive, obs):
-        """One vmapped brain pass over fixed capacity for the homogeneous group; None means use per-slot."""
-        capacity = self._state.capacity
-        donor = next(iter(group.values()))
-        vmap_fn = self._brain_vmap_apply(donor)
-        if vmap_fn is None:
-            return None
-        members = [group.get(index, donor) for index in range(capacity)]
-        try:
-            stacked_params = jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *[slot.params for slot in members])
-            stacked_carry = jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *[slot.carry for slot in members])
-            actions, new_carry = vmap_fn(stacked_params, stacked_carry, obs)
-        except Exception:
-            # Logged once per key: the bad set keeps this key off the batched path from now on.
-            key = (donor.kind, type(donor.brain))
-            logger.warning("batched brain step failed for %s; using the per-slot path", key, exc_info=True)
-            self._vmap_bad.add(key)
-            return None
-        for index in group:
-            self._state.update_carry(index, jax.tree_util.tree_map(lambda leaf, i=index: leaf[i], new_carry))
-        return jnp.where(jnp.asarray(alive)[:, None], actions.logits, jnp.float32(0.0))
+    def _single(self, apply, slot, row):
+        args = slot.params, slot.carry, row
+        if not row.spatial.is_cuda or slot.kind == "genome":
+            return apply(*args)
+        key = slot.kind, self._state.body_cfg
+        with torch.cuda.device(row.spatial.device):
+            if key not in self._scripts:
+                self._scripts[key] = _capture_script(apply, args)
+            return self._scripts[key](args)
+
+    def _batch(self, apply, group, obs, logits):
+        indices = torch.tensor(list(group), device=logits.device)
+        params = tree_stack([slot.params for slot in group.values()])
+        carry = tree_stack([slot.carry for slot in group.values()])
+        actions, next_carry = torch.vmap(apply)(params, carry, tree_map(lambda x: x[indices], obs))
+        logits[indices] = actions.logits
+        for row, index in enumerate(group):
+            self._state.update_carry(index, tree_map(lambda leaf, i=row: leaf[i], next_carry))

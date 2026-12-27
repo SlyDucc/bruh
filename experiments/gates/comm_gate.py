@@ -15,16 +15,17 @@ import json
 import time
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-from matter_physics.cells import Config
-from matter_physics.chemistry import compile_catalog
+import torch
 
+from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     EVAL_SEED_BASE,
     build_comm_cells,
@@ -32,6 +33,7 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     make_comm_rollout,
     signal_mutual_info_bits,
 )
+from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_comm_gate.json"
@@ -46,6 +48,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, 20 steps, 14 by 10 by 14 grid")
     p.add_argument("--out", type=Path, default=DEFAULT_OUT, help="JSON output path")
     p.add_argument("--no-write", action="store_true", help="print the table but do not write JSON")
+    p.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
     args = p.parse_args(argv)
     if args.smoke:
         args.seeds, args.steps, args.grid = min(args.seeds, 2), min(args.steps, 20), [14, 10, 14]
@@ -61,45 +64,51 @@ def _run_arm(
     """Run one gate arm over the held-out seeds and return per-seed rows plus means."""
     body = BodyConfig(signal_channels=2, allow_signal=allow_signal, allow_hear=allow_hear)
     cfg = WorldConfig(grid=grid, body=body, max_agents=2, physics_ticks=1)
-    states_list, west_list, east_list, food_list = [], [], [], []
+    worlds, spawns, facings, west, east, foods = [], [], [], [], [], []
     for i in range(seeds):
         seed, side, food_side = EVAL_SEED_BASE + i, (i // 2) % 4, i % 2
         cells, spawn, meta = build_comm_cells(grid, chem_c, seed=seed, side=side, food_side=food_side)
-        state = init_world(cfg, chem_c, listener, jax.random.PRNGKey(4000 + i), spawn_pos=spawn, cells=cells)
-        state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32)))
-        states_list.append(state)
-        west_list.append(np.asarray(meta["west_mask"]))
-        east_list.append(np.asarray(meta["east_mask"]))
-        food_list.append(food_side)
-    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
-    rng_keys = jax.random.split(jax.random.PRNGKey(777), seeds)
+        worlds.append(cells)
+        spawns.append(spawn)
+        facings.append(meta["init_facing"])
+        west.append(meta["west_mask"])
+        east.append(meta["east_mask"])
+        foods.append(food_side)
+    cells = tree_stack(worlds)
+    keys = torch.stack([rng.key(4000 + i, device="cpu") for i in range(seeds)]).to(cells.material.device)
+    positions = torch.as_tensor(np.stack(spawns), dtype=torch.int32)
+    states = init_world(cfg, chem_c, listener, keys, spawn_pos=positions, cells=cells)
+    facing = torch.as_tensor(np.stack(facings), dtype=torch.int32)
+    states = states.replace(bodies=states.bodies.replace(facing=facing))
+    rng_keys = rng.split(rng.key(777), seeds)
     rollout = make_comm_rollout(chem_c, scout, listener, cfg, steps_per_trial=steps, trials=1)
     out = rollout(
         states,
         tile_genome(scout.default_params(), seeds),
         tile_genome(listener.default_params(), seeds),
-        jnp.asarray(np.stack(west_list)),
-        jnp.asarray(np.stack(east_list)),
-        jnp.asarray(food_list, dtype=jnp.int32),
+        torch.as_tensor(np.stack(west)),
+        torch.as_tensor(np.stack(east)),
+        torch.as_tensor(foods, dtype=torch.int32),
         rng_keys,
     )
-    jax.block_until_ready(out[0])
+    food = as_numpy(out[0])
+    signals, correct, any_choice = map(as_numpy, out[2:5])
     rows = [
         {
             "seed": EVAL_SEED_BASE + i,
             "side": (i // 2) % 4,
-            "food_side": food_list[i],
-            "food": float(np.asarray(out[0])[i]),
-            "chose_correct": bool(np.asarray(out[3])[i]),
-            "chose_any": bool(np.asarray(out[4])[i]),
-            "scout_sig_mean": np.asarray(out[2])[i, 0].tolist(),
+            "food_side": foods[i],
+            "food": float(food[i]),
+            "chose_correct": bool(correct[i]),
+            "chose_any": bool(any_choice[i]),
+            "scout_sig_mean": signals[i, 0].tolist(),
         }
         for i in range(seeds)
     ]
     return {
         "food": float(np.mean([r["food"] for r in rows])),
         "choice_accuracy": float(np.mean([r["chose_correct"] for r in rows])),
-        "signal_mi_bits": signal_mutual_info_bits(np.asarray(out[2]), np.asarray(food_list)),
+        "signal_mi_bits": signal_mutual_info_bits(signals, np.asarray(foods)),
         "rows": rows,
     }
 
@@ -107,6 +116,11 @@ def _run_arm(
 def main(argv: list[str] | None = None) -> int:
     """Run every gate arm, print the bar, and write JSON."""
     args = parse_args(argv)
+    with torch.device(args.device):
+        return _execute(args)
+
+
+def _execute(args: argparse.Namespace) -> int:
     from evolutionary_neural_networks.matter.scripted.comm import (  # noqa: PLC0415
         ScriptedListener,
         ScriptedPeeker,

@@ -7,12 +7,15 @@ import json
 import platform
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
-import jax
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.brains.io import BrainConfig
+from evolutionary_neural_networks.matter import native
+from evolutionary_neural_networks.matter.world.rollout import growing_rollout_backend
 
 
 def _git_state() -> tuple[str | None, bool | None]:
@@ -32,19 +35,50 @@ def _git_state() -> tuple[str | None, bool | None]:
         return None, None
 
 
+def capture_replay() -> dict:
+    """Record the numerical settings with each checkpoint even if the run stops before its summary."""
+    device = torch.empty(0).device
+    kind = torch.cuda.get_device_name(device) if device.type == "cuda" else platform.machine()
+    return {
+        "schema": 2,
+        "backend": device.type,
+        "device": str(device),
+        "device_kinds": [kind],
+        "torch": torch.__version__,
+        "dtype": str(torch.get_default_dtype()),
+        "threads": torch.get_num_threads(),
+        "deterministic": torch.are_deterministic_algorithms_enabled(),
+        "matmul_precision": torch.get_float32_matmul_precision(),
+        "growing_rollout": growing_rollout_backend(device),
+        **native.replay_settings(),
+    }
+
+
+def check_replay(saved: dict | None, current: dict) -> None:
+    """Let a population continue across environments, including archives from before replay records."""
+    if saved is None:
+        return
+    if not isinstance(saved, dict) or saved.get("schema") != current["schema"]:
+        warnings.warn("Unknown checkpoint replay schema. Cannot compare settings.", stacklevel=2)
+        return
+    changed = sorted(key for key, value in current.items() if key not in saved or saved[key] != value)
+    if changed:
+        warnings.warn(f"Replay settings changed on resume: {', '.join(changed)}. Results can differ.", stacklevel=2)
+
+
 def capture_run_environment(argv: list[str] | None = None) -> dict:
     """Capture provenance before a run writes output; retain argument boundaries."""
     commit, dirty = _git_state()
+    replay = capture_replay()
     command = list(sys.orig_argv) if argv is None else [sys.executable, sys.argv[0], *argv]
     return {
         "commit": commit,
         "dirty": dirty,
         "python_version": platform.python_version(),
-        "jax_version": jax.__version__,
+        "torch_version": torch.__version__,
         "numpy_version": np.__version__,
-        "devices": [
-            {"id": str(device), "platform": device.platform, "kind": device.device_kind} for device in jax.devices()
-        ],
+        "replay": replay,
+        "devices": [{"id": replay["device"], "platform": replay["backend"], "kind": replay["device_kinds"][0]}],
         "command": command,
     }
 

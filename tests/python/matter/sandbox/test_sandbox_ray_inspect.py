@@ -3,9 +3,9 @@
 import math
 from pathlib import Path
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
 from _sandbox_core_helpers import (
     SIZE,
     _assert_cells_bit_equal,
@@ -33,6 +33,7 @@ from evolutionary_neural_networks.matter.sandbox import (
     ray_pick_voxel,
 )
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
+from evolutionary_neural_networks.tensors import as_numpy, updated
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -167,7 +168,7 @@ def test_ray_pick_goes_through_hidden_cells_to_the_cut_face(chem: Chemistry) -> 
 def _hot_clay_cells(chem: Chemistry):
     """Return clay/fire cells at 800 degrees plus catalog ids and the clay-fire slot."""
     clay, fire, brick = _id(chem, "clay"), _id(chem, "fire"), _id(chem, "brick")
-    slot = int(np.argmax(np.array(chem.chance)[clay, fire] > 0))
+    slot = int(np.argmax(as_numpy(chem.chance)[clay, fire] > 0))
     assert float(chem.chance[clay, fire, slot]) > 0
     cells = _modified(
         chem,
@@ -183,8 +184,8 @@ def _hot_clay_cells(chem: Chemistry):
     sound = np.zeros(cells.sound.shape, dtype=np.float32)
     sound[1, 1, 1] = 2.5
     cells = cells.replace(
-        odor=jnp.asarray(odor, dtype=jnp.bfloat16),
-        sound=jnp.asarray(sound, dtype=jnp.bfloat16),
+        odor=torch.as_tensor(odor, dtype=torch.bfloat16),
+        sound=torch.as_tensor(sound, dtype=torch.bfloat16),
     )
     return cells, clay, fire, brick, slot
 
@@ -262,7 +263,7 @@ def test_inspect_cell_neighbor_reactions_and_bounds(chem: Chemistry) -> None:
 def test_a_reaction_needs_heat_charge_and_burning_in_both_cells(chem: Chemistry, wrong: str, cell: tuple) -> None:
     pair = (_id(chem, "clay"), _id(chem, "fire"))
     # The catalog has no reaction that needs all three.
-    chem = chem.replace(charged_req=chem.charged_req.at[pair].set(1), burning_req=chem.burning_req.at[pair].set(1))
+    chem = chem.replace(charged_req=updated(chem.charged_req, pair, 1), burning_req=updated(chem.burning_req, pair, 1))
     both = ((3, 3, 3), (4, 3, 3))
     fields = {name: dict.fromkeys(both, value) for name, value in (("temp", 800.0), ("charge", 1), ("burn", 1))}
 
@@ -287,7 +288,7 @@ def test_agent_vision_mask_turns_with_the_body(chem: Chemistry, facing: int, wal
     """A block two cells ahead hides the cell behind it, in the frame of the body."""
     cfg = BodyConfig()
     bodies = empty_bodies(1, cfg)
-    bodies = bodies.replace(pos=bodies.pos.at[0].set(4), facing=bodies.facing.at[0].set(facing))
+    bodies = bodies.replace(pos=updated(bodies.pos, 0, 4), facing=updated(bodies.facing, 0, facing))
     seen = [
         agent_vision_mask(_modified(chem, size=10, materials=blocks), bodies, chem, cfg, 0)["visible_cells"]
         for blocks in ({}, {wall: "rock"})
@@ -296,27 +297,28 @@ def test_agent_vision_mask_turns_with_the_body(chem: Chemistry, facing: int, wal
     assert seen[1][3, 4, 4] and seen[1][4, 4, 4]
 
 
-def test_agent_vision_mask_occlusion_and_scalar(chem: Chemistry) -> None:
+@pytest.mark.parametrize("facing, dx, dz", [(0, 1, 0), (1, 0, 1), (2, -1, 0), (3, 0, -1)])
+def test_agent_vision_mask_occlusion_and_scalar(chem: Chemistry, facing, dx, dz) -> None:
     """Vision mask shape, occlusion by a rock wall, and the 16-value scalar matching senses."""
-    size = 10  # fewer cells; every asserted coordinate below is unchanged
-    wall = {(8, y, z): "rock" for y in range(4, 9) for z in range(4, 9)}
+    size = 10
+    wall = {(6 + 2 * dx - side * dz, y, 6 + 2 * dz + side * dx): "rock" for y in range(4, 9) for side in range(-2, 3)}
     cells = _modified(chem, size=size, materials=wall)
     cfg = BodyConfig()
     bodies = empty_bodies(2, cfg).replace(
-        pos=jnp.asarray([[6, 6, 6], [2, 2, 2]], dtype=jnp.int32),
-        facing=jnp.asarray([0, 3], dtype=jnp.int32),
-        energy=jnp.full((2,), 100.0, dtype=jnp.float32),
-        health=jnp.full((2,), 100.0, dtype=jnp.float32),
-        body_temp=jnp.full((2,), 20.0, dtype=jnp.float32),
-        alive=jnp.asarray([True, False]),
+        pos=torch.as_tensor([[6, 6, 6], [2, 2, 2]], dtype=torch.int32),
+        facing=torch.as_tensor([facing, 3], dtype=torch.int32),
+        energy=torch.full((2,), 100.0, dtype=torch.float32),
+        health=torch.full((2,), 100.0, dtype=torch.float32),
+        body_temp=torch.full((2,), 20.0, dtype=torch.float32),
+        alive=torch.as_tensor([True, False]),
     )
     mask = agent_vision_mask(cells, bodies, chem, cfg, 0)
     for key in ("slot", "alive", "pos", "facing", "aim_pos", "visible_cells", "touch_cells", "scalar"):
         assert key in mask
     assert int(mask["slot"]) == 0 and bool(mask["alive"]) is True
     assert tuple(int(v) for v in mask["pos"]) == (6, 6, 6)
-    assert int(mask["facing"]) == 0
-    assert tuple(int(v) for v in mask["aim_pos"]) == (7, 6, 6)
+    assert int(mask["facing"]) == facing
+    assert tuple(int(v) for v in mask["aim_pos"]) == (6 + dx, 6, 6 + dz)
     visible = np.asarray(mask["visible_cells"])
     touch = np.asarray(mask["touch_cells"])
     assert visible.shape == (9, 9, 9) and visible.dtype == bool
@@ -328,7 +330,7 @@ def test_agent_vision_mask_occlusion_and_scalar(chem: Chemistry) -> None:
     _, scalar_all, _ = sense_all(cells, bodies, chem, cfg)
     scalar = np.asarray(mask["scalar"])
     assert scalar.shape == (16,)
-    np.testing.assert_array_equal(scalar, np.array(scalar_all[0]))
+    np.testing.assert_array_equal(scalar, as_numpy(scalar_all[0]))
 
 
 def test_agent_vision_mask_dead_agent(chem: Chemistry) -> None:
@@ -337,12 +339,12 @@ def test_agent_vision_mask_dead_agent(chem: Chemistry) -> None:
     cells = _modified(chem, size=size, materials=wall)
     cfg = BodyConfig()
     bodies = empty_bodies(2, cfg).replace(
-        pos=jnp.asarray([[6, 6, 6], [2, 2, 2]], dtype=jnp.int32),
-        facing=jnp.asarray([0, 3], dtype=jnp.int32),
-        energy=jnp.full((2,), 100.0, dtype=jnp.float32),
-        health=jnp.full((2,), 100.0, dtype=jnp.float32),
-        body_temp=jnp.full((2,), 20.0, dtype=jnp.float32),
-        alive=jnp.asarray([True, False]),
+        pos=torch.as_tensor([[6, 6, 6], [2, 2, 2]], dtype=torch.int32),
+        facing=torch.as_tensor([0, 3], dtype=torch.int32),
+        energy=torch.full((2,), 100.0, dtype=torch.float32),
+        health=torch.full((2,), 100.0, dtype=torch.float32),
+        body_temp=torch.full((2,), 20.0, dtype=torch.float32),
+        alive=torch.as_tensor([True, False]),
     )
     dead = agent_vision_mask(cells, bodies, chem, cfg, 1)
     assert int(dead["slot"]) == 1 and bool(dead["alive"]) is False
@@ -353,7 +355,7 @@ def test_agent_vision_mask_dead_agent(chem: Chemistry) -> None:
 
 def test_decode_action_logits_order_and_ties(chem: Chemistry) -> None:
     assert sandbox.PASS_NAMES == ("move", "support", "react", "heat", "fire", "charge", "life", "fields", "moisture")
-    assert [name + "_pass" for name in sandbox.PASS_NAMES] == [p.__name__ for p in DEFAULT_PASSES]
+    assert sandbox.PASS_NAMES == DEFAULT_PASSES
     assert sandbox.INTERACT_NAMES == ("none", "eat", "pick_up", "place", "dig", "push")
     logits = np.asarray([0.5, -0.25, 0.75, 1.0, -0.5, 0.25, 0.9, -1.0, -1.0, 2.0, -1.0, -1.0, -1.0], dtype=np.float32)
     decoded = decode_action_logits(logits)
@@ -366,7 +368,7 @@ def test_decode_action_logits_order_and_ties(chem: Chemistry) -> None:
     assert float(decoded["signal"]) == pytest.approx(0.9)
     assert decoded["interact"] == "pick_up"
     np.testing.assert_array_equal(np.asarray(decoded["logits"]), logits)
-    tied = decode_action_logits(jnp.asarray(np.zeros(13, dtype=np.float32)))
+    tied = decode_action_logits(torch.as_tensor(np.zeros(13, dtype=np.float32)))
     assert tied["interact"] == "none"
     assert float(tied["turn"]) == pytest.approx(0.0)
 
@@ -422,7 +424,7 @@ def test_box_from_plane_corners_and_height_volume(chem: Chemistry) -> None:
     _assert_cells_unchanged(cells, snap)
     expected = np.array(snap["material"])
     expected[3:6, 2:5, 3:5] = rock
-    np.testing.assert_array_equal(np.array(out.material), expected)
+    np.testing.assert_array_equal(as_numpy(out.material), expected)
     for outside in ((2, 2, 3), (6, 2, 3), (3, 1, 3), (3, 5, 3), (3, 2, 2), (3, 2, 5)):
         assert int(out.material[outside]) == empty_id
     swapped = apply_edit(initial_cells(Config(SIZE, SIZE, SIZE), chem), box_edit(far_b, corner_a), chem)

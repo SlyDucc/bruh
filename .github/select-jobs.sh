@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the CI job flags for the checked-out commit; when the diff base is unknown, select every job.
-# A pull request checkout is the GitHub merge commit. Its first parent is the current main, so diff from it:
-# the event base SHA can be older than main and then pulls unrelated main changes into the scope (issue 203).
+# The first parent of GitHub's merge commit is the target branch at merge time.
+# An older event base SHA can include unrelated changes from that branch (issue 203).
 # Tests: tests/python/repo/test_ci_scope.py.
 set -euo pipefail
 here="$(dirname "$0")"

@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import math
 
-import jax
-import jax.numpy as jnp
+import torch
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD
 
 
@@ -21,18 +21,18 @@ def linear(weights, x):
 
 
 def _normal(key, shapes: dict) -> dict:
-    keys = jax.random.split(key, len(shapes))
-    return {name: jax.random.normal(k, shape) for k, (name, shape) in zip(keys, shapes.items(), strict=True)}
+    keys = randomness.split(key, len(shapes))
+    return {name: randomness.normal(k, shape) for k, (name, shape) in zip(keys, shapes.items(), strict=True)}
 
 
 # Gated units change little from step to step. With weights as small as `INIT_WEIGHT_STD`, noise hides what they see.
 GATED_OUTPUT_STD = 0.5
 
 
-def _slow_gate(units: int):
+def _slow_gate(units: int, device):
     """Gate biases that let the units keep a value for 2 to 200 steps (Tallec and Ollivier, 2018,
     https://arxiv.org/abs/1804.11188). They are apart from the weights, so that mutation can reach other times."""
-    return jnp.log(jnp.geomspace(2.0, 200.0, units) - 1.0)
+    return torch.log(torch.logspace(math.log10(2), math.log10(200), units, device=device) - 1.0)
 
 
 class Gru:
@@ -46,17 +46,17 @@ class Gru:
     def init(self, key, n_in: int) -> dict:
         shape = (self.units, n_in + self.units)
         weights = _normal(key, {"w_update": shape, "w_reset": shape, "w_state": shape})
-        return {**weights, "b_update": -_slow_gate(self.units)}
+        return {**weights, "b_update": -_slow_gate(self.units, key.device)}
 
-    def state(self) -> dict:
-        return {"h": jnp.zeros((self.units,), jnp.float32)}
+    def state(self, device=None) -> dict:
+        return {"h": torch.zeros(self.units, device=device)}
 
     def step(self, w: dict, state: dict, x):
         h = state["h"]
-        seen = jnp.concatenate([x, h])
-        update = jax.nn.sigmoid(linear(w["w_update"], seen) + w["b_update"])
-        reset = jax.nn.sigmoid(linear(w["w_reset"], seen))
-        proposal = jnp.tanh(linear(w["w_state"], jnp.concatenate([x, reset * h])))
+        seen = torch.cat([x, h])
+        update = torch.sigmoid(linear(w["w_update"], seen) + w["b_update"])
+        reset = torch.sigmoid(linear(w["w_reset"], seen))
+        proposal = torch.tanh(linear(w["w_state"], torch.cat([x, reset * h])))
         h = (1.0 - update) * h + update * proposal
         return h, {"h": h}
 
@@ -72,24 +72,24 @@ class Lstm:
     def init(self, key, n_in: int) -> dict:
         shape = (self.units, n_in + self.units)
         weights = _normal(key, {"w_forget": shape, "w_input": shape, "w_output": shape, "w_state": shape})
-        return {**weights, "b_forget": _slow_gate(self.units)}
+        return {**weights, "b_forget": _slow_gate(self.units, key.device)}
 
-    def state(self) -> dict:
-        return {"h": jnp.zeros((self.units,), jnp.float32), "cell": jnp.zeros((self.units,), jnp.float32)}
+    def state(self, device=None) -> dict:
+        return {"h": torch.zeros(self.units, device=device), "cell": torch.zeros(self.units, device=device)}
 
     def step(self, w: dict, state: dict, x):
-        seen = jnp.concatenate([x, state["h"]])
-        forget = jax.nn.sigmoid(linear(w["w_forget"], seen) + w["b_forget"])
-        write = jax.nn.sigmoid(linear(w["w_input"], seen))
-        cell = forget * state["cell"] + write * jnp.tanh(linear(w["w_state"], seen))
-        h = jax.nn.sigmoid(linear(w["w_output"], seen)) * jnp.tanh(cell)
+        seen = torch.cat([x, state["h"]])
+        forget = torch.sigmoid(linear(w["w_forget"], seen) + w["b_forget"])
+        write = torch.sigmoid(linear(w["w_input"], seen))
+        cell = forget * state["cell"] + write * torch.tanh(linear(w["w_state"], seen))
+        h = torch.sigmoid(linear(w["w_output"], seen)) * torch.tanh(cell)
         return h, {"h": h, "cell": cell}
 
 
 def _normalize(x):
     """Layer normalization without learned scale and shift."""
     x = x - x.mean()
-    return x / jnp.sqrt(jnp.mean(x**2) + 1e-6)
+    return x / torch.sqrt(torch.mean(x**2) + 1e-6)
 
 
 class Transformer:
@@ -114,14 +114,17 @@ class Transformer:
         shapes = {"w_embed": (d, n_in), "w_query": square, "w_key": square, "w_value": square, "w_mix": square}
         weights = _normal(key, {**shapes, "w_wide": (wide, d), "w_narrow": (d, wide)})
         # The heads start with a reach of about 2, 8, 32, and 128 steps.
-        return {**weights, "log_recency": -jnp.log(2.0) * jnp.arange(1, 2 * self.HEADS, 2, dtype=jnp.float32)}
+        return {
+            **weights,
+            "log_recency": -math.log(2.0) * torch.arange(1, 2 * self.HEADS, 2, dtype=torch.float32, device=key.device),
+        }
 
-    def state(self) -> dict:
+    def state(self, device=None) -> dict:
         past = (self.WINDOW, self.HEADS, self.units // self.HEADS)
         return {
-            "keys": jnp.zeros(past, jnp.float32),
-            "values": jnp.zeros(past, jnp.float32),
-            "count": jnp.zeros((), jnp.int32),
+            "keys": torch.zeros(past, device=device),
+            "values": torch.zeros(past, device=device),
+            "count": torch.zeros((), dtype=torch.int32, device=device),
         }
 
     def step(self, w: dict, state: dict, x):
@@ -130,15 +133,15 @@ class Transformer:
         query, key, value = (
             linear(w[name], normal).reshape(self.HEADS, -1) for name in ("w_query", "w_key", "w_value")
         )
-        slot = state["count"] % self.WINDOW
-        keys = state["keys"].at[slot].set(key.astype(state["keys"].dtype))
-        values = state["values"].at[slot].set(value.astype(state["values"].dtype))
-        age = (slot - jnp.arange(self.WINDOW)) % self.WINDOW
-        scores = jnp.einsum("thd,hd->ht", keys, query) / math.sqrt(key.shape[-1])
-        scores = scores - jnp.exp(w["log_recency"])[:, None] * age
-        attention = jax.nn.softmax(jnp.where(age <= state["count"], scores, -jnp.inf), axis=-1)
-        token = token + linear(w["w_mix"], jnp.einsum("ht,thd->hd", attention, values).reshape(-1))
-        token = token + linear(w["w_narrow"], jax.nn.relu(linear(w["w_wide"], _normalize(token))))
+        slot = state["count"].long() % self.WINDOW
+        keys = state["keys"].index_copy(0, slot[None], key[None])
+        values = state["values"].index_copy(0, slot[None], value[None])
+        age = (slot - torch.arange(self.WINDOW, device=slot.device)) % self.WINDOW
+        scores = torch.einsum("thd,hd->ht", keys, query) / math.sqrt(key.shape[-1])
+        scores = scores - torch.exp(w["log_recency"])[:, None] * age
+        attention = torch.softmax(torch.where(age <= state["count"], scores, -torch.inf), dim=-1)
+        token = token + linear(w["w_mix"], torch.einsum("ht,thd->hd", attention, values).reshape(-1))
+        token = token + linear(w["w_narrow"], torch.relu(linear(w["w_wide"], _normalize(token))))
         return _normalize(token), {"keys": keys, "values": values, "count": state["count"] + 1}
 
 

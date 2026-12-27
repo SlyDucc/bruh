@@ -7,36 +7,40 @@ tags:
   - architecture
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
-stale_after: "2027-06-12"
+  at: "2026-12-27T00:00:00Z"
+stale_after: "2027-06-27"
 ---
 
 # Architecture overview
 
-The [matter-physics repository](https://github.com/SlyDucc/matter-physics) contains the physics engine.
-The dependency in `pyproject.toml` pins the engine and its catalog to one commit.
-Python imports the engine as `matter_physics`.
-Older physics imports under `evolutionary_neural_networks.matter` still work.
+[Sim](https://github.com/SlyDucc/sim) supplies the C++ and CUDA environment and its material catalog.
+The build fetches the revision in `pyproject.toml` and links it into the Python extension.
+The extension connects Sim to PyTorch tensors on the CPU or GPU.
 
-Each world step resolves agent actions, calls `run_ticks` with the updated cells, then applies body effects.
-The engine reads the chemistry tables, random key, tick number, and pass schedule.
-It returns the new cells as JAX arrays.
+## What crosses the environment boundary
 
-```text
-catalog TOML -> Chemistry -> cells -> passes -> senses -> brain
-     ^                                                    |
-     |                                                    v
-evolution <- fitness <- bodies <- actions <- logits <- growing brain
-     |
-     +--> viewer pages in web/
-```
+A [frame](../reference/matter-guide.md) contains cells, bodies, a random key, and the tick and step counters.
+Sim resets the world and places bodies. A policy can read this frame directly.
+The native sensors also convert it to a spatial patch, body readings, and aim features per agent.
+
+Each brain reads the sensors, the previous learning signal, and its own memory.
+The [brain adapter](../../src/evolutionary_neural_networks/matter/world/brain_io.py) converts the scores into commands.
+Sim bounds the commands, resolves conflicts, runs the physics ticks, applies body effects, and writes the next frame.
+The training code keeps the brain state, measures the outcome, and decides when to reset.
+
+## Batches
+
+A batch adds a leading world dimension to each frame tensor.
+The worlds share one set of material tables.
+The brain code applies a policy to each agent with `torch.vmap`.
+The native environment accepts the batch directly.
 
 ## System map
 
 | Part | Folder | Responsibility |
 | :--- | :--- | :--- |
-| Physics engine | `matter_physics/` | Catalog, chemistry, cells, physics passes, CUDA kernels, and tick schedule |
-| Material world | `src/evolutionary_neural_networks/matter/` | Bodies, senses, actions, and world steps |
+| Sim bindings | `bindings/` | Native sensors and calls to Sim |
+| Material world | `src/evolutionary_neural_networks/matter/` | Body settings, sensors, actions, and rollouts |
 | Brains | `src/evolutionary_neural_networks/brains/` | The brains, plasticity, and mutation |
 | Scenarios | `src/evolutionary_neural_networks/scenarios/` | Worlds in `environments/`, goals in `tasks/`, selection in `evolution/`, stage runs in `runner/`, stage scores in `evaluation/`, and the definition of each stage in `stages.py` |
 | Matter viewer | `src/evolutionary_neural_networks/viewer/` | Material world and sandbox HTTP servers |

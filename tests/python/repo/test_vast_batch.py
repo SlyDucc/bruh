@@ -16,20 +16,24 @@ OFFERS = json.dumps([{"id": i, "dph_total": 0.2, "geolocation": "Test"} for i in
 VASTAI = """[[ "$1" != --retry ]] || {{ echo "retry $2" >> {calls}; shift 2; }}
 echo "$1 $2" >> {calls}
 case "$1 $2" in
-    "search offers") echo '{offers}' ;;
+    "search offers") echo "criteria $3" >> {calls}; echo '{offers}' ;;
     "create instance")
-        python3 -c "import time; time.sleep(${{CREATE_S:-0}})"
+        echo "image ${{*:4}}" >> {calls}
+        [[ -z "${{CREATE_S:-}}" ]] || python3 -c "import time; time.sleep($CREATE_S)"
         while [[ "$1" != --label ]]; do shift; done
         echo "label $2" >> {calls}
         [[ -n "${{CREATE:-}}" && "$CREATE" != rented ]] || echo "$2" > {box}
         [[ "${{CREATE:-}}" != refused ]] || {{ echo "Failed with error 400: no such ask" >&2; exit 1; }}
         [[ -z "${{CREATE:-}}" ]] || {{ echo "server error"; exit 1; }}
         echo '{{"new_contract": 77}}' ;;
-    "show instance") echo '{{"actual_status": "'"${{STATUS:-loading}}"'", "ssh_host": "box", "ssh_port": 22}}' ;;
+    "show instance")
+        state="${{STATUS:-loading}}"
+        if [[ "$state" == running && $(grep -c '^show instance$' {calls}) -le 2 ]]; then state=loading; fi
+        echo '{{"actual_status": "'"$state"'", "ssh_host": "box", "ssh_port": 22}}' ;;
     "show instances")
         [[ -f {box} ]] && echo "[{{\\"id\\": 77, \\"label\\": \\"$(cat {box})\\"}}]" || echo "[]" ;;
     "destroy instance")
-        python3 -c "import time; time.sleep(${{DESTROY_S:-0}})"
+        [[ -z "${{DESTROY_S:-}}" ]] || python3 -c "import time; time.sleep($DESTROY_S)"
         [[ -z "${{DESTROY:-}}" ]] || {{ echo "server error"; exit 0; }}
         mv {box} {box}.gone && echo "destroying instance 77." ;;
 esac
@@ -37,6 +41,9 @@ esac
 # The remote tools act on the folder `home`, not on a box. `ssh` and `tmux` start a new shell for their last argument.
 SHELL = 'exec bash -c "${!#}"\n'
 REMOTE = {
+    "cmake": "",
+    "g++": "",
+    "nvcc": "",
     "ssh": 'export HOME={home}; cd; [[ "${!#}" == "tar "* ]] || ' + SHELL,
     "tmux": SHELL,
     "scp": "",
@@ -61,7 +68,8 @@ def box(tmp_path):
     (tmp_path / "x.tar.gz").touch()
     (tmp_path / "batch.txt").write_text("echo hi\n")
     _executable(remote / "pack.sh", f'echo "wrote {tmp_path}/x.tar.gz (1K)"\n')
-    _executable(stubs / "sleep", "exec python3 -c 'import time; time.sleep(0.05)'\n")
+    # Run every status poll without waiting. Signal tests inject delays in create or destroy.
+    (stubs / "sleep").symlink_to(shutil.which("true"))
     _executable(stubs / "vastai", VASTAI.format(calls=calls, box=tmp_path / "box", offers=OFFERS))
 
     def start(stdout=subprocess.PIPE, **env):
@@ -184,6 +192,7 @@ def test_failed_starts_try_three_offers_and_all_reach_the_ledger(box):
     assert process.returncode == 1, output
     made = calls.read_text().splitlines()
     assert made.count("create instance") == made.count("destroy instance") == 3
+    assert made.count("show instance") == 3 * 32
     assert len({line for line in made if line.startswith("label ")}) == 3
     assert ledger.read_text().count("| 77 (Test") == 3
 
@@ -202,19 +211,42 @@ def test_budget_counts_the_ledger_rows(box):
 
 def test_commands_reach_the_box_unchanged(box, tmp_path):
     """A batch line passes through three shells, and only the last one may expand it."""
-    start, _, ledger = box
+    start, calls, ledger = box
     home, stubs = tmp_path / "home", tmp_path / "bin"
     (home / "repo").mkdir(parents=True)
     for name, text in REMOTE.items():
         _executable(stubs / name, text.replace("{home}", str(home)))
     lines = [
         'for s in 1 2; do echo "seed $s costs \\$5 it\'s `echo ok`"; done',
-        "echo $XLA_PYTHON_CLIENT_MEM_FRACTION; exit 3",
+        "echo $PYTORCH_ALLOC_CONF; exit 3",
     ]
     (tmp_path / "batch.txt").write_text("# two runs\n" + "\n".join(lines) + "\n")
     process = start(STATUS="running")
     output = process.communicate(timeout=60)[0].decode()
     assert process.returncode == 0, output
+    assert calls.read_text().splitlines().count("show instance") == 3
+    criteria = next(line for line in calls.read_text().splitlines() if line.startswith("criteria "))
+    assert "gpu_name=RTX_5080" in criteria and "cuda_vers>=12.9" in criteria
+    request = next(line for line in calls.read_text().splitlines() if line.startswith("image "))
+    assert "nvidia/cuda:12.9.1-devel-ubuntu24.04" in request and "build-essential cmake" in request
     logs = [(ledger.parent / f"batch-j{i}.log").read_text().splitlines() for i in range(2)]
     assert logs[0] == ["seed 1 costs $5 it's ok", "seed 2 costs $5 it's ok", "EXIT 0"]
-    assert logs[1] == ["0.45", "EXIT 3"]
+    assert logs[1] == ["per_process_memory_fraction:0.45", "EXIT 3"]
+
+
+def test_remote_setup_checks_the_cuda_installation(tmp_path):
+    remote = tmp_path / "scripts/remote"
+    remote.mkdir(parents=True)
+    setup = shutil.copy(REPO / "scripts/remote/setup.sh", remote)
+    stubs = tmp_path / ".venv/bin"
+    stubs.mkdir(parents=True)
+    _executable(stubs / "nvcc", "")
+    _executable(stubs / "uv", 'echo "uv $*" >> calls')
+    _executable(stubs / "python", 'echo "python $*" >> calls')
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "CUDACXX": "nvcc"}
+    subprocess.run(["bash", str(setup)], env=env, check=True)
+    install, check = (tmp_path / "calls").read_text().splitlines()
+    assert install.startswith("uv sync --locked ")
+    assert "--extra cuda" in install and "--extra dev" in install
+    assert "-Ccmake.define.SIM_ENABLE_CUDA=ON" in install
+    assert check == "python scripts/check_sim_install.py --device cuda"
