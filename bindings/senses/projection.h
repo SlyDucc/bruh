@@ -24,9 +24,11 @@ SIM_HD inline float temperature(uint16_t value) { return activation((from_bf16(v
 
 struct Reading {
   float values[kSpatialChannels]{};
+  float non_air_rgb[3]{};
 
   SIM_HD void add(const Reading& other) {
     for (int c = 0; c < kSpatialChannels; ++c) values[c] += other.values[c];
+    for (int c = 0; c < 3; ++c) non_air_rgb[c] += other.non_air_rgb[c];
   }
 
   SIM_HD void write(float* out) const {
@@ -38,12 +40,19 @@ SIM_HD inline bool ambient_channel(int channel) { return channel == 7 || channel
 
 // Pool sight, contact and ambient channels over their own valid cells.
 struct Counts {
-  int sight = 0, contact = 0, ambient = 0;
+  int sight = 0, contact = 0, ambient = 0, non_air = 0;
 
   SIM_HD int for_channel(int channel) const {
     if (ambient_channel(channel)) return ambient;
     if (channel == 5 || channel == 9) return contact;
     return sight;
+  }
+
+  SIM_HD float mean(int channel, float sum, float non_air_sum) const {
+    // Keep the original sky color when only air is visible, and zero when the view is blocked.
+    if (channel < 3 && non_air) return divide(non_air_sum, static_cast<float>(non_air));
+    const int n = for_channel(channel);
+    return n ? divide(sum, static_cast<float>(n)) : 0.f;
   }
 };
 
@@ -77,8 +86,12 @@ SIM_HD inline Reading read_spatial(const ReadScene& scene, const Frame& frame, P
   Reading reading;
   auto* values = reading.values;
   if (sight) {
-    material_features(scene, scene.env.chem.id(cells.material[site]), cells.moisture ? cells.moisture[site] : 0,
-                      values);
+    const int material = scene.env.chem.id(cells.material[site]);
+    material_features(scene, material, cells.moisture ? cells.moisture[site] : 0, values);
+    if (material != scene.env.chem.air) {
+      ++counts.non_air;
+      for (int c = 0; c < 3; ++c) reading.non_air_rgb[c] = values[c];
+    }
   }
   values[5] = contact ? temperature(cells.temp[site]) : 0.f;
   values[6] = sight ? from_bf16(cells.light[site]) : 0.f;
@@ -117,8 +130,7 @@ inline void pool(const ReadScene& scene, const Frame& frame, int tile, float* ou
     }
   }
   for (int c = 0; c < kSpatialChannels; ++c) {
-    const int n = counts.for_channel(c);
-    out[c] = n ? divide(sum.values[c], static_cast<float>(n)) : 0.f;
+    out[c] = counts.mean(c, sum.values[c], c < 3 ? sum.non_air_rgb[c] : 0.f);
   }
 }
 

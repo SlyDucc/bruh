@@ -303,13 +303,12 @@ int main() {
     return 1;
   }
   for (int worlds : {1, 2}) {
-    // The reference used 256 precomputed float32 shades.
-    if (replay(false, worlds) != 0xc827062cbbb2b3edULL || replay(true, worlds) != 0xf965077bdc8b4acdULL) {
+    if (replay(false, worlds) != 0x14dddcc31396c228ULL || replay(true, worlds) != 0xf965077bdc8b4acdULL) {
       std::cerr << "Separate sensor replay failed for batch size " << worlds << '\n';
       return 1;
     }
     // CPU replay with fused wetness arithmetic.
-    if (replay(false, worlds, true) != 0x191b0b686425a98bULL || replay(true, worlds, true) != 0x43d1436340fc001cULL) {
+    if (replay(false, worlds, true) != 0x1f33721d11de3e9dULL || replay(true, worlds, true) != 0x43d1436340fc001cULL) {
       std::cerr << "Fused sensor replay failed for batch size " << worlds << '\n';
       return 1;
     }
