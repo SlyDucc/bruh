@@ -25,9 +25,12 @@ _PLANT = (0.275, 0.686, 0.314, 0.0, 0.669)
 
 @cache
 def _share_weights(target: tuple[float, ...], room: tuple[tuple[float, ...], ...], device: torch.device) -> Tensor:
-    """Return the least-norm affine weights that read 1 on the target and 0 on each prototype of the room."""
-    rows = np.asarray([(*row, 1.0) for row in (target, *room)])
-    return torch.tensor(np.linalg.pinv(rows)[:, 0], device=device, dtype=torch.float32)
+    """Fit two scores relative to air, one for the target and one for all visible matter."""
+    air, *background = room
+    rows = np.asarray((target, *background)) - air
+    weights = np.linalg.pinv(rows)
+    scores = np.stack((weights[:, 0], weights.sum(axis=1)), axis=1)
+    return torch.tensor(scores, device=device, dtype=torch.float32)
 
 
 def _patches(obs) -> tuple[Tensor, Tensor]:
@@ -83,14 +86,18 @@ def _berm_candidates(cells: Tensor) -> Tensor:
 
 
 def _far_share(cells: Tensor, weights: Tensor) -> Tensor:
-    """Return the share of one material in each body-level far block; other blocks get -1.
+    """Estimate the target's share of all visible cells at body level.
 
-    A far block is the mean of the cells in view, so one target cell among sky and soil barely moves its color.
-    The weights cancel the rest of the room and leave the target share.
+    Only RGB excludes air. If matter fills a fraction f of the band, its score satisfies
+    f = f * color_score + state_and_density_score. Use that fraction for the target score too.
     """
+    relative = cells[:, :5] - cells.new_tensor(_ROOM[0])
+    color = relative[:, :3] @ weights[:3]
+    bulk = relative[:, 3:] @ weights[3:]
+    fraction = (bulk[:, 1] / (1 - color[:, 1]).clamp_min(1e-6)).clamp(0, 1)
     body_level = ((torch.arange(27, device=cells.device) % 9) // 3) == 1
     ok = body_level & (cells[:, 4] > 0.0) & (cells[:, 5] <= 0.4)
-    return torch.where(ok, cells[:, :5] @ weights[:5] + weights[5], -1.0)
+    return torch.where(ok, fraction * color[:, 0] + bulk[:, 0], -1.0)
 
 
 def _far_berm_scores(cells: Tensor) -> Tensor:

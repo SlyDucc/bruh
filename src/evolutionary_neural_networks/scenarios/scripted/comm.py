@@ -21,7 +21,7 @@ __all__ = ["ScriptedListener", "ScriptedPeeker", "ScriptedScout"]
 
 _SCAN_FWD = 0.5
 _SEEN = 0.6
-# A four-column band dilutes the weaker fruit cue to 0.019 in test_only_the_signal_beats_a_random_choice.
+# A fruit can share a band with the walls in test_only_the_signal_beats_a_random_choice.
 _SCAN_MARGIN = 0.01
 
 

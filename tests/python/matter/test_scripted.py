@@ -174,10 +174,13 @@ def test_reactive_forager_can_skip_bricks(skip_bricks) -> None:
 
 
 def _far_block(*parts: tuple[tuple[float, ...], int]) -> np.ndarray:
-    """Return the mean channels of one far block from `(prototype, cell count)` parts."""
-    total = sum(count for _proto, count in parts)
+    """Pool color over visible matter and state and density over all visible cells."""
+    values, counts = zip(*parts, strict=True)
+    matter = [0 if value == _ROOM[0] else count for value, count in parts]
     block = np.zeros((10,), dtype=np.float32)
-    block[:5] = sum(np.asarray(proto) * count for proto, count in parts) / total
+    block[:5] = np.average(values, axis=0, weights=counts)
+    if any(matter):
+        block[:3] = np.average(values, axis=0, weights=matter)[:3]
     return block
 
 
@@ -189,17 +192,20 @@ def test_scoring_prototypes_match_the_catalog() -> None:
         np.testing.assert_allclose(proto, table[chem.names.index(name)], atol=1e-3, err_msg=name)
 
 
-def test_far_scores_return_the_share_of_one_cell_among_sky_and_soil() -> None:
-    """One target cell in a block of 27 scores its share; the same block without it scores zero."""
+@pytest.mark.parametrize("air", [0, 16, 25])
+def test_far_scores_return_the_share_of_one_cell_among_sky_and_soil(air: int) -> None:
+    """The score tracks the target's share of all visible cells when the color excludes air."""
     sky, soil, stone, shell = _ROOM
     cases = ((_far_berm_scores, _BERM), (_far_seed_scores, _SEED), (_far_plant_scores, _PLANT))
     for score, target in cases:
         cells = np.zeros((27, 10), dtype=np.float32)
-        cells[4] = _far_block((sky, 16), (soil, 8), (stone, 2), (target, 1))
-        cells[5] = _far_block((sky, 16), (soil, 8), (stone, 2), (shell, 1))
+        cells[4] = _far_block((sky, air), (soil, 8), (stone, 2), (target, 1))
+        cells[5] = _far_block((sky, air), (soil, 8), (stone, 2), (shell, 1))
+        cells[3] = _far_block((sky, 36))
         cells[1] = _far_block((target, 1))  # below body level
         shares = score(torch.as_tensor(cells))
-        assert shares[4] == pytest.approx(1 / 27, abs=1e-3), score.__name__
+        assert shares[4] == pytest.approx(1 / (11 + air), abs=1e-3), score.__name__
+        assert shares[3] == pytest.approx(0.0, abs=1e-3), score.__name__
         assert shares[5] == pytest.approx(0.0, abs=1e-3), score.__name__
         assert shares[1] == -1.0 and shares[7] == -1.0, score.__name__
 
