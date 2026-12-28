@@ -126,7 +126,7 @@ def test_memory_charges_before_elite_order_without_inventing_evidence_on_empty_w
     assert memory.candidate(values)[0] == 2
 
 
-def test_surviving_longer_without_eating_cannot_unlock_depth_under_memory_selection(genomes):
+def test_surviving_longer_without_eating_cannot_unlock_depth_with_default_food_weight(genomes):
     ctx = _context(selection="memory", layer_window=2)
     ctx.capacity = SimpleNamespace(will_widen=False)
     trials = LayerTrials(ctx.args, None)
@@ -138,6 +138,29 @@ def test_surviving_longer_without_eating_cannot_unlock_depth_under_memory_select
         assert not row["layer_ready"]
     assert trials.mutation.eligible is None
     assert row["layer_fitness_mean"] == 0
+
+
+def test_survival_memory_ranks_foodless_genomes_per_seed_and_tracks_raw_depth_scores(genomes):
+    ctx = _context(selection="memory", food_weight=0.0, agents_per_world=2)
+    ctx.groups = 2
+    ctx.capacity = object()
+
+    def episode(brain, grouped, pairs, **kwargs):
+        ids = np.asarray(grouped["id"])
+        food = np.array([[0, 1000, 0, 0], [0, 1000, 0, 0]], dtype=np.float32)
+        alive = np.array([[1000, 500, 250, 250], [750, 500, 1000, 250]], dtype=np.float32)
+        return food[:, ids], alive[:, ids]
+
+    ctx.evaluator.episode = episode
+    ranks, row = foraging.train_step(ctx, 0, genomes)
+    np.testing.assert_allclose(ranks, np.array([5, 3, 3.5, 0.5]) / 6)
+    scores = 0.125 * np.array([0.875, 0.5, 0.625, 0.25])
+    np.testing.assert_allclose(row["parent_fitness"], scores)
+    assert row["layer_fitness_mean"] == row["fitness_mean"] == scores.mean()
+    assert row["fitness_best"] == scores.max()
+    assert row["alive_frac"] == 0.5625
+    assert row["food_mean"] == 250
+    assert row["food_best"] == 1000
 
 
 def test_memory_preserves_raw_ranks_and_charges_once_after_averaging(genomes):

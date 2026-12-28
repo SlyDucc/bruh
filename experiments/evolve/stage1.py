@@ -1,13 +1,11 @@
 """Stage 1 foraging evolution in the material world (ADR 0013).
 
 Evolves plastic `GrowingBrain` genomes on seeded ecosystem worlds.
-Fitness per genome is mean episode food energy gain plus a survival term, reduced
-over the train seeds. The population splits into consecutive groups
-of `--agents-per-world` genomes sharing one world per train seed, so
-every genome sees the same seed set, cells, and spawns per seed.
-`--selection memory` turns on the ADR 0026 rules: rank scores, a
-fitness memory for elites, random groups and spawn slots, and a
-holdout score that selection never reads.
+By default, fitness is mean food energy gain plus a survival term over the training seeds.
+With `--food-weight 0`, fitness rewards the fraction of each episode alive, even without food.
+Groups of `--agents-per-world` genomes share one world per training seed.
+`--selection memory` shuffles groups and spawn slots, ranks genomes on each seed,
+and remembers elite scores across generations (ADR 0026). Holdout scores never affect selection.
 """
 
 from __future__ import annotations
@@ -155,8 +153,8 @@ def _add_race_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--checkpoint-metric",
         choices=("food", "alive"),
-        default="food",
-        help="metric used to rank validation checkpoints (default: %(default)s)",
+        help="metric used to rank validation checkpoints (default: alive for memory selection with "
+        "--food-weight 0, food otherwise)",
     )
     p.add_argument(
         "--eval-groups",
@@ -236,7 +234,7 @@ def _add_curriculum_args(p: argparse.ArgumentParser) -> None:
         "--food-weight",
         type=float,
         default=1.0,
-        help="weight on food energy gain in Stage 1 fitness (0 normalizes survival by --steps)",
+        help="weight on food energy gain (memory accepts 0 or 1). With 0, every step alive counts, even without food",
     )
     p.add_argument(
         "--neuron-cost",
@@ -261,8 +259,13 @@ def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespa
         p.error("--food-weight must be finite and 0 or more")
     if not math.isfinite(args.neuron_cost) or args.neuron_cost < 0.0:
         p.error("--neuron-cost must be finite and 0 or more")
-    if args.selection == "memory" and (args.food_weight != 1.0 or args.neuron_cost != 0.0):
-        p.error("--food-weight and --neuron-cost require --selection generation")
+    if args.selection == "memory" and (args.food_weight not in (0.0, 1.0) or args.neuron_cost != 0.0):
+        p.error("--food-weight values other than 0 or 1 and nonzero --neuron-cost require --selection generation")
+    survival_only = args.selection == "memory" and args.food_weight == 0.0
+    if survival_only and (not math.isfinite(args.survival_weight) or args.survival_weight <= 0.0):
+        p.error("--survival-weight must be finite and greater than 0 with --selection memory and --food-weight 0")
+    if args.checkpoint_metric is None:
+        args.checkpoint_metric = "alive" if survival_only else "food"
     for name in ("mut_add_conn", "mut_del_conn", "mut_add_neuron", "mut_del_neuron"):
         value = getattr(args, name)
         if value is not None and (not math.isfinite(value) or not 0.0 <= value <= 1.0):
@@ -389,10 +392,12 @@ _OPTIONAL_ROW_FIELDS = (
     ("race_best_t", "race_t", "+.2f"),
     ("train_s", "train_s", ".1f"),
     ("train_steps_frac", "train_steps", ".2f"),
+    ("eval_alive_frac", "eval_alive_frac", ".4f"),
     ("eval_food_plastic", "eval_plastic", ".3f"),
     ("eval_food_knockout", "eval_knockout", ".3f"),
     ("eval_competitive_rank", "eval_rank", ".3f"),
     ("eval_pop_food_mean", "eval_pop_mean", ".3f"),
+    ("holdout_alive_frac", "holdout_alive_frac", ".4f"),
     ("holdout_food_plastic", "holdout_plastic", ".3f"),
     ("holdout_food_knockout", "holdout_knockout", ".3f"),
     ("validation_s", "validation_s", ".1f"),

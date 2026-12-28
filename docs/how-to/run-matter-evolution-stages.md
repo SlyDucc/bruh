@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-27T08:20:00Z"
+  at: "2026-12-27T17:20:22Z"
 stale_after: "2027-06-27"
 ---
 
@@ -169,16 +169,35 @@ Run `--help` on the stage file for the full list.
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
 | `--initial-energy` | `BodyConfig` value | Energy of each agent at the start of an episode |
 | `--extra-food-density` | `0` | Extra food cells on dry ground per interior column. Scores with it do not compare with scores without it |
-| `--food-weight` | `1` | Weight of food energy in fitness. With `0`, survival counts as a fraction of `--steps`. Needs `--selection generation` |
-| `--neuron-cost` | `0` | Fitness cost of each active memory slot. Needs `--selection generation` |
+| `--food-weight` | `1` | With `0`, survival counts as a fraction of `--steps`. Memory selection accepts `0` or `1` |
+| `--neuron-cost` | `0` | Cost per active memory slot. Memory selection needs `0` |
 | `--mut-add-conn`, `--mut-del-conn`, `--mut-add-neuron`, `--mut-del-neuron` | brain config values | Chance of each structural mutation |
 | `--finalists`, `--finalist-seeds` | `0` | Compare the elites and the best children with the champion on new worlds |
 | `--paired-gate` | off | Compare all genomes with the champion on the training worlds, with no second round |
 | `--champ-se-gate` | `2.5` | Paired t value that a challenger needs to replace the champion |
 | `--min-swap-worlds` | `96` | Worlds that a challenger needs to replace the champion. Very strong evidence needs fewer |
-| `--checkpoint-metric` | `food` | `food` or `alive`: the score that picks the best checkpoint |
+| `--checkpoint-metric` | `alive` for memory selection with zero food weight, else `food` | Validation score |
 | `--eval-groups` | `--pop` / `--agents-per-world` | Copies of each world in `clone` validation. `1` is faster and noisier, so do not use it to judge `stage1_pass` |
 | `--skip-baselines` | off | Skip the random, blind, and scripted baselines. Cannot be used with `--with-knockout` |
+
+### Rank Stage 1 genomes by survival
+
+To give credit for every step alive, even if an agent never eats, run Stage 1 with these options.
+
+```bash
+.venv/bin/python experiments/evolve/stage1.py --selection memory --food-weight 0 --survival-weight 1 \
+  --out-dir runs/stage1-survival
+```
+
+For each seed, memory selection ranks genomes by `survival_weight * alive_steps / steps`.
+Use a finite, positive `--survival-weight` and keep `--neuron-cost 0`.
+The runner still shuffles placement and keeps rank scores for elites.
+
+In this mode, `--checkpoint-metric` defaults to `alive`. The highest `eval_alive_frac` wins.
+The final line shows this fraction and `holdout_alive_frac` when available.
+With `--eval-mode shared`, `eval_competitive_rank` also measures survival.
+Pass `--checkpoint-metric food` to choose by food gain without changing training ranks.
+To switch an existing population to survival, use [`--init-population`](#continue-evolution) to start with fresh scores.
 
 ### Protect the champion
 
@@ -261,7 +280,8 @@ In `history.jsonl`, check the block's last generation for eligibility and the ne
 With the defaults, the first possible pair of rows has `gen` values 255 and 256.
 
 - The runner tracks `fitness_mean`. In Stage 1 memory selection, it tracks `layer_fitness_mean` instead.
-  This counts survival only when the agent eats. The progress check skips ranks and selection memory.
+  With `--food-weight 0`, every step alive counts. With `--food-weight 1`, only agents that gain food get credit.
+  The progress check skips ranks and selection memory.
 - `layer_ready` marks a qualifying block. The parent's own training fitness must exceed `layer_threshold`.
 - `layer_trial` is `null` without a trial. Otherwise it records `accepted` or `rejected`.
 - For a trial, `layer_trial_parent` and `layer_trial_child` identify the respective slots in those two generations.
@@ -517,8 +537,12 @@ Stage 1 stops before training if a baseline fails.
 With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.
 These fields give the mean number of scores in the memory of the elites and the age in generations of the oldest elite.
 Each eval row adds `candidate_score_mean` and `candidate_score_count` for the genome that the eval checked.
-In that mode, `fitness_mean` and `fitness_best` report food energy gain plus the survival term.
-Selection uses the rank scores and subtracts the layer cost.
+
+In memory selection, `fitness_mean` and `fitness_best` report the scores before ranking.
+With `--food-weight 0`, these scores measure the weighted fraction of steps alive.
+With `--food-weight 1`, they sum food energy gain and the survival term.
+At that weight, the runner sets scores with less than `0.01` food gain to zero before it ranks genomes.
+Selection uses the rank scores and subtracts the uncertainty penalty and layer cost.
 
 With `--eval-mode shared`, each validation seed places all genomes in one shared world to measure competition.
 Each eval row adds `eval_alive_frac`, `eval_competitive_rank`, `eval_pop_food_mean`, `eval_pop_food_best`, and `eval_pop_alive_frac`.
@@ -527,7 +551,9 @@ A change in opponents invalidates the cached evaluation even when the candidate 
 With holdout worlds, Stage 1 evaluates the winning checkpoint once after selection ends and records `holdout_schedule` as `"end"` plus `best_holdout_food_plastic` in `summary.json`.
 Pass `--holdout-every-eval` to score holdout worlds on each fresh validation checkpoint instead and log `holdout_food_plastic` in `history.jsonl`.
 The eval seeds choose the saved checkpoint. The holdout worlds, seeds 31000 and up, only report its score.
-Use the holdout food to compare runs. The `stage1_pass` flag still uses the eval food.
+
+For the survival command, compare `holdout_alive_frac` in `summary.json` across runs with the same holdout worlds.
+For food, compare `best_holdout_food_plastic`. The `stage1_pass` flag still uses the eval food.
 
 Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.

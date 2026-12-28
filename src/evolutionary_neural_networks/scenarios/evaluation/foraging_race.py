@@ -39,7 +39,7 @@ def apply_mutation_overrides(brain_cfg, args):
     return replace(brain_cfg, **updates) if updates else brain_cfg
 
 
-def stage1_score_matrix(food: np.ndarray, alive: np.ndarray, hidden: np.ndarray, args) -> np.ndarray:
+def stage1_score_matrix(food: np.ndarray, alive: np.ndarray, hidden: np.ndarray | None, args) -> np.ndarray:
     """Return per-seed fitness scores `(seeds, pop)` using food weight, survival weight, and neuron cost.
 
     When `food_weight == 0.0`, survival is divided by `args.steps` so `neuron_cost` scales as a fraction
@@ -57,6 +57,8 @@ def stage1_score_matrix(food: np.ndarray, alive: np.ndarray, hidden: np.ndarray,
     alive_term = alive_m / float(args.steps) if food_w == 0.0 else alive_m
     scores = food_w * food_m + surv_w * alive_term
     if neuron_cost > 0.0:
+        if hidden is None:
+            raise ValueError("neuron cost requires hidden neuron counts")
         scores = scores - neuron_cost * as_numpy(hidden, dtype=np.float64).reshape(1, pop)
     return scores
 
