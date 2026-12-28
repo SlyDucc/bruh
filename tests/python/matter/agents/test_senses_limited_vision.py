@@ -14,6 +14,23 @@ from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_stack, updated
 
 
+@pytest.mark.parametrize("facing", range(4))
+def test_far_vision_separates_mirrored_fruit(chem: Chemistry, facing: int) -> None:
+    """A fruit one column off the center line must reveal its side without a wall behind it."""
+    dx, dz = ((1, 0), (0, 1), (-1, 0), (0, -1))[facing]
+    bodies = _bodies([(8, 8, 8)], facing=[facing])
+
+    def read(offset):
+        x = 8 + 5 * dx - offset * dz
+        z = 8 + 5 * dz + offset * dx
+        cells = _cells(chem, {(x, 8, z): "fruit"}, size=16)
+        return sense_all(cells, bodies, chem, CFG)[0][0, 48:51, :3]
+
+    sky = sense_all(_cells(chem, size=16), bodies, chem, CFG)[0][0, 48:51, :3]
+    changes = torch.stack([(read(offset) - sky).abs().amax(dim=1) for offset in (-1, 0, 1)])
+    assert torch.equal(changes > 1e-5, torch.eye(3, dtype=torch.bool))
+
+
 def test_limited_vision_wall_occludes_fruit(chem: Chemistry) -> None:
     """A rock between eye and fruit hides visual channels only.
 
