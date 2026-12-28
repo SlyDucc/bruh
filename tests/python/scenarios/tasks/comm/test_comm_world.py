@@ -163,9 +163,11 @@ def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_
     control_mat[control_mat == fruit] = _mid(chem_c, "air")
     control_cells = cells.replace(material=torch.as_tensor(control_mat, dtype=torch.uint8))
     control_spatial, _cs, _ca = sense_fn(control_cells, bodies)
-    scout_gain = _min_fruit_dist(control_spatial[0], fruit_rgb) - _min_fruit_dist(spatial[0], fruit_rgb)
+    # A nearby cell can match fruit better than either chamber. Compare each chamber with its own empty control.
+    target, opposite = (41, 39) if food_side == 0 else (39, 41)
+    scout_gain = _min_fruit_dist(control_spatial[0, target], fruit_rgb) - _min_fruit_dist(spatial[0, target], fruit_rgb)
     assert scout_gain > 0.01
-    assert not np.array_equal(np.asarray(spatial[0]), np.asarray(control_spatial[0]))
+    np.testing.assert_array_equal(spatial[0, opposite], control_spatial[0, opposite])
     np.testing.assert_array_equal(np.asarray(spatial[1]), np.asarray(control_spatial[1]))
     assert _min_fruit_dist(spatial[1], fruit_rgb) > 0.15
     _assert_glass_blocks_dig(chem_c, cells, spawn, meta, bodies, glass, apply_fn, passable_fn)

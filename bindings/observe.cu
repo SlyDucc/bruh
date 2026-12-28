@@ -11,68 +11,93 @@ namespace {
 
 constexpr int kWarp = 32;
 constexpr unsigned kFullWarp = 0xffffffffU;
-static_assert(senses::kTiles == 3 * 3 * 3 && senses::kTiles < kWarp);
+constexpr int kGroups = senses::kTiles / 3;
+static_assert(senses::kTiles == 3 * 3 * 3 && senses::kTiles + 3 <= kWarp);
 
-__device__ float sum_three(float value, int stride) {
-  const float second = __shfl_down_sync(kFullWarp, value, stride);
-  const float third = __shfl_down_sync(kFullWarp, value, 2 * stride);
-  return ((0.f + value) + second) + third;
+// Reduce forward, then up, then right to preserve the summation order of the ambient channels.
+template <class T>
+__device__ T sum_band(T forward, senses::LateralBand band) {
+  const T second = __shfl_down_sync(kFullWarp, forward, 9);
+  const T third = __shfl_down_sync(kFullWarp, forward, 18);
+  const T column = ((T{} + forward) + second) + third;
+  const int start = band.first + 4;
+  const T a = __shfl_sync(kFullWarp, column, start);
+  const T b = __shfl_sync(kFullWarp, column, start + 1);
+  const T c = __shfl_sync(kFullWarp, column, start + 2);
+  const T d = __shfl_sync(kFullWarp, column, start + 3);
+  if (band.width == 1) return a;
+  const T sum = ((T{} + a) + b) + c;
+  return band.width == 3 ? sum : sum + d;
 }
 
-__device__ int count_cells(int valid) {
-  constexpr unsigned kPoolMask = (1U << senses::kTiles) - 1;
-  return __popc(__ballot_sync(kFullWarp, valid) & kPoolMask);
+__device__ senses::Reading sample_group(const senses::ReadScene& scene, int agent, int group, int lane,
+                                        senses::Counts& counts) {
+  const senses::Frame frame(scene.bodies, agent);
+  if (!frame.eye.inside(scene.env.grid)) return {};
+  const int f = group / 3, u = group % 3;
+  if (lane >= senses::kTiles) {
+    return senses::patch_cell(scene, frame, f - 1, u - 1, lane - senses::kTiles - 1, counts);
+  }
+  senses::Reading forward;
+  for (int i = 0; i < 3; ++i) {
+    forward.add(senses::patch_cell(scene, frame, 3 * f - 2 + i, 3 * u - 4 + lane / 9, lane % 9 - 4, counts));
+  }
+  return forward;
 }
 
-// The first 27 lanes vary forward fastest, then up, then right. Lane 27 samples the near cell.
+__device__ void clear_group(const senses::Projection& projection, size_t row, int first, int lane, float* out) {
+  static_assert(3 * kSpatialChannels <= kWarp);
+  if (lane < 3 * kSpatialChannels) {
+    out[lane] = 0.f;
+    out[senses::kTiles * kSpatialChannels + lane] = 0.f;
+    if (first + lane / kSpatialChannels == senses::kAimTile) {
+      projection.aim[row * kSpatialChannels + lane % kSpatialChannels] = 0.f;
+    }
+  }
+  if (first == 0) {
+    for (unsigned c = lane; c < static_cast<unsigned>(projection.width); c += kWarp) {
+      projection.scalar[row * projection.width + c] = 0.f;
+    }
+  }
+}
+
+// A warp shares the nine lateral columns across three outputs so vision and ambient can use different bands.
 __global__ void observe_pooled_kernel(senses::Projection projection, int total) {
   const unsigned index = blockIdx.x * (blockDim.x / kWarp) + threadIdx.x / kWarp;
   if (index >= static_cast<unsigned>(total)) return;
   const int lane = threadIdx.x % kWarp;
-  const unsigned body = index / senses::kTiles;
+  const unsigned body = index / kGroups;
   const size_t row = body;
-  const int tile = index % senses::kTiles;
-  auto* out = projection.spatial + (row * kSpatialCells + tile) * kSpatialChannels;
+  const int group = index % kGroups;
+  const int first = 3 * group;
+  auto* out = projection.spatial + (row * kSpatialCells + first) * kSpatialChannels;
   if (!projection.frame.bodies.alive[row]) {
-    if (lane < kSpatialChannels) {
-      out[lane] = 0.f;
-      out[senses::kTiles * kSpatialChannels + lane] = 0.f;
-      if (tile == senses::kAimTile) projection.aim[row * kSpatialChannels + lane] = 0.f;
-    }
-    if (tile == 0) {
-      for (unsigned c = lane; c < static_cast<unsigned>(projection.width); c += kWarp) {
-        projection.scalar[row * projection.width + c] = 0.f;
-      }
-    }
+    clear_group(projection, row, first, lane, out);
     return;
   }
   const auto scene = projection.scene_at(body / projection.env.agents);
   const int agent = body % projection.env.agents;
-  const bool near = lane == senses::kTiles;
   senses::Reading cell;
   senses::Counts counts;
-  if (lane <= senses::kTiles) {
-    const senses::Frame frame(scene.bodies, agent);
-    if (frame.eye.inside(scene.env.grid)) {
-      const int f = tile / 9, u = tile / 3 % 3, r = tile % 3;
-      cell = senses::patch_cell(scene, frame, near ? f - 1 : 3 * f - 2 + lane % 3,
-                                near ? u - 1 : 3 * u - 4 + lane / 3 % 3, near ? r - 1 : 3 * r - 4 + lane / 9, counts);
-    }
+  if (lane < senses::kTiles + 3) cell = sample_group(scene, agent, group, lane, counts);
+  const int near = lane - senses::kTiles;
+  if (near >= 0 && near < 3) {
+    cell.write(out + near * kSpatialChannels);
+    if (first + near == senses::kAimTile) cell.write(projection.aim + row * kSpatialChannels);
   }
-  if (near) {
-    cell.write(out);
-    if (tile == senses::kAimTile) cell.write(projection.aim + row * kSpatialChannels);
-  }
-  const senses::Counts totals{count_cells(counts.sight), count_cells(counts.contact), count_cells(counts.ambient)};
-  // Keep the saved reduction order, including the initial positive zero in every group.
+  const auto spatial = senses::lateral_band(lane % 3, false);
+  const auto ambient = senses::lateral_band(lane % 3, true);
+  const senses::Counts totals{sum_band(counts.sight, spatial), sum_band(counts.contact, spatial),
+                              sum_band(counts.ambient, ambient)};
   for (int c = 0; c < kSpatialChannels; ++c) {
-    const float sum = sum_three(sum_three(sum_three(cell.values[c], 1), 3), 9);
-    if (lane == 0) {
+    const auto band = senses::ambient_channel(c) ? ambient : spatial;
+    const float sum = sum_band(cell.values[c], band);
+    if (lane < 3) {
       const int n = totals.for_channel(c);
-      out[senses::kTiles * kSpatialChannels + c] = n ? sim::divide(sum, static_cast<float>(n)) : 0.f;
+      out[(senses::kTiles + lane) * kSpatialChannels + c] = n ? sim::divide(sum, static_cast<float>(n)) : 0.f;
     }
   }
-  if (lane == 0 && tile == 0) {
+  if (lane == 0 && first == 0) {
     senses::sense_scalars(scene, agent, projection.scalar + row * projection.width, projection.width);
   }
 }
@@ -104,7 +129,7 @@ void observe_cuda(const sim::Environment& env, sim::ReadFrame frame, Perception 
     const dim3 blocks(1 + (width - 1) / kThreads, rows ? worlds : 1);
     observe_kernel<<<blocks, kThreads, 0, stream>>>(projection, width, count);
   } else {
-    const int total = worlds * count;
+    const int total = worlds * env.agents * kGroups;
     const int blocks = 1 + (total - 1) / (kThreads / kWarp);
     observe_pooled_kernel<<<blocks, kThreads, 0, stream>>>(projection, total);
   }

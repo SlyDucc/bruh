@@ -34,29 +34,46 @@ struct Reading {
   }
 };
 
+SIM_HD inline bool ambient_channel(int channel) { return channel == 7 || channel == 8; }
+
 // Pool sight, contact and ambient channels over their own valid cells.
 struct Counts {
   int sight = 0, contact = 0, ambient = 0;
 
   SIM_HD int for_channel(int channel) const {
-    if (channel == 7 || channel == 8) return ambient;
+    if (ambient_channel(channel)) return ambient;
     if (channel == 5 || channel == 9) return contact;
     return sight;
   }
 };
 
-SIM_HD inline Reading patch_cell(const ReadScene& scene, const Frame& frame, int f, int u, int r, Counts& counts) {
-  const auto target = frame.at(f, u, r);
+// Keep off-axis objects out of the center column so a mirrored pair suggests opposite turns.
+struct LateralBand {
+  int first, width;
+};
+
+SIM_HD inline LateralBand lateral_band(int slot, bool ambient) {
+  if (ambient) return {3 * slot - 4, 3};
+  if (slot == 1) return {0, 1};
+  return {slot == 0 ? -4 : 1, 4};
+}
+
+SIM_HD inline void read_ambient(const ReadScene& scene, Point target, Counts& counts, Reading& reading) {
   const auto& grid = scene.env.grid;
-  if (!target.inside(grid)) return {};
-  const auto& cells = scene.cells;
-  const int site = grid.index(target.x, target.y, target.z);
   const int coarse = ((target.x / 2) * (grid.ny / 2) + target.y / 2) * (grid.nz / 2) + target.z / 2;
+  ++counts.ambient;
+  reading.values[7] = activation(from_bf16(scene.cells.odor[coarse]));
+  reading.values[8] = activation(from_bf16(scene.cells.sound[coarse]));
+}
+
+SIM_HD inline Reading read_spatial(const ReadScene& scene, const Frame& frame, Point target, int f, int u, int r,
+                                   Counts& counts) {
+  const auto& cells = scene.cells;
+  const int site = scene.env.grid.index(target.x, target.y, target.z);
   const bool sight = f >= 0 && visible(scene, frame.eye, target);
   const bool contact = sight || (f == -1 && u == 0 && r == 0);
   counts.sight += sight;
   counts.contact += contact;
-  ++counts.ambient;
   Reading reading;
   auto* values = reading.values;
   if (sight) {
@@ -65,21 +82,38 @@ SIM_HD inline Reading patch_cell(const ReadScene& scene, const Frame& frame, int
   }
   values[5] = contact ? temperature(cells.temp[site]) : 0.f;
   values[6] = sight ? from_bf16(cells.light[site]) : 0.f;
-  values[7] = activation(from_bf16(cells.odor[coarse]));
-  values[8] = activation(from_bf16(cells.sound[coarse]));
   values[9] = contact && (f || u || r) && occupied(scene, target);
+  return reading;
+}
+
+SIM_HD inline Reading patch_cell(const ReadScene& scene, const Frame& frame, int f, int u, int r, Counts& counts) {
+  const auto target = frame.at(f, u, r);
+  if (!target.inside(scene.env.grid)) return {};
+  auto reading = read_spatial(scene, frame, target, f, u, r, counts);
+  read_ambient(scene, target, counts, reading);
   return reading;
 }
 
 inline void pool(const ReadScene& scene, const Frame& frame, int tile, float* out) {
   const int f = 3 * (tile / 9) - 2;
   const int u = 3 * (tile / 3 % 3) - 4;
-  const int r = 3 * (tile % 3) - 4;
+  const auto spatial = lateral_band(tile % 3, false);
+  const auto ambient = lateral_band(tile % 3, true);
   Counts counts;
   Reading sum;
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
-      for (int k = 0; k < 3; ++k) sum.add(patch_cell(scene, frame, f + i, u + j, r + k, counts));
+      for (int r = spatial.first; r < spatial.first + spatial.width; ++r) {
+        const auto target = frame.at(f + i, u + j, r);
+        if (target.inside(scene.env.grid)) sum.add(read_spatial(scene, frame, target, f + i, u + j, r, counts));
+      }
+      for (int r = ambient.first; r < ambient.first + ambient.width; ++r) {
+        const auto target = frame.at(f + i, u + j, r);
+        if (!target.inside(scene.env.grid)) continue;
+        Reading cell;
+        read_ambient(scene, target, counts, cell);
+        sum.add(cell);
+      }
     }
   }
   for (int c = 0; c < kSpatialChannels; ++c) {

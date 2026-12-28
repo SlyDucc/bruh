@@ -3,7 +3,7 @@
 Agents implement the `GrowingBrain` duck interface `initialize_carry(key, obs)` /
 `apply(params, carry, obs) -> (BrainAction, new_carry)` and plug into `scenarios.world` under `torch.vmap`.
 Layout (`agents/senses.py`): `spatial[:27]` reshapes to `(3, 3, 3, 10)` in `(forward, up, right)` order; near index
-`f * 9 + u * 3 + r`, body 13, aim-ahead 22; `spatial[27:]` is pooled 3x3x3 blocks. Channels: RGB, state (solid 0,
+`f * 9 + u * 3 + r`, body 13, aim-ahead 22. The 27 far rows hold pooled readings or rays. Channels: RGB, state (solid 0,
 powder 1/3, liquid 2/3, gas 1), log density, tanh temperature, light, odor, sound, presence; `scalar[8]` inventory.
 Logits (`agents/actions.py`): 0 turn, 1 forward, 2 side, 3 jump, 4 pitch, 5 yaw, 6 signal, 7-12 interact over [none,
 eat, pick up, place, dig, push]; positive turn, side, and yaw mean right."""
@@ -46,7 +46,7 @@ __all__ = [
 ]
 
 _EAT, _PICK_UP, _PLACE, _DIG = 1, 2, 3, 4
-_FAR_SHARE = 0.02  # one cell in a full far block of 27 has a share of 0.037
+_FAR_SHARE = 0.02  # Detect a single target even in a fully visible side band (1/36).
 _STARVING = 0.35  # share of full health; a body loses health only after its energy is gone
 
 
