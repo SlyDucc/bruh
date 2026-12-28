@@ -186,7 +186,9 @@ class ChainAgent:
         phase, timer = carry["phase"], carry["timer"]
         next_key, key = rng.split(carry["key"])
         fetch, _hit = _seek(_seed_scores(near), _far_seed_scores(far), near, key, _PICK_UP, 0.15, _FAR_SHARE)
-        dig, digging = _seek(_berm_candidates(near), _far_berm_scores(far), near, key, _DIG, 0.5, _FAR_SHARE)
+        clay, soil_step = _berm_candidates(near)
+        dig, digging = _seek(clay, _far_berm_scores(far), near, key, _DIG, 0.5, _FAR_SHARE)
+        dig = torch.where(soil_step & ~digging, _make_logits(near, fwd=_MOVE, jump=_MOVE), dig)
         # The gap opens a few steps before the water arrives.
         dig = torch.where(carry["dug"] & ~digging, _make_logits(near), dig)
         plant, _hit = _seek(_place_scores(near), near.new_full((27,), -1.0), near, key, _PLACE, 0.5, 0.5)

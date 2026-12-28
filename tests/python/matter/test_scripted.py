@@ -321,6 +321,10 @@ def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
     assert int(carry["phase"]) == 1
     _a, carry = agent.apply(params, carry, _obs({16: (WATER, LIQUID)}, inv=True))
     assert int(carry["phase"]) == 1 and not bool(carry["dug"])
+    ledge = _obs({22: (SOIL, POWDER)}, inv=True)
+    action, carry = agent.apply(params, carry, ledge)
+    assert not bool(carry["dug"]) and _interact_choice(action.logits) == 0
+    assert float(action.logits[1]) > 0.5 and float(action.logits[3]) > 0.5
     dig_obs = _obs({22: (CLAY, POWDER)}, inv=True)
     action, carry = agent.apply(params, carry, dig_obs)
     assert _interact_choice(action.logits) == 4

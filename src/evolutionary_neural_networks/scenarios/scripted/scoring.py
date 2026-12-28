@@ -74,15 +74,17 @@ def _powder_mask(cells: Tensor) -> Tensor:
     return torch.abs(cells[:, 3] - _POWDER_STATE) < 0.09
 
 
-def _berm_candidates(cells: Tensor) -> Tensor:
-    """Score aimable body-level cells (22, 14, 12) that are cool powder and not a loose golden seed.
-
-    The berm hides the water behind it, so a berm must not need visible water.
-    """
+def _berm_candidates(cells: Tensor) -> tuple[Tensor, Tensor]:
+    """Distinguish diggable clay from a soil ledge at the edge of the drain."""
     indices = torch.arange(27, device=cells.device)
     side = (indices == 22) | (indices == 14) | (indices == 12)
     cand = _powder_mask(cells) & (cells[:, 5] <= 0.4) & (_seed_scores(cells) <= 0.15)
-    return torch.where(side & cand, 1.0, -1.0)
+    # Compare color directions because moisture darkens all three channels together.
+    colors = cells.new_tensor((_BERM[:3], _ROOM[1][:3]))
+    clay, soil = torch.nn.functional.normalize(colors, dim=1).unbind()
+    looks_like_clay = (cells[:, :3] @ (clay - soil)) > 0
+    step = cand[22] & ~looks_like_clay[22] & (cells[25, 3] > 0.9)
+    return torch.where(side & cand & looks_like_clay, 1.0, -1.0), step
 
 
 def _far_share(cells: Tensor, weights: Tensor) -> Tensor:
