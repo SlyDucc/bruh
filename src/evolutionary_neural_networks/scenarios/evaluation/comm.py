@@ -13,10 +13,12 @@ from evolutionary_neural_networks.brains.genome_io import load_genome, tile_geno
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
 from evolutionary_neural_networks.scenarios import stage_common as sc
+from evolutionary_neural_networks.scenarios.evolution.layer_cost import layer_cost
 from evolutionary_neural_networks.scenarios.evolution.population import with_brain_options
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
     RunOptions,
+    checkpoint_brain,
     stage_context,
 )
 from evolutionary_neural_networks.scenarios.scripted import RandomAgent
@@ -149,7 +151,11 @@ def setup(args: RunOptions, chem):
     brain = make_brain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
     evaluator = CommEvaluator(chem, grid, args.steps, args.trials, args.physics_ticks, fluid_flow=args.fluid_flow)
-    scout_brain = ScriptedScout() if args.mode == "listener" else brain
+    scripted = ScriptedScout() if args.mode == "listener" else None
+
+    def bind_brain(ctx):
+        ctx.scout_brain = scripted if scripted is not None else ctx.brain
+
     val_schedules = _schedules(comm.VAL_SEED_BASE, args.val_seeds, args.seed + 999_983)
     eval_schedules = _schedules(comm.EVAL_SEED_BASE, args.eval_seeds, args.seed + 888_887)
     return stage_context(
@@ -159,7 +165,7 @@ def setup(args: RunOptions, chem):
         init_genome,
         args.mix_fresh_frac,
         evaluator=evaluator,
-        scout_brain=scout_brain,
+        bind_brain=bind_brain,
         val_schedules=val_schedules,
         eval_schedules=eval_schedules,
     )
@@ -197,11 +203,19 @@ def train_step(ctx, gen: int, genomes):
     train_out = ctx.evaluator.episode(
         schedules, args.pop, ctx.brain, ctx.brain, l_flat, ctx.scout_brain, s_flat, True, True
     )
-    food_per = train_out["group_food"].reshape(args.seeds, args.pop).mean(axis=0)
-    alive_per = train_out["alive"].sum(axis=1).reshape(args.seeds, args.pop).mean(axis=0)
+    food_per = train_out["group_food"].reshape(args.seeds, args.pop).mean(axis=0, dtype=np.float64)
+    alive_per = (
+        train_out["alive"].sum(axis=1, dtype=np.float64).reshape(args.seeds, args.pop).mean(axis=0, dtype=np.float64)
+    )
     # Few new genomes reach the fruit, so a correct first entry also counts. Without the signal it is a coin toss.
-    correct_per = train_out["trial_correct"].sum(axis=1).reshape(args.seeds, args.pop).mean(axis=0)
+    correct_per = (
+        train_out["trial_correct"]
+        .sum(axis=1, dtype=np.float64)
+        .reshape(args.seeds, args.pop)
+        .mean(axis=0, dtype=np.float64)
+    )
     fitness = food_per + args.choice_weight * correct_per + args.survival_weight * alive_per
+    fitness = (fitness - layer_cost(args, genomes)).astype(np.float32)
     row = {
         "food_mean": float(food_per.mean()),
         "food_best": float(food_per.max()),
@@ -247,15 +261,16 @@ def build_summary(ctx, result, started: float):
     if result.best_single is None or result.best_payload is None:
         raise RuntimeError("no evaluation ran")
     best_val = result.best_payload
-    final_arms = _eval_single(ctx, result.best_single, ctx.eval_schedules, with_random=True)
-    flip_fields: dict = {}
-    if args.mode == "listener":
-        for label, genome_f in (
-            ("plastic", result.best_single),
-            ("knockout", learning_off(result.best_single)),
-        ):
-            acc = _eval_single(ctx, genome_f, ctx.eval_schedules, flip=True)["active"]["trial_correct"].mean(axis=0)
-            flip_fields[f"flip_trial_accuracy_{label}"] = [float(v) for v in acc]
+    with checkpoint_brain(ctx, result):
+        final_arms = _eval_single(ctx, result.best_single, ctx.eval_schedules, with_random=True)
+        flip_fields: dict = {}
+        if args.mode == "listener":
+            for label, genome_f in (
+                ("plastic", result.best_single),
+                ("knockout", learning_off(result.best_single)),
+            ):
+                acc = _eval_single(ctx, genome_f, ctx.eval_schedules, flip=True)["active"]["trial_correct"].mean(axis=0)
+                flip_fields[f"flip_trial_accuracy_{label}"] = [float(v) for v in acc]
     fa = final_arms["active"]
     summary = {
         "mode": args.mode,

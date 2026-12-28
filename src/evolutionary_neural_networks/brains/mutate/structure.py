@@ -33,9 +33,8 @@ def _edit_edges(matrix, indices, values, enabled):
 def add_connection(rng, params: dict, p_add: float, n_spatial: int = 54) -> dict:
     """With probability `p_add`, activate one random inactive valid connection with a tiny weight."""
     k_do, k_pick, k_w = randomness.split(rng, 3)
-    node, conn = params["node_mask"], params["conn_mask"]
-    n_in = conn.shape[1] - conn.shape[0]
-    eligible = _valid_pair_mask(node, n_in, ret_mask=params.get("ret_mask"), n_spatial=n_spatial) & (conn < 0.5)
+    conn = params["conn_mask"]
+    eligible = _valid_pair_mask(params, n_spatial=n_spatial) & (conn < 0.5)
     enabled = randomness.bernoulli(k_do, p_add) & eligible.any()
     idx = _pick(k_pick, eligible)
     return {
@@ -66,12 +65,44 @@ def _clear_receptors(params, selected):
     }
 
 
+def _duplicate_state(params, key, selected, h_max):
+    """Copy a wired memory or seed the first memory from an output, splitting its feedback equally."""
+    node, conn = params["node_mask"], params["conn_mask"]
+    wired = (node > 0.5) & (conn > 0.5).any(dim=1)
+    slots = torch.arange(node.numel(), device=node.device)
+    memories = wired & (slots < h_max)
+    donor = _pick(key, torch.where(memories.any(), memories, wired))
+    selected = selected & wired.any()
+    out = {**params, **_clear_receptors(params, selected)}
+    out["node_mask"] = torch.where(selected, 1.0, node)
+    retain = torch.where(slots < h_max, params["retain"], 0.0)
+    out["retain"] = torch.where(selected, retain.gather(0, donor), params["retain"])
+    for name in ("abcde", "oja", "log_unit"):
+        if name in params:
+            gene = params[name]
+            out[name] = torch.where(selected, gene.index_select(-1, donor), gene)
+
+    links = conn.index_select(0, donor)
+    weights = params["w0"].index_select(0, donor) * links
+    projection = params["input_w"]
+    sensory, feedback = projection.split([projection.shape[1] - node.numel(), node.numel()], dim=1)
+    half = feedback.index_select(1, donor) * 0.5
+    feedback = torch.where(selected.any() & (slots == donor), half, feedback)
+
+    seed = (torch.arange(conn.shape[1], device=node.device) == links.argmax()).to(weights.dtype) * NEW_CONN_STD
+    incoming = torch.where(weights.any(), weights, seed)
+    outgoing = torch.where(half.any(), half, seed[:, None])
+    out["conn_mask"] = torch.where(selected[:, None], links, conn)
+    out["w0"] = torch.where(selected[:, None], incoming, params["w0"])
+    out["input_w"] = torch.cat([sensory, torch.where(selected, outgoing, feedback)], dim=1)
+    return out
+
+
 def add_neuron(rng, params: dict, p_add: float, n_out: int = N_ACTIONS) -> dict:
-    """With probability `p_add`, split one active connection through a fresh hidden neuron."""
+    """With probability `p_add`, duplicate a projected state or split a direct connection."""
     k_do, k_pick = randomness.split(rng)
     node, conn, w0 = params["node_mask"], params["conn_mask"], params["w0"]
     m, n_nodes = conn.shape
-    n_in = n_nodes - m
     h_max = m - n_out
     if h_max <= 0:
         return params
@@ -80,6 +111,9 @@ def add_neuron(rng, params: dict, p_add: float, n_out: int = N_ACTIONS) -> dict:
     active = conn > 0.5
     enabled = randomness.bernoulli(k_do, p_add) & free.any() & active.any()
     selected = enabled & (torch.arange(m, device=node.device) == h)
+    if "input_w" in params:
+        return _duplicate_state(params, k_pick, selected, h_max)
+    n_in = n_nodes - m
     idx = _pick(k_pick, active)
     dst, src = idx // n_nodes, idx % n_nodes
     edges = torch.stack((idx, h * n_nodes + src, dst * n_nodes + n_in + h))
@@ -113,28 +147,34 @@ def del_neuron(rng, params: dict, p_del: float, n_out: int = N_ACTIONS) -> dict:
     k_do, k_pick = randomness.split(rng)
     node, conn = params["node_mask"], params["conn_mask"]
     m, n_nodes = conn.shape
-    n_in = n_nodes - m
     h_max = m - n_out
     if h_max <= 0:
         return params
     active = node[:h_max] > 0.5
     h = _pick(k_pick, active)
     row = torch.arange(m, device=node.device) == h
-    column = torch.arange(n_nodes, device=node.device) == (n_in + h)
-    incident = row[:, None] | column
+    incident = row[:, None]
+    if "input_w" not in params:
+        n_in = n_nodes - m
+        incident = incident | (torch.arange(n_nodes, device=node.device) == (n_in + h))
     remaining = (conn * ~incident).sum()
     enabled = randomness.bernoulli(k_do, p_del) & active.any() & (remaining >= 1.0)
-    return {
+    out = {
         **params,
         **_clear_receptors(params, enabled & row),
         "node_mask": torch.where(enabled & row, 0.0, node),
         "conn_mask": torch.where(enabled & incident, 0.0, conn),
         "w0": torch.where(enabled & incident, 0.0, params["w0"]),
     }
+    if "input_w" in params:
+        projection = params["input_w"]
+        column = torch.arange(projection.shape[1], device=node.device) == (projection.shape[1] - m + h)
+        out["input_w"] = torch.where(enabled & column, 0.0, projection)
+    return out
 
 
 def add_retina_channel(rng, params: dict, p_add: float, n_spatial: int = 54) -> dict:
-    """With probability `p_add`, activate one retinal channel and wire one initial synapse from it."""
+    """Activate a retinal channel and wire one initial synapse when inputs feed the plastic weights directly."""
     if "ret_mask" not in params:
         return params
     k_do, k_w, k_a, k_b, k_sp, k_dst, k_cw = randomness.split(rng, 7)
@@ -145,10 +185,7 @@ def add_retina_channel(rng, params: dict, p_add: float, n_spatial: int = 54) -> 
     enabled = randomness.bernoulli(k_do, p_add) & free.any()
     selected = enabled & (torch.arange(channels, device=rmask.device) == channel)
     new_col = 0.3 * randomness.normal(k_w, (params["ret_w0"].shape[0], 1))
-    src = randomness.randint(k_sp, (), 0, n_spatial) * channels + channel
-    dst = _pick(k_dst, params["node_mask"] > 0.5)
-    idx = dst * params["conn_mask"].shape[1] + src
-    return {
+    out = {
         **params,
         "ret_mask": torch.where(selected, 1.0, rmask),
         "ret_w0": torch.where(selected, new_col, params["ret_w0"]),
@@ -157,23 +194,32 @@ def add_retina_channel(rng, params: dict, p_add: float, n_spatial: int = 54) -> 
         "ret_log_eta": torch.where(selected, math.log(0.2), params["ret_log_eta"]),
         "ret_logit_trace": torch.where(selected, -2.0, params["ret_logit_trace"]),
         "ret_log_decay": torch.where(selected, math.log(0.005), params["ret_log_decay"]),
+    }
+    if "input_w" in params:
+        return out
+    src = randomness.randint(k_sp, (), 0, n_spatial) * channels + channel
+    dst = _pick(k_dst, params["node_mask"] > 0.5)
+    idx = dst * params["conn_mask"].shape[1] + src
+    return {
+        **out,
         "conn_mask": _edit_edges(params["conn_mask"], idx, 1.0, enabled),
         "w0": _edit_edges(params["w0"], idx, NEW_CONN_STD * randomness.normal(k_cw), enabled),
     }
 
 
 def del_retina_channel(rng, params: dict, p_del: float, n_spatial: int = 54) -> dict:
-    """With probability `p_del`, remove one unused active retinal channel unless it is the last."""
+    """Remove an active retinal channel unless it is the last or a direct synapse still uses it."""
     if "ret_mask" not in params:
         return params
     k_do, k_pick = randomness.split(rng)
     rmask = params["ret_mask"]
     active = rmask > 0.5
     channels = rmask.shape[0]
-    conn = params["conn_mask"][:, : n_spatial * channels]
-    used = (conn.reshape(-1, channels) > 0.5).any(dim=0)
-    unused = active & ~used
-    channel = _pick(k_pick, unused)
-    enabled = randomness.bernoulli(k_do, p_del) & (active.sum() > 1) & unused.any()
+    eligible = active
+    if "input_w" not in params:
+        conn = params["conn_mask"][:, : n_spatial * channels]
+        eligible = active & ~(conn.reshape(-1, channels) > 0.5).any(dim=0)
+    channel = _pick(k_pick, eligible)
+    enabled = randomness.bernoulli(k_do, p_del) & (active.sum() > 1) & eligible.any()
     selected = enabled & (torch.arange(channels, device=rmask.device) == channel)
     return {**params, "ret_mask": torch.where(selected, 0.0, rmask)}

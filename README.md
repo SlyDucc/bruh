@@ -87,6 +87,10 @@ If either is missing, the rollout uses eager PyTorch.
 Set `TORCH_COMPILE_DISABLE=1` before a run to choose eager execution yourself.
 Use the same setting when you replay a run.
 
+The default brain reuses the compiled input projection and plastic readout when it gains or loses a hidden layer.
+Each extra layer adds a matrix multiplication between those stages.
+A new batch size, memory capacity, or sparse connection capacity can still trigger compilation.
+
 ### Measure native performance
 
 Time the same generation on fixed inputs with the [benchmark](experiments/benchmarks/sim_physics.py).

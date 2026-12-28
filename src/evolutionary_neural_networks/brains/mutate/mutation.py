@@ -6,7 +6,7 @@ The hook reads the output count from `BrainConfig.n_outputs`, so structural edit
 from __future__ import annotations
 
 from evolutionary_neural_networks import randomness
-from evolutionary_neural_networks.brains.growing.config import enforce_masks
+from evolutionary_neural_networks.brains.growing.config import active_layers, enforce_masks
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.brains.mutate.effect import effect_scale
 from evolutionary_neural_networks.brains.mutate.structure import (
@@ -39,12 +39,19 @@ def _extra_connections(params, add_key, del_key, p_add, p_del, n_out, n_spatial)
 
 
 def perturb(key, genome: dict, std: float, frozen: tuple[str, ...], limit) -> dict:
-    """Draw noise in archive order, with residual genes last to preserve the original genes' random streams."""
-    if _disabled(std) and limit is None:
+    """Draw noise in archive order, with new genes last to preserve the original genes' random streams."""
+    if _disabled(std):
         return genome
-    names = sorted(genome.keys() - frozen, key=lambda name: (name in ("layer_gate", "layer_w"), name))
+    order = {"layer_gate": 1, "layer_w": 2, "input_w": 3}
+    names = sorted(genome.keys() - frozen - {"layer_count"}, key=lambda name: (order.get(name, 0), name))
     keys = randomness.split(key, len(names))
     noise = {name: std * randomness.normal(k, genome[name].shape) for name, k in zip(names, keys, strict=True)}
+    if "layer_count" in genome and "layer_gate" in genome:
+        active = active_layers(genome)
+        if "layer_gate" in noise:
+            noise["layer_gate"] = noise["layer_gate"] * active
+        if "layer_w" in noise:
+            noise["layer_w"] = noise["layer_w"] * active[..., None, None]
     scale = 1.0 if limit is None else limit(genome, noise)
     updated = {name: (genome[name] + scale * noise[name]).to(genome[name].dtype) for name in names}
     return {**genome, **updated}

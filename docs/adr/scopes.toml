@@ -107,11 +107,19 @@
 0036 = []
 0037 = [
   "src/evolutionary_neural_networks/brains/io.py", "src/evolutionary_neural_networks/brains/genome_io.py",
+  "src/evolutionary_neural_networks/brains/genome_layout.py",
   "src/evolutionary_neural_networks/brains/growing", "src/evolutionary_neural_networks/brains/mutate",
-  "src/evolutionary_neural_networks/scenarios/evolution/capacity.py", "experiments/evolve/stage2.py",
-  "src/evolutionary_neural_networks/scenarios/evaluation/lifetime.py",
-  "tests/python/brains", "tests/python/scenarios/evaluation/test_lifetime_pairs.py",
-  "tests/python/scenarios/evolution/test_growth.py",
+  "src/evolutionary_neural_networks/scenarios/evolution", "tests/python/scenarios/evolution",
+  "src/evolutionary_neural_networks/scenarios/runner", "tests/python/scenarios/runner",
+  "src/evolutionary_neural_networks/scenarios/evaluation", "tests/python/scenarios/evaluation",
+  "experiments/evolve", "tests/python/brains",
+]
+0038 = [
+  "src/evolutionary_neural_networks/brains/io.py", "src/evolutionary_neural_networks/brains/genome_io.py",
+  "src/evolutionary_neural_networks/brains/genome_layout.py",
+  "src/evolutionary_neural_networks/brains/growing", "src/evolutionary_neural_networks/brains/mutate",
+  "src/evolutionary_neural_networks/scenarios/evolution/population.py", "tests/python/brains",
+  "tests/python/scenarios/evolution", "tests/python/scenarios/runner/test_stage_options.py",
 ]
 
 # Rejected as the default. The predictive-coding implementation still exists.

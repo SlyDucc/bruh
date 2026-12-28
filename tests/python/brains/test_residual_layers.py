@@ -14,10 +14,12 @@ from evolutionary_neural_networks.tensors import tree_stack
 def test_residual_layer_config_round_trip_and_legacy_default():
     config = matter_brain_config()
     saved = config.to_dict()
-    assert config.residual_layers == saved["GROW_RESIDUAL_LAYERS"] == 2
+    assert config.residual_layers == saved["GROW_RESIDUAL_LAYERS"] == 1
+    assert config.projection_width == saved["GROW_PROJECTION_WIDTH"] == 128
     assert BrainConfig.from_dict(saved) == config
     del saved["GROW_RESIDUAL_LAYERS"]
-    assert BrainConfig.from_dict(saved) == replace(config, residual_layers=0)
+    del saved["GROW_PROJECTION_WIDTH"]
+    assert BrainConfig.from_dict(saved) == replace(config, residual_layers=0, projection_width=0)
     with pytest.raises(ValueError):
         replace(config, residual_layers=-1)
     with pytest.raises(TypeError):
@@ -35,7 +37,7 @@ def test_matter_layer_defaults_respect_architecture_and_explicit_depth():
 
 
 def test_closed_layers_preserve_genes_actions_and_learning():
-    config = matter_brain_config(hidden_max=3, n_outputs=2)
+    config = matter_brain_config(hidden_max=3, n_outputs=2, residual_layers=2, projection_width=0)
     base = GrowingBrain(replace(config, residual_layers=0))
     layered = GrowingBrain(config)
     key = randomness.key(31)
@@ -43,8 +45,9 @@ def test_closed_layers_preserve_genes_actions_and_learning():
     obs = obs.replace(spatial=torch.ones_like(obs.spatial), scalar=torch.ones_like(obs.scalar))
     original = base.init(key, None, obs)
     genome = layered.init(key, None, obs)
-    assert genome.keys() == original.keys() | {"layer_w", "layer_gate"}
-    assert "layer_w" not in original and "layer_gate" not in original
+    assert genome.keys() == original.keys() | {"layer_w", "layer_gate", "layer_count"}
+    assert genome["layer_count"] == 2
+    assert not {"layer_w", "layer_gate", "layer_count"} & original.keys()
     torch.testing.assert_close({k: genome[k] for k in original}, original, rtol=0, atol=0)
     torch.testing.assert_close(genome["layer_w"], torch.eye(5).repeat(2, 1, 1))
     torch.testing.assert_close(genome["layer_gate"], torch.zeros(2))
@@ -61,7 +64,7 @@ def test_closed_layers_preserve_genes_actions_and_learning():
 
 
 def test_layer_does_not_transform_hormone_bias_or_noise():
-    config = matter_brain_config(hidden_max=0, n_outputs=1, hormones=1, residual_layers=1)
+    config = matter_brain_config(hidden_max=0, n_outputs=1, hormones=1, residual_layers=1, projection_width=0)
     brain = GrowingBrain(config)
     key = randomness.key(7)
     obs = BrainObs.zeros(config).replace(reward_delta=torch.tensor(8.0))

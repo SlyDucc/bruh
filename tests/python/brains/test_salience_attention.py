@@ -260,7 +260,9 @@ def test_salience_decay_relaxes_toward_evolved_prior_not_zero() -> None:
 @pytest.mark.parametrize("channels", [8, 9])
 def test_short_sensor_fields_without_body_presence(channels):
     """Short fields omit the presence flag, so only matter and heat count as near hits."""
-    cfg = matter_brain_config(spatial_channels=channels, salience_near_heads=1, salience_far_heads=1)
+    cfg = matter_brain_config(
+        spatial_channels=channels, salience_near_heads=1, salience_far_heads=1, projection_width=0
+    )
     brain = GrowingBrain(cfg)
     key = randomness.key(11)
     carry = brain.initialize_carry(key, None)

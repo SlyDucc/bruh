@@ -31,10 +31,11 @@ DEFINITION = STAGES["stage2"]
 
 
 def _check_growth(p, args):
-    if args.growth_patience < 1:
-        p.error("--growth-patience must be positive")
-    if args.curriculum == "classic" and (args.auto_grow or args.scale_connections or args.sparse_synapses):
-        p.error("adaptive capacity and sparse rollouts require --curriculum lifetime")
+    if args.scale_connections or args.sparse_synapses:
+        if args.curriculum == "classic":
+            p.error("--scale-connections and --sparse-synapses require --curriculum lifetime")
+        if args.architecture not in (None, "growing"):
+            p.error("--scale-connections and --sparse-synapses require --architecture growing")
 
 
 def _add_selection_args(p):
@@ -77,12 +78,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=("lifetime", "classic"),
         help="classic runs the original single shift and learning-off comparison",
     )
-    p.add_argument(
-        "--auto-grow",
-        action="store_true",
-        help="add 50%% more hidden slots and two residual layers after 80%% of agents reach 90%% occupancy",
-    )
-    p.add_argument("--growth-patience", type=int, default=10, help="consecutive saturated generations before growth")
     p.add_argument(
         "--scale-connections", action="store_true", help="scale connection edits above 64 active hidden neurons"
     )

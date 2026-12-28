@@ -5,7 +5,12 @@ from __future__ import annotations
 import torch
 
 from evolutionary_neural_networks import randomness
-from evolutionary_neural_networks.brains.growing.config import _HORMONE_CHAN_KEYS, _HORMONE_NODE_KEYS, enforce_masks
+from evolutionary_neural_networks.brains.growing.config import (
+    _HORMONE_CHAN_KEYS,
+    _HORMONE_NODE_KEYS,
+    active_layers,
+    enforce_masks,
+)
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 
 
@@ -19,12 +24,42 @@ def _overlap_ok(p1_clean: dict, p2_clean: dict, overlap_min: float) -> torch.Ten
     return jaccard >= float(overlap_min)
 
 
-def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
-    """Neuron-atomic merge of two cleaned parents: per-neuron coins, uniform input-to-output edges."""
-    m, n_nodes = p1_clean["conn_mask"].shape
-    n_in = n_nodes - m
-    h_max = m - n_out
+def _wiring_masks(key, parent, take_m, n_out):
+    """Keep each memory's incoming and outgoing weights with its neuron."""
+    m, n_nodes = parent["conn_mask"].shape
+    if "input_w" in parent:
+        n_in = parent["input_w"].shape[1] - m
+        sensory = randomness.bernoulli(key, 0.5, (n_in,))
+        return {"input_w": torch.cat([sensory, take_m]), "w0": take_m[:, None], "conn_mask": take_m[:, None]}
 
+    n_in = n_nodes - m
+    take_h, take_o = take_m[:-n_out], take_m[-n_out:]
+    take_io = randomness.bernoulli(key, 0.5, (n_out, n_in))
+    take_ho = take_h.expand(n_out, -1)
+    take_oo = take_o[:, None].expand(-1, n_out)
+    take_outputs = torch.cat([take_io, take_ho, take_oo], dim=1)
+    take_edge = torch.cat([take_h[:, None].expand(-1, n_nodes), take_outputs])
+    return {"conn_mask": take_edge, "w0": take_edge}
+
+
+def _layer_masks(key, one, two):
+    """Recombine common layers independently and keep the remaining suffix with the inherited depth."""
+    if "layer_gate" not in one:
+        return {}
+    size = one["layer_gate"].numel()
+    choices = randomness.bernoulli(key, 0.5, (size + 1,))
+    masks = {}
+    take_layer = choices[:size]
+    if "layer_count" in one:
+        masks["layer_count"] = choices[-1]
+        shared = active_layers(one) & active_layers(two)
+        take_layer = torch.where(shared, take_layer, choices[-1])
+    return {**masks, "layer_gate": take_layer, "layer_w": take_layer[:, None, None]}
+
+
+def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
+    """Recombine the genes of two cleaned parents."""
+    h_max = p1_clean["node_mask"].numel() - n_out
     k_h, k_o, k_io, k_sc, k_hrm, k_ret, k_layer = randomness.split(rng, 7)
     take_h = (
         randomness.bernoulli(k_h, 0.5, (h_max,)) if h_max > 0 else torch.empty(0, dtype=torch.bool, device=rng.device)
@@ -32,37 +67,23 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
     take_o = randomness.bernoulli(k_o, 0.5, (n_out,))
     take_m = torch.cat([take_h, take_o])  # (m,)
 
-    # Build edge selection mask (m, n_nodes):
-    # - Hidden rows [0:h_max, :] follow take_h[h]
-    # - Output rows [h_max:m, :n_in] follow uniform per-edge coin
-    # - Output rows [h_max:m, n_in:n_in+h_max] follow take_h[h] (atomic outgoing column of hidden neuron h)
-    # - Output rows [h_max:m, n_in+h_max:] follow take_o[o]
-    take_io = randomness.bernoulli(k_io, 0.5, (n_out, n_in))
-    take_ho = torch.broadcast_to(take_h[None, :], (n_out, h_max))
-    take_oo = torch.broadcast_to(take_o[:, None], (n_out, n_out))
-    take_out_rows = torch.cat([take_io, take_ho, take_oo], dim=1)  # (n_out, n_nodes)
-    take_hid_rows = torch.broadcast_to(take_h[:, None], (h_max, n_nodes))  # (h_max, n_nodes)
-    take_edge = torch.cat([take_hid_rows, take_out_rows], dim=0)  # (m, n_nodes)
-
+    masks = _wiring_masks(k_io, p1_clean, take_m, n_out)
+    masks.update(_layer_masks(k_layer, p1_clean, p2_clean))
     take_hrm = None
     if "hormone_logit_decay" in p1_clean:
         take_hrm = randomness.bernoulli(k_hrm, 0.5, p1_clean["hormone_logit_decay"].shape)
     take_ret = randomness.bernoulli(k_ret, 0.5)
-    layer_masks = {}
-    if "layer_gate" in p1_clean:
-        take_layer = randomness.bernoulli(k_layer, 0.5, p1_clean["layer_gate"].shape)
-        layer_masks = {"layer_gate": take_layer, "layer_w": take_layer[:, None, None]}
 
     node_keys = ("node_mask", "retain", "oja", "stdp_f", "log_unit", "abcde", "rule_offset")
-    scalar_keys = [k for k, v in p1_clean.items() if v.ndim == 0]
+    scalar_keys = [k for k, v in p1_clean.items() if v.ndim == 0 and k not in masks]
     sc_keys = randomness.split(k_sc, max(len(scalar_keys), 1))
     child = {}
     sc_idx = 0
     # Use archive order so a round trip preserves each scalar's inheritance coin.
     for k in sorted(p1_clean):
         v1, v2 = p1_clean[k], p2_clean[k]
-        if k in ("conn_mask", "w0"):
-            child[k] = torch.where(take_edge, v2, v1)
+        if k in masks:
+            child[k] = torch.where(masks[k], v2, v1)
         elif k in node_keys or k in _HORMONE_NODE_KEYS:
             child[k] = torch.where(take_m, v2, v1)
         elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
@@ -70,8 +91,6 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
         elif k.startswith("sal_") or (k.startswith("ret_") and v1.ndim > 0):
             # Genes with one value per retina channel stay with the filter of that channel.
             child[k] = torch.where(take_ret, v2, v1)
-        elif k in layer_masks:
-            child[k] = torch.where(layer_masks[k], v2, v1)
         elif v1.ndim == 0:
             coin = randomness.bernoulli(sc_keys[sc_idx], 0.5)
             sc_idx += 1
@@ -92,15 +111,14 @@ def crossover_growing(
 ) -> dict:
     """Neuron-atomic sexual crossover between two `growing` genomes.
 
-    - Structural compatibility gate: computes Jaccard overlap of active `conn_mask` entries; if below
-      `overlap_min`, falls back to an asexual copy of `p1` so incompatible topologies do not scramble.
-    - Each residual matrix and its gate come from one parent, chosen independently at each depth.
-    - Global plasticity/growth scalars: independent uniform 50/50 choice per scalar key.
-    - Hidden neurons (`0..H_max-1`): swapped atomically per slot `h` — `node_mask[h]`, `abcde[:, h]`,
-      `retain[h]`, `oja[h]`, the entire incoming row `[h, :]`, and the outgoing motor column `[H_max:, n_in + h]`
-      all come from the same parent.
-    - Direct `input -> output` edges recombine uniformly per edge; output node parameters and `out -> out`
-      edges follow a per-output coin. Masks are enforced and inactive `w0` zeroed.
+    If the active connections have too little Jaccard overlap or the child has no links,
+    return a cleaned copy of the first parent. Each memory inherits its parameters and its
+    incoming weights together. Projected neurons also inherit their feedback column.
+    In a direct brain, hidden-to-output columns follow their hidden neuron, output-to-output
+    rows follow their output, and input-to-output edges recombine individually.
+
+    Shared layers inherit each matrix with its gate. Extra layers follow the depth gene.
+    Global plasticity and growth scalars recombine independently.
     """
     p1_clean = enforce_masks(p1, n_out=n_out, n_spatial=n_spatial)
     p1_clean = {**p1_clean, "w0": p1_clean["w0"] * p1_clean["conn_mask"]}

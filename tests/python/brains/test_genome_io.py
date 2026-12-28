@@ -1,6 +1,7 @@
 """Tests for genome save and load plus the viewer `--genome` flag (ADR 0013)."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -169,8 +170,10 @@ def test_batched_mutation_and_widening_preserve_each_parent() -> None:
 @pytest.mark.parametrize("depth", [0, 2])
 def test_upgrade_genome_io_grows_hidden_max_preserving_rollout(depth) -> None:
     """Widening a brain with active hidden neurons and hormones preserves logits within float32 tolerance."""
-    old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, hidden_max=4, init_conns=12, residual_layers=depth)
-    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, hidden_max=16, init_conns=12, residual_layers=depth)
+    old_cfg = matter_brain_config(
+        scalar_inputs=16, n_outputs=13, hidden_max=4, init_conns=12, residual_layers=depth, projection_width=0
+    )
+    new_cfg = replace(old_cfg, scalar_inputs=20, n_outputs=14, hidden_max=16)
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
     genome = _genome(old_cfg)
@@ -217,11 +220,9 @@ def test_upgrade_genome_io_grows_hidden_max_preserving_rollout(depth) -> None:
 @pytest.mark.parametrize("packed", [False, True], ids=["raw", "packed"])
 def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain(packed: bool) -> None:
     old_cfg = matter_brain_config(
-        GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=32, GROW_LIFETIME_RIGL=False
+        GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=32, GROW_PROJECTION_WIDTH=0
     )
-    new_cfg = matter_brain_config(
-        GROW_HIDDEN_MAX=12, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=64, GROW_LIFETIME_RIGL=False
-    )
+    new_cfg = replace(old_cfg, hidden_max=12, synapse_slots=64)
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
     genome = _genome(old_cfg)

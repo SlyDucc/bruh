@@ -6,7 +6,7 @@ import torch
 
 from evolutionary_neural_networks.brains.growing.config import (
     GROW_SAMPLE_FLOOR,
-    _input_source_mask,
+    _source_mask,
     hash_uniform,
     stochastic_round,
 )
@@ -19,23 +19,21 @@ def check_list_capacity(active: int, slots: int) -> None:
         raise ValueError(f"active synapses ({active}) exceed GROW_SYNAPSE_SLOTS ({slots})")
 
 
-def _list_masks(node_mask, conn_mask, h_max: int, inputs):
+def _list_masks(node_mask, conn_mask, h_max: int, *, projected: bool, ret_mask=None, n_spatial: int = 54):
     """The brain always activates output nodes, even when a saved genome masks them."""
     nodes = node_mask > 0.5
     nodes[..., h_max:] = True
-    sources = torch.cat([inputs, nodes], dim=-1)
+    sources = _source_mask(nodes, conn_mask.shape[-1], projected=projected, ret_mask=ret_mask, n_spatial=n_spatial)
     return (conn_mask > 0.5) & nodes[..., :, None] & sources[..., None, :], nodes
 
 
-def list_size(node_mask, conn_mask, n_out: int):
+def list_size(node_mask, conn_mask, n_out: int, *, projected: bool = False):
     """Count links in integers because a float32 count can miss an extra link above 2**24.
 
     Quantized lists use all inputs. A floating list may need fewer slots if some retinal channels are dormant.
     """
     h_max = node_mask.shape[-1] - n_out
-    n_in = conn_mask.shape[-1] - node_mask.shape[-1]
-    inputs = torch.ones((*node_mask.shape[:-1], n_in), dtype=torch.bool, device=node_mask.device)
-    links, nodes = _list_masks(node_mask, conn_mask, h_max, inputs)
+    links, nodes = _list_masks(node_mask, conn_mask, h_max, projected=projected)
     return links.sum(dim=(-2, -1)), nodes[..., :h_max].sum(dim=-1)
 
 
@@ -46,14 +44,14 @@ def synapse_list(brain, genome: dict) -> dict:
     The stage checks fixed lists and sizes floating-point lists before a batched rollout.
     See tests/python/scenarios/evolution/test_growth.py.
     """
-    inputs = _input_source_mask(
-        brain.n_in,
-        None if brain.levels else genome.get("ret_mask"),
-        brain.n_spatial,
-        dtype=torch.bool,
-        device=genome["node_mask"].device,
+    mask, _ = _list_masks(
+        genome["node_mask"],
+        genome["conn_mask"],
+        brain.h_max,
+        projected="input_w" in genome,
+        ret_mask=None if brain.levels else genome.get("ret_mask"),
+        n_spatial=brain.n_spatial,
     )
-    mask, _ = _list_masks(genome["node_mask"], genome["conn_mask"], brain.h_max, inputs)
     if not torch._C._functorch.is_batchedtensor(mask):
         check_list_capacity(int(mask.sum()), brain.slots)
     # Find the first position of each link count without a data-dependent output shape.
@@ -133,14 +131,13 @@ def _list_grow(
 ):
     """Lifetime growth for list brains: candidate running means of post * pre * M(t), sprouting over threshold."""
     n_nodes, c = brain.n_nodes, brain.candidates
-    in_mask_b = _input_source_mask(
-        brain.n_in,
+    src_ok = _source_mask(
+        node_mask_b,
+        n_nodes,
+        projected="input_w" in genome,
         ret_mask=genome.get("ret_mask"),
         n_spatial=brain.n_spatial,
-        dtype=torch.bool,
-        device=node_mask_b.device,
     )
-    src_ok = torch.cat([in_mask_b, node_mask_b])
     c_src, c_dst = carry["cand_src"], carry["cand_dst"]
     c_idx = c_dst * n_nodes + c_src
     taken = torch.any((c_idx[:, None] == (dst * n_nodes + src)[None, :]) & on_b[None, :], dim=1)

@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-27T06:08:00Z"
+  at: "2026-12-27T08:20:00Z"
 stale_after: "2027-06-27"
 ---
 
@@ -163,15 +163,14 @@ Run `--help` on the stage file for the full list.
 | `--salience-far-heads` | `0` | Attention heads over the 27 far slots; `0` disables |
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
-| `--init-conns` | `16` | Random input to output connections in a new genome |
+| `--init-conns` | `16` | Active readout connections to the outputs in a new genome |
 | `--architecture` | as in the starting file, else `growing` | Brain of a new population. Every stage has it |
 | `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
-| `--residual-layers` | as in the starting file, else `2` for `growing` | Residual layers at the start. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
 | `--initial-energy` | `BodyConfig` value | Energy of each agent at the start of an episode |
 | `--extra-food-density` | `0` | Extra food cells on dry ground per interior column. Scores with it do not compare with scores without it |
 | `--food-weight` | `1` | Weight of food energy in fitness. With `0`, survival counts as a fraction of `--steps`. Needs `--selection generation` |
-| `--neuron-cost` | `0` | Fitness cost of each active hidden neuron. Needs `--selection generation` |
+| `--neuron-cost` | `0` | Fitness cost of each active memory slot. Needs `--selection generation` |
 | `--mut-add-conn`, `--mut-del-conn`, `--mut-add-neuron`, `--mut-del-neuron` | brain config values | Chance of each structural mutation |
 | `--finalists`, `--finalist-seeds` | `0` | Compare the elites and the best children with the champion on new worlds |
 | `--paired-gate` | off | Compare all genomes with the champion on the training worlds, with no second round |
@@ -210,14 +209,70 @@ To turn it off, pass `--no-input-rules`. This removes the saved offsets.
 A resumed run keeps the saved setting and refuses a different one.
 See [Learning within one life](../explanation/agent-loop-and-learning.md#learning-within-one-life).
 
-### Set the number of residual layers
+### Control brain growth
 
-Use `--residual-layers 0` and `--residual-layers 2` with the same seeds to compare brains with and without
-[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth) at equal width.
-A saved genome or population with fewer layers gets closed layers, so its actions do not change at the start.
-The option cannot remove layers.
-With `--auto-grow`, each expansion adds two layers to this number, also when it is `0`.
-A resumed run needs the same value and keeps the layers that it has grown.
+Every stage checks memory use for the `growing` brain. Older commands with `--auto-grow` still work.
+A new brain starts with 64 memory slots and
+[one hidden layer](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth)
+of 128 neurons. The comparison brains skip growth and layer costs.
+
+| Flag | Default | Meaning |
+| :--- | :--- | :--- |
+| `--residual-layers` | Saved capacity or `1` | Initial depth in Stages 1 and 2. Use `0` for a new direct readout |
+| `--growth-patience` | `10` | Consecutive generations near memory capacity before expansion |
+| `--layer-window` | `64` | Generations per block of training fitness. Use at least `2` |
+| `--mut-add-layers` | `0.02` | Chance that a child of an eligible parent proposes a layer |
+| `--mut-del-layers` | `0.01` | Chance of losing one layer if depth exceeds one and the child skips the trial |
+| `--layer-cost` | Depends on the score | Training fitness per layer beyond the first |
+
+When at least 80% of genomes use at least 90% of their memory slots, the growth counter advances.
+Otherwise it resets. Once the counter reaches `--growth-patience`, the next generation gets 50% more slots.
+The first expansion gives 96 slots. Expansion preserves each genome's depth.
+
+A fresh run needs four complete blocks before it can test a layer.
+At the default window size, use `--gens 257` or more to include the first possible trial.
+The standard runs finish in 60 to 200 generations. Use `--resume-population` to continue where the stage supports it.
+A shorter `--layer-window` can mistake a pause in learning for a plateau.
+
+The first chance to test a layer comes after 256 generations at the defaults.
+The runner checks for a [plateau after sustained gains](../adr/0037-grow-residual-layers.md#when-to-try-a-layer).
+It tests at most one proposal per qualifying block. Pass `--mut-add-layers 0` to skip trials and keep memory growth.
+
+Selection charges each genome for its extra layers, including closed layers. Unused slots add no fitness cost.
+A deeper genome increases computation for the batch. The runner releases layers that no elite keeps.
+
+Validation and holdout scores exclude the layer cost. Pass `--layer-cost 0` to skip this charge during training.
+The default per layer depends on the score.
+
+- Stage 2 lifetime, Stage 1 with `--food-weight 0`, and Stage 1 memory selection use `0.001`.
+  Memory selection subtracts the cost from the lower confidence bound and stores the original ranks.
+- Other scores use `0.001 * max(1, steps * survival_weight)`.
+  At the Stage 1 defaults, a genome with three layers pays `2 × 0.2 = 0.4` fitness.
+
+With `--init-genome` or `--init-population`, raising `--residual-layers` adds the same number of layers to each genome.
+The option cannot delete saved layers. Older checkpoints keep their direct readout.
+Use `--resume-population` with the original settings to restore the saved depths, growth counter, and fitness blocks.
+Warm starts and transfers start fresh fitness blocks.
+Memory expansion and a deeper child that wins an elite slot also restart the count.
+
+#### Read the growth history
+
+In `history.jsonl`, check the block's last generation for eligibility and the next generation for the trial result.
+With the defaults, the first possible pair of rows has `gen` values 255 and 256.
+
+- The runner tracks `fitness_mean`. In Stage 1 memory selection, it tracks `layer_fitness_mean` instead.
+  This counts survival only when the agent eats. The progress check skips ranks and selection memory.
+- `layer_ready` marks a qualifying block. The parent's own training fitness must exceed `layer_threshold`.
+- `layer_trial` is `null` without a trial. Otherwise it records `accepted` or `rejected`.
+- For a trial, `layer_trial_parent` and `layer_trial_child` identify the respective slots in those two generations.
+- `layer_trial_gains` gives the deeper sibling's fitness advantage after cost on each of two extra training batches.
+  Both gains must be positive. A tie on either batch keeps the shallower sibling.
+- After a win, `layer_trial_selected` tells you whether the deeper child also made the elite group.
+  If it missed the cutoff, the runner keeps the existing fitness history.
+
+Check `hidden_capacity`, `capacity_streak`, and `expanded_from` for memory growth.
+Compare `layers_min`, `layers_mean`, `layers_max`, and `champion_layers` with the batch capacity `residual_layers`.
+The field `layer_cost_mean` gives the mean deduction per genome.
 
 ### Limit the effect of mutation
 
@@ -227,7 +282,7 @@ The effect is the root mean square change of the action logits between parent an
 Both brains see the same recorded observations, with learning on.
 A child gets the scale 1/64 when no scale stays within the limit.
 
-The limit covers only the noise. Mutation adds and deletes connections and neurons as before.
+The limit applies only to noise. Mutation can still change connections, memory slots, and depth.
 No training run has tuned the value. Try `0.1` first.
 
 The limit runs all new children through the recorded steps at the same time, so mutation needs about three times the memory.
@@ -271,7 +326,8 @@ The same `--mut-std` does not move all brains equally far.
 One mutation of a fresh genome moves the actions of the transformer about 1.5 to 3 times as far as those of the others.
 For a check of this effect, repeat the comparison with one `--mutation-effect` value for all brains.
 
-The options `--inherit-decay`, `--input-rules`, `--residual-layers`, `--evolve-retina`, `--auto-grow`, `--scale-connections`, `--sparse-synapses`, and the salience heads work only with the growing brain.
+Only the growing brain uses `--inherit-decay`, `--input-rules`, `--evolve-retina`, and the salience heads.
+The growth options, `--scale-connections`, and `--sparse-synapses` also apply only to this brain.
 
 ### Stage 2 and Stage 4 options
 
@@ -316,38 +372,23 @@ The field `eval_paired_coverage` reports the fraction of intervals with enough m
 
 Fitness adds `--forage-weight` (default `0.25`) times the fraction of steps alive in separate Stage 1 worlds.
 These worlds use `--forage-steps 1200` by default. They keep the `32 16 32` grid, whatever `--grid` says.
-Training and checkpoint selection use the same formula.
+Training subtracts the layer cost from this score. Checkpoint selection uses the score before the deduction.
+
 The lifetime task keeps learning on and reports `stage2_pass` as `null`.
 Use `--curriculum classic` for the original single change and its learning-off comparison.
 Only that task uses `--pre-weight` and `--survival-weight` in Stage 2.
 
-A new `growing` brain starts with 64 hidden slots and two
-[residual layers](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth) by default.
-Each layer starts with an identity matrix and a zero gate, even without `--auto-grow`.
+For a Stage 2 lifetime run with the growing brain, you can add these options separately or together.
 
-For a Stage 2 lifetime run, you can add these options separately or together.
-
-- `--auto-grow` increases hidden neuron capacity by 50% when at least 80% of agents use at least 90% of their slots
-  for 10 consecutive generations. Set `--growth-patience` to change the generation count.
-  The next generation gets the extra slots and two more layers.
-  The first expansion from the default gives 96 slots and four layers.
-  New slots stay inactive until mutation adds neurons.
-- `--scale-connections` increases connection mutations when more than 64 hidden neurons are active.
+- `--scale-connections` increases connection mutations when more than 64 memory slots are active.
   At 96 active neurons, a child gets a second addition and deletion trial at half the usual probabilities.
   At 128, both trials use the full probabilities.
 - `--sparse-synapses` stores weights and traces for active connections in both simulations.
   It needs floating-point weights and fixed wiring during each life.
   The list grows to a power of two that fits the largest network. Checkpoints keep the dense genome format.
 
-In `history.jsonl`, check `hidden_capacity` and `residual_layers` for the width and depth of each generation.
-After growth, `expanded_from` gives the previous width.
-The field `capacity_streak` counts consecutive generations that meet the occupancy threshold.
-Use the same options with `--resume-population` to keep the growth counter.
-Populations that predate residual layers resume with zero layers.
-With `--auto-grow`, they get their first pair at the next expansion.
-
 Check `sparse_slots`, `synapse_density`, and `generation_s` as the brain grows.
-Residual layers stay dense even with `--sparse-synapses`. Large networks can exhaust device memory.
+The hidden layers stay dense even with `--sparse-synapses`. Large networks can exhaust device memory.
 A different order of floating-point operations can change the trajectory.
 
 Stage 4 adds `--inventory-size` with default `4`.
@@ -476,7 +517,8 @@ Stage 1 stops before training if a baseline fails.
 With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.
 These fields give the mean number of scores in the memory of the elites and the age in generations of the oldest elite.
 Each eval row adds `candidate_score_mean` and `candidate_score_count` for the genome that the eval checked.
-In that mode, `fitness_mean` and `fitness_best` report food energy gain plus the survival term. Selection uses the rank scores.
+In that mode, `fitness_mean` and `fitness_best` report food energy gain plus the survival term.
+Selection uses the rank scores and subtracts the layer cost.
 
 With `--eval-mode shared`, each validation seed places all genomes in one shared world to measure competition.
 Each eval row adds `eval_alive_frac`, `eval_competitive_rank`, `eval_pop_food_mean`, `eval_pop_food_best`, and `eval_pop_alive_frac`.

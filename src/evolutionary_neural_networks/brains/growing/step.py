@@ -6,7 +6,7 @@ import torch
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.attention import update_salience_attention
-from evolutionary_neural_networks.brains.growing.config import input_groups
+from evolutionary_neural_networks.brains.growing.config import active_layers, input_groups
 from evolutionary_neural_networks.brains.plasticity import (
     W_MAX,
     _eligibility,
@@ -164,9 +164,46 @@ def _sparse_drive(values, syn):
     return torch.diff(totals[counts], prepend=totals[:1]).to(values.dtype)
 
 
-def _recurrent_step(brain, genome: dict, x, state_prev, w, horm: dict, node_mask, retain, syn: dict, k_n) -> dict:
+def _layer_gates(genome):
+    """Ignore reserved capacity beyond this genome's inherited depth."""
+    return torch.where(active_layers(genome), genome["layer_gate"], 0.0)
+
+
+def _sensory_inputs(brain, genome, x, state_prev):
+    """Track the strongest contributing input for each projected feature's plasticity rule."""
+    inputs = torch.cat([x, state_prev])
+    groups = brain.input_group
+    if groups is not None and groups.device != inputs.device:
+        groups = input_groups(brain.config, device=inputs.device)
+    if "input_w" in genome:
+        weights = genome["input_w"]
+        if groups is not None:
+            groups = groups[(weights * inputs).abs().argmax(dim=1)]
+        inputs = torch.tanh(weights @ inputs)
+    return inputs, groups
+
+
+def _mix_layers(genome, features, groups):
+    gates = _layer_gates(genome)
+    weights_by_layer = genome["layer_w"]
+    if gates.ndim > 1:
+        gates = gates.flatten(0, -2)
+        weights_by_layer = weights_by_layer.flatten(0, -4)
+    for layer in range(gates.shape[-1]):
+        gate = gates[..., layer, None]
+        weights = weights_by_layer[..., layer, :, :]
+        values = features.unsqueeze(-1)
+        mixed = gate * torch.tanh((weights @ values).squeeze(-1))
+        kept = (1.0 - gate) * features
+        if groups is not None:
+            source = (weights * features.unsqueeze(-2)).abs().argmax(dim=-1)
+            groups = torch.where(mixed.abs() > kept.abs(), groups.gather(-1, source), groups)
+        features = torch.where(gate == 0, features, kept + mixed)
+    return features, groups
+
+
+def _recurrent_step(brain, genome: dict, pre, groups, state_prev, w, horm: dict, node_mask, retain, syn: dict, k_n):
     """Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort)."""
-    pre = torch.cat([x, state_prev])
     n_vec = horm["noise_eff"] * randomness.normal(k_n, (brain.m,)) * node_mask
     if brain.slots:
         pre_s = pre[syn["src"]]
@@ -179,20 +216,19 @@ def _recurrent_step(brain, genome: dict, x, state_prev, w, horm: dict, node_mask
     else:
         pre_s = None
         drive = w @ pre
-    if brain.config.residual_layers:
+    if "input_w" not in genome and brain.config.residual_layers:
         drive = drive * node_mask
-        for layer in range(brain.config.residual_layers):
+        gates = _layer_gates(genome)
+        for layer in range(gates.shape[0]):
             residual = torch.tanh(genome["layer_w"][layer] @ drive)
-            drive = (drive + genome["layer_gate"][layer] * residual) * node_mask
+            drive = torch.where(gates[layer] == 0, drive, drive + gates[layer] * residual) * node_mask
     raw = torch.tanh(horm["h_gain"] * drive + horm["h_bias"] + n_vec)
     state = (retain * state_prev + (1.0 - retain) * raw) * node_mask
-    return {"pre": pre, "state": state, "y": state[brain.h_max :], "pre_s": pre_s, "n_vec": n_vec}
+    return {"pre": pre, "state": state, "y": state[brain.h_max :], "pre_s": pre_s, "n_vec": n_vec, "groups": groups}
 
 
 def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, syn: dict, trace):
-    groups = brain.input_group
-    if groups is not None and groups.device != state.device:
-        groups = input_groups(brain.config, device=state.device)
+    groups = rec["groups"]
     if brain.slots:
         rule = genome["abcde"][:, syn["dst"]]
         if groups is not None:

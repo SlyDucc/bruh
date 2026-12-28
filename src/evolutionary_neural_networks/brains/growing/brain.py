@@ -2,8 +2,8 @@
 
 Fixed shapes for `torch.vmap`: `N_in` inputs (spatial channels through the plastic retina when
 `GROW_RETINA` is on, else flattened, plus scalar senses), `H_max` hidden slots starting inactive, and
-always-active outputs. Optional inherited residual layers transform the recurrent drive within a single
-state update. The masks gate activity, updates, and noise. Each recurrent connection uses
+always-active outputs. In projected brains, hidden layers mix the observation with the previous state
+before the plastic readout. The masks gate activity, updates, and noise. Each plastic connection uses
 three-factor Hebbian plasticity with eligibility traces, decay, and Oja shrinkage (see `brains/plasticity.py`
 and the stage helpers in `step.py` and `synapses.py`). Hebbian RigL growth/pruning during life
 sprouts inactive synapses whose causal score `pre * post * M(t)` exceeds `exp(log_theta_grow)` and prunes
@@ -30,10 +30,12 @@ from evolutionary_neural_networks.brains.growing.config import (
     input_groups,
 )
 from evolutionary_neural_networks.brains.growing.step import (
+    _mix_layers,
     _next_carry,
     _node_masks,
     _recurrent_step,
     _rigl_params,
+    _sensory_inputs,
     _step_rng,
     _update_hormones,
     _update_predictive_coding,
@@ -101,7 +103,7 @@ class GrowingBrain:
         self.h_max = config.hidden_max
         self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
-        self.n_nodes = self.n_in + self.m
+        self.n_nodes = config.projection_width or (self.n_in + self.m)
         self.input_group = input_groups(config) if config.input_rules else None
         self.init_conns = config.init_conns
 
@@ -163,17 +165,20 @@ class GrowingBrain:
         return carry
 
     def init(self, rng, carry, obs):
-        """Minimal start: 0 active hidden neurons, `GROW_INIT_CONNS` random input->output connections."""
+        """Start with no active memory slots and `GROW_INIT_CONNS` random plastic links to outputs."""
         k_conn, k_w, k_abcde, k_ret = randomness.split(rng, 4)
         params = self._init_base(k_conn, k_w, k_abcde, k_ret)
+        if self.config.residual_layers:
+            self._init_layers(rng, params)
         params = self._init_hormones_stdp(params)
         return self._init_retina_pc(rng, params)
 
     def _init_base(self, k_conn, k_w, k_abcde, k_ret):
-        """Core genome: sparse input->output wiring, starting weights, plasticity genes, and retain/Oja state."""
+        """Core genome with sparse plastic wiring, starting weights, learning rules, retention, and Oja shrinkage."""
         node_mask = (torch.arange(self.m, device=k_conn.device) >= self.h_max).float()
-        n_io = self.n_out * self.n_in
-        if self.retina_evolve:
+        sources = self.config.projection_width or self.n_in
+        n_io = self.n_out * sources
+        if self.retina_evolve and not self.config.projection_width:
             # An inactive channel has no inputs to sample until the first mutation enables it.
             active = torch.arange(self.c_ret, device=k_conn.device) < self.retina_init_channels
             inputs = torch.cat([active.repeat(self.n_spatial), active.new_ones((self.n_scalar,))])
@@ -183,8 +188,8 @@ class GrowingBrain:
             perm = torch.argsort(scores, stable=True)[-k_pick:]
         else:
             perm = randomness.permutation(k_conn, n_io)[: self.init_conns]
-        io_mask = node_mask.new_zeros((n_io,)).scatter(0, perm, 1.0).reshape(self.n_out, self.n_in)
-        conn_mask = torch.nn.functional.pad(io_mask, (0, self.m, self.h_max, 0))
+        io_mask = node_mask.new_zeros((n_io,)).scatter(0, perm, 1.0).reshape(self.n_out, sources)
+        conn_mask = torch.nn.functional.pad(io_mask, (0, self.n_nodes - sources, self.h_max, 0))
         w0 = INIT_WEIGHT_STD * randomness.normal(k_w, (self.m, self.n_nodes)) * conn_mask
         initial = randomness.uniform(k_ret, (self.h_max,), maxval=0.9)
         retain = torch.nn.functional.pad(initial, (0, self.n_out))
@@ -205,13 +210,24 @@ class GrowingBrain:
             "log_prune_thresh": w0.new_full((), math.log(0.02)),
             "log_prune_steps": w0.new_full((), math.log(40.0)),
         }
-        if layers := self.config.residual_layers:
-            params["layer_w"] = torch.diag_embed(w0.new_ones((layers, self.m)))
-            params["layer_gate"] = w0.new_zeros((layers,))
         if self.levels:
             # Unit size of each target neuron: weight = level * unit. `w0` stays the float starting value.
             params["log_unit"] = w0.new_full((self.m,), math.log(UNIT_START))
         return add_input_rules(params) if self.config.input_rules else params
+
+    def _init_layers(self, rng, params):
+        """Keep additional transforms closed so extra depth preserves the initial policy."""
+        depth = self.config.residual_layers
+        width = self.config.projection_width
+        squares = depth - int(bool(width))
+        w0 = params["w0"]
+        params["layer_count"] = w0.new_full((), depth, dtype=torch.int64)
+        params["layer_w"] = torch.diag_embed(w0.new_ones((squares, width or self.m)))
+        params["layer_gate"] = w0.new_zeros((squares,))
+        if width:
+            k_input = randomness.fold_in(rng, 303)
+            fan_in = self.n_in + self.m
+            params["input_w"] = randomness.normal(k_input, (width, fan_in)) / math.sqrt(fan_in)
 
     def _init_hormones_stdp(self, params):
         w0 = params["w0"]
@@ -297,7 +313,36 @@ class GrowingBrain:
         return packed
 
     def apply(self, genome, carry, obs):
-        """One matter step: modulator, synapse update, recurrent step, Oja/homeostasis, traces, pruning, carry."""
+        """Run one agent through the same sensory and recurrent stages as a batched rollout."""
+        signals = self.sense(genome, carry, obs)
+        if "input_w" in genome:
+            signals = self.mix_layers(genome, signals)
+        return self.readout(genome, carry, signals)
+
+    def sense(self, genome, carry, obs):
+        """Prepare the retinal state and the features that enter the hidden layers."""
+        m, started = modulator_signal(carry, obs)
+        node_mask_b, node_mask = _node_masks(self, genome, carry, started)
+        state_prev = carry["state"] * node_mask
+        retina = _update_retina(self, genome, carry, obs, started, m)
+        pre, groups = _sensory_inputs(self, genome, retina["x"], state_prev)
+        signals = {"m": m, "started": started, "nodes": node_mask_b, "mask": node_mask, "state": state_prev, "pre": pre}
+        if groups is not None:
+            signals["groups"] = groups
+        signals["retina"] = {k: v for k, v in retina.items() if v is not None and (self.predictive or k != "x")}
+        return signals
+
+    @staticmethod
+    def mix_layers(genome, signals):
+        if not genome["layer_gate"].shape[-1]:
+            return signals
+        pre, groups = _mix_layers(genome, signals["pre"], signals.get("groups"))
+        if groups is None:
+            return {**signals, "pre": pre}
+        return {**signals, "pre": pre, "groups": groups}
+
+    def readout(self, genome, carry, signals):
+        """Apply the plastic readout, update traces and return the next carry."""
         eta = torch.exp(genome["log_eta"])
         trace = sigmoid(genome["logit_trace"])
         decay = torch.clamp(torch.exp(genome["log_decay"]), 0.0, 1.0)
@@ -305,27 +350,23 @@ class GrowingBrain:
         retain = torch.clamp(genome["retain"], 0.0, RETAIN_MAX)
         retain[self.h_max :] = 0.0
 
-        # 1. The world supplies the exact net reward and birth flag: M(t) is 0 on an ordinary step, positive
-        #    for a gain, negative for a loss, and REPRODUCE_SIGNAL on a birth step.
-        m, started = modulator_signal(carry, obs)
-        node_mask_b, node_mask = _node_masks(self, genome, carry, started)
+        m, started = signals["m"], signals["started"]
+        node_mask_b, node_mask = signals["nodes"], signals["mask"]
+        state_prev, retina = signals["state"], signals["retina"]
         prep = _setup_synapses(self, genome, carry, started, node_mask_b)
         rigl = _rigl_params(genome) if self.lifetime_rigl else {}
-        state_prev = carry["state"] * node_mask
         horm = _update_hormones(self, genome, carry, started, m, state_prev, eta, noise)
 
-        # 2. Initialize masks and weights from genome on step 0, then apply Stage 3 RigL growth and Hebbian update.
         rng, k_n, jump_bits = _step_rng(self, carry["rng"])
         syn = _update_synapses(self, genome, carry, started, prep, rigl, horm, decay, jump_bits)
 
-        # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
-        retina = _update_retina(self, genome, carry, obs, started, m)
         pc = _update_predictive_coding(
-            self, genome, carry, started, retina["x"], state_prev, node_mask, syn["w"], syn["conn_mask"]
+            self, genome, carry, started, retina.get("x"), state_prev, node_mask, syn["w"], syn["conn_mask"]
         )
-        rec = _recurrent_step(self, genome, retina["x"], state_prev, pc["w"], horm, node_mask, retain, syn, k_n)
+        rec = _recurrent_step(
+            self, genome, signals["pre"], signals.get("groups"), state_prev, pc["w"], horm, node_mask, retain, syn, k_n
+        )
 
-        # 4. Oja shrinkage and homeostasis, 5. eligibility traces, 6. Stage 3 pruning.
         syn = _apply_oja_homeostasis(
             self, genome, carry, started, {**syn, "w": pc["w"]}, pc, rec["state"], horm["eta_eff"], jump_bits
         )

@@ -18,6 +18,7 @@ REWARDS = np.asarray([30.0, 5.0, -60.0, 3.0, 0.0, 60.0, -6.0, 12.0], np.float32)
 BORN = np.arange(STEPS) == 2  # a birth on the step with the largest loss, so that its sign shows which signal wins
 CASES = {
     "hormones": dict(hormones=3, stdp=True),
+    "raw_vision": dict(retina=False, input_rules=True),
     "tonic_hormones": dict(hormones=3, hormones_phasic=False),
     "retina_channels": dict(hormones=0, retina_out_channels=3, retina_evolve=True, input_rules=True),
     "inherited_decay": dict(hormones=2, inherit_decay=True, retina_out_channels=3, retina_evolve=True),
@@ -41,9 +42,14 @@ CASES |= {
 }
 
 
-def _config(**options):
+@pytest.fixture(params=[0, 13], ids=["direct", "projected"])
+def width(request):
+    return request.param
+
+
+def _config(width, **options):
     small = dict(spatial_cells=4, spatial_channels=4, scalar_inputs=3, n_outputs=4, hidden_max=4)
-    return matter_brain_config(**{**small, **options})
+    return matter_brain_config(projection_width=width, **{"residual_layers": 1 if width else 2, **small, **options})
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.slow)])
@@ -78,10 +84,11 @@ def _wild_genome(config, seed):
     genome["node_mask"][:] = [1, 1, 0, 1, 1, 1, 0, 1]  # the masked output must still act
     genome["retain"] = np.linspace(-0.5, 1.3, 8)[[0, 7, 2, 4, 3, 5, 6, 1]]
     genome["oja"] = rng.choice([-0.5, 0.2, 6.0], 8)
-    genome["ret_w0"] = rng.normal(0, 2.5, genome["ret_w0"].shape)
-    genome["ret_log_eta"] = np.log(rng.uniform(0.3, 0.9, genome["ret_log_eta"].shape))
-    genome["ret_log_decay"] = np.log(rng.uniform(0.05, 0.3, genome["ret_log_decay"].shape))
-    genome["ret_logit_trace"] = rng.normal(0, 1, genome["ret_logit_trace"].shape)
+    if config.retina:
+        genome["ret_w0"] = rng.normal(0, 2.5, genome["ret_w0"].shape)
+        genome["ret_log_eta"] = np.log(rng.uniform(0.3, 0.9, genome["ret_log_eta"].shape))
+        genome["ret_log_decay"] = np.log(rng.uniform(0.05, 0.3, genome["ret_log_decay"].shape))
+        genome["ret_logit_trace"] = rng.normal(0, 1, genome["ret_logit_trace"].shape)
     for name in [name for name in genome if name.startswith("sal_")]:
         genome[name] = rng.normal(0, 2.0, genome[name].shape)
         if "temp" in name:
@@ -93,7 +100,9 @@ def _wild_genome(config, seed):
     genome["log_prune_thresh"], genome["log_prune_steps"] = np.log(0.4), [0.0, np.log(1.7)][seed]
     if "log_unit" in genome:
         genome["log_unit"] = rng.uniform(-2.0, 1.0, 8)
-    return {k: torch.as_tensor(v, dtype=torch.float32) for k, v in genome.items()}
+    return {
+        k: torch.as_tensor(v, dtype=torch.int64 if k == "layer_count" else torch.float32) for k, v in genome.items()
+    }
 
 
 def _senses(config, seed):
@@ -101,7 +110,7 @@ def _senses(config, seed):
     rng = np.random.default_rng(seed + 100)
     cells, channels = config.spatial_cells, config.spatial_channels
     scene = rng.normal(0, 0.8, (STEPS, cells, channels)) * (rng.random((STEPS, cells, 1)) > 0.2)
-    scalar, aim = rng.normal(0, 0.8, (STEPS, 3)), rng.normal(0, 0.8, (STEPS, channels))
+    scalar, aim = rng.normal(0, 0.8, (STEPS, config.scalar_inputs)), rng.normal(0, 0.8, (STEPS, channels))
     return BrainObs(
         *(torch.as_tensor(x, dtype=torch.float32) for x in (scene, scalar, aim, REWARDS)), torch.as_tensor(BORN)
     )
@@ -109,8 +118,8 @@ def _senses(config, seed):
 
 def _as_matrix(brain, genome, carry):
     """The compared parts of a carry, with a synapse list spread over the full matrix."""
-    out = {k: np.asarray(carry[k]) for k in ("state", "last_pre", "ret_w", "ret_e")}
-    out |= {k: np.asarray(carry[k]) for k in ("hormones", "sal_q_far", "sal_eq_far") if k in carry}
+    fields = ("state", "last_pre", "ret_w", "ret_e", "hormones", "sal_q_far", "sal_eq_far")
+    out = {k: np.asarray(carry[k]) for k in fields if k in carry}
     if brain.list_rigl:
         genome = dict(syn={k: carry[f"syn_{k}"] for k in ("src", "dst", "on")})
     if not brain.slots:
@@ -136,7 +145,7 @@ def _brains(config):
         yield GrowingBrain(config, float_slots=128)
 
 
-def _check_life(config, genome, seed):
+def _check_life(config, genome, seed, steps=STEPS):
     """Compare each brain with the plain version after every step. Return the plain versions.
 
     Rounding differences roughly double each step in the loops of a wild genome, and reach 3e-4 at step 8.
@@ -147,8 +156,8 @@ def _check_life(config, genome, seed):
         carry = brain.initialize_carry(randomness.key(0), None)
         plain = ReferenceBrain(config, genome, slots=brain.slots)
         plains.append(plain)
-        for t in range(STEPS):
-            obs = tree_map(lambda x, t=t: x[t], senses)
+        for t in range(steps):
+            obs = tree_map(lambda x, t=t: x[t % STEPS], senses)
             if brain.list_rigl:
                 plain.pool = _pool(carry)
             action, carry = brain.apply(packed, carry, obs)
@@ -177,8 +186,8 @@ def _check_pool(plain, pool):
 
 @pytest.mark.parametrize("seed", [0, 1])
 @pytest.mark.parametrize("case", CASES)
-def test_step_follows_the_written_rules(case, seed):
-    config = _config(**CASES[case])
+def test_step_follows_the_written_rules(case, seed, width):
+    config = _config(width, **CASES[case])
     genome = _wild_genome(config, seed)
     if case == "list_growth":
         genome = enforce_masks(genome, n_out=4, n_spatial=4)
@@ -187,10 +196,34 @@ def test_step_follows_the_written_rules(case, seed):
         assert (len(plain.syn) != before) == config.lifetime_rigl
 
 
+@pytest.mark.parametrize(("width", "depth"), [(0, None), (0, 3), (13, 3)])
+def test_only_inherited_layers_change_activity_and_input_rules(width, depth):
+    config = _config(width, input_rules=True, stdp=True, residual_layers=4)
+    genome = _wild_genome(config, 0)
+    if depth is None:
+        del genome["layer_count"]
+    else:
+        genome["layer_count"].fill_(depth)
+    genome["layer_gate"][:] = torch.linspace(0.35, 1, len(genome["layer_gate"]))
+    genome["layer_w"] = randomness.normal(randomness.key(17), genome["layer_w"].shape) * 0.3
+    _check_life(config, genome, 0)
+
+
+def test_default_projection_tracks_a_long_life():
+    config = matter_brain_config(input_rules=True, stdp=True)
+    genome = GrowingBrain(config).init(randomness.key(2), None, None)
+    assert genome["input_w"].shape == (128, 201)
+    assert genome["w0"].shape == (77, 128)
+    genome["hormone_m_emit"].fill_(0.5)
+    genome["hormone_rec_plast"].fill_(0.2)
+    genome["rule_offset"][:, 1] = torch.arange(5)[:, None] * 0.1
+    _check_life(config, genome, 0, steps=64)
+
+
 @pytest.mark.parametrize("case", ["lifetime_growth", "list_growth"])
-def test_a_brain_that_cannot_learn_keeps_its_wiring(case):
+def test_a_brain_that_cannot_learn_keeps_its_wiring(case, width):
     """With a zero learning rate, active growth and prune genes must not change the synapses."""
-    config = _config(**CASES[case])
+    config = _config(width, **CASES[case])
     genome = enforce_masks(_wild_genome(config, 0), n_out=4, n_spatial=4)
     genome["log_eta"] = torch.as_tensor(-torch.inf, dtype=torch.float32)
     born = set(ReferenceBrain(config, genome).syn)
@@ -198,8 +231,8 @@ def test_a_brain_that_cannot_learn_keeps_its_wiring(case):
         assert set(plain.syn) == born
 
 
-def test_learning_off_also_stops_predictive_coding():
-    config = _config(hormones=2, stdp=True, predictive=True, lifetime_rigl=True)
+def test_learning_off_also_stops_predictive_coding(width):
+    config = _config(width, hormones=2, stdp=True, predictive=True, lifetime_rigl=True)
     genome, senses = _wild_genome(config, 0), _senses(config, 0)
 
     def weights(genome):
@@ -217,8 +250,8 @@ def test_learning_off_also_stops_predictive_coding():
     assert not np.array_equal(live[-1], live[0])
 
 
-def test_list_growth_preserves_index_widths_with_double_defaults():
-    config = _config(**CASES["list_growth"])
+def test_list_growth_preserves_index_widths_with_double_defaults(width):
+    config = _config(width, **CASES["list_growth"])
     brain = GrowingBrain(config)
     key = randomness.key(0)
     original = torch.get_default_dtype()
@@ -249,9 +282,9 @@ def test_list_growth_preserves_index_widths_with_double_defaults():
         ("list_growth", 0),
     ],
 )
-def test_nested_batches_follow_independent_lives(case, slots):
+def test_nested_batches_follow_independent_lives(case, slots, width):
     """Map across worlds and agents with different seeds, sensory inputs and learning histories."""
-    config = _config(**CASES[case])
+    config = _config(width, **CASES[case])
     brain = GrowingBrain(config, float_slots=slots)
     keys = randomness.split(randomness.key(42), 6).reshape(2, 3, 2)
     senses = tree_stack([tree_stack([_senses(config, 3 * w + a) for a in range(3)]) for w in range(2)])

@@ -17,7 +17,9 @@ KEY = randomness.key(13)
 
 
 def _config(depth, **kwargs):
-    return matter_brain_config(hidden_max=2, n_outputs=2, init_conns=4, residual_layers=depth, **kwargs)
+    return matter_brain_config(
+        hidden_max=2, n_outputs=2, init_conns=4, residual_layers=depth, projection_width=0, **kwargs
+    )
 
 
 def _parent(cfg, offset=0):
@@ -34,7 +36,10 @@ def test_depth_growth_preserves_all_existing_genes():
     grown = upgrade_genome_io(parent, old, replace(old, residual_layers=4), KEY)
     assert torch.equal(grown["layer_w"][2:], torch.eye(4).repeat(2, 1, 1))
     assert torch.equal(grown["layer_gate"][2:], torch.zeros(2))
+    assert parent["layer_count"] == 2 and grown["layer_count"] == 4
     for name, leaf in parent.items():
+        if name == "layer_count":
+            continue
         actual = grown[name][:2] if name in ("layer_w", "layer_gate") else grown[name]
         assert torch.equal(actual, leaf)
 
@@ -53,6 +58,7 @@ def test_batched_growth_preserves_both_layer_axes_and_packed_wiring(packing):
     batch = tree_stack([before.prepare(parent) for parent in parents])
     grown = torch.vmap(lambda genome: upgrade_genome_io(genome, old, new, KEY))(batch)
 
+    assert torch.equal(grown["layer_count"], torch.tensor([3, 3]))
     nodes = torch.tensor([0, 1, 4, 5])
     for i, parent in enumerate(parents):
         expected = torch.eye(7).repeat(3, 1, 1)
@@ -71,14 +77,16 @@ def test_legacy_archive_starts_without_layers_even_with_deeper_stage_defaults(tm
     parent = _parent(old)
     saved = old.to_dict()
     del saved["GROW_RESIDUAL_LAYERS"]
+    del saved["GROW_PROJECTION_WIDTH"]
     path = tmp_path / "legacy.npz"
     meta = {"brain_config": saved, "leaf_keys": sorted(parent)}
     np.savez(path, meta_json=json.dumps(meta), **{f"leaf__{k}": v for k, v in parent.items()})
-    loaded, config, _ = load_genome(path, defaults=new)
+    loaded, config, _ = load_genome(path, defaults=replace(new, projection_width=128))
     assert config == old
-    assert "layer_w" not in loaded and "layer_gate" not in loaded
+    assert not {"layer_w", "layer_gate", "layer_count", "input_w"} & loaded.keys()
     batch = tree_stack([loaded, loaded])
     grown = torch.vmap(lambda genome: upgrade_genome_io(genome, config, new, KEY))(batch)
+    assert torch.equal(grown["layer_count"], torch.tensor([2, 2]))
     assert torch.equal(grown["layer_w"], torch.eye(4).repeat(2, 2, 1, 1))
     assert torch.equal(grown["layer_gate"], torch.zeros(2, 2))
     grown["layer_w"][0, 0].zero_()
