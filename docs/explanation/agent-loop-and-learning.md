@@ -72,10 +72,13 @@ The center band covers only the column straight ahead.
 This lets the brain distinguish a target one cell left from one cell right.
 
 Each band averages the cells that the body can see or touch for that channel.
-For color, the far cells ignore air when another material is visible.
-An isolated fruit keeps its color. A fruit and a rock in the same band contribute to the average.
-If the body sees only air, it sees the color of air. A fully blocked band gives zero for color.
 Odor and sound still use three equal bands of three columns each.
+
+For color, each far band excludes air when the body sees another material.
+An isolated fruit keeps its color.
+A fruit and a rock in the same band both contribute to the average.
+If the body sees only air, it sees the color of air.
+A fully blocked band gives zero for color.
 
 Ten channels describe each cell in order.
 Channels 1 to 3 hold catalog color scaled to 0 to 1.
