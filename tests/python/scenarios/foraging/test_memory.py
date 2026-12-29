@@ -12,7 +12,7 @@ from evolutionary_neural_networks.scenarios.foraging.actions import AIMS, NEAR, 
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.checkpoint import initialize, save
 from evolutionary_neural_networks.scenarios.foraging.policy import TILE, selected_cells
-from evolutionary_neural_networks.scenarios.foraging.train import options
+from evolutionary_neural_networks.scenarios.foraging.train import options, training_agent
 
 
 def _scene():
@@ -128,6 +128,18 @@ def test_checkpoint_keeps_learning_rule_and_new_lives_start_empty(tmp_path):
     np.savez(path, **{**data, "lifetime_rate": np.nan})
     with pytest.raises(ValueError, match="lifetime learning rate"):
         initialize(0, tmp_path / "agent")
+
+
+def test_joint_stage2_starts_learning_and_respects_a_transferred_rate(tmp_path):
+    stage1 = training_agent(options(["--out", "stage1"]))
+    assert stage1.lifetime_rate is None
+    save(tmp_path / "one", stage1, 1)
+    flags = ["--stage", "2", "--out", "stage2", "--start"]
+    stage2 = training_agent(options([*flags, str(tmp_path / "one")]))
+    assert stage2.lifetime_rate == 0.8
+    save(tmp_path / "two", replace(stage2, lifetime_rate=0.3), 2)
+    assert training_agent(options([*flags, str(tmp_path / "two")])).lifetime_rate == 0.3
+    assert training_agent(options([*flags, str(tmp_path / "two"), "--lifetime-rate", "0.9"])).lifetime_rate == 0.9
 
 
 @pytest.mark.parametrize("value", ["0", "nan", "1.1", "-0.1"])

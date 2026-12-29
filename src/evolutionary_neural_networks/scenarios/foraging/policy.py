@@ -129,16 +129,14 @@ class Policy:
         indices = self.actions.targets[grounded]
         values = scores(shared, cells, indices, self.layout.split(weights))
         keys = old["rng"].reshape(-1, 2)
-        if experience is None:
-            chosen = select(*values, keys, epsilon)
-            decision = None
-        else:
-            routes = self.actions.routes[grounded]
-            key, effect = associations.predict(experience, cells, indices, routes, energy, capacity)
-            chosen = select(values.motion, values.interaction + effect, values.signal, keys, epsilon)
-        local = selected_cells(cells, indices, chosen)
+        prediction = None
         if experience is not None:
-            decision = associations.selected(key, effect, local, chosen)
+            routes = self.actions.routes[grounded]
+            prediction = associations.predict(experience, cells, indices, routes, energy, capacity)
+            values = Scores(values.motion, values.interaction + prediction[1], values.signal)
+        chosen = select(*values, keys, epsilon)
+        local = selected_cells(cells, indices, chosen)
+        decision = associations.selected(*prediction, local, chosen) if prediction is not None else None
         batch = inputs.shape[:-1]
         command = self.actions.commands(chosen).view(*batch, N_ACTIONS)
         raw = torch.cat((updated["last_pre"], inputs, local.view(*batch, LOCAL), chosen.view(*batch, 3)), -1)

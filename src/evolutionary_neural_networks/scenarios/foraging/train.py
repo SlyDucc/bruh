@@ -38,7 +38,9 @@ def options(argv=None):
     parser.add_argument("--standard-batches", type=int, default=6, help="Batches before adding extra food")
     parser.add_argument("--extra-food-density", type=float, default=0.05)
     parser.add_argument("--discount", type=float, default=0.99)
-    parser.add_argument("--lifetime-rate", type=float, help="Update action and cue estimates during each life")
+    parser.add_argument(
+        "--lifetime-rate", type=float, help="Update cue and action estimates during life (Stage 2 default: 0.8)"
+    )
     parser.add_argument(
         "--transfer-ridge", type=float, default=0.05, help="Regularization toward transferred values (0 to disable)"
     )
@@ -61,6 +63,15 @@ def options(argv=None):
     if args.lifetime_rate is not None and not 0 < args.lifetime_rate <= 1:
         parser.error("Lifetime rate must be in (0, 1]")
     return args
+
+
+def training_agent(args):
+    """Use a transferred learning rate when available and retain Stage 1's original readout by default."""
+    agent = initialize(args.seed, args.start)
+    rate = args.lifetime_rate if args.lifetime_rate is not None else agent.lifetime_rate
+    if rate is None and args.stage == 2:
+        rate = 0.8
+    return replace(agent, lifetime_rate=rate)
 
 
 def changes(layout, diff):
@@ -134,9 +145,7 @@ def main(argv=None):
     args = options(argv)
     with torch.device(args.device):
         env = capture_run_environment(argv)
-        agent = initialize(args.seed, args.start)
-        if args.lifetime_rate is not None:
-            agent = replace(agent, lifetime_rate=args.lifetime_rate)
+        agent = training_agent(args)
         args.lifetime_rate = agent.lifetime_rate
         manifest = complete_run_manifest(env, args, agent.brain.config)
         interval = args.interval if args.stage == 2 else 0
