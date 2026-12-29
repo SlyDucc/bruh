@@ -138,7 +138,8 @@ class Policy:
             voice, history, vectors = hearing
             correction, signal = voice.scores(obs, previous, history, vectors, self.actions.motion, values.signal)
             values = Scores(values.motion + correction, values.interaction, signal)
-        chosen = select(*values, keys, epsilon)
+        # A population explores calls through weight changes. Random calls would also give away the sender's location.
+        chosen = select(*values, keys, epsilon, explore_signal=hearing is None)
         local = selected_cells(cells, indices, chosen)
         decision = associations.selected(*prediction, local, chosen) if prediction is not None else None
         batch = inputs.shape[:-1]

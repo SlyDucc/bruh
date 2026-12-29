@@ -54,7 +54,7 @@ class Voice:
         change = 0.875 * history[..., 0] + obs.reward_delta / 40
         updated = torch.cat((change[..., None], recent.flatten(-2), heard), -1)
         vectors = torch.cat((now, recent), -2).flatten(0, -3)
-        return torch.where(alive[..., None], updated, history), vectors
+        return torch.where(alive[..., None], updated, 0.0), vectors
 
     def scores(self, obs, previous, history, vectors, motion, signal):
         """A shared matrix can emit either sign or silence and steer relative to a call of either sign."""

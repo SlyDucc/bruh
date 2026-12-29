@@ -42,6 +42,14 @@ def test_active_calls_do_not_change_the_first_motion_and_use_native_delay():
     assert (heard[heard != 0].sign() == sent[heard != 0]).all()
 
 
+def test_zero_voice_is_silent_even_with_random_movement():
+    agent = replace(_pair(), voice=voice.Voice(torch.zeros(voice.WIDTH)))
+    _, result = next(Ecosystem(8, 0, 0.0).episodes(agent, holdout_pairs(3), 1.0, False))
+    assert result["actions"][..., :3].any()
+    assert not result["actions"][..., 6].any()
+    assert not result["heard"].any()
+
+
 def test_voice_transfer_round_trip_and_legacy_recording(tmp_path):
     agent = _pair()
     save(tmp_path / "agent", agent, 1)

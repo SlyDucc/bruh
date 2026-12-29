@@ -95,7 +95,7 @@ class Actions:
         return torch.cat((self.motion[motion], aim, self.signal[signal, None], self.verb[verb]), -1)
 
 
-def select(values, interaction, signal, keys, epsilon):
+def select(values, interaction, signal, keys, epsilon, *, explore_signal=True):
     """Maximize the joint score, including reachable targets, before independently exploring each choice."""
     draws = randomness.uniform(randomness.fold_in(keys, 8707), (7,)).unbind(-1)
     best, at_move = interaction.max(-1)
@@ -105,5 +105,7 @@ def select(values, interaction, signal, keys, epsilon):
     kind = (draws[2] * KINDS).long()
     aimed = 1 + (kind - 1) * len(AIMS) + (draws[3] * len(AIMS)).long()
     chosen = torch.where(draws[4] < epsilon, torch.where(kind > 0, aimed, 0), chosen)
-    signal = torch.where(draws[5] < epsilon, (draws[6] * len(SIGNALS)).long(), signal.argmax(-1))
-    return torch.stack((move, chosen, signal), -1)
+    call = signal.argmax(-1)
+    if explore_signal:
+        call = torch.where(draws[5] < epsilon, (draws[6] * len(SIGNALS)).long(), call)
+    return torch.stack((move, chosen, call), -1)
