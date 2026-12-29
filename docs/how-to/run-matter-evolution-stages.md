@@ -334,6 +334,9 @@ Candidates start from the same snapshots.
 Each round compares the discounted sum of both agents' energy changes with the current policy.
 Later rounds compare fewer candidates on more starts.
 
+The trainer updates the weights toward finalists that beat the current policy in the last round.
+If no finalist beats it, the trainer keeps the current weights.
+
 Read `history.jsonl` to find the best generation, including generation zero.
 Validation starts each pair at birth.
 The trainer chooses the highest mean reserve after the first food change, with equal weight for each food density.

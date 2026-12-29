@@ -47,9 +47,10 @@ class Population:
         return np.vstack([self.center, self.center + offsets])
 
     def update(self, finalists, scores):
-        """Move toward the best half of the retested policies with a floor on future exploration."""
+        """Replace any losing finalist in the update with the incumbent that beat it."""
         n = max(1, len(finalists) // 2)
-        selected = finalists[np.argsort(-scores, kind="stable")[:n]]
+        ranked = np.argsort(-scores, kind="stable")[:n]
+        selected = np.where(scores[ranked, None] > 0.0, finalists[ranked], self.center)
         center = self.center + 0.6 * (selected.mean(0) - self.center)
         spread = np.mean((selected - self.center) ** 2, 0)
         variance = 0.9 * self.variance + 0.1 * spread

@@ -12,6 +12,16 @@ from evolutionary_neural_networks.scenarios.foraging import checkpoint, continua
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 
 
+def test_losing_or_tied_finalists_cannot_move_the_center():
+    distribution = search.Population.create(checkpoint.initialize(71))
+    members = distribution.sample(np.random.default_rng(88), 4)
+    updated = distribution.update(members, np.array([0.0, -3.0, 0.0, -2.0]))
+    np.testing.assert_array_equal(updated.center, distribution.center)
+    assert (updated.variance > 0).all()
+    winner = distribution.update(members, np.array([0.0, 0.1, -1.0, -2.0]))
+    np.testing.assert_allclose(winner.center, 0.3 * members[1] + 0.7 * members[0])
+
+
 def test_race_scores_real_energy_changes_relative_to_the_parent():
     base = replace(checkpoint.initialize(7), lifetime_rate=0.8)
     population = search.Population.create(base)
