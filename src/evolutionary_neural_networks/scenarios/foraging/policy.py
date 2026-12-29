@@ -1,0 +1,135 @@
+"""Score one joint action from the plastic brain, previous experience and visible targets."""
+
+from dataclasses import dataclass
+from typing import NamedTuple
+
+import torch
+from torch import Tensor
+
+from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
+from evolutionary_neural_networks.scenarios.foraging.actions import (
+    AIMS,
+    KINDS,
+    MOVES,
+    NEAR,
+    POSES,
+    SIGNALS,
+    Actions,
+    select,
+)
+
+# Three spatial color products and their squares supplement six sensed channels at each possible target.
+TILE = 12 * 4 + 3
+MOTOR = len(MOVES) + 1 + len(SIGNALS) - 1
+VERBS = KINDS - 1
+LOCAL = POSES * TILE
+AUX = N_ACTIONS + 1 + 3 + 1
+
+
+class Scores(NamedTuple):
+    motion: Tensor
+    interaction: Tensor
+    signal: Tensor
+
+
+class Weights(NamedTuple):
+    value: Tensor
+    motor: Tensor
+    tool: Tensor
+
+
+@dataclass(frozen=True)
+class Layout:
+    projected: int
+    shared: int
+
+    @property
+    def tool(self):
+        return self.shared + len(AIMS) + LOCAL
+
+    @property
+    def size(self):
+        return self.projected + MOTOR * self.shared + VERBS * self.tool
+
+    def split(self, weights):
+        value, motor, tool = weights.split([self.projected, MOTOR * self.shared, VERBS * self.tool])
+        return Weights(value, motor.view(MOTOR, self.shared), tool.view(VERBS, self.tool))
+
+
+def tiles(spatial, energy, memory):
+    """Keep the local view distinct for a blocked move, a translation and a step up."""
+    near = spatial[..., 9:27, :]
+    rgb = near[..., :3]
+    raw = torch.cat((near[..., :5], near[..., 9:10], rgb.square(), rgb * rgb.roll(1, -1)), -1)
+    e = energy[..., None, None]
+    features = torch.cat((raw, raw * e, raw * e.pow(4), raw * e.pow(16), rgb * memory[..., None, :]), -1)
+    return torch.cat((features, torch.zeros_like(features[..., :1, :])), -2)
+
+
+def _target_scores(weights, cells, indices):
+    # Project each sensed cell once. Each motion and direction can then look up its candidate cells.
+    scores = cells @ weights.reshape(VERBS, POSES, TILE).transpose(0, 1).reshape(-1, TILE).T
+    scores = scores.view(-1, NEAR + 1, POSES, VERBS)
+    lookup = indices.reshape(len(scores), -1, POSES, 1).expand(-1, -1, -1, VERBS)
+    return scores.gather(1, lookup).sum(2).view(len(scores), 2 * len(MOVES), len(AIMS), VERBS)
+
+
+def scores(shared, cells, indices, weights):
+    """Factor the action values without dropping the dependence of interaction on motion."""
+    motor = shared @ weights.motor.T
+    move, jump, vocal = motor.split((len(MOVES), 1, len(SIGNALS) - 1), -1)
+    motion = torch.cat((move, move + jump), -1)
+    signal = torch.cat((torch.zeros_like(jump), vocal), -1)
+    context, direction, local = weights.tool.split((shared.shape[-1], len(AIMS), LOCAL), -1)
+    target = _target_scores(local, cells, indices).transpose(-2, -1)
+    aimed = target + direction + (shared @ context.T)[:, None, :, None]
+    interaction = torch.cat((torch.zeros_like(motion[..., None]), aimed.flatten(-2)), -1)
+    return Scores(motion, interaction, signal)
+
+
+def selected_cells(cells, indices, choice):
+    move, tool, _ = choice.unbind(-1)
+    direction = (tool - 1).clamp_min(0) % len(AIMS)
+    key = (move * len(AIMS) + direction)[:, None, None].expand(-1, 1, POSES)
+    ids = indices.flatten(1, 2).gather(1, key).squeeze(1)
+    return cells.gather(1, ids[..., None].expand(-1, -1, TILE)).flatten(1)
+
+
+@dataclass(frozen=True)
+class Policy:
+    """Keep the recurrent activation layout and action geometry consistent between inference and fitting."""
+
+    actions: Actions
+    active: Tensor
+    layout: Layout
+
+    @classmethod
+    def create(cls, config, genome):
+        if not config.camera or not config.retina or not config.projection_width or config.n_outputs != N_ACTIONS:
+            raise ValueError(
+                "Joint learning requires a projected growing brain with a camera, retina and standard body"
+            )
+        nodes = genome["node_mask"]
+        mask = torch.ones_like(nodes) if config.lifetime_rigl else nodes
+        active = torch.nonzero(mask).flatten()
+        shared = config.scalar_inputs + CAMERA_INPUTS + active.numel() + AUX
+        return cls(Actions.create(nodes.device), active, Layout(config.projection_width, shared))
+
+    def choose(self, obs, old, updated, memory, weights, epsilon):
+        """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
+        previous = old["state"][..., -N_ACTIONS:]
+        state = updated["state"].index_select(-1, self.active)
+        reward = obs.reward_delta[..., None] / 40
+        bias = torch.ones_like(reward)
+        inputs = torch.cat((obs.camera, obs.scalar, state, previous, reward, memory, bias), -1)
+        shared = inputs.flatten(0, -2)
+        cells = tiles(obs.spatial, obs.scalar[..., 0], memory).flatten(0, -3)
+        indices = self.actions.targets[(obs.scalar[..., 3] > 0.5).long().flatten()]
+        values = scores(shared, cells, indices, self.layout.split(weights))
+        keys = old["rng"].reshape(-1, 2)
+        chosen = select(*values, keys, epsilon)
+        local = selected_cells(cells, indices, chosen)
+        batch = inputs.shape[:-1]
+        command = self.actions.commands(chosen).view(*batch, N_ACTIONS)
+        raw = torch.cat((updated["last_pre"], inputs, local.view(*batch, LOCAL), chosen.view(*batch, 3)), -1)
+        return command, raw
