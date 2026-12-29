@@ -10,12 +10,12 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
+  at: "2026-12-29T02:26:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
     resource: ../adr/0012-material-world.md
-stale_after: "2027-06-27"
+stale_after: "2027-06-29"
 ---
 
 # HTTP APIs reference
@@ -166,7 +166,7 @@ Training mode adds these actions to `POST /api/control`.
 | `runs` | None | Run list and viewer revision |
 | `train` | `stage`, `seed`, `gens` | New job with a unique directory under `runs/` |
 | `stop_training` | `id` | Stop request for a job that this viewer started |
-| `unlimited` | `enabled` (boolean) | Sets unlimited playback for the current and subsequent replays |
+| `unlimited` | `enabled` (boolean) | Sets unlimited playback for checkpoint replays |
 | `replay` | `id`, optional `generation`, `index`, and `follow` | Status of the new world. It is paused, or with `follow` it keeps the playback settings |
 | `leave_replay` | None | Status of the world that was open before the first replay |
 | `metrics` | `id`, optional `offset` | History rows of the run from the byte `offset`: `rows`, `start`, and `next` |
@@ -215,6 +215,29 @@ Change the generation to view another layout with the same saved genome.
 Recorded settings take priority. The viewer estimates missing settings from stage defaults.
 For older Stage 1 runs, it uses the historical defaults of eight agents and 400 steps for missing values.
 New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/0022-survival-costs.md).
+
+### Foraging recordings
+
+Choose a run marked **(recording)** and a world. Click **Load replay**, then **Resume**.
+The viewer applies the saved actions to a fresh copy of the Stage 1 holdout world.
+It runs the current physics code and needs no policy weights.
+Playback stops after the last action. **Resume** then starts the recording again.
+
+Store `foraging-replay.npz` in a separate folder under `runs/` or `experiments/results/`.
+The viewer gives a saved genome in the same folder priority.
+Use consecutive decimal world seeds as archive keys, starting with `31000`.
+
+Each array has shape `(steps, agents, 13)` and type `int8`.
+Values of `-1`, `0`, and `1` encode six motion outputs, one signal, and six interaction scores.
+The viewer uses spread spawns, the block solver, and one physics tick per step on a 32 × 16 × 32 grid.
+
+The `runs` action marks these entries with `recording: true`. Send `replay` with the run `id` and zero-based `index`.
+For each recorded frame, `GET /api/state` includes a `foraging` object.
+Its `cells` field counts seeds, plants, and fruit. Other worlds return `null` for `foraging`.
+
+The `meals` and `score` arrays use agent slot order.
+A meal counts when the agent eats food with positive energy.
+The score adds the positive energy gain on each meal step after costs and the energy cap.
 
 ## Physics sandbox
 

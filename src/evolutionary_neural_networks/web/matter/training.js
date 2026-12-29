@@ -13,15 +13,30 @@ async function request(action, fields = {}) {
   return data;
 }
 
+function loadLabel() {
+  return $("generation").disabled ? "Load replay" : "Load training world";
+}
+
 function renderRun(run, reset) {
-  const ready = run?.checkpoint != null;
-  $("replay").hidden = !ready;
+  const ready = run?.checkpoint != null, recorded = Boolean(run?.recording);
+  $("replay").hidden = !ready && !recorded;
+  $("generation").disabled = recorded;
+  $("generation").parentElement.hidden = recorded;
+  if (!$("load-world").disabled) $("load-world").textContent = loadLabel();
   $("warm").disabled = !ready;
   if (reset) $("warm").checked = false;
   $("cancel-training").hidden = !(run?.owned && run.state === "running");
   $("generation-progress").hidden = run?.generation == null || !run.gens;
   if (!run) {
     $("run-progress").textContent = "Start a run to see its progress here.";
+    return;
+  }
+  if (recorded) {
+    $("run-progress").textContent = `Recorded actions · ${run.seeds} holdout ${run.seeds === 1 ? "world" : "worlds"}`;
+    if (reset) {
+      const options = Array.from({ length: run.seeds }, (_, i) => new Option(`${i + 1} · seed ${run.seed + i}`, i));
+      $("world-index").replaceChildren(...options);
+    }
     return;
   }
   const details = [run.state, run.stage, run.brain + " brain", "seed " + run.seed];
@@ -52,8 +67,10 @@ function drawProgress(run) {
 
 function showRun(run, reset, runs) {
   renderRun(run, reset);
+  $("monitor").hidden = Boolean(run?.recording);
+  if (run?.recording) return;
   // Only runs of one stage log the same values.
-  const others = run ? runs.filter(r => r.stage === run.stage && r.id !== run.id).map(r => r.id) : [];
+  const others = run ? runs.filter(r => !r.recording && r.stage === run.stage && r.id !== run.id).map(r => r.id) : [];
   const select = $("compare"), chosen = others.includes(select.value) ? select.value : "";
   if (others.join() !== [...select.options].slice(1).map(o => o.value).join()) {
     select.replaceChildren(new Option("No other run", ""), ...others.map(id => new Option(id, id)));
@@ -67,12 +84,19 @@ function showRun(run, reset, runs) {
 function renderReconstruction(info) {
   const current = info.replay;
   $("seed").disabled = Boolean(current);
+  $("leave-replay").hidden = !current;
+  $("checkpoint-controls").hidden = Boolean(current?.recording);
+  if (current?.recording) {
+    $("reconstruction").textContent = `Replaying ${current.id} · seed ${info.seed} · ${current.steps} recorded steps.`;
+    return;
+  }
   $("reconstruction").textContent = current
     ? `Viewing ${current.id} · checkpoint ${current.checkpoint} · generation ${current.generation}, ` +
       `world ${current.index + 1}.`
     : info.sandbox ? "Viewing the editor world." : "Viewing the demo world.";
-  $("leave-replay").hidden = !current;
-  $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
+  if (current) {
+    $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
+  }
 }
 
 // The server loads one world at a time, so a load that the person asks for waits for a followed one.
@@ -142,16 +166,16 @@ function bindTraining(stages, refresh, switchWorld, loader) {
     $("load-world").disabled = true;
     $("load-world").textContent = "Loading world…";
     try {
-      await loader.load({
-        id: $("runs").value, generation: $("generation").valueAsNumber, index: Number($("world-index").value),
-      });
+      const command = { id: $("runs").value, index: Number($("world-index").value) };
+      if (!$("generation").disabled) command.generation = $("generation").valueAsNumber;
+      await loader.load(command);
       await switchWorld();
       await refresh();
     } catch (error) {
       $("training-error").textContent = error.message;
     } finally {
       $("load-world").disabled = false;
-      $("load-world").textContent = "Load training world";
+      $("load-world").textContent = loadLabel();
     }
   };
 }
@@ -172,7 +196,7 @@ export function initTraining(info, hooks = {}) {
   // Replace the shown world when its run saves a better genome. A paused world stays, so a person can study it.
   async function follow() {
     const run = runs.find(r => r.id === current?.id);
-    if (loader.busy()) return;
+    if (loader.busy() || current?.recording) return;
     if (!$("follow").checked || !run || !(run.checkpoint > current.checkpoint) || !hooks.isPlaying?.()) return;
     const status = await loader.load({ id: run.id, index: current.index, follow: true });
     if (!status.paused) await switchWorld(); // A pause during the load keeps the old world.
@@ -198,16 +222,17 @@ export function initTraining(info, hooks = {}) {
       const old = runs[select.selectedIndex];
       runs = data.runs.sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
       const id = preferred ?? old?.id ?? current?.id;
-      const options = runs.map(r => (r.state === "running" ? "● " : "") + r.id + (r.legacy ? " (estimated)" : ""));
+      const options = runs.map(r => (r.state === "running" ? "● " : "") + r.id +
+        (r.recording ? " (recording)" : r.legacy ? " (estimated)" : ""));
       if (runs.some((r, i) => select.options[i]?.text !== options[i]) || select.length !== runs.length) {
         select.replaceChildren(...runs.map((r, i) => new Option(options[i], r.id)));
       }
       if (runs.some(r => r.id === id)) select.value = id;
       $("train").disabled = runs.some(r => r.owned && ["running", "stopping"].includes(r.state));
       const selected = runs[select.selectedIndex];
-      showRun(selected, old?.id !== selected?.id || old?.checkpoint == null, runs);
+      showRun(selected, old?.id !== selected?.id || (old?.checkpoint == null && !old?.recording), runs);
       if (!old && current && current.id === selected?.id) {
-        $("generation").value = current.generation;
+        if (!current.recording) $("generation").value = current.generation;
         $("world-index").value = current.index;
       }
       await follow();

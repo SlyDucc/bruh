@@ -188,6 +188,7 @@ def encode_host_snapshot(step: int, tick: int, cells: Cells, bodies: Bodies, emp
         "top_y": _b64(np.transpose(top_y, (1, 0))),
         "overlays": overlays,
         "agents": encode_agents(bodies),
+        "foraging": None,
     }
 
 

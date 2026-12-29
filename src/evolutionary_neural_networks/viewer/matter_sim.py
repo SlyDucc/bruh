@@ -251,8 +251,11 @@ class MatterSimulation:
         with self._lock:
             self._sps = 0.8 * self._sps + 0.2 * rate if self._sps else rate
 
+    def _encode_snapshot(self, state) -> dict:
+        return render.encode_snapshot(state, self._chem)
+
     def _publish(self, state, metrics: dict | None) -> None:
-        payload = render.encode_snapshot(state, self._chem)
+        payload = self._encode_snapshot(state)
         data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
         row = render.metrics_row(payload["step"], payload["tick"], metrics) if metrics is not None else None
         with self._lock:

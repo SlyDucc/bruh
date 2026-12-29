@@ -152,6 +152,20 @@
       </section>
     </div>
     <div class="dock-page" data-page="Training" hidden>
+      <section class="card" id="foraging" hidden>
+        <h2>Foraging</h2>
+        <div class="stats"><span>Seeds, plants and fruit</span><b id="food-cells"></b></div>
+        <div class="table-wrap">
+          <table class="agents">
+            <thead><tr>
+              <th>Agent</th><th>Meals</th><th title="Total energy gained on meal steps">Food score</th>
+              <th>Energy</th><th>Health</th>
+            </tr></thead>
+            <tbody id="foragers"></tbody>
+          </table>
+        </div>
+        <div class="muted">Select a row to follow an agent.</div>
+      </section>
       <section class="card" id="training">
         <h2>Experiments</h2>
         <details id="new-run"><summary>New training run</summary>
@@ -175,9 +189,11 @@
           <label>World<select id="world-index"></select></label>
           <button id="load-world">Load training world</button>
         </form>
-        <label><input id="unlimited" type="checkbox" disabled> Unlimited playback</label>
-        <label title="Load each better genome of the shown run while the world plays"
-          ><input id="follow" type="checkbox" checked> Follow new checkpoints</label>
+        <div id="checkpoint-controls">
+          <label><input id="unlimited" type="checkbox" disabled> Unlimited playback</label>
+          <label title="Load each better genome of the shown run while the world plays"
+            ><input id="follow" type="checkbox" checked> Follow new checkpoints</label>
+        </div>
         <div class="muted" id="reconstruction"></div>
         <button id="leave-replay" type="button" hidden>Leave training world</button>
         <div id="training-error" role="alert"></div>

@@ -4,8 +4,18 @@ import threading
 from zipfile import BadZipFile
 
 from evolutionary_neural_networks.viewer.metrics import read_rows
-from evolutionary_neural_networks.viewer.replay import Replay
+from evolutionary_neural_networks.viewer.replay import RecordedForaging, Replay
 from evolutionary_neural_networks.viewer.runs import Runs, choices, integer
+
+
+def _load_world(item, cmd, follow):
+    index = cmd.get("index", 0)
+    if item and item.get("recording"):
+        return RecordedForaging(item, index)
+    if not item or item.get("checkpoint") is None:
+        raise ValueError("No checkpoint available for that run")
+    # The run can save a better genome after the last poll, so follow the generation in the file.
+    return Replay(item, None if follow else cmd.get("generation"), index)
 
 
 class TrainingViewer:
@@ -103,11 +113,8 @@ class TrainingViewer:
         try:
             name = cmd.get("id")
             item = self.runs.catalog().get(name) if isinstance(name, str) else None
-            if not item or item.get("checkpoint") is None:
-                raise ValueError("No checkpoint available for that run")
             follow = cmd.get("follow") is True
-            # The run can save a better genome after the last poll, so follow the generation in the file.
-            sim = Replay(item, None if follow else cmd.get("generation"), cmd.get("index", 0))
+            sim = _load_world(item, cmd, follow)
             if follow and self.sim.status()["paused"]:  # Paused during the load: the person now studies the old world.
                 return self.status()
             if self.sim is self.home:
@@ -116,7 +123,8 @@ class TrainingViewer:
                 self.sim.stop(timeout=5)
             before = self.sim.status() if follow else None
             with self.switch:
-                sim.unlimited = self.unlimited
+                if not isinstance(sim, RecordedForaging):
+                    sim.unlimited = self.unlimited
                 if before is not None:  # The page follows a run, so the new world plays on like the old one.
                     sim.control(
                         {"action": "set", "max_tps": before["max_tps"], "steps_per_tick": before["steps_per_tick"]}
