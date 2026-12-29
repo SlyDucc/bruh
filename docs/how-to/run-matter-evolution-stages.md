@@ -572,10 +572,21 @@ do
 done
 ```
 
-Check the two recordings for matching `layout_sha256` rows. Use the **Light** overlay to inspect sunlight.
+Use the **Light** overlay to inspect sunlight. Compare both sets of scores without another simulation.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.habitats \
+  --vary season-steps runs/valleys-year-0 runs/valleys-year-960 --out runs/seasons.json
+```
+
+Check `standard.layouts_verified`. The command compares the reset keys and the initial layouts in the recordings.
+A missing layout digest gives `false`. Different layouts stop the comparison.
+Read `standard.vs_reference.960.live.reserve` for the change in living reserve.
+Read `standard.vs_reference.960.live_minus.deaf.reserve` for the change in the effect of hearing.
 Compare meals, time alive together, and living energy reserves on the same seeds.
 The moving season also reduces average sunlight. A difference can reflect both the timing and the amount of light.
-Repeat both commands with a different grid and new output directories to check the effect of size.
+To check the effect of size, repeat the simulation on another grid and use new output directories.
+Pass `--vary grid` and compare two directories with the same daylight cycle.
 In `valleys`, the initial food supply scales with area. In `ecosystem`, the initial amount stays fixed.
 
 ### Compare habitats
