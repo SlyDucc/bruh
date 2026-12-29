@@ -33,6 +33,7 @@ class Agent:
     weights: Tensor
     lifetime_rate: float | None = None
     voice: Voice | None = None
+    feedback: Tensor | None = None
 
 
 def decide(state, params, chem, agent, cfg, policy, epsilon):
@@ -68,6 +69,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         state.bodies.energy,
         cfg.body.max_energy,
         hearing=hearing,
+        feedback=agent.feedback,
     )
     if history is not None:
         updated["hearing"] = history

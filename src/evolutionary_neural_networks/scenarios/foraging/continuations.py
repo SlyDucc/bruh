@@ -7,7 +7,6 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.foraging.rollout import advance, begin
-from evolutionary_neural_networks.scenarios.foraging.voice import Voice
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 from evolutionary_neural_networks.scenarios.world import WorldConfig, WorldState, run_steps
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
@@ -61,14 +60,19 @@ class Lives:
         end, stats = run_steps(self.state, params, self.chem, agent.brain, self.cfg, steps, transition=transition)
         return replace(self, state=end), stats
 
-    def compare(self, agent, population, steps, epsilon):
+    def compare(self, agent, population, steps, epsilon, *, feedback=None):
         """Run every candidate on every selected world. Both bodies share weights, never history."""
         count = len(self.state.step)
         n = len(population)
         indices = torch.arange(count, device=population.device).repeat_interleave(n)
         branches = self.take(indices)
-        weights = population.repeat(count, 1).repeat_interleave(self.cfg.max_agents, 0)
-        _, results = branches.run(replace(agent, voice=Voice(weights)), steps, epsilon)
+
+        def expand(rows):
+            return rows.repeat(count, 1).repeat_interleave(self.cfg.max_agents, 0)
+
+        speaking = replace(agent.voice, weights=expand(population))
+        motor = agent.feedback if feedback is None else expand(feedback)
+        _, results = branches.run(replace(agent, voice=speaking, feedback=motor), steps, epsilon)
         return {k: value.unflatten(0, (count, n)) for k, value in results.items()}
 
 
@@ -84,7 +88,7 @@ def experience(lives, agent, duration, stride, epsilon):
     indices = []
     for _ in range(0, duration, stride):
         bodies = lives.state.bodies
-        live = bodies.alive.all(1).nonzero().flatten()
+        live = bodies.alive.any(1).nonzero().flatten()
         if not len(live):
             break
         samples.append(lives.take(live).state)

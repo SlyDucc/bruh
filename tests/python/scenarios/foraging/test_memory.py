@@ -26,16 +26,16 @@ def _predict(state, cells, energy=50):
     actions = Actions.create("cpu")
     targets = actions.targets[1:].expand(2, -1, -1, -1)
     routes = actions.routes[1:].expand(2, -1, -1)
-    key, effect = memory.predict(state, cells, targets, routes, torch.full((1, 2), float(energy)), 150)
-    return key, effect, targets
+    forecast = memory.predict(state, cells, targets, routes, torch.full((1, 2), float(energy)), 150)
+    return forecast, forecast.effect, targets
 
 
 def _step(state, cells, reward, *, verb=1, contact=13, energy=50, rate=1.0, alive=(True, True)):
-    key, effect, targets = _predict(state, cells)
+    forecast, _, targets = _predict(state, cells)
     tool = (verb - 1) * len(AIMS) + 1 if verb else 0
     choice = torch.tensor([[0, tool, 0], [0, tool, 0]])
     cmd = Actions.create("cpu").commands(choice).view(1, 2, -1)
-    trace = memory.selected(key, effect, selected_cells(cells, targets, choice), choice)
+    trace = memory.selected(forecast, selected_cells(cells, targets, choice), choice)
     bite = cells[:, contact, :10].clone() if contact is not None else torch.full((2, 10), -1.0)
     return memory.learn(
         state,

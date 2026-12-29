@@ -20,6 +20,13 @@ class Memory(NamedTuple):
     outcomes: Tensor
     motion: Tensor
     visits: Tensor
+    activity: Tensor
+
+
+class Forecast(NamedTuple):
+    route: Tensor
+    effect: Tensor
+    poses: Tensor
 
 
 class Decision(NamedTuple):
@@ -37,6 +44,7 @@ def start(energy):
         energy.new_zeros(n, SLOTS, VERBS, 3),
         energy.new_zeros(n, 9, 2),
         energy.new_zeros(n, reach.ROUTES, POSES),
+        energy.new_zeros(n, 3),
     )
 
 
@@ -70,11 +78,12 @@ def predict(memory, cells, indices, routes, energy, capacity):
     effect = values.gather(1, gather).view(*indices.shape, VERBS)
     expected = (effect * probs[:, :, None, :, None]).sum(-2)
     aimed = expected.transpose(-1, -2).flatten(-2)
-    return key, torch.cat((torch.zeros_like(aimed[..., :1]), aimed), -1)
+    return Forecast(key, torch.cat((torch.zeros_like(aimed[..., :1]), aimed), -1), probs)
 
 
-def selected(key, effect, local, choice):
+def selected(forecast, local, choice):
     """Retain the prediction made before the action, including on exploratory steps."""
+    key, effect = forecast.route, forecast.effect
     move, tool, _ = choice.unbind(-1)
     selected = move * effect.shape[-1] + tool
     return Decision(
@@ -129,6 +138,12 @@ def _write(memory, cue, verb, contact, sample, energy, capacity, rate):
     return cues, last, outcomes
 
 
+def _activity(previous, displacement, delta, live):
+    x, y, z = displacement.reshape(-1, 3).unbind(-1)
+    observed = torch.stack(((x != 0) | (z != 0), y != 0, delta / 40), -1)
+    return torch.where(live[:, None], torch.lerp(previous, observed, 0.125), previous)
+
+
 def learn(memory, decision, command, displacement, bite, reward, energy, capacity, alive, rate):
     """Associate the actual contact with its energy change relative to a similar move without interaction."""
     reached = reach.pose(displacement.reshape(-1, 3))
@@ -143,4 +158,4 @@ def learn(memory, decision, command, displacement, bite, reward, energy, capacit
     cue = _cue(torch.where(consumed[:, None], sensed[:, :CUE], seen))
     contact = (verb != EAT) | consumed
     saved = _write(memory, cue, verb, contact, delta - baseline, reserve, capacity, rate)
-    return Memory(*saved, motion, visits)
+    return Memory(*saved, motion, visits, _activity(memory.activity, displacement, delta, live))

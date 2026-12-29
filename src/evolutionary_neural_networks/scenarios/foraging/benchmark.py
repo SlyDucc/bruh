@@ -76,6 +76,10 @@ def summarize(stats, env):
     result["reserve"] /= (env.steps - env.interval) * CONFIG.body.max_energy
     if env.interval:
         result["higher_value_share"] = float(stats["post_best"].sum() / max(1, stats["post_meals"].sum()))
+    if "heard" in stats:
+        for name in ("meals", "plants", "calls", "heard", "horizontal", "vertical"):
+            result[name + "_rate"] = 1000 * result[name] / max(1, result["alive"])
+        result["mutual"] = float((stats["heard"] > 0).all(axis=1).mean())
     return result
 
 
@@ -106,7 +110,17 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
             np.savez_compressed(
                 directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3], **extra
             )
-        all_stats.append(measures(x, env.interval, best))
+        stats = measures(x, env.interval, best)
+        if "heard" in result:
+            heard = result["heard"][..., 0].cpu().numpy()
+            alive = x[..., FIELDS.index("alive")] > 0
+            dx, dy, dz = np.moveaxis(x[..., 15:18] - x[..., :3], -1, 0)
+            horizontal = (dx != 0) | (dz != 0)
+            stats["horizontal"] = (horizontal & alive).sum(1)
+            stats["vertical"] = ((dy != 0) & ~horizontal & alive).sum(1)
+            stats["calls"] = ((commands[..., 6] != 0) & alive).sum(1)
+            stats["heard"] = ((heard != 0) & alive).sum(1)
+        all_stats.append(stats)
         if recording:
             lengths = x[..., FIELDS.index("alive")].any(2).sum(1)
             for seed, cmd, n in zip(seeds, commands, lengths, strict=True):
