@@ -78,8 +78,6 @@ def test_compare_uses_holdout_pairs_and_records_only_live(tmp_path):
         _check_density(out / name, result, seeds)
     with pytest.raises(FileExistsError):
         compare.main(args)
-    with pytest.raises(ValueError, match="voice weights"):
-        compare.main(["--start", str(tmp_path / "baseline"), "--out", str(tmp_path / "other")])
 
 
 def _check_density(directory, result, seeds):
@@ -98,3 +96,22 @@ def _check_density(directory, result, seeds):
             np.testing.assert_array_equal(trace["frames"][:, 0, :, :7], initial)
         for field, estimate in changes.get(mode, {}).items():
             assert estimate["delta"] == pytest.approx(scores["live"][field] - scores[mode][field])
+
+
+def test_older_checkpoints_compare_without_adding_a_call_channel(tmp_path):
+    source = tmp_path / "old"
+    out = tmp_path / "out"
+    checkpoint.save(source, checkpoint.initialize(39), 1)
+    args = ["--start", str(source), "--out", str(out), "--extra-food-density", "0"]
+    args += ["--holdout-worlds", "2", "--steps", "4", "--interval", "2", "--draws", "30"]
+    with pytest.raises(ValueError, match="--baseline"):
+        compare.main(args)
+    compare.main([*args, "--baseline", str(source)])
+    summary = json.loads((out / "summary.json").read_text())
+    assert set(summary) == {"standard"}
+    changes = summary["standard"]["live_minus"]
+    assert set(changes) == {"baseline"}
+    assert "meals" in changes["baseline"] and "mutual" not in changes["baseline"]
+    assert all(metric == {"delta": 0, "ci95": [0, 0]} for metric in changes["baseline"].values())
+    with np.load(out / "standard/live/foraging-replay.npz") as data:
+        assert "signal_channels" not in data

@@ -26,7 +26,7 @@ def estimates(scores, env: Ecosystem, seeds, draws):
         result["mutual"] = means((rows("heard") > 0).all(axis=1))
     # Pool the event counts and exposure within each draw so a short life gets no extra weight.
     for name in ("plants", "plant_losses", "plant_pushes"):
-        result[name + "_rate"] = 1000 * means(rows(name).mean(axis=1)) / result["alive"]
+        result[name + "_rate"] = 1000 * means(rows(name).mean(axis=1)) / np.maximum(1, result["alive"])
     return result
 
 

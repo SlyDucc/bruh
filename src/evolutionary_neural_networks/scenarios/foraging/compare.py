@@ -23,7 +23,7 @@ def options(argv=None):
         description=__doc__,
         epilog="summary.json gives live minus control with paired 95% intervals. Rates are per 1,000 live steps.",
     )
-    parser.add_argument("--start", type=Path, required=True, help="Foraging checkpoint directory with voice weights")
+    parser.add_argument("--start", type=Path, required=True, help="Checkpoint directory to evaluate as live")
     parser.add_argument("--baseline", type=Path, help="Optional second checkpoint directory, evaluated unchanged")
     parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
@@ -50,11 +50,12 @@ def options(argv=None):
 
 def policies(args):
     live = checkpoint.initialize(0, args.start)
-    if live.voice is None:
-        raise ValueError("--start must contain voice weights")
     agents = {"live": live}
-    for mode in ("deaf", "mute", "reverse", "invert"):
-        agents[mode] = replace(live, voice=replace(live.voice, mode=mode))
+    if live.voice is not None:
+        for mode in ("deaf", "mute", "reverse", "invert"):
+            agents[mode] = replace(live, voice=replace(live.voice, mode=mode))
+    elif args.baseline is None:
+        raise ValueError("Provide --baseline when --start has no voice weights")
     if args.baseline is not None:
         agents["baseline"] = checkpoint.initialize(0, args.baseline)
     return agents
