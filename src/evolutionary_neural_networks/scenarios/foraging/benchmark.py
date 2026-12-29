@@ -1,6 +1,6 @@
 """Measure complete lives on paired ecosystem worlds and save the sampled motor commands for the viewer."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -24,11 +24,16 @@ class Ecosystem:
     interval: int
     density: float
 
-    def episodes(self, agent: Agent, pairs, epsilon, training):
+    def worlds(self, agent: Agent, pairs):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)
         mix = EnvironmentMix.from_options("ecosystem", extra_food_density=self.density)
-        env = ForagingEvaluator(chem, CONFIG, self.steps, mix, "spread")
+        cfg = CONFIG if agent.voice is None else replace(CONFIG, body=replace(CONFIG.body, signal_channels=1))
+        env = ForagingEvaluator(chem, cfg, self.steps, mix, "spread")
         for state, seeds, _ in env.world_batches(agent.brain, 1, pairs):
+            yield state, seeds, chem, cfg
+
+    def episodes(self, agent: Agent, pairs, epsilon, training):
+        for state, seeds, chem, cfg in self.worlds(agent, pairs):
             yield (
                 seeds,
                 play(
@@ -36,7 +41,7 @@ class Ecosystem:
                     seeds,
                     agent,
                     chem,
-                    CONFIG,
+                    cfg,
                     steps=self.steps,
                     interval=self.interval,
                     epsilon=epsilon,
@@ -74,12 +79,14 @@ def summarize(stats, env):
     return result
 
 
-def _write_recording(directory, env, actions):
+def _write_recording(directory, env, actions, voice):
     arrays: dict[str, Any] = dict(
         actions, plant_energy=PLANT_ENERGY, extra_food_density=env.density, fruit_decays_to_seed=True
     )
     if env.interval:
         arrays["food_interval"] = env.interval
+    if voice is not None:
+        arrays["signal_channels"] = 1
     temp = directory / "recording.tmp.npz"
     np.savez_compressed(temp, **arrays)
     temp.replace(directory / "foraging-replay.npz")
@@ -95,8 +102,9 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
         x = result["frames"].cpu().numpy()
         commands = result["actions"].cpu().numpy()
         if not all_stats:
+            extra = {"heard": result["heard"][:3].cpu().numpy()} if "heard" in result else {}
             np.savez_compressed(
-                directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3]
+                directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3], **extra
             )
         all_stats.append(measures(x, env.interval, best))
         if recording:
@@ -106,5 +114,5 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
     stats: dict[str, Any] = {k: np.concatenate([v[k] for v in all_stats]) for k in all_stats[0]}
     np.savez(directory / "scores.npz", seeds=[seed for seed, _ in pairs], **stats)
     if recording:
-        _write_recording(directory, env, actions)
+        _write_recording(directory, env, actions, agent.voice)
     return summarize(stats, env)

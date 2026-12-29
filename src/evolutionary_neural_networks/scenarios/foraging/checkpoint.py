@@ -10,6 +10,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.rollout import Agent
+from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.scenarios.world.brain_io import check_brain_config
 from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
@@ -33,6 +34,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     lifetime_rate = None
+    voice = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
             values = z["weights"]
@@ -44,8 +46,13 @@ def initialize(seed, source: Path | None = None):
                 lifetime_rate = float(z["lifetime_rate"].item())
                 if not 0 < lifetime_rate <= 1:
                     raise ValueError("Invalid lifetime learning rate")
+            if "voice" in z:
+                calls = z["voice"]
+                if calls.shape != (WIDTH,) or not np.isfinite(calls).all():
+                    raise ValueError("Invalid voice weights")
+                voice = Voice(torch.as_tensor(calls, dtype=weights.dtype, device=weights.device))
             weights.copy_(torch.from_numpy(values))
-    return Agent(brain, genome, policy, weights, lifetime_rate)
+    return Agent(brain, genome, policy, weights, lifetime_rate, voice)
 
 
 def save(path: Path, agent: Agent, batch: int):
@@ -54,4 +61,6 @@ def save(path: Path, agent: Agent, batch: int):
     values = dict(weights=agent.weights.cpu().numpy(), active=agent.policy.active.cpu().numpy())
     if agent.lifetime_rate is not None:
         values["lifetime_rate"] = np.array(agent.lifetime_rate)
+    if agent.voice is not None:
+        values["voice"] = agent.voice.weights.cpu().numpy()
     np.savez(path / "values.npz", **values)

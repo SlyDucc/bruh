@@ -116,7 +116,7 @@ class Policy:
         shared = config.scalar_inputs + CAMERA_INPUTS + active.numel() + AUX
         return cls(Actions.create(nodes.device), active, Layout(config.projection_width, shared))
 
-    def choose(self, obs, old, updated, memory, weights, epsilon, experience, energy, capacity):
+    def choose(self, obs, old, updated, memory, weights, epsilon, experience, energy, capacity, *, hearing=None):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
         state = updated["state"].index_select(-1, self.active)
@@ -134,6 +134,10 @@ class Policy:
             routes = self.actions.routes[grounded]
             prediction = associations.predict(experience, cells, indices, routes, energy, capacity)
             values = Scores(values.motion, values.interaction + prediction[1], values.signal)
+        if hearing is not None:
+            voice, history, vectors = hearing
+            correction, signal = voice.scores(obs, previous, history, vectors, self.actions.motion, values.signal)
+            values = Scores(values.motion + correction, values.interaction, signal)
         chosen = select(*values, keys, epsilon)
         local = selected_cells(cells, indices, chosen)
         decision = associations.selected(*prediction, local, chosen) if prediction is not None else None
