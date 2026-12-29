@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T12:47:22Z"
+  at: "2026-12-29T13:09:03Z"
 stale_after: "2027-06-29"
 ---
 
@@ -327,12 +327,46 @@ The other agent can hear the call and its direction at the next decision if both
 Movement and interaction still use random exploration.
 Mutations explore the choice of calls.
 
+Add `--context` to let each agent use its own estimates for nearby objects and the object it carries.
+A cue combines color, physical state, and density.
+An agent can use the outcome of one action to guide another action on a similar object.
+It remembers the estimate even when a full energy reserve limits the immediate gain.
+
+The agent tracks how often it gains energy over short and long periods.
+These histories, recent movement, and object estimates can affect the choice of call.
+They can also affect how the agent steers when it hears a call from a given direction.
+Each agent keeps its own history.
+New context weights start at zero. A checkpoint keeps these weights when you omit `--context`.
+
+Use `--blocks` to choose which weights can mutate each generation.
+For example, `--blocks send listen tools motion` repeats a cycle of four generations.
+Only the active group changes its weights and mutation variances.
+
+| Group | Weights that can change |
+| --- | --- |
+| `send` | Choice of call or silence |
+| `listen` | Steering in response to calls |
+| `speech` | Both `send` and `listen` |
+| `tools` | Interactions with objects |
+| `motion` | Movement, turning, and jumps |
+| `all` | All groups together (default) |
+
 The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
 Each snapshot includes the world, both memories, random streams, and the clock for food values.
 The trainer samples across reserve levels and keeps lives with one survivor.
 Candidates start from the same snapshots.
-Each round compares the discounted sum of both agents' energy changes with the current policy.
+Each round compares candidates with the current policy.
 Later rounds compare fewer candidates on more starts.
+
+Use `--selection` to choose how the trainer ranks the population in each round.
+Both modes give each agent the same signed reward on each step, including the step when it dies.
+The reward equals energy after the step minus energy before it.
+
+- `return` (default) sums the discounted energy changes of both agents.
+- `live-reserve` uses the same calculation but sets each dead agent's reserve to zero for scoring.
+  If an agent dies with energy left, the trainer subtracts that amount at the discount for the step of death.
+  For example, at a discount of `0.5`, death on the second step with `20` energy lowers the score by `10`.
+  The two scores agree if no agent dies with energy left.
 
 The trainer updates the weights toward finalists that beat the current policy in the last round.
 If no finalist beats it, the trainer keeps the current weights.
