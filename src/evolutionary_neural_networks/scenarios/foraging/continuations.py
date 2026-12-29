@@ -98,7 +98,7 @@ class Lives:
                 receipts.append(replace(self, state=first).take(ids))
         return replace(self, state=end), stats
 
-    def compare(self, agent, population, steps, epsilon, *, feedback=None, responses=None):
+    def compare(self, agent, population, steps, epsilon, *, feedback=None, responses=None, exploration=None):
         """Run every candidate on every selected world. Both bodies share weights, never history."""
         count = len(self.state.step)
         n = len(population)
@@ -111,7 +111,8 @@ class Lives:
         speaking = replace(agent.voice, weights=expand(population))
         motor = agent.feedback if feedback is None else expand(feedback)
         extra = agent.responses if responses is None else expand(responses)
-        selected = replace(agent, voice=speaking, feedback=motor, responses=extra)
+        rates = agent.exploration if exploration is None else expand(exploration)
+        selected = replace(agent, voice=speaking, feedback=motor, responses=extra, exploration=rates)
         _, results = branches.run(selected, steps, epsilon)
         return {k: value.unflatten(0, (count, n)) for k, value in results.items()}
 

@@ -95,16 +95,23 @@ class Actions:
         return torch.cat((self.motion[motion], aim, self.signal[signal, None], self.verb[verb]), -1)
 
 
-def select(values, interaction, signal, keys, epsilon, *, explore_signal=True):
+def select(values, interaction, signal, keys, epsilon, *, explore_signal=True, rates=None):
     """Maximize the joint score, including reachable targets, before independently exploring each choice."""
     draws = randomness.uniform(randomness.fold_in(keys, 8707), (7,)).unbind(-1)
     best, at_move = interaction.max(-1)
-    move = (values + best).argmax(-1)
-    move = torch.where(draws[0] < epsilon, (draws[1] * values.shape[-1]).long(), move)
+    scores = values + best
+    move = scores.argmax(-1)
+    motor = epsilon if rates is None else rates.probability(epsilon, 0, scores)
+    move = torch.where(draws[0] < motor, (draws[1] * values.shape[-1]).long(), move)
     chosen = at_move.gather(-1, move.unsqueeze(-1)).squeeze(-1)
+    tool = epsilon
+    if rates is not None:
+        # An exploratory step can change which targets the agent can reach.
+        index = move[:, None, None].expand(-1, 1, interaction.shape[-1])
+        tool = rates.probability(epsilon, 1, interaction.gather(1, index).squeeze(1))
     kind = (draws[2] * KINDS).long()
     aimed = 1 + (kind - 1) * len(AIMS) + (draws[3] * len(AIMS)).long()
-    chosen = torch.where(draws[4] < epsilon, torch.where(kind > 0, aimed, 0), chosen)
+    chosen = torch.where(draws[4] < tool, torch.where(kind > 0, aimed, 0), chosen)
     call = signal.argmax(-1)
     if explore_signal:
         call = torch.where(draws[5] < epsilon, (draws[6] * len(SIGNALS)).long(), call)

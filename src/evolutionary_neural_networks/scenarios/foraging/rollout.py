@@ -36,6 +36,7 @@ class Agent:
     voice: Voice | None = None
     feedback: Tensor | None = None
     responses: Tensor | None = None
+    exploration: Tensor | None = None
 
 
 def _observe(state, chem, cfg, agent, filters, experience):
@@ -84,6 +85,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         feedback=agent.feedback,
         responses=agent.responses,
         view=view,
+        exploration_weights=agent.exploration,
     )
     if history is not None:
         updated["hearing"] = history
