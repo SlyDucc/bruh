@@ -7,6 +7,7 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
+from evolutionary_neural_networks.scenarios.foraging import memory as associations
 from evolutionary_neural_networks.scenarios.foraging.actions import (
     AIMS,
     KINDS,
@@ -115,7 +116,7 @@ class Policy:
         shared = config.scalar_inputs + CAMERA_INPUTS + active.numel() + AUX
         return cls(Actions.create(nodes.device), active, Layout(config.projection_width, shared))
 
-    def choose(self, obs, old, updated, memory, weights, epsilon):
+    def choose(self, obs, old, updated, memory, weights, epsilon, experience, energy, capacity):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
         state = updated["state"].index_select(-1, self.active)
@@ -124,12 +125,21 @@ class Policy:
         inputs = torch.cat((obs.camera, obs.scalar, state, previous, reward, memory, bias), -1)
         shared = inputs.flatten(0, -2)
         cells = tiles(obs.spatial, obs.scalar[..., 0], memory).flatten(0, -3)
-        indices = self.actions.targets[(obs.scalar[..., 3] > 0.5).long().flatten()]
+        grounded = (obs.scalar[..., 3] > 0.5).long().flatten()
+        indices = self.actions.targets[grounded]
         values = scores(shared, cells, indices, self.layout.split(weights))
         keys = old["rng"].reshape(-1, 2)
-        chosen = select(*values, keys, epsilon)
+        if experience is None:
+            chosen = select(*values, keys, epsilon)
+            decision = None
+        else:
+            routes = self.actions.routes[grounded]
+            key, effect = associations.predict(experience, cells, indices, routes, energy, capacity)
+            chosen = select(values.motion, values.interaction + effect, values.signal, keys, epsilon)
         local = selected_cells(cells, indices, chosen)
+        if experience is not None:
+            decision = associations.selected(key, effect, local, chosen)
         batch = inputs.shape[:-1]
         command = self.actions.commands(chosen).view(*batch, N_ACTIONS)
         raw = torch.cat((updated["last_pre"], inputs, local.view(*batch, LOCAL), chosen.view(*batch, 3)), -1)
-        return command, raw
+        return command, raw, decision

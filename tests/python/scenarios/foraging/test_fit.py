@@ -48,6 +48,19 @@ def test_delayed_bite_reward_changes_earlier_movement_even_across_a_block():
         torch.testing.assert_close(predicted, torch.tensor([-1 + gamma * 20, 20]), atol=0.01, rtol=0.0)
 
 
+def test_lifetime_estimate_counts_once_across_blocks_but_never_across_lives():
+    layout, samples = _pair()
+    rows = lives(samples)
+    original = rows.clone()
+    estimate = torch.tensor([2.0, 12.0, -8.0, 0.0, 4.0, -3.0])
+    fit = Fit.create(layout, "cpu", discount=0.5)
+    fit.add(rows, block=1, prediction=estimate)
+    target = torch.tensor([3.0, 8.0, 6.0, -1.0, -2.5, 5.0])
+    x = design(rows[:, :-3], layout)
+    torch.testing.assert_close(fit.target, (x.T @ target).double())
+    torch.testing.assert_close(rows, original)
+
+
 def test_one_fit_updates_all_motor_choices_from_the_same_reward():
     layout = Layout(1, 1)
     rows = torch.zeros((5, layout.shared + layout.projected + LOCAL + 6))
