@@ -142,11 +142,24 @@ def _choose(mask, yes, no):
     return tree_map(select, yes, no)
 
 
+def _pair_filters(scout, listener):
+    """Allow a scripted partner to share the same scene as an agent with a camera."""
+    a = scout.get("camera_filters") if isinstance(scout, dict) else None
+    b = listener.get("camera_filters") if isinstance(listener, dict) else None
+    if a is None:
+        if b is None:
+            return None
+        a = torch.zeros_like(b)
+    if b is None:
+        b = torch.zeros_like(a)
+    return torch.stack((a, b), dim=-3)
+
+
 def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx, playing):
     """Run both roles on the same observation before advancing the batch once."""
     chem, cfg = ctx.chem, ctx.cfg
     alive = st.bodies.alive & playing[..., None]
-    obs = observe_world(st, chem, cfg)
+    obs = observe_world(st, chem, cfg, _pair_filters(genome_s, genome_l))
 
     def role(i, brain, genome, carry):
         apply = brain_step(brain, cfg.body)

@@ -7,6 +7,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents import Bodies, BodyConfig
+from evolutionary_neural_networks.sim_adapter.agents.camera import camera_features
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 
 from .brain_io import brain_actions, motor_actions, observations
@@ -74,9 +75,12 @@ def settle_step(bodies: Bodies, cells, chem: Chemistry, body_cfg, energy_before,
     return after, feedback
 
 
-def observe_world(state, chem, config):
+def observe_world(state, chem, config, filters=None):
     """Read current sensor fields and the previous step's feedback without advancing the world."""
-    return observations(environment.observe(state, chem, config.body), state.last_reward_delta)
+    camera = None
+    if filters is not None:
+        camera = camera_features(state.cells, state.bodies, chem, config.body, filters)
+    return observations(environment.observe(state, chem, config.body), state.last_reward_delta, camera)
 
 
 def resolve_step(
@@ -130,7 +134,8 @@ def advance_world(
 
     A living agent masked by `can_act` still senses and updates its memory.
     """
-    obs = observe_world(state, chem, config)
+    filters = genomes.get("camera_filters") if isinstance(genomes, dict) else None
+    obs = observe_world(state, chem, config, filters)
     logits, brain_carry = policy(brain, config.body, genomes, state.brain_carry, obs, state.bodies.alive, can_act)
     new_state, food_eaten, resolved = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, record_events=record_events, snapshot=snapshot

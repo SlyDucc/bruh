@@ -1,5 +1,6 @@
 // Dispatch frame, sensor and grid requests to the linked CPU or CUDA implementation.
 #include "adapter.h"
+#include "senses/camera.h"
 
 #ifdef SIM_CUDA
 #include "agents/environment.cuh"
@@ -64,6 +65,21 @@ struct Request {
     if (cuda) return bruh::observe_cuda(env, frame, p, out, static_cast<cudaStream_t>(stream));
 #endif
     bruh::observe(env, frame, p, out);
+  }
+
+  void camera() {
+    using namespace bruh::camera;
+    const size_t rows = static_cast<size_t>(spec.worlds) * spec.agents;
+    if (rows > std::numeric_limits<int>::max()) throw std::invalid_argument("too many camera rows");
+    const auto frame = buffers.frame(env).read();
+    const bruh::Perception p{.world_colors = spec.colors != 0};
+    const Sensor sensor{{env, frame, p}, buffers.take<float>(kSide * kSide * 3),
+                        buffers.take<float>(rows * kFilters * 5), buffers.take<float>(rows * kFeatures)};
+    buffers.finish();
+#ifdef SIM_CUDA
+    if (cuda) return encode_cuda(sensor, rows, static_cast<cudaStream_t>(stream));
+#endif
+    encode(sensor, rows);
   }
 
   void step() {
@@ -140,4 +156,5 @@ static const char* run(Call call, bool cuda, void* stream, const bruh::Settings*
 BRUH_CALL(reset)
 BRUH_CALL(step)
 BRUH_CALL(observe)
+BRUH_CALL(camera)
 BRUH_CALL(ticks)

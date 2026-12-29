@@ -35,6 +35,8 @@ def _script(name):
         *(("comm", ["--layer-cost", cost], "--layer-cost") for cost in ("-1", "nan", "inf")),
         ("stage1", ["--architecture", "gru", "--residual-layers", "2"], "--architecture growing"),
         ("stage2", ["--hidden-layers", "-1"], "--hidden-layers"),
+        ("stage1", ["--camera", "--direct-readout"], "--camera requires"),
+        ("stage2", ["--camera", "--architecture", "gru"], "--camera requires"),
         ("stage1", ["--hidden-layers", "1", "--direct-readout"], "--direct-readout"),
         ("stage1", ["--direct-readout", "--architecture", "gru"], "--architecture growing"),
         ("stage2", ["--architecture", "gru", "--scale-connections"], "--architecture growing"),
@@ -132,12 +134,22 @@ def test_classic_stage2_also_grows_and_accepts_the_old_flag():
 def test_hidden_layers_exclude_the_input_projection(monkeypatch, stage, flags, depth):
     spec, options = _started(monkeypatch, _script(stage), ["--smoke", *flags])
     ctx = spec.setup(options)
-    assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (depth, 128)
-    assert ctx.genomes["input_w"].shape == (options.pop, 128, 201)
-    assert ctx.genomes["layer_w"].shape == (options.pop, depth, 128, 128)
+    assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (depth, 256)
+    assert ctx.genomes["input_w"].shape == (options.pop, 256, 297)
+    assert ctx.brain_cfg.camera and ctx.genomes["camera_filters"].shape == (options.pop, 8, 5)
+    assert ctx.genomes["layer_w"].shape == (options.pop, depth, 256, 256)
     assert ctx.genomes["layer_gate"].shape == (options.pop, depth)
     assert (ctx.genomes["layer_gate"] == 1).all()
     assert torch.equal(ctx.genomes["layer_count"], torch.full((options.pop,), depth, dtype=torch.int64))
+
+
+@pytest.mark.parametrize("stage", ["stage1", "stage2"])
+def test_local_vision_keeps_the_wide_hidden_layer(monkeypatch, stage):
+    spec, options = _started(monkeypatch, _script(stage), ["--smoke", "--no-camera"])
+    ctx = spec.setup(options)
+    assert not ctx.brain_cfg.camera and "camera_filters" not in ctx.genomes
+    assert ctx.genomes["input_w"].shape == (options.pop, 256, 201)
+    assert ctx.genomes["layer_w"].shape == (options.pop, 1, 256, 256)
 
 
 def test_stage2_can_still_start_with_a_direct_readout(monkeypatch):

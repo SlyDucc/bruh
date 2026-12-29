@@ -28,7 +28,7 @@ FetchContent_Declare(sim
 )
 FetchContent_MakeAvailable(sim)
 
-add_library(bruh_senses STATIC bindings/observe.cpp)
+add_library(bruh_senses STATIC bindings/observe.cpp bindings/camera.cpp)
 target_include_directories(bruh_senses PUBLIC bindings)
 target_link_libraries(bruh_senses PUBLIC sim::sim)
 target_compile_options(bruh_senses PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
@@ -55,8 +55,8 @@ target_link_libraries(_bruh PRIVATE sim::sim bruh_senses)
 target_compile_options(_bruh PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-ffp-contract=off>)
 set_target_properties(_bruh PROPERTIES CXX_EXTENSIONS OFF)
 if(SIM_ENABLE_CUDA)
-  target_sources(_bruh PRIVATE bindings/observe.cu bindings/feedback.cu)
-  set_source_files_properties(bindings/observe.cu bindings/feedback.cu bindings/random.cpp
+  target_sources(_bruh PRIVATE bindings/observe.cu bindings/camera.cu bindings/feedback.cu)
+  set_source_files_properties(bindings/observe.cu bindings/camera.cu bindings/feedback.cu bindings/random.cpp
     PROPERTIES LANGUAGE CUDA COMPILE_OPTIONS --fmad=false)
   target_compile_options(_bruh PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>)
   target_compile_definitions(_bruh PRIVATE SIM_CUDA)

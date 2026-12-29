@@ -183,6 +183,8 @@ def _embed_dense(name, old_arr, out, old: GrowingBrain, new: GrowingBrain):
     )
     if name == "input_w":
         rows = ((slice(None), slice(None)),)
+        if old.config.camera:
+            columns += ((slice(old.n_in + old.m, None), slice(new.n_in + new.m, None)),)
     elif projected:
         columns = ((slice(None), slice(None)),)
     for src_r, dst_r in rows:
@@ -264,6 +266,8 @@ def _upgrade_brains(genome, old_cfg, new_cfg):
         raise ValueError(f"cannot change the inputs or outputs of a {old_cfg.architecture} genome")
     if old_cfg.projection_width != new_cfg.projection_width:
         raise ValueError("cannot change projection_width during an upgrade")
+    if old_cfg.camera and not new_cfg.camera:
+        raise ValueError("cannot remove camera columns during an upgrade")
     if new_cfg.residual_layers < old_cfg.residual_layers:
         raise ValueError("residual_layers shrinks")
     check_layers(genome, old_cfg)
@@ -294,6 +298,8 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
     """
     old_brain, new_brain = _upgrade_brains(genome, old_cfg, new_cfg)
     template = new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg, device=key.device))
+    if new_cfg.camera and not old_cfg.camera:
+        genome = {**genome, "camera_filters": template["camera_filters"]}
     if "syn" in genome:
         mask = torch.as_tensor(genome["node_mask"], device=key.device)
         template["conn_mask"] = mask.new_zeros(template["conn_mask"].shape)

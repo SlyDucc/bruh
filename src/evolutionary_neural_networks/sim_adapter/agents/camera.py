@@ -1,0 +1,36 @@
+"""Read the forward RGB-D camera through one bank of shared filters per agent."""
+
+from functools import cache
+
+import numpy as np
+import torch
+
+from .._buffers import Buffers
+from ..fields import FluidCells
+
+SIDE = 129
+SECTORS = 3
+FILTERS = 8
+
+
+@cache
+def _directions(device):
+    """Sample pixel centers from −90° to 90° on both axes, in sector, row, column order."""
+    angles = ((np.arange(SIDE) + 0.5) / SIDE - 0.5) * np.pi
+    yaw, pitch = np.meshgrid(angles, -angles)
+    rays = np.stack((np.cos(yaw) * np.cos(pitch), np.sin(pitch), np.sin(yaw) * np.cos(pitch)), axis=-1)
+    sectors = rays.reshape(SIDE, SECTORS, SIDE // SECTORS, 3).swapaxes(0, 1)
+    return torch.tensor(sectors.copy(), dtype=torch.float32, device=device)
+
+
+def camera_features(cells, bodies, chem, body, filters: torch.Tensor) -> torch.Tensor:
+    """Return strength, weighted yaw, pitch and inverse depth for each sector and filter."""
+    buf = Buffers(cells.material.shape, chem, isinstance(cells, FluidCells), bodies.pos.shape[-2], body)
+    buf.cells(cells)
+    buf.bodies(bodies)
+    buf.clocks()
+    buf.add("camera rays", _directions(buf.device), (SECTORS, SIDE, SIDE // SECTORS, 3), torch.float32)
+    buf.add("camera filters", filters, (*buf.rows, FILTERS, 5), torch.float32)
+    result = buf.output("camera features", (*buf.rows, SECTORS * FILTERS * 4), torch.float32)
+    buf.call("camera")
+    return result

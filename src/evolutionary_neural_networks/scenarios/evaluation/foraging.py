@@ -67,13 +67,12 @@ EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
 # Holdout worlds start at the worlds of the 2026-12-16 shared holdout report. Train and eval seeds stay below them.
 HOLDOUT_SEED_BASE = 31_000
-# Target this many worlds per seed batch and cap each rollout at this size, even for a single oversized seed.
 MAX_WORLDS = 64
 
 
-def _seed_slices(seeds: int, worlds_per_seed: int):
+def _seed_slices(seeds: int, worlds_per_seed: int, capacity: int):
     """Keep each seed's group count intact because it determines the random key split."""
-    batch = max(1, MAX_WORLDS // worlds_per_seed)
+    batch = max(1, capacity // worlds_per_seed)
     for start in range(0, seeds, batch):
         yield slice(start, start + batch)
 
@@ -165,15 +164,23 @@ class ForagingEvaluator:
         keys = torch.stack([key for _, key in seed_keys])
         return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, keys, groups)
 
+    def _batch_capacity(self, brain):
+        """Keep the feature count near that of the 128-wide, four-agent rollout (issue 278)."""
+        width = getattr(getattr(brain, "config", None), "projection_width", 0)
+        features = self._cfg.max_agents * width
+        baseline = 4 * 128
+        return max(1, MAX_WORLDS * baseline // max(baseline, features))
+
     def _food_alive(self, brain, states, genomes):
-        """Roll out flat worlds in batches of at most `MAX_WORLDS`; return per-world (food, alive) sums."""
+        """Split even a single oversized seed after its positions and keys are fixed."""
 
         def rollout(states, genomes):
             return self._rollout.food_alive(brain, states, genomes)
 
-        if tree_leaves(states)[0].shape[0] <= MAX_WORLDS:
+        capacity = self._batch_capacity(brain)
+        if tree_leaves(states)[0].shape[0] <= capacity:
             return rollout(states, genomes)
-        return run_chunked(rollout, (states, genomes), MAX_WORLDS)
+        return run_chunked(rollout, (states, genomes), capacity)
 
     def episode(
         self, brain, grouped_genomes, seed_keys: list[tuple[int, torch.Tensor]], slot_orders=None, *, next_seeds=()
@@ -186,7 +193,7 @@ class ForagingEvaluator:
         groups = int(tree_leaves(grouped_genomes)[0].shape[0])
         seeds = len(seed_keys)
         foods, alives = [], []
-        for part in _seed_slices(seeds, groups):
+        for part in _seed_slices(seeds, groups, self._batch_capacity(brain)):
             orders = None if slot_orders is None else slot_orders[part]
             upcoming = ()
             if _prefetch_enabled():
@@ -212,7 +219,7 @@ class ForagingEvaluator:
         """Return mean per-agent food for each genome set, evaluated one seed batch at a time."""
         groups = int(tree_leaves(grouped_a)[0].shape[0])
         plastic, knockout = [], []
-        for part in _seed_slices(len(seed_keys), 2 * groups):
+        for part in _seed_slices(len(seed_keys), 2 * groups, self._batch_capacity(brain)):
             a, _a_alive, b = self._paired_food_alive(brain, grouped_a, grouped_b, groups, seed_keys[part])
             plastic.append(a)
             knockout.append(b)
@@ -222,7 +229,7 @@ class ForagingEvaluator:
         """Return `(mean_food_a, mean_food_b, alive_a)` evaluated one seed batch at a time."""
         groups = int(tree_leaves(grouped_a)[0].shape[0])
         plastic, knockout, alives = [], [], []
-        for part in _seed_slices(len(seed_keys), 2 * groups):
+        for part in _seed_slices(len(seed_keys), 2 * groups, self._batch_capacity(brain)):
             a, a_alive, b = self._paired_food_alive(brain, grouped_a, grouped_b, groups, seed_keys[part])
             plastic.append(a)
             knockout.append(b)

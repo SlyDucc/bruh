@@ -79,6 +79,26 @@ def test_whole_seed_batches_and_oversized_seeds_reuse_rollout(evaluator, monkeyp
     np.testing.assert_array_equal(alive, [[[5, 7], [9, 11]], [[5, 7], [9, 11]]])
 
 
+def test_wide_brain_splits_worlds_without_changing_seed_or_agent_order(evaluator, monkeypatch):
+    runner, launches, _ = evaluator
+    monkeypatch.setattr(foraging, "MAX_WORLDS", 4)
+    genomes = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+    # Two agents at width 512 use the same number of features as four agents at width 256.
+    brain = SimpleNamespace(config=matter_brain_config(projection_width=512))
+    food, alive = runner.episode(brain, genomes, SEED_PAIRS)
+    assert launches == [2, 2]
+    launches.clear()
+    baseline = runner.episode(SimpleNamespace(config=matter_brain_config()), genomes, SEED_PAIRS)
+    assert launches == [4]
+    np.testing.assert_array_equal(food, baseline[0])
+    np.testing.assert_array_equal(alive, baseline[1])
+    launches.clear()
+    a, b = runner.episode_pair_mean(brain, genomes, 2 * genomes, SEED_PAIRS)
+    assert launches == [2, 2, 2, 2]
+    assert a == pytest.approx(food.mean())
+    assert b == pytest.approx(food.mean() + genomes.numpy().mean())
+
+
 def test_paired_evaluation_matches_single_and_reuses_rollout(evaluator):
     runner, launches, brains = evaluator
     brain = object()

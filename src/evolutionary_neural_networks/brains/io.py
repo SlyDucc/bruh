@@ -12,6 +12,9 @@ import torch
 from evolutionary_neural_networks.tensors import TensorRecord, tensor_record, tree_map
 
 ARCHITECTURES = ("growing", "gru", "gru_memory", "lstm", "transformer")
+CAMERA_FILTERS = 8
+CAMERA_SECTORS = 3
+CAMERA_INPUTS = CAMERA_SECTORS * CAMERA_FILTERS * 4
 N_ACTIONS = 13  # 7 senses/aims/signal + 6 interact choices (none, eat, pick up, place, dig, push)
 
 
@@ -24,6 +27,7 @@ class BrainObs(TensorRecord):
     aim_features: torch.Tensor  # (C_cell,) forward cell before the agent turns, moves or changes aim
     reward_delta: torch.Tensor  # () net energy and health change from the last step, supplied by the world
     born: torch.Tensor  # () True on the birth step
+    camera: torch.Tensor | None = None  # RGB-D filter peaks, one set per viewing sector
 
     @classmethod
     def zeros(cls, config: BrainConfig, *, device=None) -> BrainObs:
@@ -34,6 +38,7 @@ class BrainObs(TensorRecord):
             aim_features=torch.zeros((config.spatial_channels,), dtype=torch.float32, device=device),
             reward_delta=torch.zeros((), dtype=torch.float32, device=device),
             born=torch.zeros((), dtype=torch.bool, device=device),
+            camera=torch.zeros(CAMERA_INPUTS, dtype=torch.float32, device=device) if config.camera else None,
         )
 
 
@@ -93,6 +98,7 @@ class BrainConfig:
     mut_del_retina: float = 0.04
     residual_layers: int = 0
     projection_width: int = 0
+    camera: bool = False
 
     def __post_init__(self):
         if self.brain_io != "matter":
@@ -113,6 +119,8 @@ class BrainConfig:
             raise ValueError("GROW_INHERIT_DECAY excludes GROW_SYNAPSE_LEVELS and GROW_LIFETIME_RIGL")
         self._validate_salience()
         self._validate_architecture()
+        if self.camera and not self.projection_width:
+            raise ValueError("GROW_CAMERA needs an input projection")
 
     def _validate_salience(self):
         if not (self.salience_far_heads or self.salience_near_heads):
@@ -169,6 +177,9 @@ class BrainConfig:
         if unknown:
             warnings.warn(f"ignoring unknown brain settings: {', '.join(unknown)}", stacklevel=2)
         values = defaults.to_dict() if defaults is not None else {}
+        if "GROW_PROJECTION_WIDTH" in saved:
+            # Checkpoints from before the camera use every column for local inputs and recurrent state.
+            values["GROW_CAMERA"] = False
         values.update(saved)
         return cls(**{name: values[key] for key, name in _FIELDS.items() if key in values})
 
@@ -180,6 +191,7 @@ class BrainConfig:
 _GROWING_ONLY = (
     "residual_layers",
     "projection_width",
+    "camera",
     "inherit_decay",
     "input_rules",
     "retina_evolve",
@@ -247,9 +259,11 @@ def matter_brain_config(
     )
     if "GROW_RESIDUAL_LAYERS" in overrides:
         overrides = _legacy_depth(overrides)
+        overrides.setdefault("GROW_CAMERA", False)
     aliases = {**_FIELDS, "hidden_layers": "residual_layers"}
     values.update({aliases.get(key, key): value for key, value in overrides.items()})
     if values.get("architecture", BrainConfig.architecture) == "growing":
         values.setdefault("residual_layers", 1)
-        values.setdefault("projection_width", 128)
+        values.setdefault("projection_width", 256)
+        values.setdefault("camera", bool(values["projection_width"]))
     return BrainConfig(**values)

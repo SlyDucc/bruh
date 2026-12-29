@@ -151,7 +151,7 @@ def test_an_older_archive_keeps_the_values_of_newer_options(tmp_path):
 
 
 def test_resume_projection_only_population_with_an_explicit_old_count(tmp_path):
-    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1, residual_layers=0)
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1, residual_layers=0, camera=False)
     _run(tmp_path / "start", args)
     original = tmp_path / "start" / "population.npz"
     with np.load(original, allow_pickle=False) as data:
@@ -159,7 +159,9 @@ def test_resume_projection_only_population_with_an_explicit_old_count(tmp_path):
     meta = json.loads(str(arrays["meta_json"]))
     layout = meta["brain_config"]
     layout["GROW_RESIDUAL_LAYERS"] = layout.pop("GROW_HIDDEN_LAYERS") + 1
+    layout.pop("GROW_CAMERA")
     old = meta["metadata"]["arguments"]
+    old.pop("camera")
     old.pop("direct_readout")
     old["residual_layers"] = 1
     arrays["meta_json"] = json.dumps(meta)
@@ -179,7 +181,7 @@ def test_residual_layers_set_the_starting_depth_and_only_grow(tmp_path, depth):
     batch, config, _ = _run(tmp_path / "fresh", args)
     assert config.residual_layers == depth
     assert batch["layer_gate"].shape == (4, depth)
-    assert batch["layer_w"].shape == (4, depth, 128, 128)
+    assert batch["layer_w"].shape == (4, depth, 256, 256)
     path = tmp_path / "fresh" / "population.npz"
     deeper, config, _ = _run(tmp_path / "deeper", replace(args, init_population=path, residual_layers=depth + 1))
     assert config.residual_layers == depth + 1
@@ -196,6 +198,23 @@ def test_residual_layers_set_the_starting_depth_and_only_grow(tmp_path, depth):
         stage_start(replace(single, residual_layers=depth), matter_brain_config())
     with pytest.raises(ValueError, match="residual_layers"):
         _run(tmp_path / "wrong", replace(args, gens=2, resume_population=path, residual_layers=depth + 1))
+
+
+def test_camera_transfer_starts_with_neutral_weights_and_resume_keeps_the_layout(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1, camera=False)
+    local, cfg, _ = _run(tmp_path / "start", args)
+    start = tmp_path / "start" / "population.npz"
+    camera = replace(args, camera=True, init_population=start)
+    expanded, new, _ = _run(tmp_path / "expanded", camera)
+    assert new == replace(cfg, camera=True)
+    assert expanded["camera_filters"].shape == (4, 8, 5)
+    assert not torch.equal(expanded["camera_filters"][0], expanded["camera_filters"][1])
+    assert torch.equal(expanded["input_w"][:, :, :201], local["input_w"])
+    assert not expanded["input_w"][:, :, 201:].any()
+    with pytest.raises(ValueError, match="Changed camera"):
+        _run(tmp_path / "resume", replace(args, camera=True, gens=2, resume_population=start))
+    with pytest.raises(ValueError, match="cannot remove"):
+        _run(tmp_path / "shrink", replace(args, init_population=tmp_path / "expanded" / "population.npz"))
 
 
 def test_inherit_decay_follows_the_population(tmp_path):

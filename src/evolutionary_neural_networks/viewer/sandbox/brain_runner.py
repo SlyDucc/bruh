@@ -8,6 +8,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.world.brain_io import brain_step, observations
 from evolutionary_neural_networks.sim_adapter.agents.actions import n_actions_for
+from evolutionary_neural_networks.sim_adapter.agents.camera import camera_features
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxState, SlotBrain
 
@@ -43,12 +44,27 @@ class SandboxBrainRunner:
         self._vmap_bad: set = set()
         self._scripts: dict = {}
 
+    def _camera(self, living):
+        state = self._state
+        filters = None
+        for index, slot in living.items():
+            if isinstance(slot.params, dict) and "camera_filters" in slot.params:
+                bank = slot.params["camera_filters"]
+                if filters is None:
+                    filters = bank.new_zeros((state.capacity, *bank.shape))
+                filters[index] = bank
+        if filters is None:
+            return None
+        return camera_features(state.cells, state.bodies, state.chem, state.body_cfg, filters)
+
     def logits(self, alive, spatial, scalar, aim):
         """Run each kind of brain on its living rows, leaving dead slots with zero logits."""
-        obs = observations((spatial, scalar, aim), self._state.last_reward)
+        living = self._state.living_brains(alive)
+        obs = observations((spatial, scalar, aim), self._state.last_reward, self._camera(living))
         groups: dict[tuple, dict[int, SlotBrain]] = {}
-        for index, slot in self._state.living_brains(alive).items():
-            groups.setdefault((slot.kind, type(slot.brain)), {})[index] = slot
+        for index, slot in living.items():
+            layout = getattr(slot.brain, "config", None) if slot.kind == "genome" else None
+            groups.setdefault((slot.kind, type(slot.brain), layout), {})[index] = slot
         logits = spatial.new_zeros((self._state.capacity, n_actions_for(self._state.body_cfg)))
         for key, group in groups.items():
             apply = brain_step(next(iter(group.values())).brain, self._state.body_cfg)
@@ -71,7 +87,7 @@ class SandboxBrainRunner:
         args = slot.params, slot.carry, row
         if not row.spatial.is_cuda or slot.kind == "genome":
             return apply(*args)
-        key = slot.kind, self._state.body_cfg
+        key = slot.kind, self._state.body_cfg, row.camera is not None
         with torch.cuda.device(row.spatial.device):
             if key not in self._scripts:
                 self._scripts[key] = _capture_script(apply, args)

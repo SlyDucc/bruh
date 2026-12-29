@@ -42,7 +42,7 @@ def perturb(key, genome: dict, std: float, frozen: tuple[str, ...], limit) -> di
     """Draw noise in archive order, with new genes last to preserve the original genes' random streams."""
     if _disabled(std):
         return genome
-    order = {"layer_gate": 1, "layer_w": 2, "input_w": 3, "input_bias": 4}
+    order = {"layer_gate": 1, "layer_w": 2, "input_w": 3, "input_bias": 4, "camera_filters": 5}
     names = sorted(genome.keys() - frozen - {"layer_count"}, key=lambda name: (order.get(name, 0), name))
     keys = randomness.split(key, len(names))
     noise = {name: std * randomness.normal(k, genome[name].shape) for name, k in zip(names, keys, strict=True)}

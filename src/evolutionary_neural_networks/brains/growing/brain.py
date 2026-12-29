@@ -28,6 +28,7 @@ from evolutionary_neural_networks.brains.growing.attention import (
 from evolutionary_neural_networks.brains.growing.config import (
     UNIT_START,
     add_input_rules,
+    initial_camera_filters,
     input_groups,
 )
 from evolutionary_neural_networks.brains.growing.step import (
@@ -50,7 +51,7 @@ from evolutionary_neural_networks.brains.growing.synapses import (
     _update_synapses,
 )
 from evolutionary_neural_networks.brains.growing.synapses_list import synapse_list as _synapse_list
-from evolutionary_neural_networks.brains.io import BrainConfig, brain_result
+from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, BrainConfig, brain_result
 from evolutionary_neural_networks.brains.plasticity import (
     INIT_WEIGHT_STD,
     OJA_START,
@@ -104,6 +105,7 @@ class GrowingBrain:
         self.h_max = config.hidden_max
         self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
+        self.projection_inputs = self.n_in + self.m + (CAMERA_INPUTS if config.camera else 0)
         self.n_nodes = config.projection_width or (self.n_in + self.m)
         self.input_group = input_groups(config) if config.input_rules else None
         self.init_conns = config.init_conns
@@ -231,9 +233,11 @@ class GrowingBrain:
             key = randomness.fold_in(rng, 304)
             params["layer_w"] = randomness.normal(key, shape) / math.sqrt(width) if depth else w0.new_empty(shape)
             k_input = randomness.fold_in(rng, 303)
-            fan_in = self.n_in + self.m
+            fan_in = self.projection_inputs
             params["input_w"] = randomness.normal(k_input, (width, fan_in)) / math.sqrt(fan_in)
             params["input_bias"] = w0.new_zeros(width)
+            if self.config.camera:
+                params["camera_filters"] = initial_camera_filters(rng)
         else:
             params["layer_gate"] = w0.new_zeros(depth)
             params["layer_w"] = torch.diag_embed(w0.new_ones((depth, self.m)))
@@ -334,7 +338,7 @@ class GrowingBrain:
         node_mask_b, node_mask = _node_masks(self, genome, carry, started)
         state_prev = carry["state"] * node_mask
         retina = _update_retina(self, genome, carry, obs, started, m)
-        pre, groups = _sensory_inputs(self, genome, retina["x"], state_prev)
+        pre, groups = _sensory_inputs(self, genome, retina["x"], state_prev, obs.camera)
         signals = {"m": m, "started": started, "nodes": node_mask_b, "mask": node_mask, "state": state_prev, "pre": pre}
         if groups is not None:
             signals["groups"] = groups

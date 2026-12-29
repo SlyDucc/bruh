@@ -51,7 +51,7 @@ class _Echo:
 
 
 def test_batched_brain_only_receives_its_senses_and_feedback():
-    assert [f.name for f in fields(BrainObs)] == ["spatial", "scalar", "aim_features", "reward_delta", "born"]
+    assert [f.name for f in fields(BrainObs)] == ["spatial", "scalar", "aim_features", "reward_delta", "born", "camera"]
     assert [f.name for f in fields(BrainAction)] == ["logits"]
     senses = tuple(
         torch.arange(6 * n, dtype=torch.float32).reshape(2, 3, *shape)

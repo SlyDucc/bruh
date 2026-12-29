@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T03:22:00Z"
+  at: "2026-12-29T04:48:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -233,12 +233,13 @@ See [Learning within one life](../explanation/agent-loop-and-learning.md#learnin
 Every stage checks memory use for the `growing` brain. Older commands with `--auto-grow` still work.
 A new brain starts with 64 memory slots and
 [one hidden layer](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth)
-of 128 neurons. The input projection and the readout are separate from the hidden layer count.
+of 256 neurons. The input projection and the readout are separate from the hidden layer count.
 The comparison brains skip growth and layer costs.
 
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
 | `--hidden-layers N` | Saved capacity or `1` | Number of square hidden matrices in Stages 1 and 2 |
+| `--camera`, `--no-camera` | Saved setting or on | Add 96 forward camera inputs to a growing brain with a projection |
 | `--direct-readout` | Off | Start a new brain without a projection or hidden layers in Stages 1 and 2 |
 | `--growth-patience` | `10` | Consecutive generations near memory capacity before expansion |
 | `--layer-window` | `64` | Generations per block of training fitness. Use at least `2` |
@@ -246,9 +247,16 @@ The comparison brains skip growth and layer costs.
 | `--mut-del-layers` | `0.01` | Chance of losing one layer if depth exceeds one and the child skips the trial |
 | `--layer-cost` | Depends on the score | Training fitness per layer beyond the first |
 
-Use `--hidden-layers 0` for the projection alone or `--hidden-layers 2` for two 128 × 128 matrices after it.
+Use `--hidden-layers 0` for the projection alone or `--hidden-layers 2` for two 256 × 256 matrices after it.
 The alias `--residual-layers` uses the same count. The viewer offers **Hidden layers** for fresh runs in these stages.
 A fresh brain uses each hidden matrix from its first step.
+
+The new 256 × 297 projection includes the [camera](../explanation/agent-loop-and-learning.md#forward-camera).
+Use `--no-camera` for 201 inputs or to match the senses of comparison brains.
+Older checkpoints keep their width and input layout.
+Use `--camera` with `--init-genome` or `--init-population` to add the camera to an older projected brain.
+The extra columns start at zero so the old policy can change through mutation.
+A resumed run keeps its camera setting.
 
 When at least 80% of genomes use at least 90% of their memory slots, the growth counter advances.
 Otherwise it resets. Once the counter reaches `--growth-patience`, the next generation gets 50% more slots.

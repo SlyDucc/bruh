@@ -212,6 +212,11 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
         help="learn differently from far sight, near sight, the front cell, the body, and neurons "
         "(default: as in the starting file, else off)",
     )
+    parser.add_argument(
+        "--camera",
+        action=argparse.BooleanOptionalAction,
+        help="append 96 forward RGB-D features to the input projection (default: saved setting or on)",
+    )
     layout = parser.add_mutually_exclusive_group()
     layout.add_argument(
         "--hidden-layers",
@@ -237,6 +242,8 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
 
 def check_brain_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Stop with a usage error when the mutation effect limit or the layer count is out of range."""
+    if args.camera and (args.direct_readout or args.architecture not in (None, "growing")):
+        parser.error("--camera requires a growing brain with an input projection")
     if args.residual_layers is not None and args.residual_layers < 0:
         parser.error("--hidden-layers must be 0 or more")
     if (args.residual_layers or args.direct_readout) and args.architecture not in (None, "growing"):

@@ -8,7 +8,8 @@ from dataclasses import replace
 
 import torch
 
-from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
+from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.brains.io import CAMERA_FILTERS, CAMERA_INPUTS, N_ACTIONS, BrainConfig
 
 NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
 GROW_SAMPLE_FLOOR = 0.05  # added to |activity| when drawing candidates, so quiet nodes can still be picked
@@ -57,6 +58,8 @@ def input_groups(config, *, device=None) -> torch.Tensor:
         near = min(_NEAR_CELLS, config.spatial_cells)
         sizes = [(_NEAR, near * width), (_FAR, (config.spatial_cells - near) * width)]
     sizes += [(_BODY, config.scalar_inputs), (_NEURON, config.hidden_max + config.n_outputs)]
+    if config.camera:
+        sizes.append((_FAR, CAMERA_INPUTS))
     return torch.cat([torch.full((size,), group, dtype=torch.int32, device=device) for group, size in sizes])
 
 
@@ -66,6 +69,18 @@ def add_input_rules(genomes: dict) -> dict:
         return genomes
     *batch, m = genomes["node_mask"].shape
     return {**genomes, "rule_offset": genomes["node_mask"].new_zeros((*batch, INPUT_GROUPS, 5, m), dtype=torch.float32)}
+
+
+def initial_camera_filters(key, batch=()):
+    """Start with different color and depth preferences and zero bias."""
+    weights = randomness.normal(randomness.fold_in(key, 305), (*batch, CAMERA_FILTERS, 4)) * 0.5
+    return torch.nn.functional.pad(weights, (0, 1))
+
+
+def feedback_start(genome: dict) -> int:
+    """Locate the recurrent block between local senses and optional camera columns."""
+    camera = CAMERA_INPUTS if "camera_filters" in genome else 0
+    return genome["input_w"].shape[-1] - genome["node_mask"].shape[-1] - camera
 
 
 def layer_capacity(genomes: dict) -> int:
@@ -263,6 +278,7 @@ def config_for_genome(config: BrainConfig, params: dict) -> BrainConfig:
         hidden_max=params["node_mask"].shape[-1] - config.n_outputs,
         residual_layers=layer_capacity(params),
         projection_width=params["input_w"].shape[-2] if "input_w" in params else 0,
+        camera="camera_filters" in params,
     )
 
 

@@ -126,15 +126,15 @@ def test_first_extra_layer_preserves_the_single_projection(tmp_path):
     path = save_genome(tmp_path / "first.npz", genome, config)
     loaded, saved, _ = load_genome(path)
     assert saved == config
-    assert loaded["layer_w"].shape == (0, 128, 128)
+    assert loaded["layer_w"].shape == (0, 256, 256)
     grown = upgrade_genome_io(loaded, config, replace(config, residual_layers=1), KEY)
     assert grown["layer_count"] == 1
-    assert torch.equal(grown["layer_w"][0], torch.eye(128))
+    assert torch.equal(grown["layer_w"][0], torch.eye(256))
     assert grown["layer_gate"].tolist() == [0.0]
     for name in genome.keys() - {"layer_w", "layer_gate", "layer_count"}:
         assert torch.equal(grown[name], genome[name])
     with pytest.raises(ValueError, match="projection_width"):
-        upgrade_genome_io(loaded, config, replace(config, projection_width=0), KEY)
+        upgrade_genome_io(loaded, config, replace(config, projection_width=0, camera=False), KEY)
 
 
 def _population(brain):
@@ -175,7 +175,9 @@ def test_mixed_depth_population_replays_and_widens_past_projection_width(tmp_pat
     assert grown["layer_gate"][:, 1].tolist() == [0.0, 1.0]
     assert not grown["layer_gate"][:, 2].any()
     nodes = torch.tensor([0, 1, 18, 19])
-    cols = torch.cat((torch.arange(before.n_in), after.n_in + nodes))
+    camera = after.n_in + after.m + torch.arange(96)
+    cols = torch.cat((torch.arange(before.n_in), after.n_in + nodes, camera))
+    assert torch.equal(grown["camera_filters"], batch["camera_filters"])
     assert torch.equal(grown["input_w"][:, :, cols], batch["input_w"])
     assert grown["input_w"].count_nonzero() == batch["input_w"].count_nonzero()
     if packing != "float":
