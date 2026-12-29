@@ -94,7 +94,7 @@ def test_effect_limit_shrinks_gate_noise_after_growth(depth):
     limit = effect_scale(config, _probe(config), 0.001)
     grown = replace(config, hidden_max=6, residual_layers=depth + 2)
     genome = upgrade_genome_io(_genome(config), config, grown, KEY)
-    assert 0 < limit(genome, {"layer_gate": torch.ones(2)}) < 1
+    assert 0 < limit(genome, {"layer_gate": torch.ones_like(genome["layer_gate"])}) < 1
 
 
 def test_effect_limit_needs_a_probe():

@@ -58,7 +58,7 @@ def _run(path, args):
 
 
 def test_growth_resume_and_checkpoint_layout_from_a_zero_layer_genome(tmp_path):
-    config = matter_brain_config(hidden_max=4, residual_layers=0)
+    config = matter_brain_config(hidden_max=4, residual_layers=0, projection_width=0)
     genome = GrowingBrain(config).init(rng.key(0), None, None)
     args = RunOptions(
         pop=4,
@@ -103,7 +103,7 @@ def test_restart_after_growth_reproduces_inherited_and_mutated_layers(tmp_path, 
     resume = replace(args, resume_population=tmp_path / "first" / "population.npz")
     (continued, after, _), _ = _run(tmp_path / "continued", resume)
     assert cfg == before == after and cfg.residual_layers == (asked or 1)
-    assert saved["layer_gate"][-1].count_nonzero() == cfg.residual_layers - 1
+    assert saved["layer_gate"][-1].count_nonzero() == cfg.residual_layers
     for name in ("input_w", "layer_gate", "layer_w"):
         assert torch.equal(continued[name][0], saved[name][-1])
         if saved[name].numel():

@@ -69,8 +69,8 @@ def add_input_rules(genomes: dict) -> dict:
 
 
 def layer_capacity(genomes: dict) -> int:
-    """Recover total layer storage, including the input projection when present."""
-    return genomes["layer_gate"].shape[-1] + int("input_w" in genomes) if "layer_gate" in genomes else 0
+    """Count reserved square matrices, independently of the input projection."""
+    return genomes["layer_gate"].shape[-1] if "layer_gate" in genomes else 0
 
 
 def active_layers(genome: dict) -> torch.Tensor:
@@ -78,7 +78,7 @@ def active_layers(genome: dict) -> torch.Tensor:
     gates = genome["layer_gate"]
     if "layer_count" not in genome:
         return torch.ones_like(gates, dtype=torch.bool)
-    index = torch.arange(gates.shape[-1], device=gates.device) + int("input_w" in genome)
+    index = torch.arange(gates.shape[-1], device=gates.device)
     return index < genome["layer_count"][..., None]
 
 
@@ -102,7 +102,7 @@ def add_residual_layers(genomes: dict, depth: int, *, reserve: bool = False) -> 
     capacity = layer_capacity(genomes)
     new = depth - capacity
     if new < 0:
-        raise ValueError(f"the genome has {capacity} residual layers, and --residual-layers cannot remove any")
+        raise ValueError(f"the genome has {capacity} hidden layers, and --hidden-layers cannot remove any")
     if not depth or (not new and "layer_count" in genomes):
         return genomes
     node = genomes["node_mask"]
@@ -113,7 +113,7 @@ def add_residual_layers(genomes: dict, depth: int, *, reserve: bool = False) -> 
     out = {**genomes, "layer_count": count}
     if not new:
         return out
-    if capacity:
+    if "layer_gate" in genomes:
         gate, weights = genomes["layer_gate"], genomes["layer_w"]
         width = weights.shape[-1]
     else:

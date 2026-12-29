@@ -168,7 +168,7 @@ class ReferenceBrain:
         weights = self.g["input_w"]
         features = np.tanh(weights @ inputs + self.g["input_bias"])
         groups = self.raw_groups[np.argmax(abs(weights * inputs), axis=1)]
-        for layer in range(self.depth - 1):
+        for layer in range(self.depth):
             gate = self.g["layer_gate"][layer]
             matrix = self.g["layer_w"][layer]
             update = np.tanh(matrix @ features)

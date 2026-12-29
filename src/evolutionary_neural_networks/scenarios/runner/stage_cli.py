@@ -212,11 +212,20 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
         help="learn differently from far sight, near sight, the front cell, the body, and neurons "
         "(default: as in the starting file, else off)",
     )
-    parser.add_argument(
+    layout = parser.add_mutually_exclusive_group()
+    layout.add_argument(
+        "--hidden-layers",
         "--residual-layers",
+        dest="residual_layers",
+        metavar="N",
         type=int,
-        help="initial hidden layer count including the input projection. "
-        "Defaults to the starting file or one 128-neuron layer for a new growing brain. Use 0 for a direct readout.",
+        help="start with N hidden matrices after the input projection (default: saved depth or 1). "
+        "Use 0 to keep only the projection before the plastic readout.",
+    )
+    layout.add_argument(
+        "--direct-readout",
+        action="store_true",
+        help="start a new growing brain without a projection or hidden layers",
     )
     parser.add_argument(
         "--mutation-effect",
@@ -229,9 +238,9 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
 def check_brain_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Stop with a usage error when the mutation effect limit or the layer count is out of range."""
     if args.residual_layers is not None and args.residual_layers < 0:
-        parser.error("--residual-layers must be 0 or more")
-    if args.residual_layers and args.architecture not in (None, "growing"):
-        parser.error("--residual-layers above 0 requires --architecture growing")
+        parser.error("--hidden-layers must be 0 or more")
+    if (args.residual_layers or args.direct_readout) and args.architecture not in (None, "growing"):
+        parser.error("hidden layers and direct readout require --architecture growing")
     if not math.isfinite(args.mutation_effect) or args.mutation_effect < 0.0:
         parser.error("--mutation-effect must be finite and 0 or more")
 

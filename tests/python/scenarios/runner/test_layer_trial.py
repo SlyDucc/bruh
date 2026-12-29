@@ -49,7 +49,7 @@ def _run(path, args=ARGS, *, gain=(0.5, 0.5), means=(1, 1, 3, 3, 3, 3, 3, 3, 3),
     evaluated = []
 
     def train(ctx, gen, genomes):
-        assert genomes["layer_gate"].shape[-1] + 1 == ctx.brain_cfg.residual_layers
+        assert genomes["layer_gate"].shape[-1] == ctx.brain_cfg.residual_layers
         if ctx.args.seed == args.seed:
             assert ctx.paired_race is not None
             raw = np.full(args.pop, float(means[gen]))
@@ -102,7 +102,9 @@ def test_trial_matches_siblings_and_requires_two_net_wins(tmp_path, selection, g
         assert deep["layer_count"].sum() == 5 and shallow["layer_count"].sum() == 4
         for name in deep.keys() - {"layer_count", "layer_gate", "layer_w"}:
             assert torch.equal(shallow[name], deep[name])
-        assert deep["layer_gate"].count_nonzero() == 1 and not shallow["layer_gate"].any()
+        for name in ("layer_gate", "layer_w"):
+            assert torch.equal(deep[name][:, 0], shallow[name][:, 0])
+        assert deep["layer_gate"][:, 1].count_nonzero() == 1 and not shallow["layer_gate"][:, 1].any()
     final = rows[-1]
     assert final["layer_trial"] == ("accepted" if accepted else "rejected")
     assert final["layer_trial_gains"] == pytest.approx(np.array(gain) - ARGS.layer_cost)

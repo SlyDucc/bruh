@@ -21,8 +21,8 @@ def _config(**kwargs):
     return matter_brain_config(spatial_cells=2, scalar_inputs=3, hidden_max=2, n_outputs=2, init_conns=4, **kwargs)
 
 
-def _archive(path, genome, saved):
-    meta = {"brain_config": saved, "leaf_keys": sorted(genome)}
+def _archive(path, genome, saved, **metadata):
+    meta = {"brain_config": saved, "leaf_keys": sorted(genome), "metadata": metadata}
     np.savez(path, meta_json=json.dumps(meta), **{f"leaf__{k}": v.numpy() for k, v in genome.items()})
 
 
@@ -39,10 +39,35 @@ def test_pre_projection_archive_infers_full_depth_only_for_old_layouts(tmp_path,
         load_archive(path)
 
     del settings["GROW_PROJECTION_WIDTH"]
+    settings["GROW_RESIDUAL_LAYERS"] = settings.pop("GROW_HIDDEN_LAYERS")
     _archive(path, missing, settings)
     loaded, config, _ = load_archive(path, defaults=matter_brain_config())
     assert config == old
     torch.testing.assert_close(loaded, original, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("depth", [0, 2])
+@pytest.mark.parametrize("population", [False, True])
+def test_projection_inclusive_archive_converts_depth_once_and_preserves_weights(tmp_path, depth, population):
+    config = _config(projection_width=8, residual_layers=depth)
+    genome = GrowingBrain(config).init(KEY, None, None)
+    if population:
+        genome = tree_stack([genome, genome])
+        genome["layer_count"][0] = 0
+    saved = config.to_dict()
+    saved["GROW_RESIDUAL_LAYERS"] = saved.pop("GROW_HIDDEN_LAYERS") + 1
+    legacy = dict(genome, layer_count=genome["layer_count"] + 1)
+    path = tmp_path / "legacy.npz"
+    _archive(path, legacy, saved, arguments={"residual_layers": depth + 1})
+    loaded, restored, metadata = load_archive(path, defaults=matter_brain_config())
+    assert restored == config == matter_brain_config(**saved)
+    assert metadata["arguments"]["residual_layers"] == depth
+    torch.testing.assert_close(loaded, genome, rtol=0, atol=0)
+
+    save_genome(path, loaded, restored, metadata)
+    reloaded, again, arguments = load_archive(path)
+    assert again == config and arguments == metadata
+    torch.testing.assert_close(reloaded, genome, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("population", [False, True])
@@ -70,11 +95,11 @@ def test_old_projection_infers_zero_bias_and_replays_a_learned_offset(tmp_path, 
         ("conn_mask", torch.ones(4, 11)),
         ("w0", torch.ones(4, 8, dtype=torch.int64)),
         ("layer_w", torch.ones(2, 4, 4)),
-        ("layer_gate", torch.ones(3)),
+        ("layer_gate", torch.ones(2)),
         ("layer_count", None),
         ("layer_count", torch.tensor(1.0)),
         ("layer_count", torch.tensor([1])),
-        ("layer_count", torch.tensor(0)),
+        ("layer_count", torch.tensor(-1)),
         ("layer_count", torch.tensor(4)),
     ],
 )
@@ -96,14 +121,14 @@ def test_reject_invalid_projection_before_save_replay_and_expansion(tmp_path, na
 
 
 def test_first_extra_layer_preserves_the_single_projection(tmp_path):
-    config = matter_brain_config()
+    config = matter_brain_config(residual_layers=0)
     genome = GrowingBrain(config).init(KEY, None, None)
     path = save_genome(tmp_path / "first.npz", genome, config)
     loaded, saved, _ = load_genome(path)
     assert saved == config
     assert loaded["layer_w"].shape == (0, 128, 128)
-    grown = upgrade_genome_io(loaded, config, replace(config, residual_layers=2), KEY)
-    assert grown["layer_count"] == 2
+    grown = upgrade_genome_io(loaded, config, replace(config, residual_layers=1), KEY)
+    assert grown["layer_count"] == 1
     assert torch.equal(grown["layer_w"][0], torch.eye(128))
     assert grown["layer_gate"].tolist() == [0.0]
     for name in genome.keys() - {"layer_w", "layer_gate", "layer_count"}:
@@ -143,9 +168,12 @@ def test_mixed_depth_population_replays_and_widens_past_projection_width(tmp_pat
     grown = torch.vmap(lambda genome: upgrade_genome_io(genome, old, new, KEY))(replay)
     assert grown["layer_count"].tolist() == [2, 3]
     assert torch.equal(grown["layer_w"][:, 0], batch["layer_w"][:, 0])
-    assert torch.equal(grown["layer_w"][:, 1], torch.eye(16).repeat(2, 1, 1))
+    assert torch.equal(grown["layer_w"][1, 1], batch["layer_w"][1, 1])
+    assert torch.equal(grown["layer_w"][0, 1], torch.eye(16))
+    assert torch.equal(grown["layer_w"][:, 2], torch.eye(16).repeat(2, 1, 1))
     assert torch.equal(grown["layer_gate"][:, 0], batch["layer_gate"][:, 0])
-    assert not grown["layer_gate"][:, 1].any()
+    assert grown["layer_gate"][:, 1].tolist() == [0.0, 1.0]
+    assert not grown["layer_gate"][:, 2].any()
     nodes = torch.tensor([0, 1, 18, 19])
     cols = torch.cat((torch.arange(before.n_in), after.n_in + nodes))
     assert torch.equal(grown["input_w"][:, :, cols], batch["input_w"])
@@ -189,8 +217,10 @@ def test_changing_depth_keeps_only_the_shared_active_prefix():
 
     changed = set_layer_count(parents, torch.tensor([3, 2]))
     assert changed["layer_count"].tolist() == [3, 2]
-    assert changed["layer_gate"].tolist() == [[0.0, 0.0], [0.5, 0.0]]
-    assert torch.equal(changed["layer_w"][:, 1], torch.eye(8).repeat(2, 1, 1))
+    assert changed["layer_gate"].tolist() == [[1.0, 0.0, 0.0], [0.5, 0.75, 0.0]]
+    assert torch.equal(changed["layer_w"][:, 2], torch.eye(8).repeat(2, 1, 1))
+    assert torch.equal(changed["layer_w"][0, 1], torch.eye(8))
+    assert torch.equal(changed["layer_w"][1, 1], parents["layer_w"][1, 1])
     assert torch.equal(changed["layer_w"][1, 0], parents["layer_w"][1, 0])
     assert parents["layer_gate"][:, 1].tolist() == [0.75, 0.75]
 
@@ -229,10 +259,12 @@ def test_replay_rejects_corrupt_packed_population_member(tmp_path, leaf, bad):
         load_archive(path)
 
 
-def test_replay_rejects_projection_without_depth(tmp_path):
+def test_replay_rejects_legacy_projection_without_depth(tmp_path):
     config = _config(residual_layers=0)
     genome = GrowingBrain(config).init(KEY, None, None)
     path = tmp_path / "broken.npz"
-    _archive(path, genome, {**config.to_dict(), "GROW_PROJECTION_WIDTH": 128})
+    saved = config.to_dict()
+    saved["GROW_RESIDUAL_LAYERS"] = saved.pop("GROW_HIDDEN_LAYERS")
+    _archive(path, genome, saved)
     with pytest.raises(ValueError, match="at least one layer"):
         load_genome(path)

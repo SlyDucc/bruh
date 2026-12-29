@@ -48,7 +48,7 @@ def test_holdout_rescores_and_resaves_the_earlier_population_at_its_original_siz
     def episode(brain, genomes, pairs, **_kwargs):
         assert brain.config == original
         assert genomes["node_mask"].shape[-1] == brain.m
-        assert genomes["layer_gate"].shape[-1] + int("input_w" in genomes) == original.residual_layers
+        assert genomes["layer_gate"].shape[-1] == original.residual_layers
         shape = (len(pairs), *genomes["node_mask"].shape[:2])
         return np.full(shape, 3.0), np.ones(shape)
 

@@ -10,13 +10,12 @@ def _trim(genomes: dict, depth: int) -> dict:
     """Keep the storage needed by the deepest surviving genome."""
     if depth == layer_capacity(genomes):
         return genomes
-    if not depth:
+    if not depth and "input_w" not in genomes:
         return {k: v for k, v in genomes.items() if k not in ("layer_count", "layer_gate", "layer_w")}
-    count = depth - int("input_w" in genomes)
     return {
         **genomes,
-        "layer_gate": genomes["layer_gate"][:, :count].clone(),
-        "layer_w": genomes["layer_w"][:, :count].clone(),
+        "layer_gate": genomes["layer_gate"][:, :depth].clone(),
+        "layer_w": genomes["layer_w"][:, :depth].clone(),
     }
 
 
@@ -61,7 +60,7 @@ class DepthMutation:
         if "node_mask" not in parents:
             return elites, parents
         capacity = layer_capacity(parents)
-        if capacity > int("input_w" in elites) and "layer_count" in elites:
+        if capacity > 0 and "layer_count" in elites:
             capacity = int(elites["layer_count"].max())
             elites, parents = _trim(elites, capacity), _trim(parents, capacity)
         can_delete = capacity > 1 and self.p_del > 0

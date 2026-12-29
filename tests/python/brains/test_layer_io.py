@@ -76,7 +76,7 @@ def test_legacy_archive_starts_without_layers_even_with_deeper_stage_defaults(tm
     old, new = _config(0), _config(2)
     parent = _parent(old)
     saved = old.to_dict()
-    del saved["GROW_RESIDUAL_LAYERS"]
+    del saved["GROW_HIDDEN_LAYERS"]
     del saved["GROW_PROJECTION_WIDTH"]
     path = tmp_path / "legacy.npz"
     meta = {"brain_config": saved, "leaf_keys": sorted(parent)}

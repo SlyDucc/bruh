@@ -48,6 +48,12 @@ def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None,
         raise ValueError(f"A {config.architecture} genome cannot start a run with a {asked['architecture']} brain")
     # A resumed run can have grown past the depth that it started with.
     layers = None if getattr(args, "resume_population", None) else getattr(args, "residual_layers", None)
+    if getattr(args, "direct_readout", False):
+        if genomes is not None and (config.projection_width or config.architecture != "growing"):
+            raise ValueError("--direct-readout cannot change a saved brain's layout")
+        if genomes is None:
+            asked["projection_width"] = 0
+            layers = 0
     if genomes is None and asked["architecture"] not in (None, "growing"):
         asked["projection_width"] = 0
         if layers is None:
@@ -91,6 +97,7 @@ _OPTIONS_OFF = {
     "meal_rest": 0,
     "eval_groups": None,
     "residual_layers": None,
+    "direct_readout": False,
     "skip_baselines": False,
 }
 

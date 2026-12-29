@@ -39,21 +39,40 @@ FORM = """
 import assert from "node:assert/strict";
 const elements = {};
 const element = (id) => ({
-  id, options: [], append() {}, replaceChildren() {},
+  id, checked: false, options: [], parentElement: {}, append() {}, replaceChildren() {},
   add(o) { this.options.push(o); this.value ??= o.value; },
 });
 globalThis.document = { querySelector: () => element(), getElementById: (id) => (elements[id] ??= element(id)) };
 globalThis.Option = class { constructor(text, value) { Object.assign(this, { text, value }); } };
 globalThis.fetch = () => new Promise(() => {});
-for (const id of ["coev", "warm-label"]) document.getElementById(id).parentElement = {};
 const { initTraining } = await import("./training.js");
 const stage = { id: "a", title: "A", gens: 90, smoke_gens: 3, warm_start: false, coev: false };
-initTraining({ stages: [stage, { ...stage, id: "b", gens: 7, warm_start: true, coev: true }] });
+initTraining({ stages: [stage, { ...stage, id: "b", gens: 7, warm_start: true, coev: true, hidden_layers: 1 }] });
+const layers = elements["hidden-layers"];
+assert.equal(layers.disabled, true);
+assert.equal(layers.parentElement.hidden, true);
 assert.deepEqual([elements.gens.value, elements["warm-label"].hidden], [90, true]);
 elements.task.value = "b";
 elements.task.onchange();
 const shown = [elements.gens.value, elements["warm-label"].hidden, elements.coev.parentElement.hidden];
 assert.deepEqual(shown, [7, false, false]);
+assert.equal(layers.defaultValue, 1);
+assert.equal(layers.parentElement.hidden, false);
+let request;
+globalThis.fetch = async (_, options) => {
+  request = JSON.parse(options.body);
+  return { ok: false, json: () => ({ error: "intercepted" }) };
+};
+layers.valueAsNumber = 0;
+await elements.trainer.onsubmit({ preventDefault() {} });
+assert.equal(request.hidden_layers, 0);
+elements.runs.value = "saved";
+elements.warm.checked = true;
+elements.warm.onchange();
+assert.equal(layers.disabled, true);
+await elements.trainer.onsubmit({ preventDefault() {} });
+assert.equal(request.from_run, "saved");
+assert.equal("hidden_layers" in request, false);
 elements.smoke.checked = true;
 elements.smoke.onchange();
 assert.equal(elements.gens.value, 3);

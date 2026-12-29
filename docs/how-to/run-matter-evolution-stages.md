@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T00:08:00Z"
+  at: "2026-12-29T03:22:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -233,16 +233,22 @@ See [Learning within one life](../explanation/agent-loop-and-learning.md#learnin
 Every stage checks memory use for the `growing` brain. Older commands with `--auto-grow` still work.
 A new brain starts with 64 memory slots and
 [one hidden layer](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth)
-of 128 neurons. The comparison brains skip growth and layer costs.
+of 128 neurons. The input projection and the readout are separate from the hidden layer count.
+The comparison brains skip growth and layer costs.
 
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
-| `--residual-layers` | Saved capacity or `1` | Initial depth in Stages 1 and 2. Use `0` for a new direct readout |
+| `--hidden-layers N` | Saved capacity or `1` | Number of square hidden matrices in Stages 1 and 2 |
+| `--direct-readout` | Off | Start a new brain without a projection or hidden layers in Stages 1 and 2 |
 | `--growth-patience` | `10` | Consecutive generations near memory capacity before expansion |
 | `--layer-window` | `64` | Generations per block of training fitness. Use at least `2` |
 | `--mut-add-layers` | `0.02` | Chance that a child of an eligible parent proposes a layer |
 | `--mut-del-layers` | `0.01` | Chance of losing one layer if depth exceeds one and the child skips the trial |
 | `--layer-cost` | Depends on the score | Training fitness per layer beyond the first |
+
+Use `--hidden-layers 0` for the projection alone or `--hidden-layers 2` for two 128 × 128 matrices after it.
+The alias `--residual-layers` uses the same count. The viewer offers **Hidden layers** for fresh runs in these stages.
+A fresh brain uses each hidden matrix from its first step.
 
 When at least 80% of genomes use at least 90% of their memory slots, the growth counter advances.
 Otherwise it resets. Once the counter reaches `--growth-patience`, the next generation gets 50% more slots.
@@ -268,8 +274,9 @@ The default per layer depends on the score.
 - Other scores use `0.001 * max(1, steps * survival_weight)`.
   At the Stage 1 defaults, a genome with three layers pays `2 × 0.2 = 0.4` fitness.
 
-With `--init-genome` or `--init-population`, raising `--residual-layers` adds the same number of layers to each genome.
-The option cannot delete saved layers. Older checkpoints keep their direct readout.
+With `--init-genome` or `--init-population`, raising `--hidden-layers` adds the same number of layers to each genome.
+These layers start with closed gates to preserve the saved behavior. The option cannot delete saved layers.
+Omit the flag to keep the saved layout. Older checkpoints with a direct readout keep it.
 Use `--resume-population` with the original settings to restore the saved depths, growth counter, and fitness blocks.
 Warm starts and transfers start fresh fitness blocks.
 Memory expansion and a deeper child that wins an elite slot also restart the count.

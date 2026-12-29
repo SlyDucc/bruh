@@ -51,7 +51,7 @@ def check_layers(genome: dict, config: BrainConfig, *, legacy: bool = False) -> 
     depth, width = config.residual_layers, config.projection_width
     if not width and {"input_w", "input_bias"} & genome.keys():
         raise ValueError("unexpected input_w or input_bias for a brain without a projection")
-    if not depth:
+    if not depth and not width:
         if {"layer_w", "layer_gate", "layer_count"} & genome.keys():
             raise ValueError("unexpected layer parameters for a brain with no residual layers")
         return
@@ -71,11 +71,11 @@ def check_layers(genome: dict, config: BrainConfig, *, legacy: bool = False) -> 
         for name in ("w0", "conn_mask"):
             _array(genome, name, (*batch, brain.m, brain.n_nodes))
 
-    squares = (*batch, depth - int(bool(width)))
+    squares = (*batch, depth)
     side = width or brain.m
     gate = _array(genome, "layer_gate", squares)
     _array(genome, "layer_w", (*squares, side, side))
     if legacy and "layer_count" not in genome:
         genome["layer_count"] = gate.new_full(batch, depth, dtype=torch.int64)
     count = _array(genome, "layer_count", batch, torch.int64)
-    _check_range(count, "layer_count", int(bool(width)), depth)
+    _check_range(count, "layer_count", 0, depth)

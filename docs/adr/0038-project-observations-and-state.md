@@ -8,7 +8,7 @@ tags:
   - learning
 generated:
   by: human+agent
-  at: "2026-12-27T08:20:00Z"
+  at: "2026-12-29T03:22:00Z"
 sources:
   - id: design-issue
     title: "Design issue 455"
@@ -32,11 +32,13 @@ The number of weights grows quadratically with memory capacity.
 
 Start a new growing brain with one hidden layer of 128 neurons.
 Join the 124 current inputs to the previous 64 memory values and 13 action outputs.
-Mask inactive memory slots. Compute `h = tanh(input_w @ inputs)` with an evolved 128 × 201 matrix.
+Mask inactive memory slots. Compute `h = tanh(input_w @ inputs + input_bias)` with an evolved 128 × 201 matrix.
+Count only the square hidden matrices that follow this projection.
 
-Each [extra layer](0037-grow-residual-layers.md) transforms these features before the readout.
+Each [hidden layer](0037-grow-residual-layers.md) transforms these features before the readout.
 It uses a 128 × 128 matrix `W` and a scalar gate `g` to compute `h = (1 - g) * h + g * tanh(W @ h)`.
-An identity matrix with `g = 0` passes the features through unchanged.
+Start a fresh brain with random hidden weights and `g = 1`.
+When adding a layer to an existing brain, use an identity matrix with `g = 0` to preserve its features.
 
 Use a plastic 77 × 128 matrix to drive the next memory values and action outputs.
 Start with 16 active connections to the outputs and no active memory slots.
@@ -44,7 +46,8 @@ Keep the hidden layer fixed during a life. The readout and retina can learn at e
 
 Save the feature width in `GROW_PROJECTION_WIDTH`.
 Checkpoints without this field keep the direct recurrent layout.
-In Stages 1 and 2, use `--residual-layers 0` to start a new brain with that layout.
+In Stages 1 and 2, use `--direct-readout` to start a new brain with that layout.
+Use `--hidden-layers 0` to keep the projection and skip the square hidden matrices.
 Comparison brains keep their own layouts.
 
 ## Alternatives considered

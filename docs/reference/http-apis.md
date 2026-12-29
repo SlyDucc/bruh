@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T02:26:00Z"
+  at: "2026-12-29T03:22:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -173,7 +173,9 @@ Training mode adds these actions to `POST /api/control`.
 
 The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
 Optional fields for `train` include `device` (`cpu` or `cuda`), `fluid`, `smoke`, and `coev` for communication.
-For stages that accept an initial genome, set `from_run` to a run ID.
+For fresh Stage 1 and Stage 2 runs, `hidden_layers` sets the number of square matrices after the projection.
+It defaults to `1`. Use `0` to send the projected features directly to the readout.
+For stages that accept an initial genome, set `from_run` to a run ID and omit `hidden_layers`.
 This starts a new population from that checkpoint.
 
 The run list shows each training run of this checkout, from the viewer or the command line, in any output folder.

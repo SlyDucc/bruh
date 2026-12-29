@@ -7,6 +7,7 @@ import torch
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.config import add_residual_layers
 from evolutionary_neural_networks.brains.io import BrainConfig, BrainObs, matter_brain_config
 from evolutionary_neural_networks.tensors import tree_stack
 
@@ -25,8 +26,8 @@ def test_default_projection_keeps_plastic_storage_independent_of_sensor_count():
         genome = brain.init(KEY, None, None)
         carry = brain.initialize_carry(KEY, None)
         assert genome["input_w"].shape == (128, 201 + extra)
-        assert genome["layer_w"].shape == (0, 128, 128)
-        assert genome["layer_gate"].shape == (0,)
+        assert genome["layer_w"].shape == (1, 128, 128)
+        assert genome["layer_gate"].tolist() == [1.0]
         assert genome["layer_count"].dtype == torch.int64 and genome["layer_count"].item() == 1
         assert genome["w0"].shape == genome["conn_mask"].shape == carry["e"].shape == (77, 128)
         assert carry["last_pre"].shape == (128,)
@@ -35,9 +36,23 @@ def test_default_projection_keeps_plastic_storage_independent_of_sensor_count():
         assert genome["conn_mask"][64:].sum() == 16
 
 
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_fresh_projected_brain_applies_each_hidden_matrix_before_the_readout(depth):
+    config = matter_brain_config(spatial_cells=0, scalar_inputs=1, hidden_layers=depth)
+    brain = GrowingBrain(config)
+    obs = BrainObs.zeros(config).replace(scalar=torch.tensor([0.75]))
+    genome = brain.init(KEY, None, obs)
+    carry = brain.initialize_carry(KEY, None)
+    features = torch.tanh(genome["input_w"][:, 0] * obs.scalar[0] + genome["input_bias"])
+    for index in range(depth):
+        features = torch.tanh(genome["layer_w"][index] @ features)
+    _, updated = brain.apply(genome, carry, obs)
+    torch.testing.assert_close(updated["last_pre"], features)
+
+
 def test_projection_feeds_the_plastic_readout_and_only_active_state_returns():
     config = matter_brain_config(
-        spatial_cells=0, scalar_inputs=1, hidden_max=2, n_outputs=1, projection_width=2, hormones=0
+        spatial_cells=0, scalar_inputs=1, hidden_max=2, n_outputs=1, projection_width=2, hormones=0, residual_layers=0
     )
     brain = GrowingBrain(config)
     obs = BrainObs.zeros(config).replace(scalar=torch.tensor([0.4]))
@@ -72,9 +87,10 @@ def test_projection_feeds_the_plastic_readout_and_only_active_state_returns():
 
 def test_added_closed_layers_preserve_actions_and_learning():
     config = matter_brain_config(input_rules=True)
-    shallow, deep = (GrowingBrain(replace(config, residual_layers=depth)) for depth in (1, 3))
+    shallow, deep = (GrowingBrain(replace(config, residual_layers=depth)) for depth in (0, 2))
     obs = BrainObs.zeros(config).replace(scalar=torch.ones(config.scalar_inputs))
-    base, extended = (brain.init(KEY, None, obs) for brain in (shallow, deep))
+    base = shallow.init(KEY, None, obs)
+    extended = add_residual_layers(base, 2)
     torch.testing.assert_close(extended["layer_w"], torch.eye(128).repeat(2, 1, 1))
     torch.testing.assert_close(extended["layer_gate"], torch.zeros(2))
     a, b = (brain.initialize_carry(KEY, None) for brain in (shallow, deep))
@@ -93,7 +109,7 @@ def test_only_inherited_prefix_changes_decisions_in_a_mixed_batch(projected):
         hidden_max=0,
         n_outputs=1,
         projection_width=int(projected),
-        residual_layers=2 + int(projected),
+        residual_layers=2,
         hormones=0,
     )
     brain = GrowingBrain(config)
@@ -107,7 +123,7 @@ def test_only_inherited_prefix_changes_decisions_in_a_mixed_batch(projected):
     if projected:
         genome["input_w"].fill_(1.0)
     batch = tree_stack([genome] * 3)
-    batch["layer_count"] = torch.arange(3) + int(projected)
+    batch["layer_count"] = torch.arange(3)
     batch["layer_w"][0].fill_(torch.nan)
     batch["layer_gate"][1, 1] = torch.nan
     carry = brain.initialize_carry(KEY, None)
@@ -134,7 +150,7 @@ def test_rule_offsets_follow_dominant_inputs_through_a_mixing_layer(slots):
         projection_width=2,
         hidden_max=0,
         n_outputs=1,
-        residual_layers=2,
+        residual_layers=1,
     )
     brain = GrowingBrain(config, float_slots=slots)
     obs = BrainObs.zeros(config).replace(spatial=torch.tensor([[0.25]]), scalar=torch.tensor([1.0]))

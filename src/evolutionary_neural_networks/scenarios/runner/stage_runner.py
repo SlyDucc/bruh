@@ -170,6 +170,7 @@ class RunOptions:
     inherit_decay: bool | None = None
     input_rules: bool | None = None
     residual_layers: int | None = None
+    direct_readout: bool = False
     mutation_effect: float = 0.0
     color_periods: int = 8
     meal_rest: int = 0

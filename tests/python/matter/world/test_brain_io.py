@@ -143,7 +143,7 @@ def test_cuda_rollouts_reuse_isolated_policies_after_growth(monkeypatch, select_
         return select_cuda_policy(brain, mask)
 
     original = policy()
-    assert policy(residual_layers=2) is original
+    assert policy(residual_layers=0) is policy(residual_layers=2) is original
     direct = policy(projection_width=0)
     assert len({original, policy(hidden_max=128), policy(slots=64), policy(mask=True), direct}) == 5
     assert policy(projection_width=0, residual_layers=2) is not direct
@@ -158,15 +158,15 @@ def _projected_inputs(alive, depth):
     carry = brain.initialize_carry(key, None)
     genome = brain.init(key, carry, obs)
     genome["layer_gate"].fill_(0.75)
-    genome["layer_w"] *= torch.arange(2, depth + 1)[:, None, None]
+    genome["layer_w"] *= torch.arange(2, depth + 2)[:, None, None]
     genomes, carry, obs = tree_map(lambda x: x.expand(*alive.shape, *x.shape).clone(), (genome, carry, obs))
-    genomes["layer_count"][0, 0] = 1
+    genomes["layer_count"][0, 0] = min(1, depth)
     genomes["layer_gate"][1, 0] = 0
     return brain, genomes, carry, obs
 
 
 @pytest.mark.parametrize("field", ["layer_w", "layer_gate", "layer_count"])
-@pytest.mark.parametrize("depth", [1, 2])
+@pytest.mark.parametrize("depth", [0, 1, 2])
 def test_projected_policy_rejects_swapped_world_and_agent_axes(monkeypatch, select_cuda_policy, field, depth):
     monkeypatch.setattr(torch.compiler, "compile", lambda fn, **kwargs: fn)
     alive = torch.ones(2, 3, dtype=torch.bool)
@@ -215,7 +215,7 @@ def test_projected_depth_reuses_compiled_graphs_and_matches_eager(monkeypatch, s
     alive = torch.tensor([[True, True], [True, False]])
     can_act = torch.tensor([[True, True], [False, True]])
     counts = []
-    for depth in (1, 2, 4, 1):
+    for depth in (0, 1, 2, 4, 0):
         brain, genomes, carry, obs = _projected_inputs(alive, depth)
         policy = select_cuda_policy(brain, can_act)
         for step in range(2):

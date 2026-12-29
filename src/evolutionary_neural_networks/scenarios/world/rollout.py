@@ -37,7 +37,7 @@ def _can_compile_cuda() -> bool:
 
 @cache
 def _projected_layout(config: BrainConfig) -> BrainConfig:
-    return replace(config, residual_layers=1)
+    return replace(config, residual_layers=0)
 
 
 @cache
