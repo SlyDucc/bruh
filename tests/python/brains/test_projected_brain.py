@@ -43,6 +43,7 @@ def test_projection_feeds_the_plastic_readout_and_only_active_state_returns():
     obs = BrainObs.zeros(config).replace(scalar=torch.tensor([0.4]))
     genome = brain.init(KEY, None, obs)
     genome["input_w"][:] = torch.tensor([[1.0, 2.0, 5.0, 0.0], [0.0, 0.0, 3.0, 1.0]])
+    genome["input_bias"][:] = torch.tensor([-0.25, 0.1])
     genome["node_mask"][0] = 1
     genome["conn_mask"].fill_(1)
     genome["w0"][:] = torch.tensor([[0.5, 0.0], [1.0, 1.0], [1.0, -1.0]])
@@ -55,7 +56,7 @@ def test_projection_feeds_the_plastic_readout_and_only_active_state_returns():
     carry = brain.initialize_carry(KEY, None)
     carry["state"][:] = torch.tensor([0.2, 1.0, 0.3])
     action, carry = brain.apply(genome, carry, obs)
-    features = torch.tanh(torch.tensor([0.8, 0.3]))
+    features = torch.tanh(torch.tensor([0.55, 0.4]))
     torch.testing.assert_close(carry["last_pre"], features)
     state = torch.tanh(genome["w0"] @ features) * genome["node_mask"]
     torch.testing.assert_close(carry["state"], state)
@@ -65,7 +66,8 @@ def test_projection_feeds_the_plastic_readout_and_only_active_state_returns():
     _, updated = brain.apply(genome, carry, obs.replace(reward_delta=torch.tensor(8.0)))
     expected = carry["w"] + 0.1 * torch.tanh(torch.tensor(1.0)) * carry["e"]
     torch.testing.assert_close(updated["w"], expected)
-    torch.testing.assert_close(updated["last_pre"], torch.tanh(genome["input_w"] @ torch.cat((obs.scalar, state))))
+    projected = genome["input_w"] @ torch.cat((obs.scalar, state)) + genome["input_bias"]
+    torch.testing.assert_close(updated["last_pre"], torch.tanh(projected))
 
 
 def test_added_closed_layers_preserve_actions_and_learning():

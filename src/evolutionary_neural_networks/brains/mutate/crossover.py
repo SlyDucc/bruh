@@ -30,7 +30,12 @@ def _wiring_masks(key, parent, take_m, n_out):
     if "input_w" in parent:
         n_in = parent["input_w"].shape[1] - m
         sensory = randomness.bernoulli(key, 0.5, (n_in,))
-        return {"input_w": torch.cat([sensory, take_m]), "w0": take_m[:, None], "conn_mask": take_m[:, None]}
+        return {
+            "input_w": torch.cat([sensory, take_m]),
+            "input_bias": randomness.bernoulli(randomness.fold_in(key, 1), 0.5, (n_nodes,)),
+            "w0": take_m[:, None],
+            "conn_mask": take_m[:, None],
+        }
 
     n_in = n_nodes - m
     take_h, take_o = take_m[:-n_out], take_m[-n_out:]

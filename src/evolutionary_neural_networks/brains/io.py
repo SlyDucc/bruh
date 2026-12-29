@@ -21,7 +21,7 @@ class BrainObs(TensorRecord):
 
     spatial: torch.Tensor  # (K_cells, C_cell) normalized material property channels per sensed voxel
     scalar: torch.Tensor  # (K_scalar,) body senses including oxygen fraction
-    aim_features: torch.Tensor  # (C_cell,) property channels of the aimed voxel (local trace cell)
+    aim_features: torch.Tensor  # (C_cell,) forward cell before the agent turns, moves or changes aim
     reward_delta: torch.Tensor  # () net energy and health change from the last step, supplied by the world
     born: torch.Tensor  # () True on the birth step
 

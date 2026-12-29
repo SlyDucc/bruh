@@ -13,12 +13,12 @@ tags:
   - actions
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
+  at: "2026-12-29T00:08:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
     resource: ../adr/0012-material-world.md
-stale_after: "2027-06-27"
+stale_after: "2027-06-29"
 ---
 
 # Matter guide for PyTorch policies
@@ -161,7 +161,7 @@ These shapes apply to the default [body configuration](config-and-presets.md#bod
 | :--- | :--- | :--- |
 | `spatial` | `(A, 54, 10)` | 27 near cells and 27 far readings |
 | `scalar` | `(A, 16)` | Body state, facing, inventory, and oxygen |
-| `aim_features` | `(A, 10)` | Channels at the aim cell |
+| `aim_features` | `(A, 10)` | Channels one cell ahead before the action |
 
 Dead agents read zero in each tensor.
 Vocal channels add scalar inputs. `scalar_inputs_for` gives the width for a body configuration.

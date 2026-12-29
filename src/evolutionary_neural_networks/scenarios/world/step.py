@@ -54,11 +54,13 @@ class ActedStep(NamedTuple):
     next_key: Tensor
 
 
-def act_step(cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, *, record_events=False) -> ActedStep:
+def act_step(
+    cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, bite_samples=None, *, record_events=False
+) -> ActedStep:
     """Run Sim through the action phase and leave physics for the caller."""
     actions = motor_actions(logits, bodies.alive, body_cfg)
     resolved, food_eaten, physics_key, next_key = environment.act(
-        cells, bodies, actions, chem, body_cfg, key, record_events=record_events
+        cells, bodies, actions, chem, body_cfg, key, record_events=record_events, bite_samples=bite_samples
     )
     return ActedStep(resolved, food_eaten, bodies.energy, bodies.health, physics_key, next_key)
 
@@ -87,6 +89,7 @@ def resolve_step(
     *,
     record_events=False,
     snapshot=True,
+    record_bites=True,
 ) -> tuple[WorldState, Tensor, tuple]:
     """Run one step and return the state, food eaten and requested action data.
 
@@ -95,8 +98,13 @@ def resolve_step(
     """
     before = state.bodies
     actions = motor_actions(logits, before.alive, config.body)
+    samples = None
+    if record_bites and isinstance(brain_carry, dict) and "ret_input" in brain_carry:
+        # Keep hypothetical actions independent when the same decision is replayed against different worlds.
+        samples = brain_carry["ret_input"].clone(memory_format=torch.contiguous_format)
+        brain_carry = {**brain_carry, "ret_input": samples}
     frame, food_eaten, expected_cost, resolved = environment.step_with_metrics(
-        state, actions, chem, config, rate_tick, record_events=record_events, snapshot=snapshot
+        state, actions, chem, config, rate_tick, record_events=record_events, snapshot=snapshot, bite_samples=samples
     )
     feedback = learning_signal(
         before.alive, frame.bodies.energy, frame.bodies.health, before.energy, before.health, expected_cost, config.body

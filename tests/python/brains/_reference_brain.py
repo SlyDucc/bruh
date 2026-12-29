@@ -100,7 +100,7 @@ class ReferenceBrain:
         return signal, gain, bias, eta, noise * np.exp(np.clip(h @ g["hormone_rec_noise"], -2, 2))
 
     def _see(self, obs, m):
-        """Move the retina weights by the last trace, encode the scene, then update the trace from the aimed cell."""
+        """Move the retina weights by the last trace, encode the scene, then update the trace from the front cell."""
         if not self.c.retina:
             return np.concatenate([np.asarray(obs.spatial, np.float64).ravel(), obs.scalar])
         g, mask = self.g, self.g.get("ret_mask", 1.0)
@@ -166,7 +166,7 @@ class ReferenceBrain:
     def _project(self, inputs):
         """Each feature inherits the rule of its strongest contributor through the active layers."""
         weights = self.g["input_w"]
-        features = np.tanh(weights @ inputs)
+        features = np.tanh(weights @ inputs + self.g["input_bias"])
         groups = self.raw_groups[np.argmax(abs(weights * inputs), axis=1)]
         for layer in range(self.depth - 1):
             gate = self.g["layer_gate"][layer]

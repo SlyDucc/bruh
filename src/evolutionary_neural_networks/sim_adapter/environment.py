@@ -9,7 +9,7 @@ from torch import Tensor
 from evolutionary_neural_networks.sim_adapter import native
 from evolutionary_neural_networks.sim_adapter._buffers import Buffers
 from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
-from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
+from evolutionary_neural_networks.sim_adapter.agents.senses import SPATIAL_CHANNELS, sense_all
 from evolutionary_neural_networks.sim_adapter.cells import Cells, FluidCells
 from evolutionary_neural_networks.tensors import tree_map
 
@@ -89,7 +89,7 @@ def _markers(kinds, device):
     )
 
 
-def _feedback(buf, chem, ticks, *, actions_only=False, snapshot=False, record_events=False):
+def _feedback(buf, chem, ticks, *, actions_only=False, snapshot=False, record_events=False, bite_samples=None):
     if not 0 <= ticks < 2**31:
         raise ValueError(f"invalid tick count {ticks}")
     cost = buf.output("cost", buf.rows, torch.float32).zero_()
@@ -103,24 +103,34 @@ def _feedback(buf, chem, ticks, *, actions_only=False, snapshot=False, record_ev
         types = (torch.bool, torch.bool, torch.int32, torch.int32, torch.int32, torch.uint8, torch.uint8)
         events = tuple(buf.output("event", buf.rows, dtype) for dtype in types)
         resolved = (*resolved, events)
+    if bite_samples is not None:
+        if not bite_samples.is_contiguous():
+            raise ValueError("bite_samples must be contiguous for in-place recording")
+        buf.add("bite_samples", bite_samples, (*buf.rows, SPATIAL_CHANNELS), torch.float32)
     buf.call("feedback", int(ticks), actions_only, snapshot, record_events)
     return food, cost, resolved, key
 
 
-def step_with_metrics(state, actions, chem, config, rate_tick=None, *, record_events=False, snapshot=True):
-    """Capture meal credit and step costs before clipping and settlement erase them."""
+def step_with_metrics(
+    state, actions, chem, config, rate_tick=None, *, record_events=False, snapshot=True, bite_samples=None
+):
+    """Capture costs and meals, replacing rows of bite_samples in place only for agents that consumed an item."""
     buf, after = _request(state, actions, chem, config.body, config.use_pass_rates)
     _clock(buf, state.tick if rate_tick is None else rate_tick)
-    food, cost, resolved, _ = _feedback(buf, chem, config.physics_ticks, snapshot=snapshot, record_events=record_events)
+    food, cost, resolved, _ = _feedback(
+        buf, chem, config.physics_ticks, snapshot=snapshot, record_events=record_events, bite_samples=bite_samples
+    )
     return after, food, cost, resolved
 
 
-def act(cells, bodies, actions, chem, body_cfg, key, *, record_events=False):
+def act(cells, bodies, actions, chem, body_cfg, key, *, record_events=False, bite_samples=None):
     """Pause at the sandbox edit boundary after actions and before physics."""
     clock = key.new_zeros(key.shape[:-1])
     buf, after = _request(Frame(cells, bodies, key, clock, clock), actions, chem, body_cfg)
     _clock(buf, clock)
-    food, cost, events, physics = _feedback(buf, chem, 0, actions_only=True, record_events=record_events)
+    food, cost, events, physics = _feedback(
+        buf, chem, 0, actions_only=True, record_events=record_events, bite_samples=bite_samples
+    )
     return (after.cells, after.bodies, cost, *events), food, physics, after.key
 
 

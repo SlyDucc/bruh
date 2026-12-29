@@ -19,6 +19,7 @@ import torch
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.attention import (
+    CONTRAST_CHANNELS,
     init_salience_carry,
     init_salience_params,
     salience_input_dim,
@@ -150,6 +151,9 @@ class GrowingBrain:
         if self.retina:
             carry["ret_w"] = rng.new_zeros(self.ret_shape, dtype=torch.float32)
             carry["ret_e"] = rng.new_zeros(self.ret_shape, dtype=torch.float32)
+            carry["ret_input"] = rng.new_zeros((self.c_cell,), dtype=torch.float32)
+        if self.salience:
+            carry["ret_mean"] = rng.new_zeros((CONTRAST_CHANNELS,), dtype=torch.float32)
         if self.sal_k_far > 0:
             carry.update(init_salience_carry(self.sal_k_far, self.c_ret, device=rng.device))
         if self.predictive:
@@ -228,6 +232,7 @@ class GrowingBrain:
             k_input = randomness.fold_in(rng, 303)
             fan_in = self.n_in + self.m
             params["input_w"] = randomness.normal(k_input, (width, fan_in)) / math.sqrt(fan_in)
+            params["input_bias"] = w0.new_zeros(width)
 
     def _init_hormones_stdp(self, params):
         w0 = params["w0"]

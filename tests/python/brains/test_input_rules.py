@@ -84,7 +84,7 @@ def test_groups_match_the_senses_they_name(inputs):
 
     near_cells, far_cells = base.spatial.chunk(2)
     assert moved(base.replace(spatial=torch.cat((near_cells, far_cells * 0.5)))) == {0}
-    # Salience heads encode the aimed cell against the mean of the near cells.
+    # Salience heads encode the front cell against the mean of the near cells.
     near = {1, 2} if inputs is SALIENCE else {1}
     assert moved(base.replace(spatial=torch.cat((near_cells * 0.5, far_cells)))) == near
     assert moved(base.replace(aim_features=base.aim_features + 0.3)) == ({2} if inputs is SALIENCE else set())

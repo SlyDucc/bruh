@@ -84,7 +84,16 @@ class SandboxRunner:
         state.begin_step()
         spatial, scalar, aim = sense_all(state.cells, state.bodies, chem, cfg)
         logits = self._brains.logits(alive, spatial, scalar, aim)
-        acted = act_step(state.cells, state.bodies, logits, chem, cfg, state.rng_key)
+        retinal = {
+            i: slot.carry
+            for i, slot in state.living_brains(alive).items()
+            if isinstance(slot.carry, dict) and "ret_input" in slot.carry
+        }
+        samples = aim.clone() if retinal else None
+        acted = act_step(state.cells, state.bodies, logits, chem, cfg, state.rng_key, samples)
+        if samples is not None:
+            for i, carry in retinal.items():
+                state.update_carry(i, {**carry, "ret_input": samples[i]})
         cells, bodies, expected_cost = acted.resolved[:3]
         state.store_bodies(bodies)
         cells = self._let_edits_in(cells)

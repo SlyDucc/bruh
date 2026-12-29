@@ -123,6 +123,12 @@ def _run_variant(name: str) -> dict:
         action, carry = brain.apply(genome, carry, obs.replace(reward_delta=reward))
         logits.append(action.logits)
     out[f"{name}/logits"] = torch.stack(logits).numpy()
+    if brain.retina:
+        # The archive includes the last reading in ret_e. The world now has until the next decision to correct it.
+        assert torch.equal(carry["ret_input"], obs.aim_features)
+        _, following = brain.apply(genome, carry, obs)
+        carry["ret_e"] = following["ret_e"]
+        del carry["ret_input"]
     _flatten(f"{name}/carry", carry, out)
     return out
 

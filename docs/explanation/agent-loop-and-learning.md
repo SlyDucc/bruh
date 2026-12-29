@@ -10,8 +10,8 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-28T06:43:00Z"
-stale_after: "2027-06-28"
+  at: "2026-12-29T00:08:00Z"
+stale_after: "2027-06-29"
 ---
 
 # Agent loop and learning
@@ -63,7 +63,7 @@ The body cell sits at patch index `(2, 4, 4)`.
 | :--- | :--- | :--- |
 | `spatial` | `(54, 10)` per body | 27 near cells and 27 pooled far cells |
 | `scalar` | `(16,)` per body | Body state, facing, carry, and oxygen |
-| `aim` | `(10,)` per body | The ten channels at the aim cell |
+| `aim` | `(10,)` per body | The ten channels one cell ahead before the action |
 
 Near cells keep full patch detail.
 Each far reading covers three cells in depth and three in height.
@@ -186,10 +186,18 @@ The hidden layer computes 128 features for this decision. It does not carry thes
 
 | Matrix | Default shape | Role |
 | :--- | :--- | :--- |
-| Projection `input_w` | 128 × 201 | Computes `h = tanh(input_w @ inputs)` |
+| Projection `input_w` | 128 × 201 | Computes `h = tanh(input_w @ inputs + input_bias)` |
+| Bias `input_bias` | 128 | Sets one offset per feature. Each offset starts at zero. |
 | Readout `w` | 77 × 128 | Maps the features to the drive for each memory slot and output |
 
-Evolution changes the projection. During a life, Hebbian learning changes active readout weights and retinal weights.
+Evolution changes the projection and its bias. Older genomes load with zero bias.
+During a life, Hebbian learning changes active readout weights and retinal weights.
+
+The retina keeps a reading of the cell ahead until Sim resolves the action.
+If the agent eats, the material it consumed replaces this reading, even for food from inventory.
+At the next decision, the retina adds the reading to its trace before it applies the reward.
+The reading cannot change the action that produced it.
+
 The eligibility trace has the same shape as `w`.
 The default genome starts with 16 active connections from features to outputs and no active memory slots.
 All outputs stay active. Mutation changes `node_mask` and `conn_mask` within the current capacity.
@@ -288,12 +296,12 @@ When an optional module is off, the other learning mechanisms remain available.
 
 By default, all connections into a neuron share its `A` through `E`.
 With `GROW_INPUT_RULES` on, the genome also holds `rule_offset`, one set of five offsets per neuron and kind of input.
-The five kinds are far sight, near sight, the aimed cell, body senses, and neurons.
+The five kinds are far sight, near sight, the front cell, body senses, and neurons.
 The trace of a connection uses the shared value plus the offset for the kind of its source.
 
 Each projected feature takes the kind of input with the largest absolute weighted contribution on this step.
 If a layer's transformed term outweighs the value it keeps, the strongest contributor to that term supplies the kind.
-Only salience heads give the brain the aimed cell as an input, so its offsets have no effect without them.
+Only salience heads give the front cell a separate input. Its offsets have no effect without those heads.
 Offsets start at zero, and mutation changes them.
 The learning rate, trace, and decay stay shared.
 

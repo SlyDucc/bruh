@@ -45,10 +45,26 @@ def test_pre_projection_archive_infers_full_depth_only_for_old_layouts(tmp_path,
     torch.testing.assert_close(loaded, original, rtol=0, atol=0)
 
 
+@pytest.mark.parametrize("population", [False, True])
+def test_old_projection_infers_zero_bias_and_replays_a_learned_offset(tmp_path, population):
+    cfg = _config(projection_width=7, residual_layers=1)
+    g = GrowingBrain(cfg).init(KEY, None, None)
+    original = tree_stack([g, g]) if population else g
+    path = tmp_path / "projected.npz"
+    _archive(path, {k: v for k, v in original.items() if k != "input_bias"}, cfg.to_dict())
+    restored, _, _ = load_archive(path)
+    torch.testing.assert_close(restored, original, rtol=0, atol=0)
+    restored["input_bias"][..., 1] = -0.75
+    save_genome(path, restored, cfg)
+    torch.testing.assert_close(load_archive(path)[0], restored, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [
         ("input_w", None),
+        ("input_bias", torch.ones(1)),
+        ("input_bias", torch.ones(8, dtype=torch.float64)),
         ("input_w", torch.ones(8, 10)),
         ("input_w", torch.ones(8, 11, dtype=torch.float64)),
         ("conn_mask", torch.ones(4, 11)),
