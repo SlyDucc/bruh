@@ -22,6 +22,13 @@ void send_positions(Emit emit, const char* name, const std::vector<sim::Position
   send(emit, name, "positions", positions.data(), positions.size() * sizeof(sim::Position));
 }
 
+std::vector<sim::Position> copy_positions(const void* data, size_t rows) {
+  if (rows && !data) throw std::invalid_argument("missing spawn positions");
+  std::vector<sim::Position> spots(rows);
+  if (rows) std::memcpy(spots.data(), data, rows * sizeof(sim::Position));
+  return spots;
+}
+
 void send_layout(Emit emit, const sim::WorldLayout& layout) {
   send_positions(emit, "spawn", layout.spawn);
   for (const auto& [key, field] : layout.fields) {
@@ -149,11 +156,13 @@ extern "C" const char* bruh_safe_spawn_spots(const bruh::Settings* settings, bru
 
 extern "C" const char* bruh_choose_spawns(const void* data, size_t rows, int count, bool cluster, uint64_t seed,
                                           Emit emit) {
-  return bruh::checked([&] {
-    std::vector<sim::Position> spots(rows);
-    if (rows) std::memcpy(spots.data(), data, rows * sizeof(sim::Position));
-    send_positions(emit, "spawn", sim::choose_spawns(spots, count, cluster, seed));
-  });
+  return bruh::checked(
+      [&] { send_positions(emit, "spawn", sim::choose_spawns(copy_positions(data, rows), count, cluster, seed)); });
+}
+
+extern "C" const char* bruh_sample_spawns(const void* data, size_t rows, int count, uint64_t seed, Emit emit) {
+  return bruh::checked(
+      [&] { send_positions(emit, "spawn", sim::sample_spawns(copy_positions(data, rows), count, seed)); });
 }
 
 extern "C" const char* bruh_scatter_food(const bruh::Settings* settings, bruh::Buffers buffers, uint64_t seed,
