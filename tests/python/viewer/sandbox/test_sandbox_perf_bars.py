@@ -16,10 +16,9 @@ from _sandbox_perf_helpers import (
     _post_control,
     _soil_id,
     _spawn,
-    _start_server,
-    _stop_server,
     _wait_until,
 )
+from _sandbox_server_helpers import _start_server, _stop_server
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config

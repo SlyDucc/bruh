@@ -1,20 +1,20 @@
 """Contract tests for headless sandbox edits: paint, erase, box, heat, charge, batch, shell safety."""
 
+from copy import deepcopy
+from dataclasses import fields
+
 import numpy as np
 import pytest
 import torch
 from _sandbox_core_helpers import (
-    CELLS_FIELDS,
     SIZE,
-    _assert_cells_bit_equal,
-    _assert_cells_unchanged,
     _bf16,
     _brush_cells,
     _empty_id,
     _id,
     _modified,
-    _snap,
 )
+from _scene_assertions import assert_record_equal
 
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.sim_adapter.flow import enable_flow
@@ -38,9 +38,9 @@ def test_apply_edit_paint_resets_fields_and_keep_temp(chem: Chemistry) -> None:
     tagged = dict(temps={center: 123.0}, charges={center: 55}, burns={center: 9}, ages={center: 7})
     # Paint r=0: one voxel, temp reset to start temp, counters zeroed.
     base = _modified(chem, **tagged)
-    snap = _snap(base)
+    snap = deepcopy(base)
     out = apply_edit(base, {"op": "paint", "x": 3, "y": 3, "z": 3, "material": rock}, chem)
-    _assert_cells_unchanged(base, snap)
+    assert_record_equal(base, snap)
     assert int(out.material[center]) == rock
     assert float(out.temp[center]) == _bf16(float(chem.start_temp[rock]))
     assert int(out.age[center]) == 0 and int(out.burn[center]) == 0 and int(out.charge[center]) == 0
@@ -48,7 +48,7 @@ def test_apply_edit_paint_resets_fields_and_keep_temp(chem: Chemistry) -> None:
 
     # Paint keep_temp: temp kept, age/burn/charge still reset.
     out = apply_edit(base, {"op": "paint", "x": 3, "y": 3, "z": 3, "material": rock, "keep_temp": True}, chem)
-    _assert_cells_unchanged(base, snap)
+    assert_record_equal(base, snap)
     assert float(out.temp[center]) == _bf16(123.0)
     assert int(out.age[center]) == 0 and int(out.burn[center]) == 0 and int(out.charge[center]) == 0
 
@@ -60,7 +60,7 @@ def test_apply_edit_paint_cube_and_sphere_brush_footprints(chem: Chemistry) -> N
     for shape_name in ("cube", "sphere"):
         for radius in (0, 1, 2, 3):
             cells = _modified(chem)
-            snap = _snap(cells)
+            snap = deepcopy(cells)
             edit = {
                 "op": "paint",
                 "x": center[0],
@@ -71,8 +71,8 @@ def test_apply_edit_paint_cube_and_sphere_brush_footprints(chem: Chemistry) -> N
                 "brush_shape": shape_name,
             }
             out = apply_edit(cells, edit, chem)
-            _assert_cells_unchanged(cells, snap)
-            expected = np.array(snap["material"])
+            assert_record_equal(cells, snap)
+            expected = np.array(as_numpy(snap.material))
             brush = _brush_cells(center, radius, shape_name, SIZE, include_shell=False)
             for cell in brush:
                 expected[cell] = clay
@@ -102,13 +102,13 @@ def test_apply_edit_erase_sphere_brush_returns_to_empty(chem: Chemistry) -> None
         ages={center: 6},
         charges={center: -3},
     )
-    snap = _snap(filled)
+    snap = deepcopy(filled)
     out = apply_edit(
         filled,
         {"op": "erase", "x": 3, "y": 3, "z": 3, "brush_size": 1, "brush_shape": "sphere"},
         chem,
     )
-    _assert_cells_unchanged(filled, snap)
+    assert_record_equal(filled, snap)
     brush = _brush_cells(center, 1, "sphere", SIZE, include_shell=False)
     for cell in brush:
         assert int(out.material[cell]) == empty_id
@@ -122,12 +122,12 @@ def test_apply_edit_box_volume_and_empty_material(chem: Chemistry) -> None:
     # Box fills the inclusive volume, corner order does not matter.
     for corners in (((2, 2, 2), (4, 5, 3)), ((4, 5, 3), (2, 2, 2))):
         cells = _modified(chem)
-        snap = _snap(cells)
+        snap = deepcopy(cells)
         (x0, y0, z0), (x1, y1, z1) = corners
         edit = {"op": "box", "x0": x0, "y0": y0, "z0": z0, "x1": x1, "y1": y1, "z1": z1, "material": rock}
         out = apply_edit(cells, edit, chem)
-        _assert_cells_unchanged(cells, snap)
-        expected = np.array(snap["material"])
+        assert_record_equal(cells, snap)
+        expected = np.array(as_numpy(snap.material))
         expected[2:5, 2:6, 2:4] = rock
         np.testing.assert_array_equal(as_numpy(out.material), expected)
     # Box with material None (or omitted) erases the volume to empty.
@@ -147,9 +147,9 @@ def test_apply_edit_heat_set_delta_clamp_and_brush(chem: Chemistry) -> None:
     tagged = dict(temps={center: 123.0}, charges={center: 55}, burns={center: 9}, ages={center: 7})
     # Heat: set and delta forms, clamping, and no other field changes.
     base = _modified(chem, **tagged)
-    snap = _snap(base)
+    snap = deepcopy(base)
     out = apply_edit(base, {"op": "heat", "x": 3, "y": 3, "z": 3, "temp": 150.0}, chem)
-    _assert_cells_unchanged(base, snap)
+    assert_record_equal(base, snap)
     assert float(out.temp[center]) == _bf16(150.0)
     assert int(out.material[center]) == int(base.material[center])
     assert int(out.charge[center]) == 55 and int(out.burn[center]) == 9 and int(out.age[center]) == 7
@@ -173,9 +173,9 @@ def test_apply_edit_charge_set_clamp_and_brush(chem: Chemistry) -> None:
     tagged = dict(temps={center: 123.0}, charges={center: 55}, burns={center: 9}, ages={center: 7})
     # Charge: set form, clamping to int8 range, no other field changes.
     base = _modified(chem, **tagged)
-    snap = _snap(base)
+    snap = deepcopy(base)
     out = apply_edit(base, {"op": "charge", "x": 3, "y": 3, "z": 3, "charge": 42}, chem)
-    _assert_cells_unchanged(base, snap)
+    assert_record_equal(base, snap)
     assert int(out.charge[center]) == 42
     assert float(out.temp[center]) == _bf16(123.0)
     assert int(out.burn[center]) == 9 and int(out.age[center]) == 7
@@ -197,18 +197,18 @@ def test_apply_edit_batch_matches_sequential_and_applies_512(chem: Chemistry) ->
     center = (3, 3, 3)
     # Batch applies sub-edits sequentially, exactly like one by one.
     cells = _modified(chem)
-    snap = _snap(cells)
+    snap = deepcopy(cells)
     sub = [
         {"op": "paint", "x": 3, "y": 3, "z": 3, "material": rock},
         {"op": "heat", "x": 3, "y": 3, "z": 3, "temp": 150.0},
         {"op": "charge", "x": 4, "y": 3, "z": 3, "charge": 12},
     ]
     batched = apply_edit(cells, {"op": "batch", "edits": sub}, chem)
-    _assert_cells_unchanged(cells, snap)
+    assert_record_equal(cells, snap)
     sequential = cells
     for edit in sub:
         sequential = apply_edit(sequential, edit, chem)
-    _assert_cells_bit_equal(batched, sequential)
+    assert_record_equal(batched, sequential)
     full = [{"op": "paint", "x": 3, "y": 3, "z": 3, "material": rock} for _ in range(512)]
     out = apply_edit(cells, {"op": "batch", "edits": full}, chem)
     assert int(out.material[center]) == rock
@@ -219,13 +219,13 @@ def test_apply_edit_shell_guard_default_and_include_shell(chem: Chemistry) -> No
     rock = _id(chem, "rock")
     # Shell guard: default edits skip shell cells, include_shell reaches them.
     cells = _modified(chem)
-    snap = _snap(cells)
+    snap = deepcopy(cells)
     out = apply_edit(
         cells,
         {"op": "paint", "x": 1, "y": 3, "z": 3, "material": rock, "brush_size": 1, "brush_shape": "cube"},
         chem,
     )
-    expected = np.array(snap["material"])
+    expected = np.array(as_numpy(snap.material))
     for cell in _brush_cells((1, 3, 3), 1, "cube", SIZE, include_shell=False):
         expected[cell] = rock
     np.testing.assert_array_equal(as_numpy(out.material), expected)
@@ -246,7 +246,7 @@ def test_apply_edit_shell_guard_default_and_include_shell(chem: Chemistry) -> No
     )
     assert int(out.material[0, 3, 3]) == rock
     out = apply_edit(cells, {"op": "paint", "x": 0, "y": 3, "z": 3, "material": rock}, chem)
-    np.testing.assert_array_equal(as_numpy(out.material), snap["material"])
+    np.testing.assert_array_equal(as_numpy(out.material), as_numpy(snap.material))
     out = apply_edit(
         cells,
         {"op": "paint", "x": 0, "y": 3, "z": 3, "material": rock, "include_shell": True},
@@ -261,7 +261,7 @@ def test_apply_edit_shell_guard_default_and_include_shell(chem: Chemistry) -> No
     assert int(out.material[0, 3, 3]) == int(cells.material[0, 3, 3]) and int(out.material[1, 3, 3]) == rock
     out = apply_edit(cells, {"op": "heat", "x": 0, "y": 3, "z": 3, "temp": 500.0}, chem)
     assert float(out.temp[0, 3, 3]) == float(cells.temp[0, 3, 3])
-    _assert_cells_unchanged(cells, snap)
+    assert_record_equal(cells, snap)
 
 
 def test_apply_edit_rejects_invalid_edits(chem: Chemistry) -> None:
@@ -270,7 +270,7 @@ def test_apply_edit_rejects_invalid_edits(chem: Chemistry) -> None:
     # ValueError cases: bad op, types, coordinates, material, brush,
     # heat temp selection and finiteness, charge, and batch limits.
     cells = _modified(chem)
-    snap = _snap(cells)
+    snap = deepcopy(cells)
     bad_edits = [
         {"op": "smear", "x": 3, "y": 3, "z": 3},
         {"x": 3, "y": 3, "z": 3, "material": rock},
@@ -305,7 +305,7 @@ def test_apply_edit_rejects_invalid_edits(chem: Chemistry) -> None:
     for bad in bad_edits:
         with pytest.raises(ValueError):
             apply_edit(cells, bad, chem)
-        _assert_cells_unchanged(cells, snap)
+        assert_record_equal(cells, snap)
     with pytest.raises(ValueError):
         apply_edit(cells, "paint", chem)
 
@@ -326,9 +326,10 @@ def test_edit_workspace_uploads_once_and_preserves_sequential_bfloat16(chem: Che
 
     monkeypatch.setattr(edits, "_finish_cells", record_finish)
     actual = apply_edit(base, {"op": "batch", "edits": subs}, chem)
-    _assert_cells_bit_equal(actual, expected)
+    assert_record_equal(actual, expected)
     assert finishes == [{"temp"}]
-    for field in CELLS_FIELDS:
+    for item in fields(base):
+        field = item.name
         if field != "temp":
             assert getattr(actual, field) is getattr(base, field), field
 
@@ -340,7 +341,8 @@ def test_single_field_edits_share_untouched_arrays(chem: Chemistry) -> None:
         ({"op": "charge", "x": 3, "y": 3, "z": 3, "charge": 4}, "charge"),
     ):
         out = apply_edit(base, edit, chem)
-        for field in CELLS_FIELDS:
+        for item in fields(base):
+            field = item.name
             if field not in (touched, "light", "odor", "sound"):
                 assert getattr(out, field) is getattr(base, field), (touched, field)
 

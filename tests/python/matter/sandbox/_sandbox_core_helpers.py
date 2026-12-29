@@ -16,22 +16,6 @@ from evolutionary_neural_networks.tensors import as_numpy
 from evolutionary_neural_networks.viewer.sandbox.scene_io import Scene, empty_bodies
 
 SIZE = 8
-CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
-BODIES_FIELDS = (
-    "pos",
-    "facing",
-    "energy",
-    "health",
-    "body_temp",
-    "grounded",
-    "inv_mat",
-    "inv_temp",
-    "inv_age",
-    "inv_burn",
-    "inv_moisture",
-    "inv_has",
-    "alive",
-)
 
 
 def _step_scene_canonical(scene, chem, n_ticks: int):
@@ -97,34 +81,6 @@ def _modified(
         age=torch.as_tensor(age, dtype=torch.uint8),
         light=torch.as_tensor(light, dtype=torch.bfloat16),
     )
-
-
-def _snap(cells) -> dict:
-    """Return numpy copies of every Cells field, for purity checks."""
-    return {field: as_numpy(getattr(cells, field)).copy() for field in CELLS_FIELDS}
-
-
-def _assert_cells_bit_equal(left, right) -> None:
-    """Assert every Cells field matches bit for bit, bfloat16 included."""
-    for field in CELLS_FIELDS:
-        a, b = getattr(left, field), getattr(right, field)
-        assert a.shape == b.shape, field
-        assert a.dtype == b.dtype, field
-        assert torch.equal(a.view(torch.uint8), b.view(torch.uint8)), field
-
-
-def _assert_cells_unchanged(cells, snap: dict) -> None:
-    for field in CELLS_FIELDS:
-        np.testing.assert_array_equal(as_numpy(getattr(cells, field)).copy(), snap[field])
-
-
-def _assert_bodies_bit_equal(left, right) -> None:
-    """Assert every Bodies field matches bit for bit, bfloat16 included."""
-    for field in BODIES_FIELDS:
-        a, b = getattr(left, field), getattr(right, field)
-        assert a.shape == b.shape, field
-        assert a.dtype == b.dtype, field
-        assert torch.equal(a.view(torch.uint8), b.view(torch.uint8)), field
 
 
 def _brush_cells(center: tuple, radius: int, shape_name: str, size: int, include_shell: bool) -> set:
@@ -212,24 +168,6 @@ def _mixed_scene(chem: Chemistry) -> Scene:
         rng_key=rng.key(12345),
         preset="contract_test",
     )
-
-
-def _assert_scene_equal(left, right) -> None:
-    """Assert two scenes match on every stored field, bit for bit."""
-    _assert_cells_bit_equal(left.cells, right.cells)
-    _assert_bodies_bit_equal(left.bodies, right.bodies)
-    assert int(left.seed) == int(right.seed)
-    assert int(left.tick) == int(right.tick)
-    assert int(left.step) == int(right.step)
-    assert int(left.physics_ticks) == int(right.physics_ticks)
-    assert [bool(v) for v in left.pass_enabled] == [bool(v) for v in right.pass_enabled]
-    assert [int(v) for v in left.pass_rates] == [int(v) for v in right.pass_rates]
-    assert tuple(left.agent_kinds) == tuple(right.agent_kinds)
-    assert left.preset == right.preset
-    if left.rng_key is None or right.rng_key is None:
-        assert left.rng_key is None and right.rng_key is None
-    else:
-        assert torch.equal(left.rng_key, right.rng_key)
 
 
 def _npz_dict(payload: bytes) -> dict:

@@ -7,22 +7,6 @@ import torch
 
 from evolutionary_neural_networks.tensors import as_numpy
 
-CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
-BODIES_FIELDS = (
-    "pos",
-    "facing",
-    "energy",
-    "health",
-    "body_temp",
-    "grounded",
-    "inv_mat",
-    "inv_temp",
-    "inv_age",
-    "inv_burn",
-    "inv_has",
-    "alive",
-)
-
 _SHELL_MASKS: dict[tuple[int, int, int], np.ndarray] = {}
 
 
@@ -67,33 +51,6 @@ def assert_shell_intact(material, grid, chem, label: str) -> None:
     shell = _shell_mask(grid, chem)
     got = as_numpy(material)[shell]
     assert bool(np.all(got == _mid(chem, "bedrock"))), label
-
-
-def _assert_bits_equal(first, second, label: str) -> None:
-    """Assert two arrays match in shape, dtype, and raw bits."""
-    assert first.shape == second.shape and first.dtype == second.dtype, label
-    assert torch.equal(first.view(torch.uint8), second.view(torch.uint8)), label
-
-
-def assert_scene_roundtrip(scene, loaded, name: str) -> None:
-    for field in CELLS_FIELDS:
-        _assert_bits_equal(getattr(scene.cells, field), getattr(loaded.cells, field), f"{name}: cells.{field}")
-    for field in BODIES_FIELDS:
-        _assert_bits_equal(getattr(scene.bodies, field), getattr(loaded.bodies, field), f"{name}: bodies.{field}")
-    assert _as_int(loaded.seed) == _as_int(scene.seed), f"{name}: seed"
-    assert _as_int(loaded.tick) == _as_int(scene.tick), f"{name}: tick"
-    assert _as_int(loaded.step) == _as_int(scene.step), f"{name}: step"
-    assert _as_int(loaded.physics_ticks) == _as_int(scene.physics_ticks), f"{name}: physics_ticks"
-    assert loaded.preset == scene.preset, f"{name}: preset"
-    assert list(loaded.agent_kinds) == list(scene.agent_kinds), f"{name}: agent_kinds"
-    np.testing.assert_array_equal(
-        np.asarray(loaded.pass_enabled), np.asarray(scene.pass_enabled), err_msg=f"{name}: pass_enabled"
-    )
-    np.testing.assert_array_equal(
-        np.asarray(loaded.pass_rates), np.asarray(scene.pass_rates), err_msg=f"{name}: pass_rates"
-    )
-    if scene.rng_key is not None:
-        _assert_bits_equal(scene.rng_key, loaded.rng_key, f"{name}: rng_key")
 
 
 def check_water_cycle(chem, scene, stepped) -> None:
