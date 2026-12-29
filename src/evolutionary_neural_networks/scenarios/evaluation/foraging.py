@@ -11,7 +11,6 @@ from functools import partial
 import numpy as np
 import torch
 
-from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain, network_size
 from evolutionary_neural_networks.scenarios.environments import (
@@ -60,6 +59,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     train_worlds,
     with_plant_energy,
     world_config,
+    world_sequence,
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
@@ -263,14 +263,13 @@ class ForagingEvaluator:
         return food[:half], alive[:half], food[half:]
 
 
-def holdout_pairs(count: int) -> list[tuple[int, torch.Tensor]]:
-    """Return the `(world seed, key)` pairs of the first `count` holdout worlds (ADR 0026 rule 4).
+def holdout_pairs(count: int, *, offset: int = 0) -> list[tuple[int, torch.Tensor]]:
+    """Return `count` holdout worlds starting at the given offset (ADR 0026 rule 4).
 
     The seeds and the keys do not depend on the run seed, so all runs report on the same worlds.
     Selection must not read a score from these worlds.
     """
-    keys = list(rng.split(rng.key(HOLDOUT_SEED_BASE), int(count)))
-    return list(zip([HOLDOUT_SEED_BASE + i for i in range(int(count))], keys, strict=True))
+    return world_sequence(HOLDOUT_SEED_BASE, int(count), offset=offset)
 
 
 def _eval_mean_food(evaluator: ForagingEvaluator, brain, grouped_genomes, seed_keys) -> float:

@@ -139,6 +139,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.foraging.benchmark": 3,
     f"{ROOT_PKG}.scenarios.foraging.mismatched": 3,
     f"{ROOT_PKG}.scenarios.foraging.paired": 3,
+    f"{ROOT_PKG}.scenarios.foraging.replies": 3,
     f"{ROOT_PKG}.scenarios.foraging.continuations": 3,
     f"{ROOT_PKG}.scenarios.foraging.search": 3,
     f"{ROOT_PKG}.scenarios.foraging.train": 4,
