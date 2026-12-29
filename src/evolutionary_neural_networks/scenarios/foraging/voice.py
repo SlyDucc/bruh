@@ -23,7 +23,8 @@ def _rotate(vectors, turn):
     return torch.stack((forward * straight + right * turn, right * straight - forward * turn), -1)
 
 
-def _axes(motion):
+def axes(motion):
+    """Express the chosen displacement and final facing in the observer's current frame."""
     turn, forward, right, _ = motion.unbind(-1)
     straight = 1 - turn.abs()
     return torch.stack((forward * straight - right * turn, right * straight + forward * turn, straight, turn))
@@ -73,5 +74,5 @@ class Voice:
             calls = calls + changes.calls
             gains = gains + changes.gains
         direction = (gains[..., None] * vectors[:, None]).sum(-2)
-        correction = direction.flatten(1) @ _axes(motion)
+        correction = direction.flatten(1) @ axes(motion)
         return correction, torch.cat((torch.zeros_like(calls[:, :1]), calls), -1)

@@ -132,6 +132,7 @@ class Policy:
         hearing=None,
         feedback=None,
         responses=None,
+        view=None,
     ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
@@ -139,11 +140,10 @@ class Policy:
         reward = obs.reward_delta[..., None] / 40
         bias = torch.ones_like(reward)
         inputs = torch.cat((obs.camera, obs.scalar, state, previous, reward, memory, bias), -1)
-        shared = inputs.flatten(0, -2)
         cells = tiles(obs.spatial, obs.scalar[..., 0], memory).flatten(0, -3)
         grounded = (obs.scalar[..., 3] > 0.5).long().flatten()
         indices = self.actions.targets[grounded]
-        values = scores(shared, cells, indices, self.layout.split(weights))
+        values = scores(inputs.flatten(0, -2), cells, indices, self.layout.split(weights))
         keys = old["rng"].reshape(-1, 2)
         prediction = changes = None
         if experience is not None:
@@ -158,7 +158,8 @@ class Policy:
                 values = Scores(values.motion + movement, values.interaction + tools, values.signal)
             if responses is not None and hearing is not None:
                 heard = hearing[1][..., -3]
-                changes = context.scores(responses, obs, experience.activity, prediction, cells, indices, routes, heard)
+                geometry = context.Geometry(cells, indices, routes, self.actions.motion)
+                changes = context.scores(responses, obs, experience.activity, prediction, geometry, heard, view)
                 values = Scores(
                     values.motion + changes.movement, values.interaction + changes.interaction, values.signal
                 )

@@ -14,7 +14,7 @@ from evolutionary_neural_networks.scenarios.foraging.policy import TILE
 
 
 def _agent():
-    base = replace(checkpoint.initialize(173), lifetime_rate=0.8, responses=torch.zeros(context.LOCAL_WIDTH))
+    base = replace(checkpoint.initialize(173), lifetime_rate=0.8, responses=torch.zeros(context.VISUAL_WIDTH))
     return search.policy(base, search.parameters(base))
 
 
