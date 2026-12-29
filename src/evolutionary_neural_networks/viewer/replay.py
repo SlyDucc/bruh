@@ -10,7 +10,7 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.scenarios.environments import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
 from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs, spawn_pos
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -29,7 +29,7 @@ from evolutionary_neural_networks.scenarios.world.brain_io import decode_actions
 from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
-from evolutionary_neural_networks.viewer.runs import RECORDING, integer
+from evolutionary_neural_networks.viewer.runs import FOOD_DENSITY, RECORDING, integer
 
 
 def _living_metrics(bodies):
@@ -201,18 +201,24 @@ class Replay(_Episode[WorldState]):
         self._record_speed(started)
 
 
-def _commands(path, seed):
+def _recorded_world(path, seed):
     if path.is_symlink():
         raise ValueError("Choose a local recording")
     with np.load(path, allow_pickle=False) as archive:
+        density = np.asarray(archive.get(FOOD_DENSITY, 0.0))
+        if density.ndim or density.dtype.kind not in "iuf":
+            raise ValueError("Expected a numeric extra_food_density scalar")
+        worlds = EnvironmentMix.from_options("ecosystem", extra_food_density=density.item())
         commands = archive[str(seed)]
     if not isinstance(commands, np.ndarray) or commands.ndim != 3:
         raise ValueError("Expected an array of actions for each world")
     if not len(commands) or not commands.shape[1]:
         raise ValueError("Expected recorded steps and agent slots")
-    if commands.shape[-1] != N_ACTIONS or commands.dtype != np.int8 or (commands < -1).any() or (commands > 1).any():
-        raise ValueError(f"Expected {N_ACTIONS} discrete motor outputs per slot")
-    return torch.as_tensor(commands, dtype=torch.float32)
+    if commands.shape[-1] != N_ACTIONS or commands.dtype not in (np.int8, np.float32):
+        raise ValueError(f"Expected {N_ACTIONS} int8 or float32 motor outputs per slot")
+    if not np.isfinite(commands).all() or (commands < -1).any() or (commands > 1).any():
+        raise ValueError("Expected finite motor outputs in [-1, 1]")
+    return worlds, torch.as_tensor(commands, dtype=torch.float32)
 
 
 class RecordedForaging(_Episode[environment.Frame]):
@@ -221,13 +227,13 @@ class RecordedForaging(_Episode[environment.Frame]):
     def __init__(self, item, index):
         index = integer(index, "world", 0, item["seeds"] - 1)
         seed, key = holdout_pairs(item["seeds"])[index]
-        commands = _commands(Path(item["id"]) / RECORDING, seed)
+        worlds, commands = _recorded_world(Path(item["id"]) / RECORDING, seed)
         count = commands.shape[1]
         config = MatterSimConfig(
             *stage1_defaults.GRID, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS
         )
         super().__init__(config)
-        cells = build_ecosystem_cells(self._world_cfg.grid, self._chem, seed)
+        cells = worlds.build(self._world_cfg.grid, self._chem, seed)
         positions = torch.as_tensor(spawn_pos(cells, self._chem, count), dtype=torch.int32)
         self.initial = environment.reset(self._world_cfg, self._chem, key, positions, cells)
         self.limit = len(commands)
@@ -236,11 +242,13 @@ class RecordedForaging(_Episode[environment.Frame]):
         self._crops = torch.tensor([name in ("seed", "plant", "fruit") for name in self._chem.names])
         self._meals = torch.zeros(count, dtype=torch.int32)
         self._score = torch.zeros(count)
+        self._energy_delta = torch.zeros(count)
         self.control({"action": "pause"})
 
     def reset_state(self, seed=None):
         self._meals.zero_()
         self._score.zero_()
+        self._energy_delta.zero_()
         super().reset_state(seed)
 
     def _advance(self, state, genomes):
@@ -248,11 +256,17 @@ class RecordedForaging(_Episode[environment.Frame]):
         nxt, food, _, _ = environment.step_with_metrics(state, actions, self._chem, self._world_cfg, snapshot=False)
         self._meals += food > 0
         self._score += food_energy_gain(state.bodies, nxt.bodies, food)
+        self._energy_delta = torch.where(state.bodies.alive, nxt.bodies.energy - state.bodies.energy, 0.0)
         return nxt, _living_metrics(nxt.bodies)
 
     def _encode_snapshot(self, state):
         # The page polls status independently. Keep meals and remaining food on the same frame as the bodies.
         payload = super()._encode_snapshot(state)
         cells = self._crops[state.cells.material.long()].sum()
-        payload["foraging"] = dict(cells=int(cells), meals=self._meals.tolist(), score=self._score.tolist())
+        payload["foraging"] = dict(
+            cells=int(cells),
+            meals=self._meals.tolist(),
+            score=self._score.tolist(),
+            energy_delta=self._energy_delta.tolist(),
+        )
         return payload

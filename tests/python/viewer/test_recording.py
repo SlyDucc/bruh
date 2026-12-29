@@ -12,9 +12,9 @@ from evolutionary_neural_networks.viewer.replay import RecordedForaging
 from evolutionary_neural_networks.viewer.training import TrainingViewer
 
 
-def _write(directory, *worlds):
+def _write(directory, *worlds, **settings):
     commands = {str(HOLDOUT_SEED_BASE + i): world for i, world in enumerate(worlds)}
-    np.savez_compressed(directory / runs.RECORDING, **commands)
+    np.savez_compressed(directory / runs.RECORDING, **settings, **commands)
     return runs.discover([directory])[str(directory)]
 
 
@@ -35,11 +35,13 @@ def test_recorded_meal_and_reset(tmp_path):
     first = _snapshot(sim)
     assert sim.info()["num_agents"] == 2 and sim.status()["paused"]
     assert first["foraging"]["meals"] == [0, 0]
+    assert first["foraging"]["energy_delta"] == [0, 0]
     sim.control({"action": "resume"})
     sim.step_once()
     sim.step_once()
     before = _snapshot(sim)
     assert before["foraging"]["meals"] == [0, 0]
+    assert before["foraging"]["energy_delta"][0] < 0
     sim.step_once()
     after = _snapshot(sim)
     assert sim.status()["paused"] and after["step"] == sim.status()["episode_steps"] == len(commands)
@@ -47,10 +49,32 @@ def test_recorded_meal_and_reset(tmp_path):
     assert after["foraging"]["meals"] == [1, 0]
     gain = after["agents"]["energy"][0] - before["agents"]["energy"][0]
     assert after["foraging"]["score"] == pytest.approx([gain, 0], abs=0.01)
+    assert after["foraging"]["energy_delta"][0] == after["foraging"]["score"][0]
     sim.step_once()
     assert _snapshot(sim) == after
     sim.reset_state()
     assert _snapshot(sim) == first
+
+
+def test_fractional_commands_and_extra_food_use_recorded_layout(tmp_path):
+    commands = np.zeros((2, 2, 13), dtype=np.float32)
+    commands[0, 1, 3:7] = [0.625, -0.75, 0.125, -0.375]
+    commands[0, 1, 7:9] = [0.25, 0.5]
+    standard = RecordedForaging(_write(tmp_path, commands, commands, commands), 2)
+    standard.reset_state()
+    item = _write(tmp_path, commands, commands, commands, extra_food_density=0.05)
+    assert item["seeds"] == 3
+    sim = RecordedForaging(item, 2)
+    sim.reset_state()
+    # Extra food on seed 31002 moves a spawn site. Build the terrain before choosing either start.
+    assert _snapshot(sim)["foraging"]["cells"] == _snapshot(standard)["foraging"]["cells"] + 45
+    assert sim.initial.bodies.pos[1].tolist() == [30, 10, 28]
+    assert standard.initial.bodies.pos[1].tolist() == [30, 10, 27]
+    np.testing.assert_array_equal(sim._actions.motion[0, 1], commands[0, 1, :6])
+    assert sim._actions.signal[0, 1].item() == -0.375 and sim._actions.interaction[0, 1].item() == 1
+    sim.step_once()
+    delta = sim._state.bodies.energy - sim.initial.bodies.energy
+    assert _snapshot(sim)["foraging"]["energy_delta"] == delta.tolist()
 
 
 def test_training_viewer_loads_only_the_selected_world(tmp_path):
@@ -84,7 +108,10 @@ def test_training_viewer_loads_only_the_selected_world(tmp_path):
         np.zeros((0, 2, 13), dtype=np.int8),
         np.zeros((1, 0, 13), dtype=np.int8),
         np.zeros((1, 2, 12), dtype=np.int8),
-        np.zeros((1, 2, 13), dtype=np.float32),
+        np.zeros((1, 2, 13), dtype=np.float64),
+        np.full((1, 2, 13), np.nan, dtype=np.float32),
+        np.full((1, 2, 13), np.inf, dtype=np.float32),
+        np.full((1, 2, 13), -1.01, dtype=np.float32),
         np.full((1, 2, 13), 2, dtype=np.int8),
         np.array([object()], dtype=object),
     ],
@@ -95,9 +122,21 @@ def test_malformed_commands_fail_before_playback(tmp_path, bad):
         RecordedForaging(item, 0)
 
 
+@pytest.mark.parametrize("density", [-0.1, np.nan, np.inf, [0.05], True, "0.05"])
+def test_invalid_recorded_food_density(tmp_path, density):
+    commands = np.zeros((1, 2, 13), dtype=np.float32)
+    item = _write(tmp_path, commands, extra_food_density=density)
+    with pytest.raises(ValueError, match="extra_food_density"):
+        RecordedForaging(item, 0)
+
+
 def test_discovery_skips_missing_seeds_and_links(tmp_path):
     path = tmp_path / runs.RECORDING
     commands = np.zeros((2, 2, 13), dtype=np.int8)
+    np.savez(path, extra_food_density=0.05)
+    assert str(tmp_path) not in runs.discover([tmp_path])
+    np.savez(path, unknown=7, **{str(HOLDOUT_SEED_BASE): commands})
+    assert str(tmp_path) not in runs.discover([tmp_path])
     np.savez(path, **{str(HOLDOUT_SEED_BASE + 1): commands})
     assert str(tmp_path) not in runs.discover([tmp_path])
     _write(tmp_path, commands)
