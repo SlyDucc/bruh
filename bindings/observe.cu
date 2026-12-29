@@ -88,13 +88,13 @@ __global__ void observe_pooled_kernel(senses::Projection projection, int total) 
   const auto spatial = senses::lateral_band(lane % 3, false);
   const auto ambient = senses::lateral_band(lane % 3, true);
   const senses::Counts totals{sum_band(counts.sight, spatial), sum_band(counts.contact, spatial),
-                              sum_band(counts.ambient, ambient)};
+                              sum_band(counts.ambient, ambient), sum_band(counts.non_air, spatial)};
   for (int c = 0; c < kSpatialChannels; ++c) {
     const auto band = senses::ambient_channel(c) ? ambient : spatial;
     const float sum = sum_band(cell.values[c], band);
+    const float non_air_sum = c < 3 ? sum_band(cell.non_air_rgb[c], spatial) : 0.f;
     if (lane < 3) {
-      const int n = totals.for_channel(c);
-      out[(senses::kTiles + lane) * kSpatialChannels + c] = n ? sim::divide(sum, static_cast<float>(n)) : 0.f;
+      out[(senses::kTiles + lane) * kSpatialChannels + c] = totals.mean(c, sum, non_air_sum);
     }
   }
   if (lane == 0 && first == 0) {

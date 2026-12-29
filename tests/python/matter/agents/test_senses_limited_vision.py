@@ -31,8 +31,30 @@ def test_far_vision_separates_mirrored_fruit(device: str, facing: int) -> None:
         return sense_all(cells, bodies, chem, CFG)[0][0, 48:51, :3]
 
     sky = sense_all(_cells(chem, size=16), bodies, chem, CFG)[0][0, 48:51, :3]
-    changes = torch.stack([(read(offset) - sky).abs().amax(dim=1) for offset in (-1, 0, 1)])
-    assert torch.equal(changes > 1e-5, torch.eye(3, dtype=torch.bool, device=device))
+    air = chem.color[_mid(chem, "air")].float() / 255
+    fruit = chem.color[_mid(chem, "fruit")].float() / 255
+    torch.testing.assert_close(sky, air.expand_as(sky))
+    for offset in (-1, 0, 1):
+        expected = sky.clone()
+        expected[offset + 1] = fruit
+        torch.testing.assert_close(read(offset), expected)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"] if native.cuda_available() else ["cpu"])
+def test_far_color_averages_visible_materials_except_air(device: str) -> None:
+    """Air must not wash out two different colors, including a wet cell and a transparent cell."""
+    chem = compile_catalog(device=device)
+    with torch.device(device):
+        bodies = _bodies([(7, 7, 7)])
+    cells = _cells(chem, {(11, 7, 7): "glass", (12, 7, 7): "soil", (13, 7, 7): "fruit"}, size=16)
+    cells.moisture[12, 7, 7] = 255
+    cells.light[11, 7, 7] = 1
+    pooled = sense_all(cells, bodies, chem, CFG)[0][0, 49]
+    glass = chem.color[_mid(chem, "glass")].float() / 255
+    wet_soil = chem.color[_mid(chem, "soil")].float() / 255 * 0.65
+    torch.testing.assert_close(pooled[:3], (glass + wet_soil) / 2)
+    # The soil blocks the fruit. Light still averages over the other eight visible cells.
+    assert pooled[6].item() == pytest.approx(1 / 8)
 
 
 def test_limited_vision_wall_occludes_fruit(chem: Chemistry) -> None:
