@@ -9,6 +9,7 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios import stage_common
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.environments import registry as environment_registry
 from evolutionary_neural_networks.scenarios.evaluation import foraging
@@ -593,7 +594,7 @@ def test_gpu_prefetch_reuses_only_matching_terrain_across_validation(evaluator, 
         return cells.repeat_interleave(groups)
 
     monkeypatch.setattr(foraging, "_prefetch_enabled", lambda: True)
-    monkeypatch.setattr(foraging, "train_keys", lambda seed, gen, count: [torch.tensor(gen), torch.tensor(gen + 1)])
+    monkeypatch.setattr(stage_common, "train_keys", lambda seed, gen, count: [torch.tensor(gen), torch.tensor(gen + 1)])
     monkeypatch.setattr(foraging, "build_batched_states", states)
     monkeypatch.setattr(runner, "_terrain", terrain)
     foraging.train_step(ctx, 0, genomes)

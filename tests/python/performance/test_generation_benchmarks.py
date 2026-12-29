@@ -12,8 +12,10 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_map
+from evolutionary_neural_networks.viewer import matter_sim
 
 EXPERIMENTS = Path(__file__).resolve().parents[3] / "experiments"
 NATIVE = ["--scope", "generation", "--out", "generation.json"]
@@ -25,6 +27,23 @@ def benchmarks():
     native = runpy.run_path(str(EXPERIMENTS / "benchmarks/sim_physics.py"))
     gate = runpy.run_path(str(EXPERIMENTS / "gates/gate5_speed.py"))
     return native, gate
+
+
+@pytest.mark.parametrize("agents", [1, 4])
+def test_benchmarks_use_the_same_spread_starts(benchmarks, agents, chem):
+    native, gate = benchmarks
+    step = runpy.run_path(str(EXPERIMENTS.parent / "scripts/bench_step_speed.py"))
+    grid = Config(8, 8, 8)
+    cfg = WorldConfig(grid=grid, max_agents=agents, physics_ticks=1)
+    brain = make_brain(matter_brain_config())
+    args = SimpleNamespace(agents=agents, worlds=1, architecture="growing", fluid=False, ticks=1, seeds=1)
+    _, spots = matter_sim.build_demo_cells(grid, chem, 1000)
+    expected = spots[[len(spots) // 2]] if agents == 1 else matter_sim.spread_spawns(spots, agents)
+    (generation, _, _), _ = native["generation"](args, chem, grid)
+    stepping, _ = step["_build_bench_worlds"](args, cfg, chem, brain)
+    speed = gate["_initial_states"](cfg, chem, brain, args.worlds, agents)
+    for states in (generation, stepping, speed):
+        np.testing.assert_array_equal(states.bodies.pos[0].cpu(), expected)
 
 
 def test_generation_defaults_to_growing(benchmarks):
@@ -70,8 +89,8 @@ def test_both_generations_return_the_selected_genome_layout(benchmarks, architec
         return state, {"reward_delta": torch.zeros((len(state.key), steps, config.max_agents))}
 
     spots = np.array([[1, 1, 1], [2, 1, 2]], dtype=np.int32)
+    monkeypatch.setattr(matter_sim, "build_demo_cells", lambda grid, chem, seed: (None, spots))
     for setup in (native["generation"], gate["_setup_run"]):
-        monkeypatch.setitem(setup.__globals__, "build_demo_cells", lambda grid, chem, seed: (None, spots))
         monkeypatch.setitem(setup.__globals__, "run_steps", fixed_rollout)
     monkeypatch.setitem(gate["_setup_run"].__globals__, "compile_catalog", lambda: chem)
 

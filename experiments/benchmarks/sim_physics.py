@@ -29,7 +29,7 @@ from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.flow import enable_flow
 from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
-from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+from evolutionary_neural_networks.viewer.matter_sim import build_demo_start
 
 FIRST_SEED = 1000
 
@@ -56,10 +56,9 @@ def generation(args, chem, grid):
     states = []
     for w in range(args.worlds):
         seed = FIRST_SEED + w
-        cells, spots = build_demo_cells(grid, chem, seed)
-        if spots is None or len(spots) < args.agents:
+        cells, spawn = build_demo_start(grid, chem, seed, args.agents)
+        if spawn is None:
             raise ValueError(f"not enough safe spawns in world {seed}")
-        spawn = spots[np.linspace(0, len(spots) - 1, args.agents).round().astype(int)]
         states.append(init_world(config, chem, brain, rng.key(seed), spawn, cells))
     groups = args.worlds // args.seeds
     genomes = random_population(brain, groups * args.agents, 0)

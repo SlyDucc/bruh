@@ -7,9 +7,8 @@ from dataclasses import replace
 import torch
 
 from evolutionary_neural_networks.brains.registry import learning_off
-from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
+from evolutionary_neural_networks.scenarios.evolution.placement import placed_episode
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
-from evolutionary_neural_networks.scenarios.stage_common import grouped
 from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, updated
@@ -62,15 +61,8 @@ def _with_knockout_slot(genomes, candidate_idx: int):
 
 def _run_shared_episode(evaluator, brain, genomes, seed_keys, *, run_seed: int, gen: int, pop: int):
     """Run all `pop` genomes together once per seed with shuffled slots, restored to population order."""
-    order = population_order(run_seed, gen, pop)
-    slots = [slot_order(run_seed, gen, int(seed), pop) for seed, _key in seed_keys]
-    placed = tree_map(lambda x: x[order], genomes)
-    food, alive = evaluator.episode(brain, grouped(placed, 1, pop), seed_keys, slot_orders=slots)
-    seeds = len(seed_keys)
-    return (
-        restore_order(food.reshape(seeds, pop), order),
-        restore_order(alive.reshape(seeds, pop), order),
-    )
+    results = placed_episode(evaluator, brain, genomes, seed_keys, run_seed=run_seed, gen=gen, agents=pop)
+    return tuple(x.reshape(len(seed_keys), pop) for x in results)
 
 
 def evaluate_shared_population(

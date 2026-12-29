@@ -12,10 +12,9 @@ from evolutionary_neural_networks.scenarios.evaluation import building as buildi
 from evolutionary_neural_networks.scenarios.evaluation.building import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.evaluation.building import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.evaluation.building import train_step as _train_step
-from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_stage_args, check_stage_args, run_cli
-from evolutionary_neural_networks.scenarios.runner.stage_runner import (
-    StageSpec,
-)
+from evolutionary_neural_networks.scenarios.runner.building_cli import format_building_row, parse_building_args
+from evolutionary_neural_networks.scenarios.runner.stage_cli import run_cli
+from evolutionary_neural_networks.scenarios.runner.stage_runner import StageSpec
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
@@ -24,25 +23,14 @@ DEFINITION = STAGES["stage4"]
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the Stage 4 evolution command line."""
-    p = argparse.ArgumentParser(description=__doc__)
-    add_common_stage_args(
-        p,
-        DEFINITION.defaults,
+    return parse_building_args(
+        argparse.ArgumentParser(description=__doc__),
+        argv,
+        DEFINITION,
         out_dir=Path("runs/stage4"),
-        after_physics=(
-            lambda parser: parser.add_argument("--inventory-size", type=int),
-            lambda parser: parser.add_argument("--breach-width", type=int, choices=(1, 2)),
-            lambda parser: parser.add_argument("--bricks", type=int),
-            lambda parser: parser.add_argument("--mix-fresh-frac", type=float),
-        ),
+        dimension="--breach-width",
+        choices=(1, 2),
     )
-    args = p.parse_args(argv)
-    if args.smoke:
-        vars(args).update(DEFINITION.smoke)
-    check_stage_args(p, args, solo_stage="Stage 4")
-    if args.bricks < 1 or not 0.0 <= args.mix_fresh_frac <= 1.0:
-        p.error("--bricks must be 1 or more and --mix-fresh-frac must lie in [0, 1]")
-    return args
 
 
 def _setup(args):
@@ -50,19 +38,11 @@ def _setup(args):
 
 
 def _format_row(row: dict) -> str:
-    bit = (
-        f" eval={row['eval_food_plastic']:.2f}/{row['eval_building_verified_frac']:.2f}"
-        f"/{row['eval_food_no_place']:.2f}/{row['eval_food_knockout']:.2f}"
-        if "eval_food_plastic" in row
-        else ""
+    details = (
+        f"placed={row['train_placed_mean']:.2f} dam={row['train_dam_standing_frac']:.2f} "
+        f"water={row['train_water_retained_frac']:.2f}"
     )
-    return (
-        f"gen {row['gen']} t={row['elapsed_s']:.1f}s food={row['food_mean']:.2f} best={row['food_best']:.2f} "
-        f"fit={row['fitness_mean']:.2f} alive={row['alive_frac']:.3f} placed={row['train_placed_mean']:.2f} "
-        f"dam={row['train_dam_standing_frac']:.2f} water={row['train_water_retained_frac']:.2f} "
-        f"verified={row['train_building_verified_frac']:.2f} hid={row['hidden_mean']:.1f}/{row['hidden_max']:.0f} "
-        f"syn={row['synapses_mean']:.1f}/{row['synapses_max']:.0f}{bit}"
-    )
+    return format_building_row(row, details)
 
 
 STAGE = StageSpec(

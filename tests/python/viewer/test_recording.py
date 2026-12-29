@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
+from evolutionary_neural_networks.scenarios.foraging.recording import write_recording
 from evolutionary_neural_networks.viewer import runs
 from evolutionary_neural_networks.viewer.replay import RecordedForaging
 from evolutionary_neural_networks.viewer.training import TrainingViewer
@@ -31,6 +32,21 @@ def _seed_meal():
         [0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
     ]
     return commands
+
+
+@pytest.mark.parametrize(("interval", "stage"), [(0, "stage1"), (2, "stage2")])
+def test_discover_and_play_a_recording_from_the_benchmark_writer(tmp_path, interval, stage):
+    write_recording(tmp_path, {str(HOLDOUT_SEED_BASE): _seed_meal()}, density=0.05, interval=interval)
+    item = runs.discover([tmp_path])[str(tmp_path)]
+    assert item["stage"] == stage and item["seeds"] == 1
+    sim = RecordedForaging(item, 0)
+    sim.reset_state()
+    assert sim.status()["episode_steps"] == 3
+    with np.load(tmp_path / "foraging-replay.npz") as archive:
+        assert archive["extra_food_density"] == 0.05
+        assert archive["plant_energy"] == -1.0
+        assert archive["fruit_decays_to_seed"]
+        assert archive.get("food_interval", 0) == interval
 
 
 def test_recorded_meal_and_reset(tmp_path):

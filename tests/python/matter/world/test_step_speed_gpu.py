@@ -3,7 +3,6 @@
 import statistics
 import time
 
-import numpy as np
 import pytest
 import torch
 from _schedule_helpers import _assert_same_tree
@@ -19,7 +18,7 @@ from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.native import cuda_available
 from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.tensors import tree_leaves, tree_map, tree_stack
-from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+from evolutionary_neural_networks.viewer.matter_sim import build_demo_start
 
 pytestmark = pytest.mark.slow
 
@@ -36,11 +35,7 @@ def gate5():
         brain = GrowingBrain(matter_brain_config())
         states = []
         for seed in range(1000, 1000 + worlds):
-            cells, candidates = build_demo_cells(cfg.grid, chem, seed)
-            spawn = None
-            if candidates is not None and len(candidates) >= agents:
-                picks = np.rint(np.linspace(0, len(candidates) - 1, agents)).astype(int)
-                spawn = candidates[picks]
+            cells, spawn = build_demo_start(cfg.grid, chem, seed, agents)
             states.append(init_world(cfg, chem, brain, rng.key(seed), spawn_pos=spawn, cells=cells))
         genomes = grouped(random_population(brain, worlds * agents, 0), worlds, agents)
         yield tree_stack(states), genomes, chem, brain, cfg

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from evolutionary_neural_networks.scenarios.evaluation import competitive, foraging
+from evolutionary_neural_networks.scenarios.evaluation import competitive, foraging, foraging_race
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, slot_order
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult
 from evolutionary_neural_networks.scenarios.world import WorldConfig
@@ -170,3 +170,17 @@ def test_setup_wires_the_worlds_of_each_phase(monkeypatch):
     assert [seed for seed, _key in ctx.holdout_pairs] == [31_000, 31_001]
     other = foraging.setup(replace(args, seed=4), "chem")
     assert not np.array_equal(ctx.eval_pairs[0][1], other.eval_pairs[0][1])
+
+
+def test_finalists_use_their_own_placement_stream_and_restore_subset_order():
+    worlds = _Worlds()
+    ctx = SimpleNamespace(args=_options(agents_per_world=2), evaluator=worlds, brain=None)
+    indices = np.array([2, 0, 3, 1])
+    pairs = [(21, None), (22, None)]
+    food, alive = foraging_race.placed_subset(ctx, 6, {"tag": torch.arange(4)}, indices, pairs)
+    seed = ctx.args.seed + 101
+    tags, _, slots = worlds.calls[0]
+    np.testing.assert_array_equal(tags.ravel(), indices[population_order(seed, 6, 4)])
+    np.testing.assert_array_equal(slots, [slot_order(seed, 6, world, 2) for world, _ in pairs])
+    np.testing.assert_array_equal(food, FOOD[:, indices].reshape(2, 2, 2))
+    np.testing.assert_array_equal(alive, ALIVE[:, indices].reshape(2, 2, 2))

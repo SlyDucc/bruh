@@ -14,15 +14,11 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
+from evolutionary_neural_networks.scenarios.foraging.recording import FOOD_INTERVAL, METADATA_KEYS, RECORDING
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
-RECORDING = "foraging-replay.npz"
-FOOD_DENSITY = "extra_food_density"
-FOOD_INTERVAL = "food_interval"
-PLANT_ENERGY_KEY = "plant_energy"
-FRUIT_DECAY = "fruit_decays_to_seed"
 LAYER_STAGES = ("stage1", "stage2")
 
 
@@ -74,11 +70,8 @@ def _recording(directory):
         names = set(archive.files)
         if len(names) != len(archive.files):
             return None
-        names.discard(FOOD_DENSITY)
-        names.discard(PLANT_ENERGY_KEY)
-        names.discard(FRUIT_DECAY)
         stage = "stage2" if FOOD_INTERVAL in names else "stage1"
-        names.discard(FOOD_INTERVAL)
+        names.difference_update(METADATA_KEYS)
         count = len(names)
         if not count or names != {str(HOLDOUT_SEED_BASE + i) for i in range(count)}:
             return None

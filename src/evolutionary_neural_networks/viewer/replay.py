@@ -10,12 +10,12 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
 from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs, spawn_pos
+from evolutionary_neural_networks.scenarios.foraging.recording import RECORDING, recorded_food
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
-from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, train_worlds, with_plant_energy
+from evolutionary_neural_networks.scenarios.stage_common import train_worlds, with_plant_energy
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import adaptation, comm, lifetime, stage2
 from evolutionary_neural_networks.scenarios.world import (
@@ -30,14 +30,7 @@ from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
-from evolutionary_neural_networks.viewer.runs import (
-    FOOD_DENSITY,
-    FOOD_INTERVAL,
-    FRUIT_DECAY,
-    PLANT_ENERGY_KEY,
-    RECORDING,
-    integer,
-)
+from evolutionary_neural_networks.viewer.runs import integer
 
 
 def _living_metrics(bodies):
@@ -279,34 +272,11 @@ class Replay(_Episode[WorldState]):
         self._record_speed(started)
 
 
-def _recorded_food(archive):
-    decay = np.asarray(archive.get(FRUIT_DECAY, False))
-    if decay.ndim or decay.dtype.kind != "b":
-        raise ValueError("Expected a boolean fruit_decays_to_seed scalar")
-    density = np.asarray(archive.get(FOOD_DENSITY, 0.0))
-    if density.ndim or density.dtype.kind not in "iuf":
-        raise ValueError("Expected a numeric extra_food_density scalar")
-    worlds = EnvironmentMix.from_options("ecosystem", extra_food_density=density.item())
-    interval = None
-    if FOOD_INTERVAL in archive.files:
-        value = np.asarray(archive[FOOD_INTERVAL])
-        if value.ndim or value.dtype.kind not in "iu" or value.item() <= 0:
-            raise ValueError("Expected a positive integer food_interval")
-        interval = value.item()
-    plant = None if interval is None else PLANT_ENERGY
-    if PLANT_ENERGY_KEY in archive.files:
-        value = np.asarray(archive[PLANT_ENERGY_KEY])
-        if value.ndim or value.dtype.kind not in "iuf" or not np.isfinite(value):
-            raise ValueError("Expected a finite numeric plant_energy scalar")
-        plant = value.item()
-    return worlds, interval, plant, decay.item()
-
-
 def _recorded_world(path, seed):
     if path.is_symlink():
         raise ValueError("Choose a local recording")
     with np.load(path, allow_pickle=False) as archive:
-        worlds, interval, plant, decay = _recorded_food(archive)
+        worlds, interval, plant, decay = recorded_food(archive)
         commands = archive[str(seed)]
     if not isinstance(commands, np.ndarray) or commands.ndim != 3:
         raise ValueError("Expected an array of actions for each world")

@@ -70,6 +70,12 @@ def build_demo_cells(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
     return cells, spots if len(spots) else None
 
 
+def build_demo_start(grid: Config, chem: Chemistry, seed: int, agents: int) -> tuple[Cells, np.ndarray | None]:
+    """Return a demo terrain and spread starts, or None when there are too few safe cells."""
+    cells, spots = build_demo_cells(grid, chem, seed)
+    return cells, spread_spawns(spots, agents) if spots is not None and len(spots) >= agents else None
+
+
 class MatterSimulation:
     """A material world stepped by a background thread."""
 
@@ -215,10 +221,7 @@ class MatterSimulation:
     def reset_state(self, seed: int | None = None) -> None:
         """Build a fresh world from `seed` (default: the current seed) and publish it."""
         seed = check_int(self._seed if seed is None else seed, 0, MAX_SEED, "seed")
-        cells, candidates = build_demo_cells(self._world_cfg.grid, self._chem, seed)
-        spawn_pos = None
-        if candidates is not None and len(candidates) >= self._config.num_agents:
-            spawn_pos = spread_spawns(candidates, self._config.num_agents)
+        cells, spawn_pos = build_demo_start(self._world_cfg.grid, self._chem, seed, self._config.num_agents)
         state = init_world(self._world_cfg, self._chem, self._brain, rng.key(seed), spawn_pos=spawn_pos, cells=cells)
         if self._loaded_genome is not None:
             genomes = tile_genome(self._loaded_genome, self._config.num_agents)

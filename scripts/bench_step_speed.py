@@ -11,7 +11,6 @@ import json
 import statistics
 import time
 
-import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
@@ -24,7 +23,7 @@ from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
-from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+from evolutionary_neural_networks.viewer.matter_sim import build_demo_start
 
 
 def parse_args(argv=None):
@@ -81,11 +80,7 @@ def _build_bench_worlds(args, cfg, chem, brain):
     states = []
     for world in range(args.worlds):
         seed = 1000 + world
-        cells, candidates = build_demo_cells(cfg.grid, chem, seed)
-        spawn_pos = None
-        if candidates is not None and len(candidates) >= args.agents:
-            picks = np.rint(np.linspace(0, len(candidates) - 1, args.agents)).astype(int)
-            spawn_pos = candidates[picks]
+        cells, spawn_pos = build_demo_start(cfg.grid, chem, seed, args.agents)
         states.append(init_world(cfg, chem, brain, rng.key(seed), spawn_pos=spawn_pos, cells=cells))
     flat_genomes = random_population(brain, args.worlds * args.agents, 0)
     genomes = tree_map(lambda x: x.unflatten(0, (args.worlds, args.agents)), flat_genomes)

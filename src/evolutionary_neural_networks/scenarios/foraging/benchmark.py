@@ -8,6 +8,7 @@ import numpy as np
 
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
+from evolutionary_neural_networks.scenarios.foraging.recording import write_recording
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS, Agent, play
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, with_plant_energy
@@ -74,17 +75,6 @@ def summarize(stats, env):
     return result
 
 
-def _write_recording(directory, env, actions):
-    arrays: dict[str, Any] = dict(
-        actions, plant_energy=PLANT_ENERGY, extra_food_density=env.density, fruit_decays_to_seed=True
-    )
-    if env.interval:
-        arrays["food_interval"] = env.interval
-    temp = directory / "recording.tmp.npz"
-    np.savez_compressed(temp, **arrays)
-    temp.replace(directory / "foraging-replay.npz")
-
-
 def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
     """Keep per-agent scores and the first three full traces even when observations change during a life."""
     directory.mkdir(parents=True, exist_ok=False)
@@ -106,5 +96,5 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
     stats: dict[str, Any] = {k: np.concatenate([v[k] for v in all_stats]) for k in all_stats[0]}
     np.savez(directory / "scores.npz", seeds=[seed for seed, _ in pairs], **stats)
     if recording:
-        _write_recording(directory, env, actions)
+        write_recording(directory, actions, density=env.density, interval=env.interval)
     return summarize(stats, env)

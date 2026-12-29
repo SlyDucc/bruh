@@ -32,7 +32,7 @@ from evolutionary_neural_networks.sim_adapter import native
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
-from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+from evolutionary_neural_networks.viewer.matter_sim import build_demo_start
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gate5.json"
 
@@ -86,22 +86,12 @@ def parse_args(argv=None):
     return args
 
 
-def _even_picks(count: int, total: int) -> np.ndarray:
-    """Return `count` evenly spaced indices into `total` candidates."""
-    if count == 1:
-        return np.array([total // 2])
-    return np.rint(np.linspace(0, total - 1, count)).astype(int)
-
-
 def _initial_states(world_cfg, chem, brain, n_worlds: int, agents: int):
     """Stack `n_worlds` seeded demo worlds, as in the viewer reset path."""
     states = []
     for world in range(n_worlds):
         seed = 1000 + world
-        cells, candidates = build_demo_cells(world_cfg.grid, chem, seed)
-        spawn_pos = None
-        if candidates is not None and len(candidates) >= agents:
-            spawn_pos = candidates[_even_picks(agents, len(candidates))]
+        cells, spawn_pos = build_demo_start(world_cfg.grid, chem, seed, agents)
         states.append(init_world(world_cfg, chem, brain, rng.key(seed), spawn_pos=spawn_pos, cells=cells))
     return tree_stack(states)
 
