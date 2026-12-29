@@ -12,6 +12,7 @@ from evolutionary_neural_networks.brains.growing.config import (
     NEW_CONN_STD,
     UNIT_START,
     _valid_pair_mask,
+    feedback_start,
 )
 from evolutionary_neural_networks.brains.io import N_ACTIONS
 from evolutionary_neural_networks.brains.plasticity import OJA_START, W_MAX
@@ -85,7 +86,9 @@ def _duplicate_state(params, key, selected, h_max):
     links = conn.index_select(0, donor)
     weights = params["w0"].index_select(0, donor) * links
     projection = params["input_w"]
-    sensory, feedback = projection.split([projection.shape[1] - node.numel(), node.numel()], dim=1)
+    start = feedback_start(params)
+    end = start + node.numel()
+    sensory, feedback, camera = projection[:, :start], projection[:, start:end], projection[:, end:]
     half = feedback.index_select(1, donor) * 0.5
     feedback = torch.where(selected.any() & (slots == donor), half, feedback)
 
@@ -94,7 +97,7 @@ def _duplicate_state(params, key, selected, h_max):
     outgoing = torch.where(half.any(), half, seed[:, None])
     out["conn_mask"] = torch.where(selected[:, None], links, conn)
     out["w0"] = torch.where(selected[:, None], incoming, params["w0"])
-    out["input_w"] = torch.cat([sensory, torch.where(selected, outgoing, feedback)], dim=1)
+    out["input_w"] = torch.cat([sensory, torch.where(selected, outgoing, feedback), camera], dim=1)
     return out
 
 
@@ -168,7 +171,7 @@ def del_neuron(rng, params: dict, p_del: float, n_out: int = N_ACTIONS) -> dict:
     }
     if "input_w" in params:
         projection = params["input_w"]
-        column = torch.arange(projection.shape[1], device=node.device) == (projection.shape[1] - m + h)
+        column = torch.arange(projection.shape[1], device=node.device) == (feedback_start(params) + h)
         out["input_w"] = torch.where(enabled & column, 0.0, projection)
     return out
 

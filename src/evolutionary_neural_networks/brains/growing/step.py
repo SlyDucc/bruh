@@ -7,6 +7,7 @@ import torch
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.attention import retinal_traces, update_salience_attention
 from evolutionary_neural_networks.brains.growing.config import active_layers, input_groups
+from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.brains.plasticity import (
     W_MAX,
     _eligibility,
@@ -170,9 +171,14 @@ def _layer_gates(genome):
     return torch.where(active_layers(genome), genome["layer_gate"], 0.0)
 
 
-def _sensory_inputs(brain, genome, x, state_prev):
+def _sensory_inputs(brain, genome, x, state_prev, camera=None):
     """Track the strongest contributing input for each projected feature's plasticity rule."""
-    inputs = torch.cat([x, state_prev])
+    parts = [x, state_prev]
+    if brain.config.camera:
+        if camera is None:
+            camera = x.new_zeros(CAMERA_INPUTS)
+        parts.append(camera)
+    inputs = torch.cat(parts)
     groups = brain.input_group
     if groups is not None and groups.device != inputs.device:
         groups = input_groups(brain.config, device=inputs.device)

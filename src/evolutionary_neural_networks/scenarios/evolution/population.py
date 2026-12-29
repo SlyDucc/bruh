@@ -9,8 +9,8 @@ from torch.utils._pytree import tree_leaves_with_path
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
 from evolutionary_neural_networks.brains.growing import add_input_rules
-from evolutionary_neural_networks.brains.growing.config import add_residual_layers
-from evolutionary_neural_networks.brains.io import BrainConfig
+from evolutionary_neural_networks.brains.growing.config import add_residual_layers, initial_camera_filters
+from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, BrainConfig
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
 from evolutionary_neural_networks.scenarios.evolution.layer_trial import LayerTrials
@@ -35,14 +35,10 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
-BRAIN_OPTIONS = ("architecture", "inherit_decay", "input_rules")
+BRAIN_OPTIONS = ("architecture", "inherit_decay", "input_rules", "camera")
 
 
-def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None, BrainConfig]:
-    """Set the brain options that the run asks for. An option at None keeps the saved setting.
-
-    `genomes` is one genome, a batch, or None. It gains or loses the rule offsets to match the config.
-    """
+def _brain_layout(args, genomes, config):
     asked = {name: getattr(args, name, None) for name in BRAIN_OPTIONS}
     if genomes is not None and asked["architecture"] not in (None, config.architecture):
         raise ValueError(f"A {config.architecture} genome cannot start a run with a {asked['architecture']} brain")
@@ -59,14 +55,39 @@ def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None,
         if layers is None:
             layers = 0
     asked["residual_layers"] = layers
-    config = replace(config, **{name: value for name, value in asked.items() if value is not None})
-    if genomes is not None and config.input_rules:
+    if asked.get("projection_width") == 0:
+        if asked["camera"]:
+            raise ValueError("--camera requires a growing brain with an input projection")
+        asked["camera"] = False
+    return replace(config, **{name: value for name, value in asked.items() if value is not None})
+
+
+def _expand_camera(genomes, seed):
+    """Preserve a saved policy until mutation starts connecting the extra inputs."""
+    weights = genomes["input_w"]
+    filters = initial_camera_filters(rng.key(seed, device=weights.device), weights.shape[:-2])
+    return {**genomes, "input_w": torch.nn.functional.pad(weights, (0, CAMERA_INPUTS)), "camera_filters": filters}
+
+
+def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None, BrainConfig]:
+    """Set the brain options that the run asks for. An option at None keeps the saved setting.
+
+    `genomes` is one genome, a batch, or None. It gains or loses the rule offsets to match the config.
+    """
+    updated = _brain_layout(args, genomes, config)
+    if genomes is None:
+        return None, updated
+    if config.camera and not updated.camera:
+        raise ValueError("--no-camera cannot remove the camera from a saved brain")
+    if updated.camera and not config.camera:
+        genomes = _expand_camera(genomes, args.seed)
+    if updated.input_rules:
         genomes = add_input_rules(genomes)
-    elif genomes is not None:
+    else:
         genomes = {key: leaf for key, leaf in genomes.items() if key != "rule_offset"}
-    if genomes is not None and layers is not None and config.architecture == "growing":
-        genomes = add_residual_layers(genomes, layers)
-    return genomes, config
+    if updated.architecture == "growing" and config.residual_layers != updated.residual_layers:
+        genomes = add_residual_layers(genomes, updated.residual_layers)
+    return genomes, updated
 
 
 def stage_start(args, default_config):

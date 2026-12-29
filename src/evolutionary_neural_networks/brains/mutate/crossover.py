@@ -10,8 +10,9 @@ from evolutionary_neural_networks.brains.growing.config import (
     _HORMONE_NODE_KEYS,
     active_layers,
     enforce_masks,
+    feedback_start,
 )
-from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
+from evolutionary_neural_networks.brains.io import CAMERA_FILTERS, CAMERA_SECTORS, N_ACTIONS, BrainConfig
 
 
 def _overlap_ok(p1_clean: dict, p2_clean: dict, overlap_min: float) -> torch.Tensor:
@@ -28,14 +29,20 @@ def _wiring_masks(key, parent, take_m, n_out):
     """Keep each memory's incoming and outgoing weights with its neuron."""
     m, n_nodes = parent["conn_mask"].shape
     if "input_w" in parent:
-        n_in = parent["input_w"].shape[1] - m
-        sensory = randomness.bernoulli(key, 0.5, (n_in,))
-        return {
+        sensory = randomness.bernoulli(key, 0.5, (feedback_start(parent),))
+        masks = {
             "input_w": torch.cat([sensory, take_m]),
             "input_bias": randomness.bernoulli(randomness.fold_in(key, 1), 0.5, (n_nodes,)),
             "w0": take_m[:, None],
             "conn_mask": take_m[:, None],
         }
+        if "camera_filters" in parent:
+            # The three sectors share each detector and must inherit its outgoing weights together.
+            take_filter = randomness.bernoulli(randomness.fold_in(key, 2), 0.5, (CAMERA_FILTERS,))
+            columns = take_filter.repeat_interleave(4).repeat(CAMERA_SECTORS)
+            masks["camera_filters"] = take_filter[:, None]
+            masks["input_w"] = torch.cat([masks["input_w"], columns])
+        return masks
 
     n_in = n_nodes - m
     take_h, take_o = take_m[:-n_out], take_m[-n_out:]

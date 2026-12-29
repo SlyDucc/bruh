@@ -13,7 +13,7 @@ from evolutionary_neural_networks.sim_adapter.agents import (
 from evolutionary_neural_networks.sim_adapter.environment import Actions
 from evolutionary_neural_networks.tensors import tree_map
 
-from ...brains.io import BrainAction, BrainConfig, BrainObs
+from ...brains.io import CAMERA_INPUTS, BrainAction, BrainConfig, BrainObs
 
 
 def decode_actions(logits: Tensor) -> Actions:
@@ -35,10 +35,10 @@ def check_brain_config(config: BrainConfig, body: BodyConfig) -> None:
         )
 
 
-def observations(senses, reward_delta: Tensor) -> BrainObs:
+def observations(senses, reward_delta: Tensor, camera: Tensor | None = None) -> BrainObs:
     """Pair the shared sensor readings with each agent's own feedback."""
     spatial, scalar, aim = senses
-    return BrainObs(spatial, scalar, aim, reward_delta, torch.zeros_like(reward_delta, dtype=torch.bool))
+    return BrainObs(spatial, scalar, aim, reward_delta, torch.zeros_like(reward_delta, dtype=torch.bool), camera)
 
 
 def _check(name, array, shape, dtype=torch.float32):
@@ -60,6 +60,8 @@ def _check_obs(obs, scalars):
     _check("aim_features", obs.aim_features, (SPATIAL_CHANNELS,))
     _check("reward_delta", obs.reward_delta, ())
     _check("born", obs.born, (), torch.bool)
+    if obs.camera is not None:
+        _check("camera", obs.camera, (CAMERA_INPUTS,))
 
 
 def _check_action(action, outputs):

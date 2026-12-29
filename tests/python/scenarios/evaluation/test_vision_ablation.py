@@ -95,6 +95,8 @@ def test_meal_does_not_reveal_hidden_material_through_the_retinal_trace(chem, mo
     genomes = random_population(brain, 1, 3)
     genomes["input_w"].zero_()
     genomes["input_bias"].fill_(1.0)
+    # Make the eat command independent of random hidden weights and their width.
+    genomes["layer_w"].copy_(torch.eye(brain.n_nodes))
     genomes["log_noise"].fill_(-torch.inf)
     genomes["conn_mask"].fill_(1.0)
     genomes["w0"].zero_()
@@ -111,6 +113,30 @@ def test_meal_does_not_reveal_hidden_material_through_the_retinal_trace(chem, mo
     after, (gain, _, _, _) = _ablation_step(state, genomes, chem, brain, cfg, *args)
     assert gain.item() > 0
     torch.testing.assert_close(after.brain_carry["ret_input"], expected)
+
+
+@pytest.mark.parametrize("mode", ABLATION_MODES)
+def test_camera_uses_the_same_disguised_scene_as_the_local_retina(chem, mode):
+    color = torch.zeros_like(chem.color)
+    color[chem.names.index("fruit"), 0] = 255
+    chem = chem.replace(color=color)
+    state, cfg, _ = _world_with_front_fruit(chem)
+    brain = GrowingBrain(matter_brain_config())
+    genomes = random_population(brain, 1, 3)
+    genomes["camera_filters"].zero_()
+    genomes["camera_filters"][:, 0, 0] = 1.0
+    genomes["input_w"].zero_()
+    genomes["input_w"][:, 0, 201 + 32] = 1.0
+    genomes["layer_w"].copy_(torch.eye(brain.n_nodes))
+    carry = tree_map(lambda x: x[None], brain.initialize_carry(rng.key(1), None))
+    args = (
+        ABLATION_MODES.index(mode),
+        chem.names.index("sand"),
+        chem.names.index("air"),
+        _const_sand_far_feature(chem, cfg.body),
+    )
+    after, _ = _ablation_step(state.replace(brain_carry=carry), genomes, chem, brain, cfg, *args)
+    assert bool(after.brain_carry["last_pre"].any()) == (mode == "normal")
 
 
 def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> None:

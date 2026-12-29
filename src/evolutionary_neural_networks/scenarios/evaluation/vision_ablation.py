@@ -20,6 +20,7 @@ from evolutionary_neural_networks.scenarios.world import (
 )
 from evolutionary_neural_networks.scenarios.world.brain_io import observations
 from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.sim_adapter.agents.camera import camera_features
 from evolutionary_neural_networks.sim_adapter.agents.senses import material_features, sense_all
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
@@ -60,6 +61,18 @@ def _const_sand_far_feature(chem: Chemistry, body_cfg) -> torch.Tensor:
     return torch.cat([table[sand_id], tail])
 
 
+def _visible_cells(cells, chem, mode_id, sand_id, air_id):
+    if mode_id in (1, 2):
+        is_edible = chem.edible[cells.material.long()]
+        replacement = sand_id if mode_id == 1 else air_id
+        cells = cells.replace(
+            material=torch.where(is_edible, replacement, cells.material),
+            temp=torch.where(is_edible, chem.start_temp[replacement].to(cells.temp.dtype), cells.temp),
+            odor=torch.zeros_like(cells.odor),
+        )
+    return cells
+
+
 def ablate_observation(
     cells,
     bodies,
@@ -71,14 +84,11 @@ def ablate_observation(
     const_far_feat: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return `(spatial, scalar, aim_feat)` after applying ablation `mode_id`."""
-    if mode_id in (1, 2):
-        is_edible = chem.edible[cells.material.long()]
-        replacement = sand_id if mode_id == 1 else air_id
-        cells = cells.replace(
-            material=torch.where(is_edible, replacement, cells.material),
-            temp=torch.where(is_edible, chem.start_temp[replacement].to(cells.temp.dtype), cells.temp),
-            odor=torch.zeros_like(cells.odor),
-        )
+    cells = _visible_cells(cells, chem, mode_id, sand_id, air_id)
+    return _senses(cells, bodies, chem, body_cfg, mode_id, const_far_feat)
+
+
+def _senses(cells, bodies, chem, body_cfg, mode_id, const_far_feat):
     spatial, scalar, aim_feat = sense_all(cells, bodies, chem, body_cfg)
     if mode_id == 3:
         spatial = spatial.clone()
@@ -102,8 +112,13 @@ def _ablation_step(
 ):
     """Run one world step under sensing ablation `mode_id` with unmodified world physics."""
 
-    senses = ablate_observation(state.cells, state.bodies, chem, config.body, mode_id, sand_id, air_id, const_far_feat)
-    obs = observations(senses, state.last_reward_delta)
+    cells = _visible_cells(state.cells, chem, mode_id, sand_id, air_id)
+    senses = _senses(cells, state.bodies, chem, config.body, mode_id, const_far_feat)
+    filters = genomes.get("camera_filters") if isinstance(genomes, dict) else None
+    camera = None
+    if filters is not None and mode_id not in (_MODE_TO_ID["const_sand_far"], _MODE_TO_ID["blind"]):
+        camera = camera_features(cells, state.bodies, chem, config.body, filters)
+    obs = observations(senses, state.last_reward_delta, camera)
     alive = state.bodies.alive
     logits, carry = rollout_actions(brain, config.body, genomes, state.brain_carry, obs, alive)
     # A disguised or blind observation must not regain the real color through the next learning trace.

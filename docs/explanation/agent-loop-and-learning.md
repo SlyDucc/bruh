@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-29T03:22:00Z"
+  at: "2026-12-29T04:48:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -51,7 +51,7 @@ The `born` flag reads false in this layer.
 
 This layer creates no bodies.
 
-## Senses: a small forward patch
+## Local senses
 
 Each body senses one 9 by 9 by 9 patch.
 The patch center shifts two cells forward from the body.
@@ -99,8 +99,7 @@ With `BodyConfig.vision_rays`, 27 forward rays replace the pooled far cells.
 Each ray reports the first cell that it hits within `vision_range` cells.
 The output shapes stay the same.
 
-Vision stays limited.
-Visual channels need a forward field of view.
+The visual channels in the patch use a forward field of view.
 Cells behind the eye plane read zero values.
 Line of sight steps from the eye cell to each target.
 Exact gate tables decide each sight line.
@@ -170,28 +169,65 @@ Signal costs 0.1 times absolute logit value.
 `BodyConfig` in `sim_adapter/fields.py` sets the body costs.
 The [material tables](../reference/matter-materials.md) give the cost per dig action.
 
+## Forward camera
+
+The forward camera samples a 129 × 129 view of the world in front of the body.
+The middle pixel looks straight ahead. Each axis spans 180 degrees.
+Each ray stops at the first occupied cell, the first material that is not empty, or the edge of the world.
+The local patch and the `vision_range` setting do not limit these rays.
+
+The camera sees color and distance. It receives no material names or food labels.
+
+Eight filters in the genome score each hit.
+Each filter has three color weights, one weight for inverse distance, and a bias.
+Color values range from −1 to 1 and include the effect of moisture. A live body looks magenta.
+Distance is the distance between cell centers.
+The same filters apply to all pixels.
+
+The camera splits the view into left, center, and right sectors of 43 columns each.
+For each filter in each sector, it keeps the hit with the highest positive score.
+Ties favor the pixel closest to the sector center, then the first pixel in row order.
+A ray that misses contributes nothing. A distant object can win with one pixel.
+
+Each winner contributes strength, strength times yaw, strength times pitch, and strength divided by distance.
+Strength is the hyperbolic tangent of the score. Yaw and pitch use 90 degrees as one unit.
+Positive yaw points right and positive pitch points up. A filter with no winner contributes four zeros.
+
+The brain receives 3 × 8 × 4 = 96 values. The sensor computes them without storing a full image per body.
+
 ## The growing brain in matter mode
 
 `GrowingBrain` in `brains/growing/brain.py` runs in matter mode from `BrainObs`.
 `matter_brain_config` in `brains/io.py` builds the config.
 
 The default brain uses a shared 10 × 2 matrix to read each of 54 spatial cells.
-These 108 visual values and 16 scalar readings give the brain 124 current inputs.
+These 108 local visual values and 16 scalar readings give the brain 124 local inputs.
 With the retina off, the brain reads all 540 spatial values and the 16 scalar readings.
 
-The default growing brain has one hidden layer of 128 neurons.
-The input projection combines the 124 current inputs with 77 values from the previous step.
-These 77 values come from 64 memory slots and 13 action outputs. Inactive slots contribute zero.
-The hidden layer transforms the 128 projected features before the readout. Only the 77 state values carry over.
+The default growing brain has one hidden layer of 256 neurons.
+The input projection reads 297 values in this order.
+
+| Columns, starting at 0 | Values |
+| :--- | :--- |
+| 0 to 107 | Local retina |
+| 108 to 123 | Scalar readings |
+| 124 to 187 | Previous memory values. Inactive slots contribute zero. |
+| 188 to 200 | Previous action outputs |
+| 201 to 296 | [Forward camera](#forward-camera) |
+
+The hidden layer transforms the 256 projected features before the readout.
+Only the 77 memory and action values return to the projection on the next step.
 
 | Matrix | Default shape | Role |
 | :--- | :--- | :--- |
-| Projection `input_w` | 128 × 201 | Computes `h = tanh(input_w @ inputs + input_bias)` |
-| Bias `input_bias` | 128 | Sets one offset per feature. Each offset starts at zero. |
-| Hidden layer `layer_w[0]` | 128 × 128 | Computes `h = tanh(layer_w[0] @ h)` with the initial gate open |
-| Readout `w` | 77 × 128 | Maps the features to the drive for each memory slot and output |
+| Projection `input_w` | 256 × 297 | Computes `h = tanh(input_w @ inputs + input_bias)` |
+| Bias `input_bias` | 256 | Sets one offset per feature. Each offset starts at zero. |
+| Hidden layer `layer_w[0]` | 256 × 256 | Computes `h = tanh(layer_w[0] @ h)` with the initial gate open |
+| Readout `w` | 77 × 256 | Maps the features to the drive for each memory slot and output |
 
-Evolution changes the projection, its bias, and the hidden weights. Genomes that predate the bias load with zero bias.
+Evolution changes the camera filters, the projection, its bias, and the hidden weights.
+Crossover takes each filter and its weights in all three sectors from the same parent.
+Genomes that predate the bias load with zero bias.
 During a life, Hebbian learning changes active readout weights and retinal weights.
 
 The retina keeps a reading of the cell ahead until Sim resolves the action.
@@ -205,7 +241,7 @@ All outputs stay active. Mutation changes `node_mask` and `conn_mask` within the
 
 ### How the brain grows in depth
 
-Each hidden layer has a 128 × 128 matrix `W` and a scalar gate `g`.
+Each hidden layer has a 256 × 256 matrix `W` and a scalar gate `g`.
 It computes `h = (1 - g) * h + g * tanh(W @ h)`.
 A fresh brain starts with random hidden weights and open gates (`g = 1`).
 When evolution adds a layer, it starts with an identity matrix and a closed gate (`g = 0`).
@@ -229,13 +265,16 @@ The winner then has to earn a place among the elites before it can pass the laye
 
 A child with two or more layers can lose one. Memory expansion preserves depth.
 The projection gains one column and the readout gains one row per new slot.
-All hidden layers stay 128 × 128, even when the memory grows beyond 128 slots.
+The default hidden layers stay 256 × 256 as memory grows.
 [Proposed ADR 0038](../adr/0038-project-observations-and-state.md) explains the fixed feature width.
 
 Checkpoints store the batch capacity in `GROW_HIDDEN_LAYERS` and each genome's depth in `layer_count`.
 Both counts exclude the projection. A genome at depth 3 uses the projection and three square matrices.
 Only the second and third hidden layers cost training fitness, even if the batch holds space for more.
 [Proposed ADR 0037](../adr/0037-grow-residual-layers.md) explains how selection charges each genome.
+
+Checkpoints keep their saved width. A 128-wide brain still uses 128 × 128 hidden layers.
+A checkpoint without `GROW_CAMERA` keeps its original inputs.
 
 Older projected checkpoints counted the projection in `GROW_RESIDUAL_LAYERS` and `layer_count`.
 The loader subtracts one from each count and keeps all weights.

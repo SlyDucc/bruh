@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-29T03:22:00Z"
+  at: "2026-12-29T04:48:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -37,7 +37,7 @@ A field that you leave out uses the `BrainConfig` default.
 `matter_brain_config` in `brains/io.py` builds the matter settings.
 It accepts the saved keys as overrides, so older experiment scripts still work.
 New growing brains start with [one hidden layer](../explanation/agent-loop-and-learning.md#how-the-brain-grows-in-depth)
-of 128 neurons. The count excludes the input projection, the 64 memory slots, and the readout.
+of 256 neurons. The count excludes the input projection, the 64 memory slots, and the readout.
 Older checkpoints keep their original layout. Comparison brains use their own architectures.
 
 <!-- generated:begin brain-config -->
@@ -70,7 +70,8 @@ Older checkpoints keep their original layout. Comparison brains use their own ar
 | `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | Chance per child to add one retina channel |
 | `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | Chance per child to delete one retina channel |
 | `residual_layers` | `GROW_HIDDEN_LAYERS` | 1 | 0 | Number of square hidden matrices the batch can hold |
-| `projection_width` | `GROW_PROJECTION_WIDTH` | 128 | 0 | Input projection width. Zero keeps the direct readout |
+| `projection_width` | `GROW_PROJECTION_WIDTH` | 256 | 0 | Input projection width. Zero keeps the direct readout |
+| `camera` | `GROW_CAMERA` | `True` | `False` | Add 96 forward camera values to the input projection |
 
 <!-- generated:end brain-config -->
 

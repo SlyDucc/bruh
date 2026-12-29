@@ -113,7 +113,9 @@ def _senses(config, seed):
     scene = rng.normal(0, 0.8, (STEPS, cells, channels)) * (rng.random((STEPS, cells, 1)) > 0.2)
     scalar, aim = rng.normal(0, 0.8, (STEPS, config.scalar_inputs)), rng.normal(0, 0.8, (STEPS, channels))
     return BrainObs(
-        *(torch.as_tensor(x, dtype=torch.float32) for x in (scene, scalar, aim, REWARDS)), torch.as_tensor(BORN)
+        *(torch.as_tensor(x, dtype=torch.float32) for x in (scene, scalar, aim, REWARDS)),
+        torch.as_tensor(BORN),
+        camera=torch.tensor(rng.uniform(-1, 1, (STEPS, 96)), dtype=torch.float32) if config.camera else None,
     )
 
 
@@ -216,8 +218,8 @@ def test_only_inherited_layers_change_activity_and_input_rules(width, depth):
 def test_default_projection_tracks_a_long_life():
     config = matter_brain_config(input_rules=True, stdp=True)
     genome = GrowingBrain(config).init(randomness.key(2), None, None)
-    assert genome["input_w"].shape == (128, 201)
-    assert genome["w0"].shape == (77, 128)
+    assert genome["input_w"].shape == (256, 297)
+    assert genome["w0"].shape == (77, 256)
     genome["hormone_m_emit"].fill_(0.5)
     genome["hormone_rec_plast"].fill_(0.2)
     genome["rule_offset"][:, 1] = torch.arange(5)[:, None] * 0.1

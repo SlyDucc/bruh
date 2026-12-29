@@ -16,21 +16,21 @@ KEY = randomness.key(31)
 
 def test_default_projection_keeps_plastic_storage_independent_of_sensor_count():
     config = matter_brain_config()
-    assert config.projection_width == 128 and config.residual_layers == 1
+    assert config.projection_width == 256 and config.residual_layers == 1
     assert BrainConfig.from_dict(config.to_dict()) == config
     assert replace(config, residual_layers=0) == matter_brain_config(residual_layers=0)
     assert matter_brain_config(architecture="gru").projection_width == 0
     for extra in (0, 100):
         brain = GrowingBrain(replace(config, scalar_inputs=config.scalar_inputs + extra))
-        assert (brain.n_in, brain.n_nodes, brain.m) == (124 + extra, 128, 77)
+        assert (brain.n_in, brain.n_nodes, brain.m) == (124 + extra, 256, 77)
         genome = brain.init(KEY, None, None)
         carry = brain.initialize_carry(KEY, None)
-        assert genome["input_w"].shape == (128, 201 + extra)
-        assert genome["layer_w"].shape == (1, 128, 128)
+        assert genome["input_w"].shape == (256, 297 + extra)
+        assert genome["layer_w"].shape == (1, 256, 256)
         assert genome["layer_gate"].tolist() == [1.0]
         assert genome["layer_count"].dtype == torch.int64 and genome["layer_count"].item() == 1
-        assert genome["w0"].shape == genome["conn_mask"].shape == carry["e"].shape == (77, 128)
-        assert carry["last_pre"].shape == (128,)
+        assert genome["w0"].shape == genome["conn_mask"].shape == carry["e"].shape == (77, 256)
+        assert carry["last_pre"].shape == (256,)
         assert not genome["node_mask"][:64].any()
         assert not genome["conn_mask"][:64].any()
         assert genome["conn_mask"][64:].sum() == 16
@@ -52,7 +52,14 @@ def test_fresh_projected_brain_applies_each_hidden_matrix_before_the_readout(dep
 
 def test_projection_feeds_the_plastic_readout_and_only_active_state_returns():
     config = matter_brain_config(
-        spatial_cells=0, scalar_inputs=1, hidden_max=2, n_outputs=1, projection_width=2, hormones=0, residual_layers=0
+        spatial_cells=0,
+        scalar_inputs=1,
+        hidden_max=2,
+        n_outputs=1,
+        projection_width=2,
+        hormones=0,
+        residual_layers=0,
+        camera=False,
     )
     brain = GrowingBrain(config)
     obs = BrainObs.zeros(config).replace(scalar=torch.tensor([0.4]))
@@ -91,7 +98,7 @@ def test_added_closed_layers_preserve_actions_and_learning():
     obs = BrainObs.zeros(config).replace(scalar=torch.ones(config.scalar_inputs))
     base = shallow.init(KEY, None, obs)
     extended = add_residual_layers(base, 2)
-    torch.testing.assert_close(extended["layer_w"], torch.eye(128).repeat(2, 1, 1))
+    torch.testing.assert_close(extended["layer_w"], torch.eye(256).repeat(2, 1, 1))
     torch.testing.assert_close(extended["layer_gate"], torch.zeros(2))
     a, b = (brain.initialize_carry(KEY, None) for brain in (shallow, deep))
     for reward in (0.0, 8.0, -4.0):
@@ -147,6 +154,7 @@ def test_rule_offsets_follow_dominant_inputs_through_a_mixing_layer(slots):
         scalar_inputs=1,
         retina=False,
         input_rules=True,
+        camera=False,
         projection_width=2,
         hidden_max=0,
         n_outputs=1,

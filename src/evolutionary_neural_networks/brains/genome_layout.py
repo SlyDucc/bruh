@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import BrainConfig
+from evolutionary_neural_networks.brains.io import CAMERA_FILTERS, BrainConfig
 
 
 def _array(genome, name, shape, dtype=torch.float32):
@@ -49,6 +49,8 @@ def _check_packed(syn, brain, batch):
 def check_layers(genome: dict, config: BrainConfig, *, legacy: bool = False) -> None:
     """Check one genome or a population, restoring depth for archives that predate per-brain counts."""
     depth, width = config.residual_layers, config.projection_width
+    if config.camera != ("camera_filters" in genome):
+        raise ValueError("camera_filters must match GROW_CAMERA")
     if not width and {"input_w", "input_bias"} & genome.keys():
         raise ValueError("unexpected input_w or input_bias for a brain without a projection")
     if not depth and not width:
@@ -63,8 +65,10 @@ def check_layers(genome: dict, config: BrainConfig, *, legacy: bool = False) -> 
     batch = tuple(mask.shape[:-1])
     _array(genome, "node_mask", (*batch, brain.m))
     if width:
-        _array(genome, "input_w", (*batch, width, brain.n_in + brain.m))
+        _array(genome, "input_w", (*batch, width, brain.projection_inputs))
         _array(genome, "input_bias", (*batch, width))
+        if config.camera:
+            _array(genome, "camera_filters", (*batch, CAMERA_FILTERS, 5))
     if "syn" in genome:
         _check_packed(genome["syn"], brain, batch)
     if "syn" not in genome or brain.levels or "w0" in genome or "conn_mask" in genome:
