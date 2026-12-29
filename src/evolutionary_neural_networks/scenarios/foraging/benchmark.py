@@ -75,7 +75,9 @@ def summarize(stats, env):
 
 
 def _write_recording(directory, env, actions):
-    arrays: dict[str, Any] = dict(actions, plant_energy=PLANT_ENERGY, extra_food_density=env.density)
+    arrays: dict[str, Any] = dict(
+        actions, plant_energy=PLANT_ENERGY, extra_food_density=env.density, fruit_decays_to_seed=True
+    )
     if env.interval:
         arrays["food_interval"] = env.interval
     temp = directory / "recording.tmp.npz"

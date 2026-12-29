@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T09:54:00Z"
+  at: "2026-12-29T10:19:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -85,8 +85,10 @@ The example uses a 30-minute timeout. Choose a duration that fits your run and G
 | Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--choice-weight`, `--val-seeds`, `--init-genome` |
 
 In new Stage 1 and Stage 2 ecosystem runs, eating a plant costs 1 energy plus the usual action and life costs.
-A plant that an agent eats can no longer make seeds or become fruit.
+Eating a plant stops it from producing more fruit.
 The bite gives no food credit and adds no toxicity. The minimum reserve is zero.
+
+Each fruit that reaches age 80 leaves one seed in its cell. Eating the fruit first prevents that seed.
 Stage 1 keeps seeds at 40 energy and fruit at 60.
 
 Earlier Stage 1 runs used the catalog value of 20 for plants.
@@ -549,7 +551,8 @@ Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
 Stage 4 adds `--bricks` with default `4`.
 Step-Up adds `--ledge-height` with choices `2` and `3` and default `2`.
-In Step-Up, the fruit drops no seeds, and the agent cannot dig or push the floor soil or the bricks.
+
+In Step-Up, the fruit never ages into a seed. The agent cannot dig or push the floor soil or the bricks.
 Thus the agent gets no food without a placed brick.
 
 Every `--grid` size must stay even and at least 4.

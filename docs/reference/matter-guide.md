@@ -13,7 +13,7 @@ tags:
   - actions
 generated:
   by: human+agent
-  at: "2026-12-29T00:08:00Z"
+  at: "2026-12-29T10:15:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -151,6 +151,13 @@ reads <!-- generated:begin catalog-count -->24<!-- generated:end catalog-count -
 For example, `chem.names.index("soil")` gives the soil id.
 Each cell stores its id as a byte. Tensor indexing uses integer indices, as in `chem.color[cells.material.long()]`.
 The [material tables](matter-materials.md) list the default properties, reactions, and transformations.
+
+In the default ecosystem, plants produce fruit. Each uneaten fruit becomes one seed in the same cell at age 80.
+Fruit releases no seeds before then. If an agent eats the fruit, it leaves no seed.
+Age counts life passes. See the [pass schedule](config-and-presets.md#step-passes-and-rates) for the timing.
+
+A seed can sprout on damp soil with enough light and a suitable temperature.
+It can sprout during the same life pass that turns fruit into a seed. Old plants become rot.
 
 ## Sensor readings
 

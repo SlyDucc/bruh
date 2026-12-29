@@ -78,6 +78,8 @@ def test_joint_commands_replay_both_agents_with_correct_energy(tmp_path, interva
     dest = tmp_path / "record"
     stats = evaluate(agent, env, holdout_pairs(2), 1.0, dest, recording=True)
     assert 0 <= stats["fed"] <= 1
+    with np.load(dest / "foraging-replay.npz") as recording:
+        assert recording["fruit_decays_to_seed"].item() is True
     item = discover([dest])[str(dest)]
     assert item["stage"] == ("stage2" if interval else "stage1")
     with np.load(dest / "trace.npz") as z:
@@ -85,6 +87,7 @@ def test_joint_commands_replay_both_agents_with_correct_energy(tmp_path, interva
     for i, x in enumerate(frames):
         sim = RecordedForaging(item, i)
         sim.reset_state()
+        assert sim._chem.age_into[sim._chem.names.index("fruit")] == sim._chem.names.index("seed")
         for t in range(sim.limit):
             sim.step_once()
             b = sim._state.bodies

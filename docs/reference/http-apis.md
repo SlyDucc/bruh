@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T09:11:00Z"
+  at: "2026-12-29T10:15:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -240,6 +240,10 @@ The viewer uses spread spawns, the block solver, and one physics tick per step o
 
 Set `plant_energy` to the finite number `-1` for a new Stage 1 recording.
 Stage 1 archives without this key keep the catalog value of 20.
+
+Set the boolean `fruit_decays_to_seed` to `True` for new recordings in both stages.
+Each uneaten fruit becomes one seed at age 80.
+Archives with `False` or no key keep the earlier rules. Fruit can drop seeds while it grows and becomes rot at age 80.
 
 Include the optional key `food_interval` for a Stage 2 recording.
 It holds a positive integer number of steps between changes in food values.
