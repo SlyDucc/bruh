@@ -165,6 +165,18 @@
             <tbody id="foragers"></tbody>
           </table>
         </div>
+        <div id="foraging-calls" hidden>
+          <div class="muted" id="call-timing"></div>
+          <div class="table-wrap">
+            <table class="agents" aria-label="Calls by agent" aria-describedby="call-timing">
+              <thead><tr>
+                <th>Agent</th><th>Sent</th><th>Heard</th>
+                <th title="Direction relative to the listener">Source</th>
+              </tr></thead>
+              <tbody id="callers"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="muted">Select a row to follow an agent.</div>
       </section>
       <section class="card" id="training">

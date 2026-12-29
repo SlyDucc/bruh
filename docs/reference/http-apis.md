@@ -234,6 +234,10 @@ Use `int8` for discrete actions or `float32` to keep fractional values.
 Supply six motion outputs, one signal, and six interaction scores.
 Use finite values from −1 to 1 inclusive.
 
+Set the optional integer `signal_channels` to 1 for a signed voice channel.
+With 0 or no key, calls produce ambient sound and the viewer hides the call table.
+Both modes use the same 13 outputs.
+
 The optional archive key `extra_food_density` holds one finite, nonnegative number for all worlds.
 The viewer adds this food before it chooses spawn points. Recordings without this key use zero extra food.
 The viewer uses spread spawns, the block solver, and one physics tick per step on a 32 × 16 × 32 grid.
@@ -265,6 +269,11 @@ The score adds the positive energy gain on each meal step after costs and the en
 
 The **ΔE** column shows `energy_delta`, the change in energy on the last step, including costs.
 It includes the step when the agent dies. It reads zero at reset and on later steps for a dead agent.
+
+For recordings with a voice channel, `foraging.calls` contains four arrays in agent slot order.
+`sent` gives each call on the displayed step. `heard` gives each listener's input for its next decision.
+Distance weakens the signal. A listener cannot hear its own call.
+The **Source** column uses `forward` and `right` to show the direction relative to the listener.
 
 ## Physics sandbox
 
