@@ -28,6 +28,12 @@ def options(argv=None):
     parser.add_argument("--generations", type=int, default=96)
     parser.add_argument("--context", action="store_true", help="Share private cue estimates with actions and speech")
     parser.add_argument("--blocks", nargs="+", choices=search.BLOCKS, default=["all"], help="Cycle mutation groups")
+    parser.add_argument(
+        "--selection",
+        choices=("return", "live-reserve"),
+        default="return",
+        help="Rank on discounted signed changes or count only reserves retained by living agents",
+    )
     parser.add_argument("--population", type=int, default=16)
     parser.add_argument("--worlds", type=int, default=64, help="Fresh episodes per density at each refresh")
     parser.add_argument("--duration", type=int, default=800)
@@ -113,7 +119,7 @@ def validate(args, agent, generation):
 def evolve(args, base):
     rng = np.random.default_rng(args.seed)
     search_space = search.Population.create(base)
-    race = search.Race(args.horizon, args.discount, args.explore, args.samples, args.rounds)
+    race = search.Race(args.horizon, args.discount, args.explore, args.samples, args.rounds, args.selection)
     current = search.policy(base, search_space.center)
     best = validate(args, current, 0)
     print("Initial validation", json.dumps(best), flush=True)

@@ -121,14 +121,27 @@ class Race:
     epsilon: float
     samples: int
     rounds: int
+    selection: str = "return"
+
+    def score(self, outcomes, bodies):
+        """Only the population ranking can exclude reserves left after death. Learning always sees signed changes."""
+        discount = self.discount ** np.arange(self.horizon, dtype=np.float64)
+        if self.selection == "return":
+            return outcomes["reward"].sum(-1).cpu().numpy() @ discount
+        if self.selection != "live-reserve":
+            raise ValueError("Unknown selection metric")
+        # Put the remaining weight on the final reserve. For survivors this is the discounted sum of changes.
+        discount[:-1] *= 1 - self.discount
+        before = torch.where(bodies.alive, bodies.energy, 0.0).sum(-1)
+        retained = outcomes["reserve"].sum(-1).cpu().numpy()
+        return retained @ discount - before.cpu().numpy()[:, None]
 
     def returns(self, starts, agent, candidates):
-        """The joint objective sums the two actual energy changes on each step."""
+        """The two copies of each candidate share a group score and keep separate lifetime rewards."""
         rows = torch.as_tensor(candidates, dtype=agent.weights.dtype, device=agent.weights.device)
         calls, feedback, responses = _split(rows)
         outcomes = starts.compare(agent, calls, self.horizon, self.epsilon, feedback=feedback, responses=responses)
-        reward = outcomes["reward"].sum(-1).cpu().numpy()
-        return reward @ (self.discount ** np.arange(self.horizon))
+        return self.score(outcomes, starts.state.bodies)
 
     def compete(self, rng, pools, agent, candidates):
         """Always retain row zero, so each new round has a common reference."""

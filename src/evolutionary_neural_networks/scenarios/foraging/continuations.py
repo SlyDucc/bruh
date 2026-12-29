@@ -29,6 +29,7 @@ def _step(state, genomes, chem, brain, cfg, *, agent, plan, interval, epsilon, r
     )
     return after, dict(
         reward=after.last_reward_delta,
+        reserve=torch.where(after.bodies.alive, after.bodies.energy, 0.0),
         alive=state.bodies.alive,
         meal=food > 0,
         call=cmd[..., 6],
