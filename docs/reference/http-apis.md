@@ -272,8 +272,10 @@ It includes the step when the agent dies. It reads zero at reset and on later st
 
 For recordings with a voice channel, `foraging.calls` contains four arrays in agent slot order.
 `sent` gives each call on the displayed step. `heard` gives each listener's input for its next decision.
-Distance weakens the signal. A listener cannot hear its own call.
 The **Source** column uses `forward` and `right` to show the direction relative to the listener.
+
+Distance weakens the signal. A listener cannot hear its own call.
+An agent can send a call on the step it dies. No listener hears that call on the next step.
 
 ## Physics sandbox
 

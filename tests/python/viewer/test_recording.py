@@ -135,6 +135,28 @@ def test_calls_reach_the_next_observation_in_range_and_clear_on_silence(tmp_path
     assert _snapshot(sim)["foraging"]["calls"] == silent
 
 
+def test_last_call_is_sent_before_death_but_cannot_reach_the_next_decision(tmp_path):
+    commands = np.zeros((9, 2, 13), dtype=np.float32)
+    commands[:7, 1, 1] = -1
+    commands[:, :, 6] = [1, -0.5]
+    commands[7, 1, 6] = 0.5
+    sim = RecordedForaging(_write(tmp_path, commands, commands, signal_channels=1), 1)
+    # Give slot one enough energy to enter hearing range, then run out on the next action.
+    sim.initial.bodies.energy[1] = 4.7
+    sim.initial.bodies.health[1] = 1
+    sim.reset_state()
+    for _ in range(7):
+        sim.step_once()
+    assert _snapshot(sim)["foraging"]["calls"]["heard"][0] < 0
+    for sent in ([1, 0.5], [1, 0]):
+        sim.step_once()
+        frame = _snapshot(sim)
+        assert frame["agents"]["alive"] == [True, False]
+        calls = frame["foraging"]["calls"]
+        assert calls["sent"] == sent
+        assert calls["heard"] == calls["forward"] == calls["right"] == [0, 0]
+
+
 def test_legacy_signals_remain_ambient(tmp_path):
     commands = _seed_meal()
     snapshots = []
