@@ -27,6 +27,7 @@ class Forecast(NamedTuple):
     route: Tensor
     effect: Tensor
     poses: Tensor
+    potential: Tensor | None = None
 
 
 class Decision(NamedTuple):
@@ -35,7 +36,7 @@ class Decision(NamedTuple):
     prediction: Tensor
 
 
-def start(energy):
+def start(energy, *, context=False):
     """Keep a separate table for each body, including both agents in the same world."""
     n = energy.numel()
     return Memory(
@@ -44,7 +45,7 @@ def start(energy):
         energy.new_zeros(n, SLOTS, VERBS, 3),
         energy.new_zeros(n, 9, 2),
         energy.new_zeros(n, reach.ROUTES, POSES),
-        energy.new_zeros(n, 3),
+        energy.new_zeros(n, 5 if context else 3),
     )
 
 
@@ -60,25 +61,34 @@ def _lookup(memory, cues):
     return slot, known
 
 
-def _read(memory, cells, energy, capacity):
-    slot, known = _lookup(memory, _cue(cells))
+def _read(memory, cells, energy, capacity, inventory):
+    sensed = cells[..., :CUE]
+    if inventory is not None:
+        sensed = torch.cat((sensed, inventory.reshape(-1, 1, CUE)), 1)
+    slot, known = _lookup(memory, _cue(sensed))
     raw = memory.outcomes.gather(1, slot[..., None, None].expand(-1, -1, VERBS, 3))
     contact, hit, miss = raw.unbind(-1)
     # A gain beyond the remaining reserve cannot improve the current energy change.
     room = (capacity - energy).view(-1, 1, 1)
     value = torch.lerp(miss, torch.minimum(hit, room), contact)
-    return torch.where(known[..., None], value, 0.0)
+    capped = torch.where(known[..., None], value, 0.0)
+    if inventory is None:
+        return capped, None
+    # Saturation limits the immediate payoff. It does not erase the earlier evidence about this cue.
+    effects = torch.lerp(miss, hit, contact)
+    strongest = effects.gather(-1, effects.abs().argmax(-1, keepdim=True)).squeeze(-1)
+    return capped[:, :-1], torch.where(known, (strongest / 10).tanh(), 0.0)
 
 
-def predict(memory, cells, indices, routes, energy, capacity):
+def predict(memory, cells, indices, routes, energy, capacity, *, inventory=None):
     """Average over possible end positions before sampling either movement or interaction."""
     key, probs = reach.predict(memory.visits, cells, routes)
-    values = _read(memory, cells, energy, capacity)
+    values, potential = _read(memory, cells, energy, capacity, inventory)
     gather = indices.flatten(1)[..., None].expand(-1, -1, VERBS)
     effect = values.gather(1, gather).view(*indices.shape, VERBS)
     expected = (effect * probs[:, :, None, :, None]).sum(-2)
     aimed = expected.transpose(-1, -2).flatten(-2)
-    return Forecast(key, torch.cat((torch.zeros_like(aimed[..., :1]), aimed), -1), probs)
+    return Forecast(key, torch.cat((torch.zeros_like(aimed[..., :1]), aimed), -1), probs, potential)
 
 
 def selected(forecast, local, choice):
@@ -141,7 +151,13 @@ def _write(memory, cue, verb, contact, sample, energy, capacity, rate):
 def _activity(previous, displacement, delta, live):
     x, y, z = displacement.reshape(-1, 3).unbind(-1)
     observed = torch.stack(((x != 0) | (z != 0), y != 0, delta / 40), -1)
-    return torch.where(live[:, None], torch.lerp(previous, observed, 0.125), previous)
+    recent = torch.lerp(previous[:, :3], observed, 0.125)
+    if previous.shape[1] > 3:
+        gain = (delta > 0).float()
+        short = torch.lerp(previous[:, 3], gain, 0.125)
+        long = torch.lerp(previous[:, 4], gain, 1 / 64)
+        recent = torch.cat((recent, torch.stack((short, long), -1)), -1)
+    return torch.where(live[:, None], recent, previous)
 
 
 def learn(memory, decision, command, displacement, bite, reward, energy, capacity, alive, rate):

@@ -5,29 +5,57 @@ from dataclasses import dataclass, replace
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import refinement, voice
+from evolutionary_neural_networks.scenarios.foraging import context, refinement, voice
 from evolutionary_neural_networks.scenarios.foraging.continuations import Lives
+
+BASE = voice.WIDTH + refinement.WIDTH
+BLOCKS = ("send", "listen", "speech", "tools", "motion", "all")
 
 
 def parameters(agent):
     """Start new projections at zero and preserve the values in a transferred policy."""
     calls = agent.voice.weights if agent.voice else agent.weights.new_zeros(voice.WIDTH)
     body = agent.feedback if agent.feedback is not None else agent.weights.new_zeros(refinement.WIDTH)
-    return torch.cat((calls, body)).cpu().double().numpy()
+    extra = () if agent.responses is None else (agent.responses,)
+    return torch.cat((calls, body, *extra)).cpu().double().numpy()
+
+
+def _split(weights):
+    calls, body, extra = weights.split((voice.WIDTH, refinement.WIDTH, weights.shape[-1] - BASE), -1)
+    return calls, body, extra if extra.shape[-1] else None
 
 
 def policy(agent, vector):
     weights = torch.as_tensor(vector, dtype=agent.weights.dtype, device=agent.weights.device)
-    calls, body = weights.split([voice.WIDTH, refinement.WIDTH], -1)
-    return replace(agent, voice=voice.Voice(calls), feedback=body)
+    calls, body, responses = _split(weights)
+    return replace(agent, voice=voice.Voice(calls), feedback=body, responses=responses)
 
 
-def scales():
+def scales(width=BASE):
     """Keep mutation scales separate for call logits, direction gains and the joint action values."""
     calls = [0.25, 0.35, 0.8, 0.6, 0.25, 0.6, 0.3, 0.3] * 2
     response = [0.4, 0.4, 0.9, 0.7] * (2 * voice.VECTORS)
     body = [0.14, 0.17, 0.17, 0.2, 0.2, 0.2, 0.65] * refinement.OUTPUTS
-    return np.array(calls + response + body)
+    extra = []
+    if width > BASE:
+        tools = [1.1, 1.4, 1.7, 1.2, 0.8, 0.8, 1.1, 1.1, 0.3, 0.6, 0.7, 0.8] * context.VERBS
+        private = [0.7, 0.7, 0.2, 0.5, 0.3, 0.3, 2.0, 4.0]
+        extra = tools + private * 2 + (private + [1.0]) * (2 * voice.VECTORS)
+    return np.array(calls + response + body + extra)
+
+
+def mask(width, block):
+    """Group the old and new inputs to the same output so other readouts stay constant during a round."""
+    labels = ["send"] * (2 * voice.INPUTS) + ["listen"] * (voice.WIDTH - 2 * voice.INPUTS)
+    movement = refinement.INPUTS * refinement.MOTION
+    labels += ["motion"] * movement + ["tools"] * (refinement.WIDTH - movement)
+    if width > BASE:
+        labels += ["tools"] * context.TOOLS + ["send"] * context.SEND + ["listen"] * context.LISTEN
+    if block == "all":
+        return np.ones(width, dtype=bool)
+    if block == "speech":
+        return np.isin(labels, ("send", "listen"))
+    return np.asarray(labels) == block
 
 
 @dataclass(frozen=True)
@@ -39,14 +67,16 @@ class Population:
 
     @classmethod
     def create(cls, agent):
-        return cls(parameters(agent), scales() ** 2)
+        center = parameters(agent)
+        return cls(center, scales(len(center)) ** 2)
 
-    def sample(self, rng, size):
+    def sample(self, rng, size, block="all"):
         perturbations = rng.normal(size=(size // 2, len(self.center))) * np.sqrt(self.variance)
+        perturbations[:, ~mask(len(self.center), block)] = 0
         offsets = np.concatenate((perturbations, -perturbations), 0)[: size - 1]
         return np.vstack([self.center, self.center + offsets])
 
-    def update(self, finalists, scores):
+    def update(self, finalists, scores, block="all"):
         """Replace any losing finalist in the update with the incumbent that beat it."""
         n = max(1, len(finalists) // 2)
         ranked = np.argsort(-scores, kind="stable")[:n]
@@ -54,7 +84,10 @@ class Population:
         center = self.center + 0.6 * (selected.mean(0) - self.center)
         spread = np.mean((selected - self.center) ** 2, 0)
         variance = 0.9 * self.variance + 0.1 * spread
-        return Population(center, variance.clip(0.1 * scales() ** 2, 2.0 * scales() ** 2))
+        initial = scales(len(center)) ** 2
+        variance = variance.clip(0.1 * initial, 2.0 * initial)
+        active = mask(len(center), block)
+        return Population(np.where(active, center, self.center), np.where(active, variance, self.variance))
 
 
 @dataclass(frozen=True)
@@ -92,8 +125,8 @@ class Race:
     def returns(self, starts, agent, candidates):
         """The joint objective sums the two actual energy changes on each step."""
         rows = torch.as_tensor(candidates, dtype=agent.weights.dtype, device=agent.weights.device)
-        calls, feedback = rows.split([voice.WIDTH, refinement.WIDTH], -1)
-        outcomes = starts.compare(agent, calls, self.horizon, self.epsilon, feedback=feedback)
+        calls, feedback, responses = _split(rows)
+        outcomes = starts.compare(agent, calls, self.horizon, self.epsilon, feedback=feedback, responses=responses)
         reward = outcomes["reward"].sum(-1).cpu().numpy()
         return reward @ (self.discount ** np.arange(self.horizon))
 

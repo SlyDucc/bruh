@@ -34,6 +34,7 @@ class Agent:
     lifetime_rate: float | None = None
     voice: Voice | None = None
     feedback: Tensor | None = None
+    responses: Tensor | None = None
 
 
 def decide(state, params, chem, agent, cfg, policy, epsilon):
@@ -70,6 +71,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         cfg.body.max_energy,
         hearing=hearing,
         feedback=agent.feedback,
+        responses=agent.responses,
     )
     if history is not None:
         updated["hearing"] = history
@@ -175,7 +177,7 @@ def begin(state, seeds, agent, chem, steps, interval):
     if agent.lifetime_rate is None:
         initial = {"association": energy.new_zeros((*energy.shape, 3))}
     else:
-        initial = {"experience": memory.start(energy)}
+        initial = {"experience": memory.start(energy, context=agent.responses is not None)}
     if agent.voice is not None:
         initial["hearing"] = start_hearing(energy)
     return state.replace(brain_carry={**state.brain_carry, **initial}), plan

@@ -7,8 +7,8 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
+from evolutionary_neural_networks.scenarios.foraging import context, refinement
 from evolutionary_neural_networks.scenarios.foraging import memory as associations
-from evolutionary_neural_networks.scenarios.foraging import refinement
 from evolutionary_neural_networks.scenarios.foraging.actions import (
     AIMS,
     KINDS,
@@ -118,7 +118,20 @@ class Policy:
         return cls(Actions.create(nodes.device), active, Layout(config.projection_width, shared))
 
     def choose(
-        self, obs, old, updated, memory, weights, epsilon, experience, energy, capacity, *, hearing=None, feedback=None
+        self,
+        obs,
+        old,
+        updated,
+        memory,
+        weights,
+        epsilon,
+        experience,
+        energy,
+        capacity,
+        *,
+        hearing=None,
+        feedback=None,
+        responses=None,
     ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
@@ -132,19 +145,26 @@ class Policy:
         indices = self.actions.targets[grounded]
         values = scores(shared, cells, indices, self.layout.split(weights))
         keys = old["rng"].reshape(-1, 2)
-        prediction = None
+        prediction = changes = None
         if experience is not None:
             routes = self.actions.routes[grounded]
-            prediction = associations.predict(experience, cells, indices, routes, energy, capacity)
+            held = obs.scalar[..., 9:14] if responses is not None else None
+            prediction = associations.predict(experience, cells, indices, routes, energy, capacity, inventory=held)
             values = Scores(values.motion, values.interaction + prediction.effect, values.signal)
             if feedback is not None:
                 movement, tools = refinement.scores(
-                    feedback, obs.scalar, previous, self.actions.motion, prediction.poses, experience.activity
+                    feedback, obs.scalar, previous, self.actions.motion, prediction.poses, experience.activity[:, :3]
                 )
                 values = Scores(values.motion + movement, values.interaction + tools, values.signal)
+            if responses is not None and hearing is not None:
+                heard = hearing[1][..., -3]
+                changes = context.scores(responses, obs.scalar, experience.activity, prediction, cells, indices, heard)
+                values = Scores(values.motion, values.interaction + changes.interaction, values.signal)
         if hearing is not None:
             voice, history, vectors = hearing
-            correction, signal = voice.scores(obs, previous, history, vectors, self.actions.motion, values.signal)
+            correction, signal = voice.scores(
+                obs, previous, history, vectors, self.actions.motion, values.signal, changes=changes
+            )
             values = Scores(values.motion + correction, values.interaction, signal)
         # A population explores calls through weight changes. Random calls would also give away the sender's location.
         chosen = select(*values, keys, epsilon, explore_signal=hearing is None)
