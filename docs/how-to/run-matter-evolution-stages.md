@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T23:10:16Z"
+  at: "2026-12-29T23:24:04Z"
 stale_after: "2027-06-29"
 ---
 
@@ -384,6 +384,7 @@ Only the active group changes its weights and mutation variances.
 | `valuation` | How the body's condition affects the value of each predicted interaction |
 | `explore` | Separate probabilities for random movement and random interaction |
 | `places` | Movement and turning from personal memories of energy gains and losses |
+| `health` | How a health deficit affects decisions |
 | `all` | All groups together (default) |
 
 Use `--blocks senses` to add 60 movement weights. You can omit `--context`.
@@ -460,6 +461,21 @@ The trainer samples across reserve levels and keeps lives with one survivor.
 Candidates start from the same snapshots.
 Each round compares candidates with the current policy.
 Later rounds compare fewer candidates on more starts.
+
+Use `--blocks health` to train responses to injury.
+Even if many agents lose health during a life, injuries can affect only a small share of their decisions.
+An ordinary sample of snapshots can miss these decisions.
+
+Only existing weights that multiply the fraction of health missing can change in this group.
+They affect movement, interaction and, where available, local sensing, valuation and exploration.
+At full health, these terms are zero. With the same inputs, memory and random draw, the decision stays the same.
+The world, inputs and reward stay the same. Each agent still learns from its own signed change in energy.
+
+In `health` rounds, regular snapshots with at least one injured living agent share half the sampling weight equally.
+The trainer gives the other half to all regular snapshots in the usual proportions.
+A snapshot with an injured agent can receive weight from both parts.
+If no snapshot qualifies, the trainer keeps the usual weights.
+In `history.jsonl`, `injured_starts` counts the available snapshots with injuries for each food density.
 
 Use `--listen-at-receipt` to include extra snapshots in the `listen` rounds.
 In each `--stride` interval, the trainer saves the first step when either agent hears a call.

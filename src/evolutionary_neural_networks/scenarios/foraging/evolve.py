@@ -155,6 +155,13 @@ def validate(args, agent, generation):
     return dict(generation=generation, score=score, worlds=summary)
 
 
+def round_pools(training, block):
+    """Match the sampled starting states to the group that can affect the next decision."""
+    if block == "health":
+        return [regular.with_injuries() for regular, _ in training]
+    return [listener if block == "listen" else regular for regular, listener in training]
+
+
 def evolve(args, base):
     rng = np.random.default_rng(args.seed)
     search_space = search.Population.create(base)
@@ -169,13 +176,15 @@ def evolve(args, base):
             training = list(pools(args, current, (g - 1) // args.refresh))
         block = args.blocks[(g - 1) % len(args.blocks)]
         candidates = search_space.sample(rng, args.population, block)
-        selected = [listener if block == "listen" else regular for regular, listener in training]
+        selected = round_pools(training, block)
         stages = race.compete(rng, selected, current, candidates)
         ids, advantage = stages[-1]
         scores = advantage.mean(0)
         search_space = search_space.update(candidates[ids], scores, block)
         current = search.policy(base, search_space.center)
         stats = dict(generation=g, block=block, finalists=ids.tolist(), differences=scores.tolist())
+        if block == "health":
+            stats["injured_starts"] = [int(pool.injured().sum()) for pool in selected]
         if args.listen_at_receipt and block == "listen":
             stats["receipts"] = [len(b.probabilities) - len(a.probabilities) for a, b in training]
         if g % args.validate_every == 0 or g == args.generations:
