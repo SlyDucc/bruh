@@ -9,6 +9,7 @@ import { createDock } from "./dock.js";
 import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar_controller.js";
 import { createEnergyChart } from "./metrics_chart.js";
+import { renderSeason } from "./season.js";
 import { createVisibility } from "./visibility.js";
 import { createAgentsTable } from "./agents_table.js";
 import { createForagingPanel } from "./foraging.js";
@@ -208,6 +209,7 @@ function renderAgentsTable() {
 function renderPanels() {
   renderCell();
   renderWorld();
+  renderSeason($("season"), snap, info?.replay?.season_steps);
   renderAgentsTable();
   renderOverlayScale();
   if (energyChart && snap) void energyChart.update(snap.step);

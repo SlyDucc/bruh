@@ -11,10 +11,24 @@ const MAX_ROWS = 2000; // Match the server's default history deque length (viewe
 
 export function createEnergyChart(container) {
   let rows = [], lastStep = -1, drawn = "", inFlight = false, lastPoll = 0, generation = 0;
-  let timer = null, pending = false, lastSeenStep = null;
+  let timer = null, pending = false, lastSeenStep = null, inspecting = false;
+
+  // Keep the selected step under the pointer while new samples accumulate.
+  container?.addEventListener?.("pointermove", event => {
+    const overChart = Boolean(event.target.closest("svg"));
+    if (inspecting === overChart) return;
+    inspecting = overChart;
+    if (!inspecting) render();
+  });
+  function release() {
+    inspecting = false;
+    render();
+  }
+  container?.addEventListener?.("pointerleave", release);
+  container?.addEventListener?.("pointercancel", release);
 
   function render() {
-    if (!container) return;
+    if (!container || inspecting) return;
     if (!rows.some(row => CHARTS.some(([, , key]) => row[key] != null))) {
       container.className = "muted";
       container.textContent = EMPTY_TEXT;
@@ -51,6 +65,7 @@ export function createEnergyChart(container) {
     inFlight = false;
     pending = false;
     lastSeenStep = null;
+    inspecting = false;
     rows = [];
     lastStep = -1;
     drawn = "";
@@ -68,7 +83,8 @@ export function createEnergyChart(container) {
   async function update(step, force = false) {
     if (!container) return;
     if (typeof step === "number") {
-      if (lastStep >= 0 && step < lastStep) reset();
+      // History can run ahead of snapshots while the simulation plays (test_page_data.py).
+      if (lastSeenStep !== null && step < lastSeenStep) reset();
       lastSeenStep = step;
     }
     const elapsed = Date.now() - lastPoll;

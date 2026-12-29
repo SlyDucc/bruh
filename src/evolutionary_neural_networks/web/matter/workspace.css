@@ -251,12 +251,40 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 #training label:not([hidden]) { display: block; min-width: 0; }
 #replay label[hidden] + label { grid-column: 1 / -1; }
 #foraging .table-wrap { margin-block: var(--space-2); }
-#training :is(input[type="number"], select, progress) { width: 100%; box-sizing: border-box; }
+#training :is(input[type="number"], input[type="search"], select, progress) { width: 100%; box-sizing: border-box; }
+#run-count { float: right; }
+#run-query { margin-top: var(--space-1); }
+#run-path { user-select: text; }
 #training form button { grid-column: 1 / -1; background: var(--accent); color: var(--on-accent); }
 #training button:disabled { opacity: .6; }
 #training-error, #cancel-training { color: var(--status-critical); }
 #training .muted { font-size: var(--text-xs); }
 
+#season {
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+#season small { white-space: pre-wrap; color: var(--muted); }
+.sky-strip {
+  height: 40px;
+  margin-block: var(--space-1);
+  border-radius: 6px;
+  position: relative;
+}
+.sky-strip span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 17px;
+  line-height: 17px;
+  text-align: center;
+  border: 1px solid var(--surface);
+  background: var(--text);
+  color: var(--surface);
+  border-radius: 50%;
+  font-size: 11px;
+}
 :is(#monitor, #world-metrics) { font-size: var(--text-sm); }
 /* A wide dock (narrow screens) gets more columns, so a chart keeps about the size that its text is drawn for. */
 #monitor-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }

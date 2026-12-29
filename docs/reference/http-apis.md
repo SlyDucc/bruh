@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T22:20:22Z"
+  at: "2026-12-29T22:26:20Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -182,6 +182,9 @@ The run list shows each training run of this checkout, from the viewer or the co
 It also shows remote runs while [`vast_batch.sh`](../how-to/run-on-vast-ai.md) copies them to `runs/`.
 At its start, a run writes `run.json` with its stage and arguments, and adds its folder to `.cache/run-index.txt`.
 Set `ENN_RUN_INDEX` to use another index file. The viewer also scans `runs/` and `experiments/results/`.
+Use **Find a run** to filter by name, stage, state, habitat, or grid. Try `seasonal 64x16x64`.
+To skip a backup tree during the scan, put an empty `.viewer-ignore` file in its top folder.
+The viewer still reads runs in the index.
 A run with `--no-write` keeps no files, so the viewer cannot show it.
 
 A run is `running` while its process is alive on this computer, and `finished` after it writes its summary.
@@ -217,6 +220,24 @@ Change the generation to view another layout with the same saved genome.
 Recorded settings take priority. The viewer estimates missing settings from stage defaults.
 For older Stage 1 runs, it uses the historical defaults of eight agents and 400 steps for missing values.
 New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/0022-survival-costs.md).
+
+### Joint foraging checkpoints
+
+The viewer lists a folder with both `body.npz` and `values.npz` as a joint policy.
+Choose a world and click **Run checkpoint**. The viewer reads the settings from the parent run's `manifest.json`.
+It runs both agents on the CPU. Each agent forms its own memories from the start of the episode.
+If the original validation settings are absent, the page labels the new worlds as examples.
+
+The `runs` response gives `joint`, `preview_type`, and the available `world_seeds`.
+For a policy that needs older code, the viewer can play saved actions from its validation trace.
+In this case, `recorded_trace` is true and **Load replay** offers only the saved seeds.
+If the viewer cannot run the policy or play a trace, `playback_error` gives the reason.
+These checkpoints use a fixed episode length. They cannot start a new population from the page.
+
+On **Metrics**, the daylight strip in a seasonal world shows the measured sky light along the x axis.
+The numbers show where the living agents are. The light below a canopy can be lower.
+Move the pointer over a history plot to hold its values while you read them.
+Move the pointer away to see the latest samples.
 
 ### Foraging recordings
 
