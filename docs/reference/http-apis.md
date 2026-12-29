@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T08:09:00Z"
+  at: "2026-12-29T08:39:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -221,7 +221,7 @@ New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/
 ### Foraging recordings
 
 Choose a run marked **(recording)** and a world. Click **Load replay**, then **Resume**.
-The viewer applies the saved actions to a fresh copy of the Stage 1 holdout world.
+The viewer applies the saved actions to a fresh copy of the ecosystem holdout world.
 It runs the current physics code and needs no policy weights.
 Playback stops after the last action. **Resume** then starts the recording again.
 
@@ -238,9 +238,16 @@ The optional archive key `extra_food_density` holds one finite, nonnegative numb
 The viewer adds this food before it chooses spawn points. Recordings without this key use zero extra food.
 The viewer uses spread spawns, the block solver, and one physics tick per step on a 32 × 16 × 32 grid.
 
+Include the optional key `food_interval` for a Stage 2 recording.
+It holds a positive integer number of steps between changes in food values.
+The world seed sets the order of the changes. Omit the key for a Stage 1 recording.
+
 The `runs` action marks these entries with `recording: true`. Send `replay` with the run `id` and zero-based `index`.
-For each recorded frame, `GET /api/state` includes a `foraging` object.
+For recordings and Stage 2 ecosystem checkpoint replays, `GET /api/state` includes a `foraging` object.
 Its `cells` field counts seeds, plants, and fruit. Other worlds return `null` for `foraging`.
+
+In Stage 2, `foraging.food_values` gives the energy of `seed`, `plant`, and `fruit` for the next step.
+The values exclude costs and the energy cap. With unlimited checkpoint playback, the final values stay in effect.
 
 The `meals`, `score`, and `energy_delta` arrays use agent slot order.
 A meal counts when the agent eats food with positive energy.

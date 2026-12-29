@@ -171,6 +171,13 @@ class ForagingEvaluator:
         baseline = 4 * 128
         return max(1, MAX_WORLDS * baseline // max(baseline, features))
 
+    def world_batches(self, brain, groups, seed_keys):
+        """Share Stage 1 terrain, spawn keys and batch sizes with tasks that change the rules during a life."""
+        capacity = self._batch_capacity(brain)
+        for part in _seed_slices(len(seed_keys), groups, capacity):
+            pairs = seed_keys[part]
+            yield self._seed_worlds(pairs, brain, groups), [seed for seed, _ in pairs], capacity
+
     def _food_alive(self, brain, states, genomes):
         """Split even a single oversized seed after its positions and keys are fixed."""
 

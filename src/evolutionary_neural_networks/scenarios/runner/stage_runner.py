@@ -175,6 +175,7 @@ class RunOptions:
     td_value: bool | None = None
     plastic_layers: bool | None = None
     mutation_effect: float = 0.0
+    food_interval: int = 100
     color_periods: int = 8
     meal_rest: int = 0
     forage_weight: float = 0.25
@@ -398,7 +399,7 @@ def _observe_selection(args, selection, genomes, fitness, row):
     """Keep memory ranks raw and record the charge in the units each stage uses to select parents."""
     if isinstance(genomes, dict) and "node_mask" in genomes:
         counts = layer_counts(genomes, args.pop)
-        cost = layer_cost(args, genomes, lifetime=args.curriculum == "lifetime")
+        cost = layer_cost(args, genomes, lifetime=args.curriculum in ("ecosystem", "lifetime"))
         row.update(
             layers_min=int(counts.min()),
             layers_mean=float(counts.mean()),

@@ -22,7 +22,7 @@ def _snapshot(sim):
     return json.loads(sim.state()[1])
 
 
-def test_recorded_meal_and_reset(tmp_path):
+def _seed_meal():
     # Slot zero faces a seed after the turn, so a replay that shifts the eat command misses the meal.
     commands = np.zeros((3, 2, 13), dtype=np.int8)
     commands[:, 0] = [
@@ -30,6 +30,11 @@ def test_recorded_meal_and_reset(tmp_path):
         [-1, 0, 0, 1, -1, 0, 0, 0, 0, 0, 1, 0, 0],
         [0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
     ]
+    return commands
+
+
+def test_recorded_meal_and_reset(tmp_path):
+    commands = _seed_meal()
     sim = RecordedForaging(_write(tmp_path, commands), 0)
     sim.reset_state()
     first = _snapshot(sim)
@@ -54,6 +59,31 @@ def test_recorded_meal_and_reset(tmp_path):
     assert _snapshot(sim) == after
     sim.reset_state()
     assert _snapshot(sim) == first
+
+
+def test_recording_changes_food_before_the_next_bite_and_resets_to_the_catalog(tmp_path):
+    commands = _seed_meal()
+    item = _write(tmp_path, commands, food_interval=2)
+    assert item["stage"] == "stage2" and item["seeds"] == 1
+    sim = RecordedForaging(item, 0)
+    sim.reset_state()
+    original = _snapshot(sim)
+    assert original["foraging"]["food_values"] == {"seed": 40, "plant": 20, "fruit": 60}
+    sim.step_once()
+    sim.step_once()
+    assert _snapshot(sim)["foraging"]["food_values"] == {"seed": 20, "plant": 60, "fruit": 40}
+    sim.step_once()
+    after = _snapshot(sim)["foraging"]
+    assert after["meals"] == [1, 0] and 19 < after["energy_delta"][0] < 20
+    sim.reset_state()
+    assert _snapshot(sim) == original
+
+
+@pytest.mark.parametrize("interval", [0, -1, 1.25, True, [5]])
+def test_invalid_recorded_food_interval(tmp_path, interval):
+    item = _write(tmp_path, _seed_meal(), food_interval=interval)
+    with pytest.raises(ValueError, match="food_interval"):
+        RecordedForaging(item, 0)
 
 
 def test_fractional_commands_and_extra_food_use_recorded_layout(tmp_path):

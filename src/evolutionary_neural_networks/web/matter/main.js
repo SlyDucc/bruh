@@ -205,6 +205,10 @@ function renderAgentsTable() {
   if (!snap?.foraging) return;
   const { cells, meals, score, energy_delta: delta } = snap.foraging;
   $("food-cells").textContent = String(cells);
+  const values = snap.foraging.food_values;
+  $("food-values").hidden = !values;
+  if (values) $("food-values").textContent =
+    `Next step · Seed ${values.seed} · Plant ${values.plant} · Fruit ${values.fruit}`;
   foragers.update(snap.agents, current, a => [
     String(a.slot), String(meals[a.slot]), fmt(score[a.slot], 1),
     fmt(a.energy, 1), fmt(delta?.[a.slot], 2), a.alive ? fmt(a.health, 1) : "dead",

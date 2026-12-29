@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-29T05:30:00Z"
+  at: "2026-12-29T08:39:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -316,10 +316,14 @@ With `inherit_decay` on, `(1 - decay) * w_ij` becomes `w_ij + decay * (w0_ij - w
 The Oja term does not change, so an active neuron still pulls its weights toward zero.
 
 `M(t)` is the global learning signal.
-The world supplies the change in energy plus a weighted change in health as `reward_delta`.
+By default, the world supplies the change in energy plus a weighted change in health as `reward_delta`.
 It adds back the expected cost of life and actions.
 By default, `M(t) = tanh(reward_delta / 8)` after the first decision.
 An ordinary walking step gives `M(t) = 0`. Decay and the Oja term still apply.
+
+The Stage 2 ecosystem instead uses energy after each step minus energy before it.
+Walking costs energy, so a step without a meal can give a negative signal.
+The agent feels only the energy it can store when a meal fills its reserve.
 
 Optional modules add learning mechanisms.
 Flags turn each module on or off.
@@ -397,6 +401,7 @@ The signal for the previous decision includes the actual action costs.
 It keeps the passive cost of life out of the calculation.
 For example, with no other changes and zero predictions, a missed bite gives `tanh(-0.1 / 8)`.
 The food score and the physical energy costs stay the same.
+In the Stage 2 ecosystem, `reward_delta` already includes all costs, so `action_cost` in this formula is zero.
 
 ```text
 V(x) = tanh(w · x)
@@ -487,7 +492,7 @@ Training seeds rotate across generations.
 
 The matter curriculum has six stages.
 Stage 1 tests forage in a seeded ecosystem.
-Stage 2 tests forage under a mid-life change.
+Stage 2 changes the energy values of seeds, plants and fruit during each life.
 Stage 3 tests tool and terrain use.
 Stage 4 tests building on a step-up ledge.
 Stage 5 tests cooperation on heavy matter.
@@ -499,7 +504,8 @@ Each stage opens after physics gates pass.
 [ADR 0011](../adr/0011-intelligence-roadmap.md) records the five-axis profile.
 
 Stage 1 runs a fixed-weight knockout control only when you ask for it.
-The Stage 2 lifetime task has none, and the other stages always run one.
+The Stage 2 ecosystem and lifetime tasks keep learning on and leave `stage2_pass` unset.
+The earlier Stage 2 classic task and the other stages run the control.
 
 `learning_off` freezes plasticity and decay.
 It also stops growth, pruning, retina, predictive coding, value learning and layer updates.
