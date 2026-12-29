@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, evolve, memory, search, templates
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, evolve, memory, rollout, search, templates
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.stage_common import train_worlds
 
 
 def test_pool_gives_each_body_one_vote_including_missing_and_opposing_observations():
@@ -64,6 +66,28 @@ def test_calibration_uses_only_training_worlds_and_saves_the_estimate(tmp_path):
     np.savez(folder / "values.npz", **values)
     with pytest.raises(ValueError, match="camera prior"):
         checkpoint.initialize(599, folder)
+
+
+def test_reloaded_color_reaches_the_camera_of_each_body_at_birth(tmp_path, monkeypatch):
+    args = evolve.options(["--start", str(tmp_path), "--out", "unused", "--blocks", "sight"])
+    base = evolve.prepare(checkpoint.initialize(71), args)
+    prior = torch.tensor([0.25, 1.0, 0.125, -4.0])
+    agent = replace(search.policy(base, search.parameters(base)), camera_prior=prior)
+    checkpoint.save(tmp_path / "color", agent, 0)
+    loaded = checkpoint.initialize(19, tmp_path / "color")
+    observed = []
+    query = rollout.camera_query
+
+    def record(*args):
+        observed.append(args[-1].clone())
+        return query(*args)
+
+    monkeypatch.setattr(rollout, "camera_query", record)
+    pairs = train_worlds(94, 0, 3, 0, evolve.TRAIN_SEED_MOD)
+    next(Ecosystem(3, 2, 0.0).episodes(loaded, pairs, 0.08, False))
+    assert observed[0].shape == (3, 2, 2, 3)
+    assert observed[0][:, :, 0].eq(0).all()
+    torch.testing.assert_close(observed[0][:, :, 1], prior[:3].expand(3, 2, 3))
 
 
 def test_camera_required_and_legacy_checkpoints_stay_unchanged(tmp_path):
