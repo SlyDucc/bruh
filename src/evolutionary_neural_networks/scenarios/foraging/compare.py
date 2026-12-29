@@ -90,7 +90,8 @@ def policies(args):
     return agents
 
 
-def world_pairs(args):
+def pairing(args):
+    """Build the ordered world pairs and the index used to check saved comparisons."""
     pairs = holdout_pairs(args.holdout_worlds, offset=args.holdout_offset)
     donors = donor_pairs(len(pairs), offset=args.holdout_offset) if args.mismatched else []
     arrays: dict[str, Any] = {}
@@ -99,8 +100,18 @@ def world_pairs(args):
             seeds, keys = zip(*group, strict=True)
             arrays[prefix + "seeds"] = np.asarray(seeds)
             arrays[prefix + "keys"] = torch.stack(keys).cpu().numpy()
+    return pairs, donors, arrays
+
+
+def world_pairs(args):
+    pairs, donors, arrays = pairing(args)
     np.savez(args.out / "pairing.npz", **arrays)
     return pairs, donors
+
+
+def policy_hashes(args):
+    paths = {"start": args.start, "partner": args.partner, "baseline": args.baseline}
+    return {role: checkpoint.fingerprints(path) for role, path in paths.items() if path is not None}
 
 
 def compare(args, agents, name, env, pairs, draws, donors):
@@ -133,8 +144,12 @@ def compare(args, agents, name, env, pairs, draws, donors):
 def main(argv=None):
     args = options(argv)
     with torch.device(args.device):
+        hashes = policy_hashes(args)
         agents = policies(args)
+        if policy_hashes(args) != hashes:
+            raise ValueError("Checkpoint changed while loading the comparison")
         manifest = complete_run_manifest(capture_run_environment(argv), args, agents["live"].brain.config)
+        manifest["policy_sha256"] = hashes
         args.out.mkdir(parents=True, exist_ok=False)
         (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         pairs, donors = world_pairs(args)

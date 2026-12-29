@@ -145,6 +145,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.foraging.train": 4,
     f"{ROOT_PKG}.scenarios.foraging.evolve": 4,
     f"{ROOT_PKG}.scenarios.foraging.compare": 4,
+    f"{ROOT_PKG}.scenarios.foraging.habitats": 4,
     f"{ROOT_PKG}.scenarios.stages": 4,
 }
 
