@@ -71,10 +71,13 @@ class Pool:
         balanced = 1.0 / (np.count_nonzero(counts) * counts[bins])
         return cls(lives, 0.5 * (balanced + 1 / len(level)))
 
-    def draw(self, rng, n):
+    def draws(self, rng, sizes):
+        """Draw round assignments together to avoid reusing starts whenever the pool has enough rows."""
+        count = sum(sizes)
         size = len(self.probabilities)
-        indices = rng.choice(size, n, replace=n > size, p=self.probabilities)
-        return self.lives.take(torch.tensor(indices, device=self.lives.state.step.device))
+        indices = rng.choice(size, count, replace=count > size, p=self.probabilities)
+        rng.shuffle(indices)
+        return torch.tensor(indices, device=self.lives.state.step.device).split(sizes)
 
 
 @dataclass(frozen=True)
@@ -94,12 +97,16 @@ class Race:
         return reward @ (self.discount ** np.arange(self.horizon))
 
     def compete(self, rng, pools, agent, candidates):
-        """Always retain row zero, so each new round has a common reference on fresh starting states."""
+        """Always retain row zero, so each new round has a common reference."""
         ids = np.arange(len(candidates))
         stages = []
+        sizes = [self.samples * 2**i for i in range(self.rounds)]
+        draws = [pool.draws(rng, sizes) for pool in pools]
         for i in range(self.rounds):
-            n = self.samples * 2**i
-            data = [self.returns(pool.draw(rng, n), agent, candidates[ids]) for pool in pools]
+            data = [
+                self.returns(pool.lives.take(rows[i]), agent, candidates[ids])
+                for pool, rows in zip(pools, draws, strict=True)
+            ]
             returns = np.concatenate(data, 0)
             advantage = returns - returns[:, :1]
             stages.append((ids, advantage))

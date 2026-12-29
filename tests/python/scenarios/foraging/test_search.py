@@ -35,6 +35,26 @@ def test_race_scores_real_energy_changes_relative_to_the_parent():
         assert not scores[:, 0].any()
 
 
+def test_rounds_pool_uneven_batches_before_balancing_and_use_distinct_starts():
+    base = replace(checkpoint.initialize(151), lifetime_rate=0.8)
+    agent = search.policy(base, search.parameters(base))
+    env = Ecosystem(11, 3, 0.05)
+    pairs = holdout_pairs(5)
+    parts = [
+        continuations.experience(next(continuations.starts(env, agent, batch)), agent, 5, 3, 0.08)
+        for batch in (pairs[:4], pairs[4:])
+    ]
+    pool = search.Pool.create(continuations.combine(parts))
+    assert len(pool.probabilities) == 10
+    assert pool.lives.state.step.tolist() == [0] * 4 + [3] * 4 + [0, 3]
+    draws = pool.draws(np.random.default_rng(50), [1, 2, 4])
+    assert torch.cat(draws).unique().numel() == 7
+    assert [len(r) for r in draws] == [1, 2, 4]
+    last = pool.lives.take(torch.tensor([8, 9]))
+    torch.testing.assert_close(last.plan, parts[1].plan)
+    assert last.state.brain_carry["experience"].visits.sum() == 6
+
+
 def test_one_generation_uses_both_densities_and_replays_the_selected_policy(tmp_path):
     source = tmp_path / "joint"
     checkpoint.save(source, checkpoint.initialize(41), 1)

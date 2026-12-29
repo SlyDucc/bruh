@@ -88,9 +88,11 @@ def pools(args, agent, refresh):
         game = Ecosystem(args.duration + args.horizon, args.interval, density)
         number = refresh * len(conditions) + i
         worlds = train_worlds(args.seed, number, args.worlds, 0, TRAIN_SEED_MOD)
-        for lives in continuations.starts(game, agent, worlds):
-            states = continuations.experience(lives, agent, args.duration, args.stride, args.explore)
-            yield search.Pool.create(states)
+        states = continuations.combine(
+            continuations.experience(lives, agent, args.duration, args.stride, args.explore)
+            for lives in continuations.starts(game, agent, worlds)
+        )
+        yield search.Pool.create(states)
 
 
 def validate(args, agent, generation):

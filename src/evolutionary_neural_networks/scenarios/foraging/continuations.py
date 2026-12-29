@@ -82,18 +82,29 @@ def starts(env, agent, pairs):
         yield Lives(state, plan, env.interval, chem, cfg)
 
 
+def combine(parts):
+    """Merge batches from one ecosystem before sampling, so the last partial batch has no extra weight."""
+    first, *rest = parts
+    if not rest:
+        return first
+    states = tree_map(lambda *xs: torch.cat(xs), first.state, *(part.state for part in rest))
+    plan = None if first.plan is None else torch.cat([first.plan, *(part.plan for part in rest)])
+    return replace(first, state=states, plan=plan)
+
+
 def experience(lives, agent, duration, stride, epsilon):
     """Collect equally spaced points from natural paths without conditioning on a future outcome."""
     samples = []
     indices = []
-    for _ in range(0, duration, stride):
+    for step in range(0, duration, stride):
         bodies = lives.state.bodies
         live = bodies.alive.any(1).nonzero().flatten()
         if not len(live):
             break
         samples.append(lives.take(live).state)
         indices.append(live)
-        lives, _ = lives.run(agent, stride, epsilon)
+        if step + stride < duration:
+            lives, _ = lives.run(agent, stride, epsilon)
     plan = lives.plan
     if plan is not None:
         plan = plan.index_select(0, torch.cat(indices))
