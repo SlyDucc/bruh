@@ -70,20 +70,39 @@ def _modes(summary, args, policies):
     return sorted(modes)
 
 
+def _check_contrasts(path, samples, saved):
+    # Shuffling a control's rows can preserve every mean but change the paired intervals.
+    for mode, changes in saved.items():
+        expected = paired.difference(samples["live"], samples[mode])
+        if changes.keys() != expected.keys():
+            raise ValueError(f"{path}: missing or unexpected paired measures for {mode}")
+        for metric, result in expected.items():
+            for key in ("delta", "ci95"):
+                actual = np.asarray(changes[metric][key])
+                target = np.asarray(result[key])
+                if actual.shape != target.shape or not np.allclose(actual, target, rtol=1e-10, atol=1e-12):
+                    raise ValueError(f"{path}: paired {key} disagrees with {mode} scores for {metric}")
+
+
 def _samples(path, summary, env, modes, seeds, draws):
     if (summary["habitat"], summary["spawn"], summary["density"]) != (env.habitat, env.spawn, env.density):
         raise ValueError(f"{path}: summary disagrees with comparison settings")
     if len(modes) < 2 or set(summary["scores"]) != set(modes) or set(summary["live_minus"]) != set(modes) - {"live"}:
         raise ValueError(f"{path}: missing or unexpected control in summary")
     samples = {}
+    hashes = summary.get("scores_sha256")
     for mode in modes:
-        with np.load(path / mode / "scores.npz") as scores:
+        file = path / mode / "scores.npz"
+        if hashes is not None and hashes[mode] != hashlib.sha256(file.read_bytes()).hexdigest():
+            raise ValueError(f"{path}: {mode} score file changed")
+        with np.load(file) as scores:
             estimates = paired.estimates(scores, env, seeds, draws)
         saved = summary["scores"][mode]
         for metric, values in estimates.items():
             if not np.isclose(values[0], saved[metric], rtol=1e-10, atol=1e-12):
                 raise ValueError(f"{path}: {mode} scores disagree with summary for {metric}")
         samples[mode] = estimates
+    _check_contrasts(path, samples, summary["live_minus"])
     return samples
 
 

@@ -51,6 +51,9 @@ def test_save_paired_report_for_each_density_without_original_files(runs, compar
         for path in runs:
             summary = json.loads((path / "summary.json").read_text())[level]
             assert report["by_habitat"][path.name]["live_minus"] == summary["live_minus"]
+            for mode in summary["scores"]:
+                raw = (path / level / mode / "scores.npz").read_bytes()
+                assert summary["scores_sha256"][mode] == hashlib.sha256(raw).hexdigest()
         assert list(report["vs_reference"]) == ["valleys"]
         assert "mutual" not in report["mean"]["live_minus"]["baseline"]
         assert "miss_reply" in report["vs_reference"]["valleys"]["live_minus"]
@@ -158,3 +161,35 @@ def test_reject_change_during_checkpoint_load(comparisons, tmp_path):
     ):
         compare.main(args)
     assert not output.exists()
+
+
+def test_reject_swapped_control_when_mean_and_seed_labels_match(runs):
+    folder = runs[1] / "standard/deaf"
+    with np.load(folder / "scores.npz") as source:
+        scores = dict(source)
+    scores["net"] = scores["net"][::-1]
+    np.savez(folder / "scores.npz", **scores, extra=np.ones(1))
+    with pytest.raises(ValueError, match="deaf score file changed"):
+        habitats.report(runs)
+
+
+def test_legacy_summaries_still_constrain_pairing(runs):
+    file = runs[1] / "summary.json"
+    summary = json.loads(file.read_text())
+    level = summary["standard"]
+    del level["scores_sha256"]
+    # Control rows originally match the live rows. All paired differences are exactly zero.
+    for mode, order in [("live", [0, 1, 2]), ("deaf", [2, 1, 0])]:
+        path = runs[1] / "standard" / mode / "scores.npz"
+        with np.load(path) as saved:
+            scores = dict(saved)
+        scores["net"] = np.repeat(np.asarray(order)[:, None], 2, axis=1)
+        np.savez(path, **scores)
+        level["scores"][mode]["net"] = 1.0
+    level["live_minus"]["deaf"]["net"] = {"delta": 0, "ci95": [0, 0]}
+    changes = {"deaf": level["live_minus"]["deaf"]}
+    # Check deaf first so the failure is specific to the changed within-world pairing.
+    level["live_minus"] = {**changes, **level["live_minus"]}
+    file.write_text(json.dumps(summary))
+    with pytest.raises(ValueError, match="paired ci95 disagrees with deaf scores for net"):
+        habitats.report(runs)
