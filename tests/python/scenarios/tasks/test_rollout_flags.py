@@ -7,15 +7,9 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.scenarios.tasks import building, scripted_tasks, stage2, step_up
-from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 CFG = SimpleNamespace(physics_ticks=4)
 SPOT, PLATEAU = (1, 1), (0, 0)  # `(x, z)` of the apron cell and the plateau cell
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog()
 
 
 def _world(material, carried, pos):

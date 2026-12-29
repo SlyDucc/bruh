@@ -29,15 +29,9 @@ from evolutionary_neural_networks.scenarios.stage_common import random_populatio
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
-from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
 ROOT = Path(__file__).resolve().parents[4]
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog()
 
 
 def _world_with_front_fruit(chem):

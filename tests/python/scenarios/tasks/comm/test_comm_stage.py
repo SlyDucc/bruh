@@ -51,8 +51,6 @@ from _comm_helpers import (
     _apply,
     _fresh_genome,
     _logits,
-    _make_chem,
-    _make_chem_c,
     _matter_obs,
     _mid,
     _StubBrain,
@@ -69,16 +67,6 @@ from evolutionary_neural_networks.sim_adapter.agents.senses import SCALAR_INPUTS
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import updated
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    return _make_chem()
-
-
-@pytest.fixture(scope="module")
-def chem_c(chem: Chemistry) -> Chemistry:
-    return _make_chem_c(chem)
 
 
 def _small_world(chem, cfg_body, placements, spawns, facing, size=8):

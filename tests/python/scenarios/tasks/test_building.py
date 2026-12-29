@@ -16,7 +16,7 @@ from evolutionary_neural_networks.scenarios.tasks.building import (
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack, updated
 
 GRID = Config(16, 10, 16)
@@ -28,12 +28,6 @@ ROCK = (0.45, 0.45, 0.45)
 AIR = (170 / 255, 200 / 255, 235 / 255)
 # Height 6 puts the y=3 scenario row in the interior, below the top shell.
 TINY_GRID = Config(4, 6, 4)
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
 
 
 class _NoopBrain:

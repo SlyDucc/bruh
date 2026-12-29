@@ -11,8 +11,6 @@ from _comm_helpers import (
     _apply,
     _fruit_rgb,
     _logits,
-    _make_chem,
-    _make_chem_c,
     _mid,
     _min_fruit_dist,
     _StubBrain,
@@ -32,16 +30,6 @@ from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.sim_adapter.flow import enable_flow
 from evolutionary_neural_networks.tensors import as_numpy, tree_map, updated
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    return _make_chem()
-
-
-@pytest.fixture(scope="module")
-def chem_c(chem: Chemistry) -> Chemistry:
-    return _make_chem_c(chem)
 
 
 def _comm_bodies(chem_c, cells, spawn, meta):

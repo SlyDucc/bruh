@@ -1,7 +1,6 @@
 """Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout."""
 
 import numpy as np
-import pytest
 import torch
 
 from evolutionary_neural_networks import randomness as rng
@@ -17,14 +16,8 @@ from evolutionary_neural_networks.scenarios.tasks.stage2 import (
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_stack
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
 
 
 class _EatStepBrain:

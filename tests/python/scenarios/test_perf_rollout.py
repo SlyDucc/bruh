@@ -14,16 +14,10 @@ from evolutionary_neural_networks.scenarios.stage_common import build_batched_st
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, reset_bodies
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
 
 GRID = Config(12, 8, 12)
 CFG = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog()
 
 
 @pytest.fixture(scope="module")

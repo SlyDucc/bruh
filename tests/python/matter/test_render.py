@@ -4,13 +4,12 @@ import base64
 import json
 
 import numpy as np
-import pytest
 import torch
 
 from evolutionary_neural_networks.scenarios.world import WorldState
 from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
-from evolutionary_neural_networks.sim_adapter.chemistry import GAS, LIQUID, POWDER, SOLID, Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import GAS, LIQUID, POWDER, SOLID, Chemistry
 from evolutionary_neural_networks.tensors import as_numpy, updated
 from evolutionary_neural_networks.viewer.render import (
     OVERLAY_NAMES,
@@ -23,12 +22,6 @@ from evolutionary_neural_networks.viewer.render import (
     quantize_field,
     top_view,
 )
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
 
 
 def _bodies(rock_id: int, inventory_size: int = 1) -> Bodies:

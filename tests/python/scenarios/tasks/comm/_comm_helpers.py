@@ -1,4 +1,4 @@
-"""Shared catalog builders and constants for the communication-stage test modules."""
+"""Shared builders and constants for the communication-stage test modules."""
 
 import numpy as np
 import torch
@@ -10,28 +10,17 @@ from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig, Bra
 from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     build_comm_cells,
-    comm_chem,
     food_side_draw,
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig, act_step, init_world
 from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_leaves, tree_stack
 
 GRID_MIN = Config(14, 8, 14)
 NEAR_AHEAD = 22
 _FWD_XZ = ((1, 0), (0, 1), (-1, 0), (0, -1))
-
-
-def _make_chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
-
-
-def _make_chem_c(chem: Chemistry) -> Chemistry:
-    """Return the comm chemistry (no fruit rot, glass hardness 80)."""
-    return comm_chem(chem)
 
 
 def _mid(chem: Chemistry, name: str) -> int:
