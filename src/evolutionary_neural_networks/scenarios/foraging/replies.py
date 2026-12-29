@@ -213,7 +213,7 @@ class ReplyCheck:
             times[seed] = [-1, -1]
             if event.step is not None:
                 times[seed][event.slot] = event.step
-        return _Control(env.steps, env.interval, env.density, times, habitat=env.habitat, spawn=env.spawn)
+        return _Control(env.steps, env.interval, env.density, times, **env.layout)
 
     def _compare_return(self, seed, life):
         row = self.rows[seed]

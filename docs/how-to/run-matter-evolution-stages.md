@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T21:47:12Z"
+  at: "2026-12-29T22:20:22Z"
 stale_after: "2027-06-29"
 ---
 
@@ -543,6 +543,40 @@ A `both_finished` difference of 0.05 means that the live pair's completion rate 
 Each `ci95` gives a 95% bootstrap interval for one difference.
 Each draw keeps both agents and all policies together for each world seed.
 Open `standard/live` or `rich/live` in the viewer to inspect the live pair.
+
+### Change the grid and the seasons
+
+The two-agent commands `foraging.train`, `foraging.evolve`, and `foraging.compare` accept the same world options.
+The default grid is 32 × 16 × 32 with constant sunlight.
+Use `--grid 64 16 64` to give both agents one continuous world with four times the floor area.
+The middle number is the height. Use even dimensions.
+The evaluator reduces the number of worlds in each batch as the grid grows.
+
+Set `--season-steps 960` for a year of 960 agent steps. Each year, winter moves across the map toward increasing x.
+Sunlight at a site falls to one quarter of full strength and then recovers.
+When the sun is too weak for growth, plants and seeds stop aging. Shade alone does not stop aging.
+Fruit still decays to seed. Spring can bring new growth where plants or seeds remain.
+The season does not add food or show the agents where to go.
+
+Use `--spawn random` to vary the starting season. With `spread`, both agents can start near the winter edge.
+Run for several years. The life pass runs every two physics ticks, so a one-step or two-step year can hide the change.
+This example compares the same checkpoint and seeds for four years in each world.
+
+```bash
+for year in 0 960
+do
+  .venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.compare \
+    --device cuda --start runs/pairs/g0096 --out "runs/valleys-year-$year" \
+    --habitat valleys --spawn random --grid 64 16 64 --season-steps "$year" \
+    --steps 3840 --interval 100 --holdout-worlds 32 --extra-food-density 0 --mismatched --replies
+done
+```
+
+Check the two recordings for matching `layout_sha256` rows. Use the **Light** overlay to inspect sunlight.
+Compare meals, time alive together, and living energy reserves on the same seeds.
+The moving season also reduces average sunlight. A difference can reflect both the timing and the amount of light.
+Repeat both commands with a different grid and new output directories to check the effect of size.
+In `valleys`, the initial food supply scales with area. In `ecosystem`, the initial amount stays fixed.
 
 ### Compare habitats
 

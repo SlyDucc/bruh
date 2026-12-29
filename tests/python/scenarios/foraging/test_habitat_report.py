@@ -23,6 +23,7 @@ def comparisons(tmp_path_factory):
     checkpoint.save(root / "base", agent, 0)
     args = ["--holdout-worlds", "3", "--holdout-offset", "7", "--steps", "4", "--interval", "2", "--draws", "50"]
     args += ["--baseline", str(root / "base"), "--mismatched", "--replies", "--spawn", "random"]
+    args += "--grid 48 16 48 --season-steps 120".split()
     for name, start in (("groves", "a"), ("valleys", "b")):
         checkpoints = ["--start", str(root / start), "--partner", str(root / "a")]
         compare.main([*args, *checkpoints, "--habitat", name, "--out", str(root / name)])
@@ -42,6 +43,8 @@ def test_save_paired_report_for_each_density_without_original_files(runs, compar
     result = json.loads(output.read_text())
     assert result["habitats"] == ["groves", "valleys"] and result["reference"] == "groves"
     assert result["checkpoint_identity"] == "sha256"
+    assert result["arguments"]["grid"] == [48, 16, 48]
+    assert result["arguments"]["season_steps"] == 120
     assert set(result["policies"]) == {"start", "partner", "baseline"}
     assert result["policies"]["start"] == result["policies"]["partner"]
     for file in ("body.npz", "values.npz"):

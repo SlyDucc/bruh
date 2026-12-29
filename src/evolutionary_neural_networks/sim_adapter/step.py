@@ -10,7 +10,7 @@ from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks._native import function
 from evolutionary_neural_networks.tensors import tree_map
 
-from ._buffers import Buffers
+from ._buffers import Buffers, check_season_ticks
 from .cells import Cells, FluidCells
 from .chemistry import Chemistry
 
@@ -63,6 +63,7 @@ def _advance(
     rates=None,
     rate_tick=None,
     *,
+    season_ticks=0,
     direct=False,
     iterations=16,
     changed=None,
@@ -72,8 +73,9 @@ def _advance(
     if not 0 <= count < 2**31:
         raise ValueError(f"invalid tick count {count}")
     if not passes or count == 0:
+        check_season_ticks(season_ticks)
         return cells
-    buf = Buffers(cells.material.shape, chem, isinstance(cells, FluidCells))
+    buf = Buffers(cells.material.shape, chem, isinstance(cells, FluidCells), season_ticks=season_ticks)
     settings = _schedule(passes, rates, buf.flow)
     result = buf.cells(tree_map(torch.clone, cells))
     buf.add("key", key.expand(*buf.batch, 2), (*buf.batch, 2), torch.int32)
@@ -89,13 +91,15 @@ def _advance(
     return result
 
 
-def run_ticks(cells, chem, key, start_tick, n_ticks, passes=DEFAULT_PASSES, rates=None, rate_tick=None):
-    """Advance the selected native passes without mutating a caller's input frame."""
-    return _advance(cells, chem, key, start_tick, n_ticks, passes, rates, rate_tick)
+def run_ticks(
+    cells, chem, key, start_tick, n_ticks, passes=DEFAULT_PASSES, rates=None, rate_tick=None, *, season_ticks=0
+):
+    """Advance selected passes from start_tick. A positive season_ticks sets the full year in physics ticks."""
+    return _advance(cells, chem, key, start_tick, n_ticks, passes, rates, rate_tick, season_ticks=season_ticks)
 
 
-def run_tick(cells, chem, key, tick, passes=DEFAULT_PASSES, rates=None, rate_tick=None):
-    return run_ticks(cells, chem, key, tick, 1, passes, rates, rate_tick)
+def run_tick(cells, chem, key, tick, passes=DEFAULT_PASSES, rates=None, rate_tick=None, *, season_ticks=0):
+    return run_ticks(cells, chem, key, tick, 1, passes, rates, rate_tick, season_ticks=season_ticks)
 
 
 def hydrate_cells(cells: Cells, chem: Chemistry, *, steps=12, ground_saturation=0.0, seed=0) -> Cells:

@@ -45,6 +45,7 @@ from evolutionary_neural_networks.viewer.runs import (
     SIGNAL_CHANNELS,
     integer,
     recording_layout,
+    recording_region,
     recording_worlds,
 )
 
@@ -318,7 +319,7 @@ def _recorded_environment(archive, world_count):
         if value.ndim or value.dtype.kind not in "iuf" or not np.isfinite(value):
             raise ValueError("Expected a finite numeric plant_energy scalar")
         plant = value.item()
-    return worlds, spawn, digests, interval, plant, decay.item()
+    return worlds, spawn, digests, interval, plant, decay.item(), *recording_region(archive)
 
 
 def _recorded_world(path, index):
@@ -350,13 +351,15 @@ class RecordedForaging(_Episode[environment.Frame]):
 
     def __init__(self, item, index):
         seed, key, settings, channels, commands = _recorded_world(Path(item["id"]) / RECORDING, index)
-        worlds, spawn, digests, interval, plant, decay = settings
+        worlds, spawn, digests, interval, plant, decay, grid, season_steps = settings
         count = commands.shape[1]
-        config = MatterSimConfig(
-            *stage1_defaults.GRID, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS
-        )
+        config = MatterSimConfig(*grid, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS)
         super().__init__(config, chem=compile_catalog(fruit_decays_to_seed=decay))
-        self._world_cfg = replace(self._world_cfg, body=replace(self._world_cfg.body, signal_channels=channels))
+        self._world_cfg = replace(
+            self._world_cfg,
+            body=replace(self._world_cfg.body, signal_channels=channels),
+            season_ticks=season_steps * config.physics_ticks,
+        )
         self.foraging = _Foraging(self._chem, count, seed, len(commands), interval, plant)
         self._chem = self.foraging.chem
         cells = worlds.build(self._world_cfg.grid, self._chem, seed)
@@ -368,6 +371,8 @@ class RecordedForaging(_Episode[environment.Frame]):
                 raise ValueError(f"Recorded layout differs for seed {seed}. Use the original Sim world generator.")
         self.limit = len(commands)
         self.details = dict(id=item["id"], index=index, recording=True, steps=self.limit)
+        if grid != stage1_defaults.GRID or season_steps:
+            self.details.update(grid=grid, season_steps=season_steps)
         if worlds.names != (DEFAULT_ENVIRONMENT,):
             self.details["habitat"] = environment_for_seed(worlds.names, seed)
         if spawn != "spread":

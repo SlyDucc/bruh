@@ -9,7 +9,7 @@ import numpy as np
 
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
 from evolutionary_neural_networks.scenarios.foraging import compare, paired
-from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.benchmark import CONFIG, Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.evolve import settings
 
 
@@ -85,7 +85,13 @@ def _check_contrasts(path, samples, saved):
 
 
 def _samples(path, summary, env, modes, seeds, draws):
-    if (summary["habitat"], summary["spawn"], summary["density"]) != (env.habitat, env.spawn, env.density):
+    layout = dict(
+        habitat=summary["habitat"],
+        spawn=summary["spawn"],
+        grid=tuple(summary.get("grid", CONFIG.grid.shape)),
+        season_steps=summary.get("season_steps", 0),
+    )
+    if layout != env.layout or summary["density"] != env.density:
         raise ValueError(f"{path}: summary disagrees with comparison settings")
     if len(modes) < 2 or set(summary["scores"]) != set(modes) or set(summary["live_minus"]) != set(modes) - {"live"}:
         raise ValueError(f"{path}: missing or unexpected control in summary")
@@ -171,7 +177,15 @@ def report(paths):
     for level, density in levels.items():
         groups = {}
         for habitat, (path, summary) in runs.items():
-            env = Ecosystem(args.steps, args.interval, density, habitat=habitat, spawn=args.spawn)
+            env = Ecosystem(
+                args.steps,
+                args.interval,
+                density,
+                habitat=habitat,
+                spawn=args.spawn,
+                grid=getattr(args, "grid", CONFIG.grid.shape),
+                season_steps=getattr(args, "season_steps", 0),
+            )
             groups[habitat] = _samples(path / level, summary[level], env, modes, index["seeds"], draws)
         result[level] = _summarize(groups)
     return result

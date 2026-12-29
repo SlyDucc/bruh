@@ -8,6 +8,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS, SPAWN_LAYOUTS
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
+from evolutionary_neural_networks.scenarios.foraging import rollout
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.foraging.checkpoint import initialize
 from evolutionary_neural_networks.tensors import tree_leaves
@@ -50,6 +51,33 @@ def test_each_recorded_habitat_matches_the_original_world(tmp_path, habitat):
         np.testing.assert_array_equal(sim._state.bodies.pos, position)
     sim.reset_state()
     assert sim.state()[1] == first
+
+
+def test_large_seasonal_replay_matches_all_final_cell_fields(tmp_path, monkeypatch):
+    env = Ecosystem(24, 6, 0, grid=(64, 16, 64), season_steps=32, habitat="valleys", spawn="random")
+    final = []
+    run_steps = rollout.run_steps
+
+    def remember(*args, **kwargs):
+        state, data = run_steps(*args, **kwargs)
+        final.append(state)
+        return state, data
+
+    monkeypatch.setattr(rollout, "run_steps", remember)
+    directory = tmp_path / "moving"
+    evaluate(initialize(91), env, holdout_pairs(1), 0.08, directory, recording=True)
+    item = runs.discover([directory])[str(directory)]
+    sim = RecordedForaging(item, 0)
+    assert item["grid"] == sim.details["grid"] == env.grid
+    assert item["season_steps"] == sim.details["season_steps"] == 32
+    assert sim._world_cfg == env.config
+    sim.reset_state()
+    for _ in range(sim.limit):
+        sim.step_once()
+    assert sim._state.cells.light[:, -1, :].amin() < 0.5
+    for actual, batch in zip(tree_leaves(sim._state.cells), tree_leaves(final[-1].cells), strict=True):
+        assert torch.equal(actual, batch[0])
+    assert torch.equal(sim._state.bodies.energy, final[-1].bodies.energy[0])
 
 
 @pytest.mark.parametrize("spawn", SPAWN_LAYOUTS)
@@ -104,6 +132,29 @@ def test_invalid_habitat_is_rejected_during_discovery_and_reload(tmp_path, value
     _archive(tmp_path, "ecosystem")
     item = runs.discover([tmp_path])[str(tmp_path)]
     _archive(tmp_path, value)
+    assert str(tmp_path) not in runs.discover([tmp_path])
+    with pytest.raises(ValueError):
+        RecordedForaging(item, 0)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"grid": [16, 16]},
+        {"grid": [16.0, 16.0, 16.0]},
+        {"grid": [32, 15, 32]},
+        {"grid": [65536, 16, 65536]},
+        {"season_steps": True},
+        {"season_steps": -1},
+        {"season_steps": [2]},
+        {"season_steps": 2**31},
+    ],
+)
+def test_invalid_grid_or_clock_is_rejected_during_discovery_and_reload(tmp_path, options):
+    _archive(tmp_path, "ecosystem")
+    item = runs.discover([tmp_path])[str(tmp_path)]
+    assert "grid" not in item and "season_steps" not in item
+    _archive(tmp_path, "ecosystem", **options)
     assert str(tmp_path) not in runs.discover([tmp_path])
     with pytest.raises(ValueError):
         RecordedForaging(item, 0)
