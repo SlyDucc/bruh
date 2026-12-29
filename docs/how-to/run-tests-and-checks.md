@@ -11,7 +11,7 @@ tags:
   - checks
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
+  at: "2026-12-29T03:32:00Z"
 stale_after: "2027-06-27"
 ---
 
@@ -128,7 +128,8 @@ See the [performance model](../explanation/performance-model.md) for what each c
 ## Run the web tests
 
 The web tests read the HTML, CSS, and JavaScript source files.
-They check the viewer controls and module structure without running JavaScript.
+Some tests also run JavaScript in Node.js, including the tests for the training form.
+If the `node` command is unavailable, pytest skips those tests.
 
 ```bash
 .venv/bin/python -m pytest tests/python/web

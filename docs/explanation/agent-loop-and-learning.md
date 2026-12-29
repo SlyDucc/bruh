@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-29T00:08:00Z"
+  at: "2026-12-29T03:22:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -180,17 +180,18 @@ These 108 visual values and 16 scalar readings give the brain 124 current inputs
 With the retina off, the brain reads all 540 spatial values and the 16 scalar readings.
 
 The default growing brain has one hidden layer of 128 neurons.
-It combines the 124 current inputs with 77 values from the previous step.
+The input projection combines the 124 current inputs with 77 values from the previous step.
 These 77 values come from 64 memory slots and 13 action outputs. Inactive slots contribute zero.
-The hidden layer computes 128 features for this decision. It does not carry these features to the next step.
+The hidden layer transforms the 128 projected features before the readout. Only the 77 state values carry over.
 
 | Matrix | Default shape | Role |
 | :--- | :--- | :--- |
 | Projection `input_w` | 128 × 201 | Computes `h = tanh(input_w @ inputs + input_bias)` |
 | Bias `input_bias` | 128 | Sets one offset per feature. Each offset starts at zero. |
+| Hidden layer `layer_w[0]` | 128 × 128 | Computes `h = tanh(layer_w[0] @ h)` with the initial gate open |
 | Readout `w` | 77 × 128 | Maps the features to the drive for each memory slot and output |
 
-Evolution changes the projection and its bias. Older genomes load with zero bias.
+Evolution changes the projection, its bias, and the hidden weights. Genomes that predate the bias load with zero bias.
 During a life, Hebbian learning changes active readout weights and retinal weights.
 
 The retina keeps a reading of the cell ahead until Sim resolves the action.
@@ -204,10 +205,11 @@ All outputs stay active. Mutation changes `node_mask` and `conn_mask` within the
 
 ### How the brain grows in depth
 
-Evolution can add a layer between the projection and the readout.
-Each new layer starts with a 128 × 128 identity matrix `W` and a scalar gate `g`.
+Each hidden layer has a 128 × 128 matrix `W` and a scalar gate `g`.
 It computes `h = (1 - g) * h + g * tanh(W @ h)`.
-A new gate starts at zero, so the layer passes its input through unchanged.
+A fresh brain starts with random hidden weights and open gates (`g = 1`).
+When evolution adds a layer, it starts with an identity matrix and a closed gate (`g = 0`).
+This preserves the parent's features until mutation changes the gate.
 Gaussian mutation can change the matrix and open the gate in the same child.
 
 The first layer and all extra layers stay fixed during a life.
@@ -227,14 +229,16 @@ The winner then has to earn a place among the elites before it can pass the laye
 
 A child with two or more layers can lose one. Memory expansion preserves depth.
 The projection gains one column and the readout gains one row per new slot.
-All extra layers stay 128 × 128, even when the memory grows beyond 128 slots.
+All hidden layers stay 128 × 128, even when the memory grows beyond 128 slots.
 [Proposed ADR 0038](../adr/0038-project-observations-and-state.md) explains the fixed feature width.
 
-Checkpoints store the batch capacity in `GROW_RESIDUAL_LAYERS` and each genome's depth in `layer_count`.
-Both counts include the projection. A genome at depth 3 uses the projection and the first two square matrices.
-Only these two extra layers cost training fitness, even if the batch holds space for more.
+Checkpoints store the batch capacity in `GROW_HIDDEN_LAYERS` and each genome's depth in `layer_count`.
+Both counts exclude the projection. A genome at depth 3 uses the projection and three square matrices.
+Only the second and third hidden layers cost training fitness, even if the batch holds space for more.
 [Proposed ADR 0037](../adr/0037-grow-residual-layers.md) explains how selection charges each genome.
 
+Older projected checkpoints counted the projection in `GROW_RESIDUAL_LAYERS` and `layer_count`.
+The loader subtracts one from each count and keeps all weights.
 Older checkpoints without `GROW_PROJECTION_WIDTH` keep their direct recurrent matrix.
 Their residual layers apply `h = h + g * tanh(W @ h)` to the readout drive.
 An older genome without `layer_count` uses all its saved layers. Checkpoints that predate layers start at depth zero.

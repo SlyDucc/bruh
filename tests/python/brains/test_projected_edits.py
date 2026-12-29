@@ -107,7 +107,7 @@ def test_projected_retina_edits_leave_all_plastic_sources_available():
 
 
 def test_base_projection_crosses_rows_with_their_feedback_columns():
-    config = matter_brain_config(hidden_max=7, n_outputs=2, projection_width=4, residual_layers=1)
+    config = matter_brain_config(hidden_max=7, n_outputs=2, projection_width=4, residual_layers=0)
     one = GrowingBrain(config).init(KEY, None, None)
     one["node_mask"].fill_(1)
     one["conn_mask"].fill_(1)
@@ -121,7 +121,7 @@ def test_base_projection_crosses_rows_with_their_feedback_columns():
     feedback = children["input_w"][:, :, -sources.shape[-1] :]
     assert torch.equal(feedback, sources[:, None, :].expand_as(feedback))
     assert children["layer_gate"].shape == (len(KEYS), 0)
-    assert (children["layer_count"] == 1).all()
+    assert (children["layer_count"] == 0).all()
 
 
 @pytest.mark.parametrize("width", [0, 5])
@@ -130,7 +130,7 @@ def test_extra_matrices_and_gates_stay_with_the_parent_that_supplies_depth(width
     short = GrowingBrain(config).init(KEY, None, None)
     deep = {**short, "layer_gate": -torch.ones_like(short["layer_gate"]), "layer_w": -torch.ones_like(short["layer_w"])}
     short["layer_count"] = torch.tensor(2)
-    common = 2 - int(bool(width))
+    common = 2
     short["layer_w"][:common] = 1
     short["layer_gate"][:common] = 1
     cross = torch.vmap(growing_crosser(config), in_dims=(0, None, None))

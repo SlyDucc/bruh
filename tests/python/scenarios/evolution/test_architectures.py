@@ -123,6 +123,14 @@ def test_comparison_treats_inherited_decay_as_another_brain(tmp_path):
     shallow = compare.load_run(folder, "food")
     assert shallow["brain"] == "growing --inherit-decay --residual-layers 0"
     compare.check_fair([runs_[0], shallow])
+    summary["manifest"]["config"]["brain"] = {"GROW_HIDDEN_LAYERS": 0}
+    (folder / "summary.json").write_text(json.dumps(summary))
+    assert compare.load_run(folder, "food")["brain"] == "growing --inherit-decay --hidden-layers 0"
+    summary["manifest"]["config"]["arguments"].update(direct_readout=True, residual_layers=None)
+    (folder / "summary.json").write_text(json.dumps(summary))
+    direct = compare.load_run(folder, "food")
+    assert direct["brain"] == "growing --inherit-decay --direct-readout"
+    compare.check_fair([runs_[0], direct])
 
 
 def test_comparison_refuses_unequal_runs():

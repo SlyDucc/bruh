@@ -14,8 +14,8 @@ def _projected(depth=1, pop=4):
         "node_mask": torch.ones(pop, 2),
         "input_w": torch.zeros(pop, 3, 5),
         "layer_count": torch.full((pop,), depth),
-        "layer_gate": torch.ones(pop, depth - 1),
-        "layer_w": torch.ones(pop, depth - 1, 3, 3),
+        "layer_gate": torch.ones(pop, depth),
+        "layer_w": torch.ones(pop, depth, 3, 3),
         "bias": torch.arange(pop, dtype=torch.float32),
     }
 
@@ -40,17 +40,17 @@ def test_qualification_uses_population_indices_and_addition_wins_over_deletion()
     assert depth.trial == DepthTrial(child=3, parent=5, capacity=2)
     assert not children["layer_gate"][:, -1].any()
     assert torch.equal(children["layer_w"][:, -1], torch.eye(3).expand(8, 3, 3))
-    assert batch["layer_gate"].shape == (8, 1)
+    assert batch["layer_gate"].shape == (8, 2)
 
     for eligible in (None, [True, True] + [False] * 6):
         depth.eligible = eligible
         unchanged = _breed(batch, depth, winners=(5, 4))
         assert depth.trial is None
         assert unchanged["layer_count"].tolist() == [2, 2, 1, 1, 1, 1, 1, 1]
-        assert unchanged["layer_gate"].shape == (8, 1)
+        assert unchanged["layer_gate"].shape == (8, 2)
 
 
-@pytest.mark.parametrize("initial", [1, 2])
+@pytest.mark.parametrize("initial", [0, 1, 2])
 def test_control_keeps_the_same_mutations_except_for_the_new_layer(initial):
     batch = _projected(depth=initial)
     depth = DepthMutation(1, 0, eligible=[True] * 4)
@@ -83,9 +83,9 @@ def test_depth_varies_between_siblings_while_padding_stays_closed():
     assert batch["layer_count"].dtype == torch.int64
     for count in (1, 2):
         rows = batch["layer_count"] == count
-        weights = batch["layer_w"][rows, count - 1 :]
+        weights = batch["layer_w"][rows, count:]
         assert torch.equal(weights, torch.eye(3).expand_as(weights))
-        assert not batch["layer_gate"][rows, count - 1 :].any()
+        assert not batch["layer_gate"][rows, count:].any()
 
 
 def test_deletion_discards_weights_and_regrowth_reuses_the_slot():
@@ -100,8 +100,10 @@ def test_deletion_discards_weights_and_regrowth_reuses_the_slot():
     depth.eligible = [True] * 4
     restored = _breed(minimum, depth)
     assert restored["layer_count"].tolist() == [1, 1, 1, 2]
-    assert torch.equal(restored["layer_w"], torch.eye(3).expand(4, 1, 3, 3))
-    assert not restored["layer_gate"].any()
+    assert torch.equal(restored["layer_w"][:, :1], minimum["layer_w"])
+    assert torch.equal(restored["layer_gate"][:, :1], minimum["layer_gate"])
+    assert torch.equal(restored["layer_w"][:, 1], torch.eye(3).expand(4, 3, 3))
+    assert not restored["layer_gate"][:, 1].any()
     trial = depth.trial
     assert trial is not None
     torch.testing.assert_close(trial.discard(trial.control(restored)), minimum)
@@ -132,7 +134,7 @@ def test_depth_mutation_skips_other_architectures_and_failed_add_draws():
     assert depth.trial is None
     frozen = _breed(_projected(), DepthMutation(0.01, 0, eligible=[True] * 4))
     assert frozen["layer_count"].tolist() == [1] * 4
-    assert frozen["layer_gate"].shape == (4, 0)
+    assert frozen["layer_gate"].shape == (4, 1)
 
 
 def test_effect_limit_sees_only_inherited_noise():
@@ -143,7 +145,7 @@ def test_effect_limit_sees_only_inherited_noise():
         return 1.0
 
     genome = {name: value[0] for name, value in _projected(depth=3).items()}
-    genome["layer_count"] = torch.tensor(2)
+    genome["layer_count"] = torch.tensor(1)
     genome["output_bias"] = torch.zeros(3)
     key = rng.key(5)
     child = perturb(key, genome, 0.1, ("node_mask",), limit)
@@ -159,7 +161,7 @@ def test_surviving_elites_set_storage_even_if_depth_mutations_are_off():
     batch = _projected(depth=4)
     batch["layer_count"] = torch.tensor([1, 1, 2, 4])
     winners = _breed(batch, DepthMutation(0, 0), winners=(0, 2))
-    assert winners["layer_gate"].shape == (4, 1)
-    assert winners["layer_w"].shape == (4, 1, 3, 3)
+    assert winners["layer_gate"].shape == (4, 2)
+    assert winners["layer_w"].shape == (4, 2, 3, 3)
     assert winners["layer_count"][:2].tolist() == [1, 2]
     assert torch.equal(winners["layer_w"][1, 0], batch["layer_w"][2, 0])

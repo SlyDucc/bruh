@@ -172,7 +172,7 @@ class GrowingBrain:
         """Start with no active memory slots and `GROW_INIT_CONNS` random plastic links to outputs."""
         k_conn, k_w, k_abcde, k_ret = randomness.split(rng, 4)
         params = self._init_base(k_conn, k_w, k_abcde, k_ret)
-        if self.config.residual_layers:
+        if self.config.projection_width or self.config.residual_layers:
             self._init_layers(rng, params)
         params = self._init_hormones_stdp(params)
         return self._init_retina_pc(rng, params)
@@ -220,19 +220,23 @@ class GrowingBrain:
         return add_input_rules(params) if self.config.input_rules else params
 
     def _init_layers(self, rng, params):
-        """Keep additional transforms closed so extra depth preserves the initial policy."""
+        """Open the configured hidden layers at birth. Growth preserves an existing policy with closed gates."""
         depth = self.config.residual_layers
         width = self.config.projection_width
-        squares = depth - int(bool(width))
         w0 = params["w0"]
         params["layer_count"] = w0.new_full((), depth, dtype=torch.int64)
-        params["layer_w"] = torch.diag_embed(w0.new_ones((squares, width or self.m)))
-        params["layer_gate"] = w0.new_zeros((squares,))
         if width:
+            params["layer_gate"] = w0.new_ones(depth)
+            shape = (depth, width, width)
+            key = randomness.fold_in(rng, 304)
+            params["layer_w"] = randomness.normal(key, shape) / math.sqrt(width) if depth else w0.new_empty(shape)
             k_input = randomness.fold_in(rng, 303)
             fan_in = self.n_in + self.m
             params["input_w"] = randomness.normal(k_input, (width, fan_in)) / math.sqrt(fan_in)
             params["input_bias"] = w0.new_zeros(width)
+        else:
+            params["layer_gate"] = w0.new_zeros(depth)
+            params["layer_w"] = torch.diag_embed(w0.new_ones((depth, self.m)))
 
     def _init_hormones_stdp(self, params):
         w0 = params["w0"]

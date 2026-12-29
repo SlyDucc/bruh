@@ -61,7 +61,9 @@ def test_missing_and_corrupt_files(tmp_path: Path) -> None:
 def test_genome_refuses_arrays_that_require_pickling(tmp_path: Path) -> None:
     path = tmp_path / "invalid.npz"
     with pytest.raises(ValueError, match="pickling"):
-        save_genome(path, {"gene": np.array([None], dtype=object)}, matter_brain_config(residual_layers=0))
+        save_genome(
+            path, {"gene": np.array([None], dtype=object)}, matter_brain_config(residual_layers=0, projection_width=0)
+        )
     assert not path.exists()
 
 
@@ -100,7 +102,7 @@ def test_parse_args_genome() -> None:
 @pytest.fixture
 def legacy_checkpoint(tmp_path):
     """Write the original sparse metadata without the lifetime switch."""
-    cfg = matter_brain_config(hidden_max=8, residual_layers=0)
+    cfg = matter_brain_config(hidden_max=8, residual_layers=0, projection_width=0)
     genome = _genome(cfg)
     saved = {"GROW_HIDDEN_MAX": 8, "GROW_SOCIAL": True}
     path = tmp_path / "legacy.npz"

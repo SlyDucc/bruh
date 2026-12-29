@@ -12,12 +12,14 @@ from zipfile import BadZipFile
 
 import numpy as np
 
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
 RECORDING = "foraging-replay.npz"
+LAYER_STAGES = ("stage1", "stage2")
 
 
 def integer(value, name, low, high):
@@ -35,6 +37,7 @@ def choices():
             "gens": stage.defaults["gens"],
             "smoke_gens": stage.smoke["gens"],
             "warm_start": stage.warm_start,
+            "hidden_layers": matter_brain_config().residual_layers if stage.id in LAYER_STAGES else None,
             "coev": "coev" in stage.modes,
         }
         for stage in STAGES.values()
@@ -164,6 +167,11 @@ def _command(cmd):
     if not script.is_file():
         raise ValueError("Training requires a source checkout with experiments/evolve")
     argv = [sys.executable, "-u", str(script), "--seed", str(seed), "--gens", str(gens)]
+    if "hidden_layers" in cmd:
+        if stage.id not in LAYER_STAGES or cmd.get("from_run") is not None:
+            raise ValueError("Choose hidden layers for a fresh Stage 1 or Stage 2 run")
+        layers = integer(cmd["hidden_layers"], "hidden layers", 0, 2**31 - 1)
+        argv.extend(["--hidden-layers", str(layers)])
     if cmd.get("fluid") is True:
         argv.append("--fluid-flow")
     if "coev" in stage.modes and cmd.get("coev") is True:

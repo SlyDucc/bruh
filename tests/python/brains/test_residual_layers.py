@@ -14,10 +14,10 @@ from evolutionary_neural_networks.tensors import tree_stack
 def test_residual_layer_config_round_trip_and_legacy_default():
     config = matter_brain_config()
     saved = config.to_dict()
-    assert config.residual_layers == saved["GROW_RESIDUAL_LAYERS"] == 1
+    assert config.residual_layers == saved["GROW_HIDDEN_LAYERS"] == 1
     assert config.projection_width == saved["GROW_PROJECTION_WIDTH"] == 128
     assert BrainConfig.from_dict(saved) == config
-    del saved["GROW_RESIDUAL_LAYERS"]
+    del saved["GROW_HIDDEN_LAYERS"]
     del saved["GROW_PROJECTION_WIDTH"]
     assert BrainConfig.from_dict(saved) == replace(config, residual_layers=0, projection_width=0)
     with pytest.raises(ValueError):

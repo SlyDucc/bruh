@@ -10,7 +10,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_crosser, growing_mutator
 
-CONFIG = matter_brain_config(hidden_max=4, n_outputs=3, residual_layers=0)
+CONFIG = matter_brain_config(hidden_max=4, n_outputs=3, residual_layers=0, projection_width=0)
 KEYS = randomness.split(randomness.key(7), 48)
 
 

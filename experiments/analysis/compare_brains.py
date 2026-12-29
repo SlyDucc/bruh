@@ -19,7 +19,7 @@ from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.registry import make_brain, network_size
 from evolutionary_neural_networks.tensors import tree_leaves
 
-MAY_DIFFER = ("architecture", "inherit_decay", "residual_layers", "seed", "out_dir")
+MAY_DIFFER = ("architecture", "inherit_decay", "residual_layers", "direct_readout", "seed", "out_dir")
 
 
 def _numbers(tree) -> int:
@@ -41,7 +41,11 @@ def load_run(folder: Path, metric: str) -> dict:
     arguments = manifest["config"]["arguments"]
     layers = arguments.get("residual_layers")
     options = " --inherit-decay" if config.inherit_decay else ""
-    options += f" --residual-layers {layers}" if layers is not None else ""
+    if arguments.get("direct_readout"):
+        options += " --direct-readout"
+    elif layers is not None:
+        flag = "--hidden-layers" if "GROW_HIDDEN_LAYERS" in manifest["config"].get("brain", {}) else "--residual-layers"
+        options += f" {flag} {layers}"
     settings = {key: value for key, value in arguments.items() if key not in MAY_DIFFER}
     return {
         "folder": str(folder),

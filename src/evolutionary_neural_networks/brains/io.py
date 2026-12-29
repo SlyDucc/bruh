@@ -113,8 +113,6 @@ class BrainConfig:
             raise ValueError("GROW_INHERIT_DECAY excludes GROW_SYNAPSE_LEVELS and GROW_LIFETIME_RIGL")
         self._validate_salience()
         self._validate_architecture()
-        if not self.residual_layers and self.projection_width:
-            object.__setattr__(self, "projection_width", 0)
 
     def _validate_salience(self):
         if not (self.salience_far_heads or self.salience_near_heads):
@@ -165,6 +163,8 @@ class BrainConfig:
     @classmethod
     def from_dict(cls, saved: dict, *, defaults: BrainConfig | None = None) -> BrainConfig:
         """Overlay only explicitly saved keys before filling in field defaults, and warn about unknown keys."""
+        if "GROW_RESIDUAL_LAYERS" in saved:
+            saved = _legacy_depth(saved)
         unknown = sorted(set(saved) - set(_FIELDS) - _RETIRED_KEYS)
         if unknown:
             warnings.warn(f"ignoring unknown brain settings: {', '.join(unknown)}", stacklevel=2)
@@ -191,7 +191,23 @@ _GROWING_ONLY = (
 )
 
 
+def _legacy_depth(saved: dict) -> dict:
+    """PR 456 included the projection in both the saved capacity and the inherited depth."""
+    settings = saved.copy()
+    depth = settings.pop("GROW_RESIDUAL_LAYERS")
+    if "GROW_HIDDEN_LAYERS" in settings or type(depth) is not int:
+        raise ValueError("expected one integer layer count")
+    if settings.setdefault("GROW_PROJECTION_WIDTH", 0):
+        if depth < 1:
+            raise ValueError("a legacy projected genome requires at least one layer")
+        depth -= 1
+    settings["GROW_HIDDEN_LAYERS"] = depth
+    return settings
+
+
 def _saved_key(name):
+    if name == "residual_layers":
+        return "GROW_HIDDEN_LAYERS"
     if name == "brain_io":
         return "BRAIN_IO"
     prefix = (
@@ -229,7 +245,10 @@ def matter_brain_config(
         hormones_phasic=True,
         retina=True,
     )
-    values.update({_FIELDS.get(key, key): value for key, value in overrides.items()})
+    if "GROW_RESIDUAL_LAYERS" in overrides:
+        overrides = _legacy_depth(overrides)
+    aliases = {**_FIELDS, "hidden_layers": "residual_layers"}
+    values.update({aliases.get(key, key): value for key, value in overrides.items()})
     if values.get("architecture", BrainConfig.architecture) == "growing":
         values.setdefault("residual_layers", 1)
         values.setdefault("projection_width", 128)

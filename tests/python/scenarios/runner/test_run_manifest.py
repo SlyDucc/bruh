@@ -109,7 +109,7 @@ def test_capture_environment_preserves_command_arguments(monkeypatch):
 
 def test_replay_settings_survive_interruption_and_stay_out_of_config(tmp_path):
     args = argparse.Namespace(grid=[8, 8, 8], no_write=False, out_dir=tmp_path)
-    config = matter_brain_config(residual_layers=0)
+    config = matter_brain_config(residual_layers=0, projection_width=0)
     writer = result_writer.FileResultWriter(args, "stage1")
     writer.reserve()
     writer.save_checkpoint({}, config, {"gen": 0})

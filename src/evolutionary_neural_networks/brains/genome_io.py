@@ -80,6 +80,29 @@ def load_genome(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dic
     return genome, config, metadata
 
 
+def _archive_config(genome: dict, meta: dict, defaults: BrainConfig | None) -> BrainConfig:
+    """Translate the projection-inclusive counts saved by PR 456 without changing any weights."""
+    saved = meta.get("brain_config") or {}
+    layout = {"GROW_PROJECTION_WIDTH": 0, **saved}
+    if "GROW_RESIDUAL_LAYERS" not in saved and "GROW_HIDDEN_LAYERS" not in saved:
+        if layout["GROW_PROJECTION_WIDTH"]:
+            raise ValueError("missing hidden layer count for the input projection")
+        layout["GROW_HIDDEN_LAYERS"] = 0
+    config = BrainConfig.from_dict(layout, defaults=defaults)
+    if config.projection_width and "GROW_RESIDUAL_LAYERS" in saved:
+        if "layer_count" in genome and genome["layer_count"].dtype == torch.int64:
+            genome["layer_count"] = genome["layer_count"] - 1
+        args = meta.get("metadata", {}).get("arguments")
+        if isinstance(args, dict) and args.get("residual_layers") is not None:
+            args["residual_layers"] -= 1
+    if config.projection_width and "input_w" in genome and "input_bias" not in genome:
+        # Older projections passed through the origin.
+        weights = genome["input_w"]
+        genome["input_bias"] = weights.new_zeros(weights.shape[:-1])
+    check_layers(genome, config, legacy="GROW_PROJECTION_WIDTH" not in saved)
+    return config
+
+
 def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dict, BrainConfig, dict]:
     """Read one genome or a population. Archives that predate residual layers start at zero depth."""
     path = Path(path)
@@ -98,16 +121,7 @@ def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[di
                     raise ValueError(f"missing leaf array {array_name!r}")
                 flat[key] = torch.as_tensor(data[array_name])
         genome = _unflatten(flat)
-        saved = meta.get("brain_config") or {}
-        layout = {"GROW_RESIDUAL_LAYERS": 0, "GROW_PROJECTION_WIDTH": 0, **saved}
-        config = BrainConfig.from_dict(layout, defaults=defaults)
-        if layout["GROW_PROJECTION_WIDTH"] and not config.residual_layers:
-            raise ValueError("a projected genome requires at least one layer")
-        if config.projection_width and "input_w" in genome and "input_bias" not in genome:
-            # Older projections passed through the origin.
-            weights = genome["input_w"]
-            genome["input_bias"] = weights.new_zeros(weights.shape[:-1])
-        check_layers(genome, config, legacy="GROW_PROJECTION_WIDTH" not in saved)
+        config = _archive_config(genome, meta, defaults)
     except (OSError, EOFError, ValueError, TypeError, KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"corrupt genome file {path}: {exc}") from exc
     return genome, config, meta.get("metadata", {})

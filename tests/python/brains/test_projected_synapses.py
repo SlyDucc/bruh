@@ -113,12 +113,13 @@ def test_layer_reservation_and_expansion_preserve_different_inherited_depths():
     batch = tree_stack([shallow, deep])
     reserved = add_residual_layers(batch, 3, reserve=True)
     torch.testing.assert_close(reserved["layer_count"], torch.tensor([1, 2]))
-    torch.testing.assert_close(active_layers(reserved), torch.tensor([[False, False], [True, False]]))
+    torch.testing.assert_close(active_layers(reserved), torch.tensor([[True, False, False], [True, True, False]]))
     grown = add_residual_layers(batch, 3)
     torch.testing.assert_close(grown["layer_count"], torch.tensor([2, 3]))
-    torch.testing.assert_close(active_layers(grown), torch.tensor([[True, False], [True, True]]))
-    torch.testing.assert_close(grown["layer_w"], torch.eye(2).repeat(2, 2, 1, 1))
-    assert not grown["layer_gate"].any()
+    torch.testing.assert_close(active_layers(grown), torch.tensor([[True, True, False], [True, True, True]]))
+    torch.testing.assert_close(grown["layer_w"][:, 0], g["layer_w"].expand(2, 2, 2))
+    torch.testing.assert_close(grown["layer_w"][:, 1:], torch.eye(2).repeat(2, 2, 1, 1))
+    assert not grown["layer_gate"][:, 1:].any()
     assert config_for_genome(BrainConfig(n_outputs=1), grown) == replace(
         BrainConfig(n_outputs=1), hidden_max=3, residual_layers=3, projection_width=2
     )

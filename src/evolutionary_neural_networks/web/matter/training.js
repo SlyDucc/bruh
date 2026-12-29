@@ -17,6 +17,16 @@ function loadLabel() {
   return $("generation").disabled ? "Load replay" : "Load training world";
 }
 
+function warmStart() {
+  return $("warm").checked && !$("warm-label").hidden && !$("warm").disabled;
+}
+
+function updateHiddenLayers() {
+  const input = $("hidden-layers");
+  input.disabled = input.defaultValue === "" || warmStart();
+  input.parentElement.hidden = input.disabled;
+}
+
 function renderRun(run, reset) {
   const ready = run?.checkpoint != null, recorded = Boolean(run?.recording);
   $("replay").hidden = !ready && !recorded;
@@ -25,6 +35,7 @@ function renderRun(run, reset) {
   if (!$("load-world").disabled) $("load-world").textContent = loadLabel();
   $("warm").disabled = !ready;
   if (reset) $("warm").checked = false;
+  updateHiddenLayers();
   $("cancel-training").hidden = !(run?.owned && run.state === "running");
   $("generation-progress").hidden = run?.generation == null || !run.gens;
   if (!run) {
@@ -113,14 +124,17 @@ export function createLoader(send) {
   };
 }
 
-function bindTraining(stages, refresh, switchWorld, loader) {
+function bindStageFields(stages) {
   for (const { id, title } of stages) $("task").add(new Option(title, id));
   const chosen = () => stages.find(stage => stage.id === $("task").value);
   $("device").add(new Option("CPU", "cpu"));
   $("device").add(new Option("CUDA", "cuda"));
+  $("warm").onchange = updateHiddenLayers;
   $("task").onchange = () => {
     if (!$("smoke").checked) $("gens").value = chosen().gens;
     $("warm-label").hidden = !chosen().warm_start;
+    $("hidden-layers").defaultValue = chosen().hidden_layers ?? "";
+    updateHiddenLayers();
     $("coev").parentElement.hidden = !chosen().coev;
   };
   $("smoke").onchange = () => {
@@ -128,14 +142,19 @@ function bindTraining(stages, refresh, switchWorld, loader) {
     $("gens").value = $("smoke").checked ? chosen().smoke_gens : chosen().gens;
   };
   $("task").onchange();
+}
+
+function bindTraining(stages, refresh, switchWorld, loader) {
+  bindStageFields(stages);
   $("trainer").onsubmit = async event => {
     event.preventDefault();
     $("train").disabled = true;
     try {
       $("training-error").textContent = "";
-      const warm = $("warm").checked && !$("warm-label").hidden && !$("warm").disabled;
+      const layers = $("hidden-layers");
       const job = await request("train", {
-        from_run: warm ? $("runs").value : null,
+        from_run: warmStart() ? $("runs").value : null,
+        hidden_layers: layers.disabled ? undefined : layers.valueAsNumber,
         stage: $("task").value, seed: $("run-seed").valueAsNumber, gens: $("gens").valueAsNumber,
         smoke: $("smoke").checked, fluid: $("fluid").checked, coev: $("coev").checked, device: $("device").value,
       });

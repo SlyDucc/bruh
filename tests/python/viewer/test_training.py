@@ -63,6 +63,26 @@ def test_job_ownership_and_cli(monkeypatch, tmp_path, stage, device):
     assert manager.catalog()[job["id"]]["state"] == "stopped"
 
 
+@pytest.mark.parametrize("stage", ["stage1", "stage2"])
+def test_viewer_offers_the_growing_brain_default_and_passes_zero_hidden_layers(stage):
+    choices = {option["id"]: option["hidden_layers"] for option in runs.choices()}
+    assert choices[stage] == matter_brain_config().residual_layers == 1
+    assert choices["stage3"] is None
+    cmd = dict(stage=stage, seed=1, gens=2)
+    assert "--hidden-layers" not in runs._command(cmd)[0]
+    for count in (0, 2):
+        argv, _ = runs._command(dict(cmd, hidden_layers=count))
+        assert argv[argv.index("--hidden-layers") + 1] == str(count)
+
+
+@pytest.mark.parametrize(
+    "extra", [{"hidden_layers": v} for v in [-1, 1.5, True]] + [{"stage": "stage3"}, {"from_run": "saved"}]
+)
+def test_viewer_rejects_invalid_hidden_layer_overrides(extra):
+    with pytest.raises(ValueError, match="hidden layers"):
+        runs._command(dict(stage="stage2", seed=1, gens=2, hidden_layers=1) | extra)
+
+
 def test_reject_user_paths_and_invalid_commands(tmp_path):
     viewer = TrainingViewer(None)
     viewer.runs = runs.Runs(tmp_path, tmp_path / "missing")
@@ -79,7 +99,7 @@ def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
     args = Namespace(out_dir=tmp_path, no_write=False, grid=[8, 8, 8], seed=4, gens=10, seeds=2, fluid_flow=True)
     writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
-    config = matter_brain_config(residual_layers=0)
+    config = matter_brain_config(residual_layers=0, projection_width=0)
     writer.save_checkpoint({"weights": np.ones(1)}, config, {"gen": 0})
     writer.append_row({"gen": 1, "fitness_best": 2.5})
     with writer.history.open("a") as stream:
@@ -261,7 +281,9 @@ def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
     args = Namespace(out_dir=folder, no_write=False, grid=[8, 8, 8], seed=1, gens=4, seeds=2, fluid_flow=False)
     writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
-    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(residual_layers=0), {"gen": 0})
+    writer.save_checkpoint(
+        {"weights": np.ones(1)}, matter_brain_config(residual_layers=0, projection_width=0), {"gen": 0}
+    )
     catalog = manager.catalog()
     assert list(catalog) == [str(folder)] and catalog[str(folder)]["state"] == "running"
     assert manager.cancel(str(folder))["state"] == "stopping"

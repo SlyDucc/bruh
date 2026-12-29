@@ -34,6 +34,9 @@ def _script(name):
         ("stage4", ["--mut-add-layers", "nan"], "--mut-add-layers"),
         *(("comm", ["--layer-cost", cost], "--layer-cost") for cost in ("-1", "nan", "inf")),
         ("stage1", ["--architecture", "gru", "--residual-layers", "2"], "--architecture growing"),
+        ("stage2", ["--hidden-layers", "-1"], "--hidden-layers"),
+        ("stage1", ["--hidden-layers", "1", "--direct-readout"], "--direct-readout"),
+        ("stage1", ["--direct-readout", "--architecture", "gru"], "--architecture growing"),
         ("stage2", ["--architecture", "gru", "--scale-connections"], "--architecture growing"),
         ("stage2", ["--curriculum", "classic", "--sparse-synapses"], "--curriculum lifetime"),
         *(("stage2", ["--forage-weight", weight], "--forage-weight") for weight in ("0", "-1", "nan")),
@@ -124,15 +127,21 @@ def test_classic_stage2_also_grows_and_accepts_the_old_flag():
         parse(["--no-auto-grow"])
 
 
-def test_stage2_starts_with_one_hidden_layer(monkeypatch):
-    spec, options = _started(monkeypatch, _script("stage2"), ["--smoke"])
+@pytest.mark.parametrize("stage", ["stage1", "stage2"])
+@pytest.mark.parametrize("flags, depth", [([], 1), (["--hidden-layers", "0"], 0), (["--residual-layers", "2"], 2)])
+def test_hidden_layers_exclude_the_input_projection(monkeypatch, stage, flags, depth):
+    spec, options = _started(monkeypatch, _script(stage), ["--smoke", *flags])
     ctx = spec.setup(options)
-    assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (1, 128)
-    assert torch.equal(ctx.genomes["layer_count"], torch.ones(options.pop, dtype=torch.int64))
+    assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (depth, 128)
+    assert ctx.genomes["input_w"].shape == (options.pop, 128, 201)
+    assert ctx.genomes["layer_w"].shape == (options.pop, depth, 128, 128)
+    assert ctx.genomes["layer_gate"].shape == (options.pop, depth)
+    assert (ctx.genomes["layer_gate"] == 1).all()
+    assert torch.equal(ctx.genomes["layer_count"], torch.full((options.pop,), depth, dtype=torch.int64))
 
 
-def test_stage2_zero_depth_starts_with_a_direct_readout(monkeypatch):
-    spec, options = _started(monkeypatch, _script("stage2"), ["--smoke", "--residual-layers", "0"])
+def test_stage2_can_still_start_with_a_direct_readout(monkeypatch):
+    spec, options = _started(monkeypatch, _script("stage2"), ["--smoke", "--direct-readout"])
     ctx = spec.setup(options)
     assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (0, 0)
     assert "input_w" not in ctx.genomes and "layer_w" not in ctx.genomes
