@@ -15,6 +15,7 @@ from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.foraging.evolve import settings
 from evolutionary_neural_networks.scenarios.foraging.mismatched import Mismatched, donor_pairs
+from evolutionary_neural_networks.scenarios.foraging.replies import ReplyCheck
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stages import STAGES
@@ -28,6 +29,7 @@ def options(argv=None):
     parser.add_argument("--start", type=Path, required=True, help="Checkpoint directory to evaluate as live")
     parser.add_argument("--baseline", type=Path, help="Optional second checkpoint directory, evaluated unchanged")
     parser.add_argument("--mismatched", action="store_true", help="Also listen to unrelated pairs at the same step")
+    parser.add_argument("--replies", action="store_true", help="Check both directions by blocking one returned call")
     parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--holdout-worlds", type=int, default=256)
@@ -59,6 +61,10 @@ def policies(args):
             agents[mode] = replace(live, voice=replace(live.voice, mode=mode))
         if args.mismatched:
             agents["mismatched"] = live
+        if args.replies:
+            agents["miss_reply"] = live
+    elif args.replies:
+        raise ValueError("--replies requires --start to have voice weights")
     elif args.mismatched:
         raise ValueError("--mismatched requires --start to have voice weights")
     elif args.baseline is None:
@@ -84,17 +90,24 @@ def world_pairs(args):
 def compare(args, agents, name, env, pairs, draws, donors):
     scores, samples = {}, {}
     seeds = [seed for seed, _ in pairs]
+    replies = ReplyCheck() if args.replies else None
     for mode, agent in agents.items():
         directory = args.out / name / mode
         scene = Mismatched(env.steps, env.interval, env.density, donors) if mode == "mismatched" else env
-        scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live")
+        if replies and mode == "miss_reply":
+            scene = replies.control(env)
+        observe = replies.observer(mode) if replies else None
+        scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live", observe=observe)
         with np.load(directory / "scores.npz") as data:
             samples[mode] = paired.estimates(data, env, seeds, draws)
         scores[mode]["both_fed"] = float(samples[mode]["both_fed"][0])
         print(name, mode, scores[mode], flush=True)
     live = samples.pop("live")
     changes = {mode: paired.difference(live, values) for mode, values in samples.items()}
-    return dict(density=env.density, scores=scores, live_minus=changes)
+    result = dict(density=env.density, scores=scores, live_minus=changes)
+    if replies:
+        result["replies"] = replies.save(args.out / name / "replies.json", seeds)
+    return result
 
 
 @torch.no_grad()

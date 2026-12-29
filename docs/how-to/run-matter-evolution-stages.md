@@ -444,6 +444,28 @@ Each `ci95` gives a 95% bootstrap interval for one difference.
 Each draw keeps both agents and all policies together for each world seed.
 Open `standard/live` or `rich/live` in the viewer to inspect the live pair.
 
+### Check for replies
+
+Add `--replies` to the comparison command for a checkpoint with voice weights.
+At the first call that either agent hears, compare the listener's command with its command in `deaf`.
+Count a triggered reply only if one agent hears the call, replies immediately, and stays silent in `deaf`.
+
+The extra `miss_reply` run blocks the first return that reaches a caller one step after the partner heard it.
+Only that caller misses the sound and its direction for that step.
+If both agents receive a return together, the world seed modulo two chooses the listener to block.
+The agents still issue their own commands and pay their costs.
+
+Check `replies` in `summary.json` for each food density.
+`two_way` counts worlds where the triggered reply reaches the caller and changes its next command.
+It excludes simultaneous opening calls and later exchanges.
+Both agents can hear on the return step because the control changes only one listener.
+`two_way_changes` separates motion, aim, interaction verb, voice, and actual displacement.
+
+Open `standard/replies.json` or `rich/replies.json` for each world seed, including silent worlds.
+Decision numbers start at one and agent slots start at zero.
+Use `live_minus.miss_reply` to check for a benefit across all worlds, including later returns.
+A change in a command alone cannot show that a reply helped.
+
 ### Separate learning rules by input
 
 With `--input-rules`, a neuron can learn differently from far sight, near sight, the front cell, the body, and neurons.
