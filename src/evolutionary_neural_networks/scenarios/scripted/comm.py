@@ -20,7 +20,9 @@ from .steering import _MOVE, _make_logits
 __all__ = ["ScriptedListener", "ScriptedPeeker", "ScriptedScout"]
 
 _SCAN_FWD = 0.5
-_SEEN, _SCAN_MARGIN = 0.6, 0.03  # pooling dilutes the fruit columns to a redness gap near 0.1
+_SEEN = 0.6
+# A fruit can share a band with the walls in test_only_the_signal_beats_a_random_choice.
+_SCAN_MARGIN = 0.01
 
 
 def _target_rgb(params, device: torch.device) -> Tensor:

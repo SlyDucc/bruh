@@ -10,8 +10,8 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-27T08:20:00Z"
-stale_after: "2027-06-27"
+  at: "2026-12-28T06:43:00Z"
+stale_after: "2027-06-28"
 ---
 
 # Agent loop and learning
@@ -66,8 +66,20 @@ The body cell sits at patch index `(2, 4, 4)`.
 | `aim` | `(10,)` per body | The ten channels at the aim cell |
 
 Near cells keep full patch detail.
-Far cells pool each 3 by 3 by 3 block into one row.
-Far pooling averages visible cells only.
+Each far reading covers three cells in depth and three in height.
+For sight and touch, the left and right bands each cover four columns.
+The center band covers only the column straight ahead.
+This lets the brain distinguish a target one cell left from one cell right.
+
+Each band averages the cells that the body can see or touch for that channel.
+Odor and sound still use three equal bands of three columns each.
+
+For color, each far band excludes air when the body sees another material.
+An isolated fruit keeps its color.
+A fruit and a rock in the same band both contribute to the average.
+If the body sees only air, it sees the color of air.
+A fully blocked band gives zero for color.
+
 Ten channels describe each cell in order.
 Channels 1 to 3 hold catalog color scaled to 0 to 1.
 Channel 4 holds state scaled by one third.

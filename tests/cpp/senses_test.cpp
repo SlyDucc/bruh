@@ -110,8 +110,9 @@ bool gates() {
   f.observe();
   if (spatial[400 + 6] != 0.f) return false;
   f.cells.material[f.offset(1, 0, 0)] = 2;
+  f.cells.light[f.offset(2, 0, -1)] = f.cells.light[f.offset(2, 0, 1)] = to_bf16(1);
   f.observe();
-  return spatial[400 + 6] == 1.f / 27.f;
+  return spatial[390 + 6] == 1.f / 36.f && spatial[400 + 6] == 1.f / 9.f && spatial[410 + 6] == 1.f / 36.f;
 }
 
 bool touch_and_rays() {
@@ -302,13 +303,12 @@ int main() {
     return 1;
   }
   for (int worlds : {1, 2}) {
-    // The reference used 256 precomputed float32 shades.
-    if (replay(false, worlds) != 0x7196889a68a77836ULL || replay(true, worlds) != 0xf965077bdc8b4acdULL) {
+    if (replay(false, worlds) != 0x14dddcc31396c228ULL || replay(true, worlds) != 0xf965077bdc8b4acdULL) {
       std::cerr << "Separate sensor replay failed for batch size " << worlds << '\n';
       return 1;
     }
-    // Original CPU replay with fused wetness arithmetic.
-    if (replay(false, worlds, true) != 0x8a3c7f9430693fd6ULL || replay(true, worlds, true) != 0x43d1436340fc001cULL) {
+    // CPU replay with fused wetness arithmetic.
+    if (replay(false, worlds, true) != 0x1f33721d11de3e9dULL || replay(true, worlds, true) != 0x43d1436340fc001cULL) {
       std::cerr << "Fused sensor replay failed for batch size " << worlds << '\n';
       return 1;
     }

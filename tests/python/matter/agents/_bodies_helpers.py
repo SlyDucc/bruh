@@ -12,6 +12,7 @@ from evolutionary_neural_networks.tensors import updated
 CFG = BodyConfig()
 NEAR_CENTER = 13
 NEAR_AHEAD = 22
+FAR_BAND = (0, 0, 0, 0, 1, 2, 2, 2, 2)
 NONE, EAT, PICK_UP, PLACE, DIG, PUSH = 0, 1, 2, 3, 4, 5
 _LOGIT_INDEX = {
     "turn": 0,
@@ -134,7 +135,7 @@ def _los_probe_scenes(chem: Chemistry, delta, blocker):
         f, u, r = patch_cell
         if 1 <= f <= 3 and 3 <= u <= 5 and 3 <= r <= 5:
             return float(spatial[(f - 1) * 9 + (u - 3) * 3 + (r - 3), 6]) != 0.0
-        block = 27 + (f // 3) * 9 + (u // 3) * 3 + (r // 3)
+        block = 27 + (f // 3) * 9 + (u // 3) * 3 + FAR_BAND[r]
         return float(spatial[block, 6]) != 0.0
 
     forward = visible(target, (2 + delta[0], 4 + delta[1], 4 + delta[2]), _bodies([origin], facing=[0]))

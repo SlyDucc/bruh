@@ -3,7 +3,7 @@
 Agents implement the `GrowingBrain` duck interface `initialize_carry(key, obs)` /
 `apply(params, carry, obs) -> (BrainAction, new_carry)` and plug into `scenarios.world` under `torch.vmap`.
 Layout (`agents/senses.py`): `spatial[:27]` reshapes to `(3, 3, 3, 10)` in `(forward, up, right)` order; near index
-`f * 9 + u * 3 + r`, body 13, aim-ahead 22; `spatial[27:]` is pooled 3x3x3 blocks. Channels: RGB, state (solid 0,
+`f * 9 + u * 3 + r`, body 13, aim-ahead 22. The 27 far rows hold pooled readings or rays. Channels: RGB, state (solid 0,
 powder 1/3, liquid 2/3, gas 1), log density, tanh temperature, light, odor, sound, presence; `scalar[8]` inventory.
 Logits (`agents/actions.py`): 0 turn, 1 forward, 2 side, 3 jump, 4 pitch, 5 yaw, 6 signal, 7-12 interact over [none,
 eat, pick up, place, dig, push]; positive turn, side, and yaw mean right."""
@@ -46,7 +46,7 @@ __all__ = [
 ]
 
 _EAT, _PICK_UP, _PLACE, _DIG = 1, 2, 3, 4
-_FAR_SHARE = 0.02  # one cell in a full far block of 27 has a share of 0.037
+_FAR_SHARE = 0.02  # Detect a single target even in a fully visible side band (1/36).
 _STARVING = 0.35  # share of full health; a body loses health only after its energy is gone
 
 
@@ -186,7 +186,9 @@ class ChainAgent:
         phase, timer = carry["phase"], carry["timer"]
         next_key, key = rng.split(carry["key"])
         fetch, _hit = _seek(_seed_scores(near), _far_seed_scores(far), near, key, _PICK_UP, 0.15, _FAR_SHARE)
-        dig, digging = _seek(_berm_candidates(near), _far_berm_scores(far), near, key, _DIG, 0.5, _FAR_SHARE)
+        clay, soil_step = _berm_candidates(near)
+        dig, digging = _seek(clay, _far_berm_scores(far), near, key, _DIG, 0.5, _FAR_SHARE)
+        dig = torch.where(soil_step & ~digging, _make_logits(near, fwd=_MOVE, jump=_MOVE), dig)
         # The gap opens a few steps before the water arrives.
         dig = torch.where(carry["dug"] & ~digging, _make_logits(near), dig)
         plant, _hit = _seek(_place_scores(near), near.new_full((27,), -1.0), near, key, _PLACE, 0.5, 0.5)

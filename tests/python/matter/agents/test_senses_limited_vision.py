@@ -7,11 +7,54 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
-from _bodies_helpers import CFG, NEAR_AHEAD, _bodies, _cells, _los_probe_scenes, _lv_sense, _lv_world, _mid
+from _bodies_helpers import CFG, FAR_BAND, NEAR_AHEAD, _bodies, _cells, _los_probe_scenes, _lv_sense, _lv_world, _mid
 
+from evolutionary_neural_networks.sim_adapter import native
 from evolutionary_neural_networks.sim_adapter.agents import los, sense_all
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.tensors import tree_stack, updated
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"] if native.cuda_available() else ["cpu"])
+@pytest.mark.parametrize("facing", range(4))
+def test_far_vision_separates_mirrored_fruit(device: str, facing: int) -> None:
+    """A fruit one column off the center line must reveal its side without a wall behind it."""
+    dx, dz = ((1, 0), (0, 1), (-1, 0), (0, -1))[facing]
+    chem = compile_catalog(device=device)
+    with torch.device(device):
+        bodies = _bodies([(8, 8, 8)], facing=[facing])
+
+    def read(offset):
+        x = 8 + 5 * dx - offset * dz
+        z = 8 + 5 * dz + offset * dx
+        cells = _cells(chem, {(x, 8, z): "fruit"}, size=16)
+        return sense_all(cells, bodies, chem, CFG)[0][0, 48:51, :3]
+
+    sky = sense_all(_cells(chem, size=16), bodies, chem, CFG)[0][0, 48:51, :3]
+    air = chem.color[_mid(chem, "air")].float() / 255
+    fruit = chem.color[_mid(chem, "fruit")].float() / 255
+    torch.testing.assert_close(sky, air.expand_as(sky))
+    for offset in (-1, 0, 1):
+        expected = sky.clone()
+        expected[offset + 1] = fruit
+        torch.testing.assert_close(read(offset), expected)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"] if native.cuda_available() else ["cpu"])
+def test_far_color_averages_visible_materials_except_air(device: str) -> None:
+    """Air must not wash out two different colors, including a wet cell and a transparent cell."""
+    chem = compile_catalog(device=device)
+    with torch.device(device):
+        bodies = _bodies([(7, 7, 7)])
+    cells = _cells(chem, {(11, 7, 7): "glass", (12, 7, 7): "soil", (13, 7, 7): "fruit"}, size=16)
+    cells.moisture[12, 7, 7] = 255
+    cells.light[11, 7, 7] = 1
+    pooled = sense_all(cells, bodies, chem, CFG)[0][0, 49]
+    glass = chem.color[_mid(chem, "glass")].float() / 255
+    wet_soil = chem.color[_mid(chem, "soil")].float() / 255 * 0.65
+    torch.testing.assert_close(pooled[:3], (glass + wet_soil) / 2)
+    # The soil blocks the fruit. Light still averages over the other eight visible cells.
+    assert pooled[6].item() == pytest.approx(1 / 8)
 
 
 def test_limited_vision_wall_occludes_fruit(chem: Chemistry) -> None:
@@ -65,7 +108,7 @@ def test_los_blocks_straight_ahead_blocker(chem: Chemistry) -> None:
 
 
 def test_los_blocks_corner_seam_leak(chem: Chemistry) -> None:
-    far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rocks and fruit cells
+    far_idx = 41  # The target is one cell to the right.
     pair = {(9, 4, 8): "rock", (9, 3, 9): "rock"}
     # Fruit and rock are both opaque, so the same cells behind them contribute to the pool.
     pair_only = _lv_sense(chem, {**pair, (10, 4, 9): "rock"})
@@ -239,7 +282,7 @@ def test_viewer_visibility_matches_native_near_patch(chem):
 
 
 def test_viewer_mask_matches_every_native_pooled_cell(chem):
-    """One light per pooled region lets the 27 offsets recover visibility at every patch coordinate."""
+    """Isolate each lateral column and check its visible contributions to all three bands."""
     cells = _cells(chem, size=16)
     patch = cells.material[4:13, 2:11, 2:11]
     blockers = torch.rand(patch.shape, generator=torch.Generator().manual_seed(17)) < 0.2
@@ -247,11 +290,13 @@ def test_viewer_mask_matches_every_native_pooled_cell(chem):
     see = (chem.transparency[patch.long()] > 0.25).flatten()
     see[los.EYE_FLAT] = True
     visible = los.los_visible(see)
-    batch = tree_stack([cells] * 27)
+    offsets = list(product(range(3), range(3), range(9)))
+    batch = tree_stack([cells] * len(offsets))
     lights = batch.light[:, 4:13, 2:11, 2:11]
-    for offset, (f, u, r) in enumerate(product(range(3), repeat=3)):
-        lights[offset, f::3, u::3, r::3] = 1.0
-    bodies = tree_stack([_bodies([(6, 6, 6)])] * 27)
+    expected = torch.zeros(len(offsets), 3, 3, 3, dtype=torch.bool)
+    for offset, (f, u, r) in enumerate(offsets):
+        lights[offset, f::3, u::3, r] = 1.0
+        expected[offset, :, :, FAR_BAND[r]] = visible[f::3, u::3, r]
+    bodies = tree_stack([_bodies([(6, 6, 6)])] * len(offsets))
     pooled = sense_all(batch, bodies, chem, CFG)[0][:, 0, 27:, 6]
-    for offset, (f, u, r) in enumerate(product(range(3), repeat=3)):
-        assert torch.equal(visible[f::3, u::3, r::3].flatten(), pooled[offset] > 0)
+    assert torch.equal(expected.flatten(1), pooled > 0)
