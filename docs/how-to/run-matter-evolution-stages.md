@@ -421,6 +421,12 @@ Replace `g0096` with that generation directory.
   --device cuda --start runs/pairs/g0096 --baseline runs/joint-stage2/b14 --out runs/pair-comparison
 ```
 
+The comparison starts at world seed 31000 by default.
+If you used the first 256 worlds during development, add `--holdout-offset 256 --holdout-worlds 512`.
+This compares the checkpoint on seeds 31256 through 31767.
+Each world keeps its original physics key, including in the viewer.
+Choose the checkpoint before you check those worlds.
+
 Each policy starts in the same worlds with the same random keys at each food density.
 `deaf` blocks hearing but permits calls and their costs.
 `mute` also stops calls.
@@ -435,11 +441,19 @@ Each listener hears what the corresponding donor heard at that step, then silenc
 The listeners still move, learn, and pay for their own calls.
 
 A listener can hear a donor call even when its actual partner is out of range.
+The same offset applies to the separate sequence of donor worlds.
 Check `donor_seeds` and `donor_keys` in `pairing.npz` to match each donor to its holdout row.
 
 Read `live_minus` in the comparison's `summary.json` for the live score minus each control score.
 For example, a positive `meals` difference against `deaf` means that agents ate more when they could hear.
 `both_fed` gives the fraction of worlds where both agents ate.
+
+`shorter_life` gives the average number of steps that both agents started alive.
+It includes the step when an agent dies.
+`both_finished` gives the fraction of worlds where both agents survived the last step.
+Both measures include agents that never ate.
+A `both_finished` difference of 0.05 means that the live pair's completion rate was 5 percentage points higher.
+
 Each `ci95` gives a 95% bootstrap interval for one difference.
 Each draw keeps both agents and all policies together for each world seed.
 Open `standard/live` or `rich/live` in the viewer to inspect the live pair.

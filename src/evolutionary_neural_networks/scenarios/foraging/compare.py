@@ -33,6 +33,7 @@ def options(argv=None):
     parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--holdout-worlds", type=int, default=256)
+    parser.add_argument("--holdout-offset", type=int, default=0, help="Skip this many worlds in each fixed sequence")
     parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS)
     parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
     parser.add_argument("--explore", type=float, default=0.08)
@@ -44,6 +45,8 @@ def options(argv=None):
         parser.error("Checkpoints must be directories")
     if args.holdout_worlds < 2 or args.draws < 1 or args.bootstrap_seed < 0:
         parser.error("Use at least two worlds, a positive draw count and a nonnegative bootstrap seed")
+    if args.holdout_offset < 0:
+        parser.error("--holdout-offset must be nonnegative")
     if not 0 < args.interval < args.steps:
         parser.error("The food interval must be positive and shorter than the episode")
     if not 0 <= args.explore <= 1:
@@ -75,8 +78,8 @@ def policies(args):
 
 
 def world_pairs(args):
-    pairs = holdout_pairs(args.holdout_worlds)
-    donors = donor_pairs(len(pairs)) if args.mismatched else []
+    pairs = holdout_pairs(args.holdout_worlds, offset=args.holdout_offset)
+    donors = donor_pairs(len(pairs), offset=args.holdout_offset) if args.mismatched else []
     arrays: dict[str, Any] = {}
     for prefix, group in (("", pairs), ("donor_", donors)):
         if group:
@@ -100,7 +103,8 @@ def compare(args, agents, name, env, pairs, draws, donors):
         scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live", observe=observe)
         with np.load(directory / "scores.npz") as data:
             samples[mode] = paired.estimates(data, env, seeds, draws)
-        scores[mode]["both_fed"] = float(samples[mode]["both_fed"][0])
+        for metric in ("both_fed", "shorter_life", "both_finished"):
+            scores[mode][metric] = float(samples[mode][metric][0])
         print(name, mode, scores[mode], flush=True)
     live = samples.pop("live")
     changes = {mode: paired.difference(live, values) for mode, values in samples.items()}
