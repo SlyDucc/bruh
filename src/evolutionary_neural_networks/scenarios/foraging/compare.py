@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired, partners
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.foraging.evolve import settings
 from evolutionary_neural_networks.scenarios.foraging.mismatched import Mismatched, donor_pairs
@@ -26,6 +26,7 @@ def options(argv=None):
         epilog="summary.json gives live minus control with paired 95% intervals. Rates are per 1,000 live steps.",
     )
     parser.add_argument("--start", type=Path, required=True, help="Checkpoint directory to evaluate as live")
+    parser.add_argument("--partner", type=Path, help="Compatible checkpoint for slot 1 alongside --start in slot 0")
     parser.add_argument("--baseline", type=Path, help="Optional second checkpoint directory, evaluated unchanged")
     parser.add_argument("--mismatched", action="store_true", help="Also listen to unrelated pairs at the same step")
     parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
@@ -38,7 +39,7 @@ def options(argv=None):
     parser.add_argument("--draws", type=int, default=4000, help="Number of bootstrap resamples of whole worlds")
     parser.add_argument("--bootstrap-seed", type=int, default=89231)
     args = parser.parse_args(argv)
-    if not args.start.is_dir() or (args.baseline is not None and not args.baseline.is_dir()):
+    if any(path is not None and not path.is_dir() for path in (args.start, args.partner, args.baseline)):
         parser.error("Checkpoints must be directories")
     if args.holdout_worlds < 2 or args.draws < 1 or args.bootstrap_seed < 0:
         parser.error("Use at least two worlds, a positive draw count and a nonnegative bootstrap seed")
@@ -52,7 +53,14 @@ def options(argv=None):
 
 
 def policies(args):
-    live = checkpoint.initialize(0, args.start)
+    def load(path):
+        if args.partner is not None:
+            partners.check_checkpoint(path)
+        return checkpoint.initialize(0, path)
+
+    live = load(args.start)
+    if args.partner is not None:
+        live = partners.pair(live, load(args.partner))
     agents = {"live": live}
     if live.voice is not None:
         for mode in ("deaf", "mute", "reverse", "invert"):
@@ -64,7 +72,7 @@ def policies(args):
     elif args.baseline is None:
         raise ValueError("Provide --baseline when --start has no voice weights")
     if args.baseline is not None:
-        agents["baseline"] = checkpoint.initialize(0, args.baseline)
+        agents["baseline"] = load(args.baseline)
     return agents
 
 

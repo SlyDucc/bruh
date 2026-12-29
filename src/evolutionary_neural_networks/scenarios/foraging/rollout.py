@@ -8,7 +8,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
-from evolutionary_neural_networks.scenarios.foraging import context, memory, sight, templates
+from evolutionary_neural_networks.scenarios.foraging import context, memory, partners, sight, templates
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.voice import Voice
 from evolutionary_neural_networks.scenarios.foraging.voice import start as start_hearing
@@ -200,6 +200,7 @@ def begin(state, seeds, agent, chem, steps, interval):
 
 def play(state, seeds, agent, chem, cfg, *, steps, interval, epsilon, training):
     """Carry each agent's full history across rollout chunks and reset it at the next birth."""
+    agent = partners.expand(agent, len(seeds))
     state, plan = begin(state, seeds, agent, chem, steps, interval)
     params = tree_map(torch.Tensor.contiguous, single_grouped(agent.genome, cfg.max_agents, len(seeds)))
     advance = partial(transition, agent=agent, plan=plan, interval=interval, epsilon=epsilon, training=training)
