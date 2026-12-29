@@ -1,4 +1,4 @@
-"""Compare a foraging checkpoint and its communication controls on the same two-agent holdout worlds."""
+"""Compare foraging policies and optional communication controls on the same two-agent holdout worlds."""
 
 import argparse
 import hashlib
@@ -30,6 +30,12 @@ def parse_args(argv=None):
     parser.add_argument("--start", type=Path, required=True, help="Checkpoint directory to evaluate as live")
     parser.add_argument("--partner", type=Path, help="Compatible checkpoint for slot 1 alongside --start in slot 0")
     parser.add_argument("--baseline", type=Path, help="Optional second checkpoint directory, evaluated unchanged")
+    parser.add_argument(
+        "--policies-only",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Run only the live policy and any --baseline, keeping each policy's communication intact",
+    )
     parser.add_argument("--mismatched", action="store_true", help="Also listen to unrelated pairs at the same step")
     parser.add_argument("--replies", action="store_true", help="Check both directions by blocking one returned call")
     parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
@@ -44,6 +50,8 @@ def parse_args(argv=None):
     parser.add_argument("--draws", type=int, default=4000, help="Number of bootstrap resamples of whole worlds")
     parser.add_argument("--bootstrap-seed", type=int, default=89231)
     args = world_args(parser, argv)
+    if getattr(args, "policies_only", False) and (args.mismatched or args.replies):
+        parser.error("--policies-only cannot be combined with --mismatched or --replies")
     if any(path is not None and not path.is_dir() for path in (args.start, args.partner, args.baseline)):
         parser.error("Checkpoints must be directories")
     if args.holdout_worlds < 2 or args.draws < 1 or args.bootstrap_seed < 0:
@@ -72,6 +80,15 @@ def policies(args):
     if args.partner is not None:
         live = partners.pair(live, load(args.partner))
     agents = {"live": live}
+    if not getattr(args, "policies_only", False):
+        agents.update(_controls(args, live))
+    if args.baseline is not None:
+        agents["baseline"] = load(args.baseline)
+    return agents
+
+
+def _controls(args, live):
+    agents = {}
     if live.voice is not None:
         for mode in ("deaf", "mute", "reverse", "invert"):
             agents[mode] = replace(live, voice=replace(live.voice, mode=mode))
@@ -85,8 +102,6 @@ def policies(args):
         raise ValueError("--mismatched requires --start to have voice weights")
     elif args.baseline is None:
         raise ValueError("Provide --baseline when --start has no voice weights")
-    if args.baseline is not None:
-        agents["baseline"] = load(args.baseline)
     return agents
 
 
