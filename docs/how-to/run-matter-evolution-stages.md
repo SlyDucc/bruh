@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T13:09:03Z"
+  at: "2026-12-29T13:29:58Z"
 stale_after: "2027-06-29"
 ---
 
@@ -349,7 +349,17 @@ Only the active group changes its weights and mutation variances.
 | `speech` | Both `send` and `listen` |
 | `tools` | Interactions with objects |
 | `motion` | Movement, turning, and jumps |
+| `senses` | Movement scores from local readings at possible landing cells |
 | `all` | All groups together (default) |
+
+Use `--blocks senses` to add 60 movement weights. You can omit `--context`.
+The agent compares each visible landing cell with its current cell.
+Its energy, health, temperature, and oxygen affect how it weighs local readings and learned cue values.
+It scales each difference by the estimated chance of reaching that cell.
+Hidden cells and cells outside the local view contribute zero.
+
+New weights start at zero. The `all` group updates them only if the policy already has them.
+Use `--blocks senses motion` to alternate between the two sets of movement weights.
 
 The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
 Each snapshot includes the world, both memories, random streams, and the clock for food values.
