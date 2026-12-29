@@ -1,0 +1,99 @@
+"""Compare a foraging checkpoint and its communication controls on the same two-agent holdout worlds."""
+
+import argparse
+import json
+import math
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
+from evolutionary_neural_networks.scenarios.foraging.evolve import settings
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults
+from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
+from evolutionary_neural_networks.scenarios.stages import STAGES
+
+
+def options(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="summary.json gives live minus control with paired 95% intervals. Rates are per 1,000 live steps.",
+    )
+    parser.add_argument("--start", type=Path, required=True, help="Foraging checkpoint directory with voice weights")
+    parser.add_argument("--baseline", type=Path, help="Optional second checkpoint directory, evaluated unchanged")
+    parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--holdout-worlds", type=int, default=256)
+    parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS)
+    parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
+    parser.add_argument("--explore", type=float, default=0.08)
+    parser.add_argument("--extra-food-density", type=float, default=0.05, help="Set to zero for standard worlds only")
+    parser.add_argument("--draws", type=int, default=4000, help="Number of bootstrap resamples of whole worlds")
+    parser.add_argument("--bootstrap-seed", type=int, default=89231)
+    args = parser.parse_args(argv)
+    if not args.start.is_dir() or (args.baseline is not None and not args.baseline.is_dir()):
+        parser.error("Checkpoints must be directories")
+    if args.holdout_worlds < 2 or args.draws < 1 or args.bootstrap_seed < 0:
+        parser.error("Use at least two worlds, a positive draw count and a nonnegative bootstrap seed")
+    if not 0 < args.interval < args.steps:
+        parser.error("The food interval must be positive and shorter than the episode")
+    if not 0 <= args.explore <= 1:
+        parser.error("Exploration must be in [0, 1]")
+    if not math.isfinite(args.extra_food_density) or args.extra_food_density < 0:
+        parser.error("Extra food density must be finite and nonnegative")
+    return args
+
+
+def policies(args):
+    live = checkpoint.initialize(0, args.start)
+    if live.voice is None:
+        raise ValueError("--start must contain voice weights")
+    agents = {"live": live}
+    for mode in ("deaf", "mute", "reverse", "invert"):
+        agents[mode] = replace(live, voice=replace(live.voice, mode=mode))
+    if args.baseline is not None:
+        agents["baseline"] = checkpoint.initialize(0, args.baseline)
+    return agents
+
+
+def compare(args, agents, name, env, pairs, draws):
+    scores, samples = {}, {}
+    seeds = [seed for seed, _ in pairs]
+    for mode, agent in agents.items():
+        directory = args.out / name / mode
+        scores[mode] = evaluate(agent, env, pairs, args.explore, directory, recording=mode == "live")
+        with np.load(directory / "scores.npz") as data:
+            samples[mode] = paired.estimates(data, env, seeds, draws)
+        scores[mode]["both_fed"] = float(samples[mode]["both_fed"][0])
+        print(name, mode, scores[mode], flush=True)
+    live = samples.pop("live")
+    changes = {mode: paired.difference(live, values) for mode, values in samples.items()}
+    return dict(density=env.density, scores=scores, live_minus=changes)
+
+
+@torch.no_grad()
+def main(argv=None):
+    args = options(argv)
+    with torch.device(args.device):
+        agents = policies(args)
+        manifest = complete_run_manifest(capture_run_environment(argv), args, agents["live"].brain.config)
+        args.out.mkdir(parents=True, exist_ok=False)
+        (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        pairs = holdout_pairs(args.holdout_worlds)
+        seeds, keys = zip(*pairs, strict=True)
+        np.savez(args.out / "pairing.npz", seeds=seeds, keys=torch.stack(keys).cpu().numpy())
+        rng = np.random.default_rng(args.bootstrap_seed)
+        draws = rng.integers(len(pairs), size=(args.draws, len(pairs)))
+        summary = {}
+        for name, density in settings(args):
+            env = Ecosystem(args.steps, args.interval, density)
+            summary[name] = compare(args, agents, name, env, pairs, draws)
+        (args.out / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+
+
+if __name__ == "__main__":
+    main()

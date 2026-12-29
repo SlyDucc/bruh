@@ -131,10 +131,12 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.foraging.rollout": 3,
     f"{ROOT_PKG}.scenarios.foraging.checkpoint": 3,
     f"{ROOT_PKG}.scenarios.foraging.benchmark": 3,
+    f"{ROOT_PKG}.scenarios.foraging.paired": 3,
     f"{ROOT_PKG}.scenarios.foraging.continuations": 3,
     f"{ROOT_PKG}.scenarios.foraging.search": 3,
     f"{ROOT_PKG}.scenarios.foraging.train": 4,
     f"{ROOT_PKG}.scenarios.foraging.evolve": 4,
+    f"{ROOT_PKG}.scenarios.foraging.compare": 4,
     f"{ROOT_PKG}.scenarios.stages": 4,
 }
 
