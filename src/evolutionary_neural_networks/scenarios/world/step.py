@@ -5,6 +5,7 @@ from typing import NamedTuple
 import torch
 from torch import Tensor
 
+from evolutionary_neural_networks.brains.io import camera_bank
 from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents import Bodies, BodyConfig
 from evolutionary_neural_networks.sim_adapter.agents.camera import camera_features
@@ -27,6 +28,16 @@ def learning_signal(
     net = (energy - energy_before) + expected_step_cost
     delta_health = health - health_before
     return torch.where(alive, net + cfg.health_m_weight * delta_health, 0.0).float()
+
+
+def record_action_cost(carry, expected_cost, cfg: BodyConfig, alive=None):
+    """The TD predictor pays voluntary action costs. Keep the passive life cost in the baseline."""
+    if not isinstance(carry, dict) or "td_cost" not in carry:
+        return carry
+    cost = (expected_cost - cfg.life_cost).clamp_min(0.0)
+    if alive is not None:
+        cost = torch.where(alive, cost, carry["td_cost"])
+    return {**carry, "td_cost": cost}
 
 
 def food_energy_gain(before: Bodies, after: Bodies, food_eaten: Tensor) -> Tensor:
@@ -113,6 +124,7 @@ def resolve_step(
     feedback = learning_signal(
         before.alive, frame.bodies.energy, frame.bodies.health, before.energy, before.health, expected_cost, config.body
     )
+    brain_carry = record_action_cost(brain_carry, expected_cost, config.body, before.alive)
     after = state.replace(brain_carry=brain_carry, last_reward_delta=feedback, **frame._asdict())
     return after, food_eaten, resolved
 
@@ -134,7 +146,7 @@ def advance_world(
 
     A living agent masked by `can_act` still senses and updates its memory.
     """
-    filters = genomes.get("camera_filters") if isinstance(genomes, dict) else None
+    filters = camera_bank(genomes, state.brain_carry)
     obs = observe_world(state, chem, config, filters)
     logits, brain_carry = policy(brain, config.body, genomes, state.brain_carry, obs, state.bodies.alive, can_act)
     new_state, food_eaten, resolved = resolve_step(

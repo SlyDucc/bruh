@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-29T04:48:00Z"
+  at: "2026-12-29T05:30:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -72,6 +72,8 @@ Older checkpoints keep their original layout. Comparison brains use their own ar
 | `residual_layers` | `GROW_HIDDEN_LAYERS` | 1 | 0 | Number of square hidden matrices the batch can hold |
 | `projection_width` | `GROW_PROJECTION_WIDTH` | 256 | 0 | Input projection width. Zero keeps the direct readout |
 | `camera` | `GROW_CAMERA` | `True` | `False` | Add 96 forward camera values to the input projection |
+| `td_value` | `GROW_TD_VALUE` | `False` | `False` | Learn from the error in a prediction of future reward |
+| `plastic_layers` | `GROW_PLASTIC_LAYERS` | `False` | `False` | Learn camera, projection and hidden weights during a life |
 
 <!-- generated:end brain-config -->
 
@@ -99,6 +101,10 @@ Mutation chances must be from 0 to 1.
 
 `hidden_max` must be 0 or more.
 `init_conns` and `candidates` must be at least 1.
+
+For a new brain with `plastic_layers=True`, `matter_brain_config` connects all features to each action by default.
+An explicit `init_conns` sets the count. Plastic layers need an input projection.
+
 `synapse_levels` must be from 0 to 127.
 `synapse_slots` greater than 0 needs `synapse_levels` greater than 0.
 `synapse_levels` greater than 0 excludes `predictive` and dense `lifetime_rigl` (that is, `lifetime_rigl` with `synapse_slots` at 0).

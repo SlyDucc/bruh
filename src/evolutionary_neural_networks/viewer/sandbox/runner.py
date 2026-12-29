@@ -9,6 +9,7 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.scenarios.world import act_step, alive_means, settle_step
+from evolutionary_neural_networks.scenarios.world.step import record_action_cost
 from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
 from evolutionary_neural_networks.sim_adapter.cells import Cells
 from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASSES, run_ticks
@@ -84,17 +85,14 @@ class SandboxRunner:
         state.begin_step()
         spatial, scalar, aim = sense_all(state.cells, state.bodies, chem, cfg)
         logits = self._brains.logits(alive, spatial, scalar, aim)
-        retinal = {
-            i: slot.carry
-            for i, slot in state.living_brains(alive).items()
-            if isinstance(slot.carry, dict) and "ret_input" in slot.carry
-        }
-        samples = aim.clone() if retinal else None
+        memories = {i: s.carry for i, s in state.living_brains(alive).items() if isinstance(s.carry, dict)}
+        samples = aim.clone() if any("ret_input" in carry for carry in memories.values()) else None
         acted = act_step(state.cells, state.bodies, logits, chem, cfg, state.rng_key, samples)
-        if samples is not None:
-            for i, carry in retinal.items():
-                state.update_carry(i, {**carry, "ret_input": samples[i]})
         cells, bodies, expected_cost = acted.resolved[:3]
+        for i, carry in memories.items():
+            if samples is not None and "ret_input" in carry:
+                carry = {**carry, "ret_input": samples[i]}
+            state.update_carry(i, record_action_cost(carry, expected_cost[i], cfg))
         state.store_bodies(bodies)
         cells = self._let_edits_in(cells)
         if cells is None:

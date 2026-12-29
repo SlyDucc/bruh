@@ -8,6 +8,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.brains.io import camera_bank
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE, spawn_pos
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
@@ -114,7 +115,7 @@ def _ablation_step(
 
     cells = _visible_cells(state.cells, chem, mode_id, sand_id, air_id)
     senses = _senses(cells, state.bodies, chem, config.body, mode_id, const_far_feat)
-    filters = genomes.get("camera_filters") if isinstance(genomes, dict) else None
+    filters = camera_bank(genomes, state.brain_carry)
     camera = None
     if filters is not None and mode_id not in (_MODE_TO_ID["const_sand_far"], _MODE_TO_ID["blind"]):
         camera = camera_features(cells, state.bodies, chem, config.body, filters)

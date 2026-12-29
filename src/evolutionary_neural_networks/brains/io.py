@@ -18,6 +18,22 @@ CAMERA_INPUTS = CAMERA_SECTORS * CAMERA_FILTERS * 4
 N_ACTIONS = 13  # 7 senses/aims/signal + 6 interact choices (none, eat, pick up, place, dig, push)
 
 
+def camera_noise(genome, carry):
+    # Camera weights change the winning pixel. Keep the perturbation smaller than a hidden activation's.
+    scale = 0.25 * torch.exp(genome["log_noise"]).clamp_max(1.0)
+    return carry["camera_probe"] * scale[..., None, None]
+
+
+def camera_bank(genome, carry):
+    """Apply the very same perturbation that the next brain step will record, including for batched agents."""
+    if not isinstance(genome, dict) or "camera_filters" not in genome:
+        return None
+    bank = genome["camera_filters"]
+    if isinstance(carry, dict) and "camera_probe" in carry:
+        bank = bank + carry["camera_shift"] + camera_noise(genome, carry)
+    return bank
+
+
 @tensor_record
 class BrainObs(TensorRecord):
     """One matter observation: sensed material channels, scalar senses, and the modulator inputs."""
@@ -99,6 +115,8 @@ class BrainConfig:
     residual_layers: int = 0
     projection_width: int = 0
     camera: bool = False
+    td_value: bool = False
+    plastic_layers: bool = False
 
     def __post_init__(self):
         if self.brain_io != "matter":
@@ -119,6 +137,8 @@ class BrainConfig:
             raise ValueError("GROW_INHERIT_DECAY excludes GROW_SYNAPSE_LEVELS and GROW_LIFETIME_RIGL")
         self._validate_salience()
         self._validate_architecture()
+        if self.plastic_layers and not self.projection_width:
+            raise ValueError("GROW_PLASTIC_LAYERS needs an input projection")
         if self.camera and not self.projection_width:
             raise ValueError("GROW_CAMERA needs an input projection")
 
@@ -180,6 +200,8 @@ class BrainConfig:
         if "GROW_PROJECTION_WIDTH" in saved:
             # Checkpoints from before the camera use every column for local inputs and recurrent state.
             values["GROW_CAMERA"] = False
+            values["GROW_TD_VALUE"] = False
+            values["GROW_PLASTIC_LAYERS"] = False
         values.update(saved)
         return cls(**{name: values[key] for key, name in _FIELDS.items() if key in values})
 
@@ -192,6 +214,8 @@ _GROWING_ONLY = (
     "residual_layers",
     "projection_width",
     "camera",
+    "td_value",
+    "plastic_layers",
     "inherit_decay",
     "input_rules",
     "retina_evolve",
@@ -251,7 +275,6 @@ def matter_brain_config(
         scalar_inputs=scalar_inputs,
         n_outputs=n_outputs,
         retina_out_channels=retina_out_channels,
-        init_conns=16,
         lifetime_rigl=False,
         hormones=4,
         hormones_phasic=True,
@@ -266,4 +289,6 @@ def matter_brain_config(
         values.setdefault("residual_layers", 1)
         values.setdefault("projection_width", 256)
         values.setdefault("camera", bool(values["projection_width"]))
+    motor_links = values.get("projection_width", 0) * values["n_outputs"]
+    values.setdefault("init_conns", motor_links if values.get("plastic_layers") and motor_links else 16)
     return BrainConfig(**values)

@@ -311,7 +311,7 @@ def setup(args: RunOptions, chem):
         salience_far_heads=args.salience_far_heads,
         salience_near_heads=args.salience_near_heads,
         salience_far_rays=args.salience_far_rays,
-        init_conns=args.init_conns,
+        init_conns=args.init_conns if args.init_conns is not None else 16,
     )
     init_genome, brain_cfg = stage_start(args, default_brain_cfg)
     brain_cfg = apply_mutation_overrides(brain_cfg, args)

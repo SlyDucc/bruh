@@ -9,6 +9,7 @@ from dataclasses import replace
 import torch
 
 from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.brains.growing.temporal import td_off
 from evolutionary_neural_networks.brains.io import CAMERA_FILTERS, CAMERA_INPUTS, N_ACTIONS, BrainConfig
 
 NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
@@ -230,7 +231,7 @@ def learning_off(params: dict) -> dict:
         out["log_theta_grow"] = torch.full_like(out["log_theta_grow"], torch.inf)
     if "log_prune_thresh" in out:
         out["log_prune_thresh"] = torch.full_like(out["log_prune_thresh"], -torch.inf)
-    return stdp_off(hormones_off(retina_off(pc_off(out))))
+    return td_off(stdp_off(hormones_off(retina_off(pc_off(out)))))
 
 
 def hormones_off(params: dict) -> dict:
@@ -279,6 +280,7 @@ def config_for_genome(config: BrainConfig, params: dict) -> BrainConfig:
         residual_layers=layer_capacity(params),
         projection_width=params["input_w"].shape[-2] if "input_w" in params else 0,
         camera="camera_filters" in params,
+        td_value="td_w0" in params,
     )
 
 

@@ -16,6 +16,40 @@ from evolutionary_neural_networks.brains.growing.synapses_list import prune_list
 from evolutionary_neural_networks.brains.plasticity import W_MAX, decay_weights
 
 
+def initial_synapses(brain, rng):
+    """Allocate traces and weights for the brain's dense or packed storage."""
+    m, n_nodes = brain.m, brain.n_nodes
+    carry = {}
+    if brain.slots:
+        if brain.levels:
+            carry["syn_level"] = rng.new_zeros((brain.slots,), dtype=torch.int8)
+        else:
+            carry["w"] = rng.new_zeros((brain.slots,), dtype=torch.float32)
+        carry["syn_e"] = rng.new_zeros((brain.slots,), dtype=torch.float32)
+        if brain.list_rigl:
+            # Lifetime growth: the wiring changes during life, so it lives here, with prune ages and the
+            # candidate pool (source, target, running Hebbian score) that new synapses come from.
+            carry["syn_src"] = rng.new_zeros((brain.slots,), dtype=torch.int32)
+            carry["syn_dst"] = rng.new_zeros((brain.slots,), dtype=torch.int32)
+            carry["syn_on"] = rng.new_zeros((brain.slots,), dtype=torch.bool)
+            carry["syn_age"] = rng.new_zeros((brain.slots,), dtype=torch.int16)
+            carry["cand_src"] = rng.new_zeros((brain.candidates,), dtype=torch.int32)
+            carry["cand_dst"] = rng.new_zeros((brain.candidates,), dtype=torch.int32)
+            carry["cand_score"] = rng.new_zeros((brain.candidates,), dtype=torch.float32)
+            carry["grow_step"] = rng.new_zeros((), dtype=torch.int32)
+    else:
+        carry["e"] = rng.new_zeros((m, n_nodes), dtype=torch.float32)
+        carry["conn_mask"] = rng.new_zeros((m, n_nodes), dtype=torch.bool)
+    if brain.levels and not brain.slots:
+        carry["level"] = rng.new_zeros((m, n_nodes), dtype=torch.int8)
+    elif not brain.slots:
+        carry["w"] = rng.new_zeros((m, n_nodes), dtype=torch.float32)
+    if brain.dense_rigl:
+        carry["grow_score"] = rng.new_zeros((m, n_nodes), dtype=torch.float32)
+        carry["prune_age"] = rng.new_zeros((m, n_nodes), dtype=torch.int16)
+    return carry
+
+
 def _setup_synapses(brain, genome: dict, carry: dict, started: torch.Tensor, node_mask_b: torch.Tensor) -> dict:
     """Previous synapse state for one step, in list form for slot brains and dense form otherwise."""
     if brain.slots:

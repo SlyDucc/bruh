@@ -200,6 +200,32 @@ def test_residual_layers_set_the_starting_depth_and_only_grow(tmp_path, depth):
         _run(tmp_path / "wrong", replace(args, gens=2, resume_population=path, residual_layers=depth + 1))
 
 
+def test_transfer_can_add_value_weights_but_resume_preserves_learning_settings_and_wiring(tmp_path):
+    base = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    original, cfg, _ = _run(tmp_path / "before", base)
+    path = tmp_path / "before" / "population.npz"
+    args = replace(base, init_population=path, td_value=True, plastic_layers=True)
+    transferred, after, _ = _run(tmp_path / "after", args)
+    assert after == replace(cfg, td_value=True, plastic_layers=True)
+    assert not transferred["td_w0"].any() and transferred["td_log_eta"].shape == (4,)
+    _equal(transferred["conn_mask"], original["conn_mask"])
+    saved = tmp_path / "after" / "population.npz"
+    resume = replace(base, resume_population=saved, gens=2)
+    assert _run(tmp_path / "again", resume)[1] == after
+    for field in ("td_value", "plastic_layers"):
+        with pytest.raises(ValueError, match=f"Changed {field}"):
+            stage_start(replace(resume, **{field: False}), matter_brain_config())
+
+
+def test_new_dense_population_can_resume_without_repeating_the_initial_connection_count(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1, plastic_layers=True, init_conns=3328)
+    genes, config, _ = _run(tmp_path / "start", args)
+    assert genes["conn_mask"][:, -13:].all()
+    path = tmp_path / "start" / "population.npz"
+    resume = replace(args, gens=2, resume_population=path, plastic_layers=None, init_conns=None)
+    assert _run(tmp_path / "resume", resume)[1] == config
+
+
 def test_camera_transfer_starts_with_neutral_weights_and_resume_keeps_the_layout(tmp_path):
     args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1, camera=False)
     local, cfg, _ = _run(tmp_path / "start", args)

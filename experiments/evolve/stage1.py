@@ -14,6 +14,7 @@ import argparse
 import math
 from pathlib import Path
 
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.environments import (
     ENVIRONMENTS,
     SPAWN_LAYOUTS,
@@ -215,8 +216,8 @@ def _add_curriculum_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--init-conns",
         type=int,
-        default=16,
-        help="initial random input->output synapses per newborn genome (default: %(default)s)",
+        default=None,
+        help="initial motor links per newborn genome (default: 16, or all links with --plastic-layers)",
     )
     p.add_argument(
         "--eat-cost",
@@ -249,7 +250,9 @@ def _add_curriculum_args(p: argparse.ArgumentParser) -> None:
 
 
 def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.init_conns < 1:
+    if args.init_conns is None and not (args.init_genome or args.resume_population or args.init_population):
+        args.init_conns = matter_brain_config(plastic_layers=bool(args.plastic_layers)).init_conns
+    if args.init_conns is not None and args.init_conns < 1:
         p.error("--init-conns must be 1 or more")
     if args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0.0):
         p.error("--eat-cost must be finite and 0 or more")

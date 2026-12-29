@@ -81,6 +81,8 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
 
     masks = _wiring_masks(k_io, p1_clean, take_m, n_out)
     masks.update(_layer_masks(k_layer, p1_clean, p2_clean))
+    if "td_w0" in p1_clean:
+        masks["td_w0"] = randomness.bernoulli(randomness.fold_in(k_io, 3), 0.5)
     take_hrm = None
     if "hormone_logit_decay" in p1_clean:
         take_hrm = randomness.bernoulli(k_hrm, 0.5, p1_clean["hormone_logit_decay"].shape)

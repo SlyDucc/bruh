@@ -6,6 +6,7 @@ import logging
 
 import torch
 
+from evolutionary_neural_networks.brains.io import camera_bank
 from evolutionary_neural_networks.scenarios.world.brain_io import brain_step, observations
 from evolutionary_neural_networks.sim_adapter.agents.actions import n_actions_for
 from evolutionary_neural_networks.sim_adapter.agents.camera import camera_features
@@ -48,8 +49,8 @@ class SandboxBrainRunner:
         state = self._state
         filters = None
         for index, slot in living.items():
-            if isinstance(slot.params, dict) and "camera_filters" in slot.params:
-                bank = slot.params["camera_filters"]
+            bank = camera_bank(slot.params, slot.carry)
+            if bank is not None:
                 if filters is None:
                     filters = bank.new_zeros((state.capacity, *bank.shape))
                 filters[index] = bank

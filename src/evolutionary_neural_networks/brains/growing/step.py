@@ -7,6 +7,7 @@ import torch
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.attention import retinal_traces, update_salience_attention
 from evolutionary_neural_networks.brains.growing.config import active_layers, input_groups
+from evolutionary_neural_networks.brains.growing.plastic_layers import plastic_features
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.brains.plasticity import (
     W_MAX,
@@ -171,8 +172,9 @@ def _layer_gates(genome):
     return torch.where(active_layers(genome), genome["layer_gate"], 0.0)
 
 
-def _sensory_inputs(brain, genome, x, state_prev, camera=None):
+def _sensory_inputs(brain, genome, x, state_prev, camera, carry, signal):
     """Track the strongest contributing input for each projected feature's plasticity rule."""
+    sees_camera = camera is not None
     parts = [x, state_prev]
     if brain.config.camera:
         if camera is None:
@@ -182,12 +184,14 @@ def _sensory_inputs(brain, genome, x, state_prev, camera=None):
     groups = brain.input_group
     if groups is not None and groups.device != inputs.device:
         groups = input_groups(brain.config, device=inputs.device)
+    if brain.config.plastic_layers:
+        return plastic_features(genome, carry, inputs, groups, signal, sees_camera)
     if "input_w" in genome:
         weights = genome["input_w"]
         if groups is not None:
             groups = groups[(weights * inputs).abs().argmax(dim=1)]
         inputs = torch.tanh(weights @ inputs + genome["input_bias"])
-    return inputs, groups
+    return inputs, groups, {}
 
 
 def _mix_layers(genome, features, groups):
@@ -236,6 +240,8 @@ def _recurrent_step(brain, genome: dict, pre, groups, state_prev, w, horm: dict,
 
 def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, syn: dict, trace):
     groups = rec["groups"]
+    # A dense motor row should take a similar step when the feature width changes.
+    scale = rec["pre"].square().sum().clamp_min(1.0) if brain.config.plastic_layers else None
     if brain.slots:
         rule = genome["abcde"][:, syn["dst"]]
         if groups is not None:
@@ -244,6 +250,8 @@ def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, s
         if brain.stdp:
             d_post = (state - state_prev) * started.float()
             elig = elig + (genome["stdp_f"] * d_post)[syn["dst"]] * rec["pre_s"]
+        if scale is not None:
+            elig = elig / scale
         return (trace * syn["e_prev"] + elig) * syn["on_f"]
     if groups is not None:
         # The shared rule of the target neuron plus the offset for this kind of input: `(5, m, n_nodes)`.
@@ -255,6 +263,8 @@ def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, s
         # Local differential Hebbian / asymmetric STDP term: F_i * (post_i(t) - post_i(t-1)) * pre_j(t).
         d_post = (state - state_prev) * started.float()
         elig = elig + (genome["stdp_f"] * d_post)[:, None] * rec["pre"][None, :]
+    if scale is not None:
+        elig = elig / scale
     return (trace * syn["e_prev"] + elig) * syn["conn_mask"]
 
 

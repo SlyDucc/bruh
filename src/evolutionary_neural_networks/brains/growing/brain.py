@@ -7,8 +7,7 @@ before the plastic readout. The masks gate activity, updates, and noise. Each pl
 three-factor Hebbian plasticity with eligibility traces, decay, and Oja shrinkage (see `brains/plasticity.py`
 and the stage helpers in `step.py` and `synapses.py`). Hebbian RigL growth/pruning during life
 sprouts inactive synapses whose causal score `pre * post * M(t)` exceeds `exp(log_theta_grow)` and prunes
-weak synapses held under threshold. The world supplies `reward_delta` and `born`, so
-`M(t) = tanh(reward_delta / M_SCALE)`, or `REPRODUCE_SIGNAL` on a birth step.
+weak synapses held under threshold. The modulator uses immediate feedback or a local prediction error.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ from evolutionary_neural_networks.brains.growing.config import (
     initial_camera_filters,
     input_groups,
 )
+from evolutionary_neural_networks.brains.growing.plastic_layers import layer_carry
 from evolutionary_neural_networks.brains.growing.step import (
     _mix_layers,
     _next_carry,
@@ -49,15 +49,16 @@ from evolutionary_neural_networks.brains.growing.synapses import (
     _prune_synapses,
     _setup_synapses,
     _update_synapses,
+    initial_synapses,
 )
 from evolutionary_neural_networks.brains.growing.synapses_list import synapse_list as _synapse_list
+from evolutionary_neural_networks.brains.growing.temporal import learning_feedback, value_carry, value_genes
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, BrainConfig, brain_result
 from evolutionary_neural_networks.brains.plasticity import (
     INIT_WEIGHT_STD,
     OJA_START,
     RETAIN_MAX,
     W_MAX,
-    modulator_signal,
     sigmoid,
 )
 
@@ -121,33 +122,11 @@ class GrowingBrain:
             "started": rng.new_zeros((), dtype=torch.bool),
             "rng": rng,
         }
-        if self.slots:
-            if self.levels:
-                carry["syn_level"] = rng.new_zeros((self.slots,), dtype=torch.int8)
-            else:
-                carry["w"] = rng.new_zeros((self.slots,), dtype=torch.float32)
-            carry["syn_e"] = rng.new_zeros((self.slots,), dtype=torch.float32)
-            if self.list_rigl:
-                # Lifetime growth: the wiring changes during life, so it lives here, with prune ages and the
-                # candidate pool (source, target, running Hebbian score) that new synapses come from.
-                carry["syn_src"] = rng.new_zeros((self.slots,), dtype=torch.int32)
-                carry["syn_dst"] = rng.new_zeros((self.slots,), dtype=torch.int32)
-                carry["syn_on"] = rng.new_zeros((self.slots,), dtype=torch.bool)
-                carry["syn_age"] = rng.new_zeros((self.slots,), dtype=torch.int16)
-                carry["cand_src"] = rng.new_zeros((self.candidates,), dtype=torch.int32)
-                carry["cand_dst"] = rng.new_zeros((self.candidates,), dtype=torch.int32)
-                carry["cand_score"] = rng.new_zeros((self.candidates,), dtype=torch.float32)
-                carry["grow_step"] = rng.new_zeros((), dtype=torch.int32)
-        else:
-            carry["e"] = rng.new_zeros((m, n_nodes), dtype=torch.float32)
-            carry["conn_mask"] = rng.new_zeros((m, n_nodes), dtype=torch.bool)
-        if self.levels and not self.slots:
-            carry["level"] = rng.new_zeros((m, n_nodes), dtype=torch.int8)
-        elif not self.slots:
-            carry["w"] = rng.new_zeros((m, n_nodes), dtype=torch.float32)
-        if self.dense_rigl:
-            carry["grow_score"] = rng.new_zeros((m, n_nodes), dtype=torch.float32)
-            carry["prune_age"] = rng.new_zeros((m, n_nodes), dtype=torch.int16)
+        if self.config.td_value:
+            carry.update(value_carry(self.config, rng))
+        if self.config.plastic_layers:
+            carry.update(layer_carry(self, rng))
+        carry.update(initial_synapses(self, rng))
         if self.n_hormones > 0:
             carry["hormones"] = rng.new_zeros((self.n_hormones,), dtype=torch.float32)
         if self.retina:
@@ -176,6 +155,8 @@ class GrowingBrain:
         params = self._init_base(k_conn, k_w, k_abcde, k_ret)
         if self.config.projection_width or self.config.residual_layers:
             self._init_layers(rng, params)
+        if self.config.td_value:
+            params.update(value_genes(self.config, params["node_mask"]))
         params = self._init_hormones_stdp(params)
         return self._init_retina_pc(rng, params)
 
@@ -196,7 +177,10 @@ class GrowingBrain:
             perm = randomness.permutation(k_conn, n_io)[: self.init_conns]
         io_mask = node_mask.new_zeros((n_io,)).scatter(0, perm, 1.0).reshape(self.n_out, sources)
         conn_mask = torch.nn.functional.pad(io_mask, (0, self.n_nodes - sources, self.h_max, 0))
-        w0 = INIT_WEIGHT_STD * randomness.normal(k_w, (self.m, self.n_nodes)) * conn_mask
+        scale = INIT_WEIGHT_STD
+        if self.config.plastic_layers:
+            scale = min(scale, math.sqrt(self.n_out / min(n_io, self.init_conns)))
+        w0 = scale * randomness.normal(k_w, (self.m, self.n_nodes)) * conn_mask
         initial = randomness.uniform(k_ret, (self.h_max,), maxval=0.9)
         retain = torch.nn.functional.pad(initial, (0, self.n_out))
         params = {
@@ -219,6 +203,10 @@ class GrowingBrain:
         if self.levels:
             # Unit size of each target neuron: weight = level * unit. `w0` stays the float starting value.
             params["log_unit"] = w0.new_full((self.m,), math.log(UNIT_START))
+        if self.config.plastic_layers:
+            # Start with perturbation credit. Evolution can still tune all five local coefficients.
+            params["abcde"] = torch.cat([w0.new_zeros((4, self.m)), w0.new_ones((1, self.m))])
+            params["logit_trace"] = w0.new_full((), math.log(19.0))
         return add_input_rules(params) if self.config.input_rules else params
 
     def _init_layers(self, rng, params):
@@ -334,12 +322,14 @@ class GrowingBrain:
 
     def sense(self, genome, carry, obs):
         """Prepare the retinal state and the features that enter the hidden layers."""
-        m, started = modulator_signal(carry, obs)
+        m, started, learning = learning_feedback(self.config, genome, carry, obs)
         node_mask_b, node_mask = _node_masks(self, genome, carry, started)
         state_prev = carry["state"] * node_mask
         retina = _update_retina(self, genome, carry, obs, started, m)
-        pre, groups = _sensory_inputs(self, genome, retina["x"], state_prev, obs.camera)
+        pre, groups, changes = _sensory_inputs(self, genome, retina["x"], state_prev, obs.camera, carry, m)
         signals = {"m": m, "started": started, "nodes": node_mask_b, "mask": node_mask, "state": state_prev, "pre": pre}
+        if learning or changes:
+            signals["learning"] = {**learning, **changes}
         if groups is not None:
             signals["groups"] = groups
         signals["retina"] = {k: v for k, v in retina.items() if v is not None and (self.predictive or k != "x")}
@@ -347,7 +337,7 @@ class GrowingBrain:
 
     @staticmethod
     def mix_layers(genome, signals):
-        if not genome["layer_gate"].shape[-1]:
+        if not genome["layer_gate"].shape[-1] or "hidden_shift" in signals.get("learning", {}):
             return signals
         pre, groups = _mix_layers(genome, signals["pre"], signals.get("groups"))
         if groups is None:
@@ -388,4 +378,5 @@ class GrowingBrain:
 
         # The world handles metabolic/action costs and supplies the exact reward_delta next step.
         new_carry = _next_carry(self, genome, carry, syn, horm, retina, pc, rec, node_mask_b, carry["last_energy"], rng)
+        new_carry.update(signals.get("learning", {}))
         return brain_result(rec["y"], carry, new_carry)

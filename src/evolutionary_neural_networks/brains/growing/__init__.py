@@ -23,6 +23,7 @@ from evolutionary_neural_networks.brains.growing.config import (
     stochastic_round,
     upgrade_genome,
 )
+from evolutionary_neural_networks.brains.growing.temporal import td_off
 
 __all__ = [
     "GROW_SAMPLE_FLOOR",
@@ -45,5 +46,6 @@ __all__ = [
     "retina_off",
     "stdp_off",
     "stochastic_round",
+    "td_off",
     "upgrade_genome",
 ]

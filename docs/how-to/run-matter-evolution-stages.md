@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T04:48:00Z"
+  at: "2026-12-29T05:30:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -163,7 +163,9 @@ Run `--help` on the stage file for the full list.
 | `--salience-far-heads` | `0` | Attention heads over the 27 far slots; `0` disables |
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
-| `--init-conns` | `16` | Active readout connections to the outputs in a new genome |
+| `--init-conns` | `16` or all with `--plastic-layers` | Active readout connections to the outputs in a new genome |
+| `--td-value` | saved setting or off | Learn from reward prediction errors and include action costs |
+| `--plastic-layers` | saved setting or off | Adapt camera filters, projection and hidden layers during a life |
 | `--architecture` | as in the starting file, else `growing` | Brain of a new population. Every stage has it |
 | `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
@@ -218,6 +220,22 @@ Later stages and the viewer then use it without the flag.
 To turn it off for a saved genome or population, pass `--no-inherit-decay`.
 A resumed run keeps the saved setting and refuses a different one.
 The option needs floating-point weights and fixed wiring during each life.
+
+### Credit earlier actions
+
+For a new growing brain in Stage 1 or 2, pass `--td-value --plastic-layers` to use both options.
+You can also use either option alone.
+The world still scores food with the same metric.
+
+- `--td-value` uses the [error in a prediction of future reward](../explanation/agent-loop-and-learning.md#delayed-reward).
+  The signal includes the cost of the last action. A missed bite costs the value of `--eat-cost`.
+- `--plastic-layers` needs the input projection. A new 256-wide brain starts with 3,328 links to its 13 actions.
+  Stage 1 accepts `--init-conns` to set a different count.
+  The brain stores a weight change and a trace for each connection in the projection and hidden layers.
+  Each agent needs about 1.1 MiB more memory for these two arrays with the default shapes.
+
+Use `--no-td-value` or `--no-plastic-layers` to disable an option when you start from a saved brain.
+Starting from a checkpoint keeps its wiring. A resumed run keeps both saved settings.
 
 ### Separate learning rules by input
 

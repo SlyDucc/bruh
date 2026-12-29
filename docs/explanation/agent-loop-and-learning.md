@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-29T04:48:00Z"
+  at: "2026-12-29T05:30:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -229,6 +229,7 @@ Evolution changes the camera filters, the projection, its bias, and the hidden w
 Crossover takes each filter and its weights in all three sectors from the same parent.
 Genomes that predate the bias load with zero bias.
 During a life, Hebbian learning changes active readout weights and retinal weights.
+With [plastic layers](#plastic-layers), the agent can also change the filters and both dense matrices.
 
 The retina keeps a reading of the cell ahead until Sim resolves the action.
 If the agent eats, the material it consumed replaces this reading, even for food from inventory.
@@ -313,18 +314,16 @@ The genome holds `A` to `E` per neuron.
 The genome also holds `eta`, `trace`, and `decay`.
 With `inherit_decay` on, `(1 - decay) * w_ij` becomes `w_ij + decay * (w0_ij - w_ij)`.
 The Oja term does not change, so an active neuron still pulls its weights toward zero.
-`M(t)` is the global learning signal.
-The world supplies net energy and health change as `reward_delta`.
-The brain nets out expected step cost from its own action.
-An ordinary walking step gives `M(t) = 0`.
 
-Food gives a positive signal.
-Poison and harm give a negative signal.
-Walking alone never erodes steering weights.
+`M(t)` is the global learning signal.
+The world supplies the change in energy plus a weighted change in health as `reward_delta`.
+It adds back the expected cost of life and actions.
+By default, `M(t) = tanh(reward_delta / 8)` after the first decision.
+An ordinary walking step gives `M(t) = 0`. Decay and the Oja term still apply.
 
 Optional modules add learning mechanisms.
 Flags turn each module on or off.
-The table lists current matter defaults, not a list of mechanisms that the architecture requires or rejects.
+The table lists the matter defaults.
 When an optional module is off, the other learning mechanisms remain available.
 
 | Module | Matter default | Effect |
@@ -336,6 +335,8 @@ When an optional module is off, the other learning mechanisms remain available.
 | Predictive coding | off | Hidden neurons predict the next input |
 | STDP | off | Trace adds a post-change times pre term |
 | Input rules | off | Each kind of input has its own offsets to `A` through `E` |
+| TD value | off | Learn from the difference between predicted and observed returns |
+| Plastic layers | off | Give earlier visual features and actions credit through local traces |
 
 By default, all connections into a neuron share its `A` through `E`.
 With `GROW_INPUT_RULES` on, the genome also holds `rule_offset`, one set of five offsets per neuron and kind of input.
@@ -385,6 +386,48 @@ A larger brain costs an agent no energy.
 `experiments/evolve/stage1.py` can subtract a cost for each active hidden neuron from the fitness score (`--neuron-cost`).
 The default is zero.
 
+### Delayed reward
+
+With `--td-value`, one neuron predicts future reward from the current observation.
+It reads spatial channels, scalar senses and optional camera features.
+It divides the vector by its length when the length exceeds one, then adds a constant input of one.
+The initial weights start at zero and can evolve.
+
+The signal for the previous decision includes the actual action costs.
+It keeps the passive cost of life out of the calculation.
+For example, with no other changes and zero predictions, a missed bite gives `tanh(-0.1 / 8)`.
+The food score and the physical energy costs stay the same.
+
+```text
+V(x) = tanh(w · x)
+r = (reward_delta - action_cost) / 8
+M(t) = tanh(r + 0.99 V(x_t) - V(x_previous))
+w <- clip(w + eta_v M(t) e_previous / max(1, length(e_previous)), -4, 4)
+e <- x_t + 0.99 × 0.96 e_previous
+```
+
+Both predictions use the same weights before the update. The starting value learning rate is 0.05.
+The first observation starts a trace without changing weights.
+Once a view predicts food, reaching that view can give a positive signal before a bite.
+See [ADR 0011](../adr/0011-intelligence-roadmap.md) for the reason to predict future reward.
+
+### Plastic layers
+
+With `--plastic-layers`, a new brain starts with one connection from every feature to every action.
+Each decision adds independent noise to the projection and each open hidden layer before `tanh`.
+For each connection, the brain records the noise at the receiving neuron times the sending value.
+It divides this term by the sum of squared inputs, with a minimum divisor of one.
+
+Each trace keeps a fraction of its previous value and adds the current term.
+The starting fraction is 0.95. The initial readout rule uses only the noise term `E`.
+Evolution can change all five coefficients.
+The signal scales the previous trace before the agent records the current decision.
+
+The camera also tries small changes to its filter weights and keeps a trace of those changes.
+The camera takes the current view before the brain processes feedback, so filter updates affect the next frame.
+Closed hidden layers pass their inputs through without adding noise.
+All weight changes and traces start fresh in each life. The genome keeps its inherited weights.
+
 ## Messages and carried items
 
 Signal uses logit 6.
@@ -419,6 +462,10 @@ Full inventory detail stays out of brain inputs.
 
 A genome holds brain structure and learning rule values.
 Mutation adds Gaussian noise to continuous leaves.
+With plastic layers, the noise on each projection, hidden and readout weight scales with the matrix width.
+The standard deviation is `mut_std` divided by the square root of the number of input columns.
+The value neuron uses the same scaling for its weights.
+
 Mutation also adds and deletes connections.
 Mutation adds and deletes memory neurons.
 `mutate_growing` in `brains/mutate/mutation.py` applies these operations.
@@ -455,7 +502,7 @@ Stage 1 runs a fixed-weight knockout control only when you ask for it.
 The Stage 2 lifetime task has none, and the other stages always run one.
 
 `learning_off` freezes plasticity and decay.
-It also stops growth, pruning, retina, and predictive coding.
+It also stops growth, pruning, retina, predictive coding, value learning and layer updates.
 It zeroes STDP and all hormone emission and receptors.
 It keeps starting weights, masks, and retention.
 Exploration noise stays live in the knockout.

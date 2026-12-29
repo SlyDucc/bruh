@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.temporal import value_inputs
 from evolutionary_neural_networks.brains.io import CAMERA_FILTERS, BrainConfig
 
 
@@ -46,8 +47,19 @@ def _check_packed(syn, brain, batch):
         _check_range(_array(syn, "ends", (*batch, brain.m), torch.int32), "ends", 0, slots)
 
 
+def _check_value(genome, config):
+    if not config.td_value:
+        if {"td_w0", "td_log_eta"} & genome.keys():
+            raise ValueError("unexpected value genes without GROW_TD_VALUE")
+        return
+    batch = genome["node_mask"].shape[:-1]
+    _array(genome, "td_w0", (*batch, value_inputs(config)))
+    _array(genome, "td_log_eta", batch)
+
+
 def check_layers(genome: dict, config: BrainConfig, *, legacy: bool = False) -> None:
     """Check one genome or a population, restoring depth for archives that predate per-brain counts."""
+    _check_value(genome, config)
     depth, width = config.residual_layers, config.projection_width
     if config.camera != ("camera_filters" in genome):
         raise ValueError("camera_filters must match GROW_CAMERA")
