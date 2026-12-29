@@ -299,9 +299,11 @@ export function buildSimulationCard(u) {
   const seedRow = _row(simCard);
   const presetSelect = document.createElement("select"); presetSelect.setAttribute("aria-label", "Preset");
   for (const name of info.presets || []) presetSelect.appendChild(new Option(name, name));
+  u.presetSelect = presetSelect;
   seedRow.appendChild(makeEl("label", "", "Preset ")); seedRow.appendChild(presetSelect);
   _button(seedRow, "Load preset", () => u.ctx.post({ action: "preset", name: presetSelect.value }));
   const statusNow = typeof u.ctx.getStatus === "function" ? u.ctx.getStatus() : null;
+  syncPreset(u, statusNow);
   const passes = _card(u, "Physics passes · rate");
   const passRefs = [];
   for (const [index, passName] of (info.pass_names || []).entries()) {
@@ -323,6 +325,14 @@ export function buildSimulationCard(u) {
       rates: passRefs.map((r) => Math.max(1, Number(r.rateInput.value) || 1)) }));
   }
   _buildSceneRow(u, _card(u, "Scene files"));
+}
+
+// Preserve a pending choice between status polls (test_sandbox_modules.py).
+export function syncPreset(u, status) {
+  if (!status || (u.presetEpoch === status.epoch && u.lastPreset === status.preset)) return;
+  u.presetEpoch = status.epoch;
+  u.lastPreset = status.preset;
+  if (u.info.presets?.includes(status.preset)) u.presetSelect.value = status.preset;
 }
 
 // Follow passes that the server changed, for example with Ticks/step, but keep a value the user is typing.

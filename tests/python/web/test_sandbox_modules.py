@@ -246,7 +246,40 @@ key("keyup", " ");
 assert.equal(pauses, 1);
 """
 
-SCRIPTS = {"edit queue": EDIT_QUEUE, "preview": PREVIEW, "geometry": GEOMETRY, "input": INPUT}
+PRESETS = """
+import { buildSimulationCard, syncPreset } from "./sandbox/cards.js";
+const nodes = [], sent = [];
+class Element {
+  constructor() { this.children = []; nodes.push(this); }
+  appendChild(child) { this.children.push(child); }
+  setAttribute(key, value) { this[key] = value; }
+  addEventListener(key, listener) { this[key] = listener; }
+}
+globalThis.document = { createElement: () => new Element() };
+globalThis.Option = class { constructor(text, value) { this.value = value; } };
+const status = { epoch: 0, preset: "groves" };
+const info = { presets: ["empty", "groves", "valleys", "washes"] };
+const ctx = { getStatus: () => status, post: (cmd) => sent.push(cmd) };
+const ui = { root: new Element(), info, ctx };
+buildSimulationCard(ui);
+const select = nodes.find((el) => el["aria-label"] === "Preset");
+assert.deepEqual(select.children.map((option) => option.value), info.presets);
+assert.equal(select.value, "groves");
+select.value = "valleys";
+syncPreset(ui, status);
+nodes.find((el) => el.textContent === "Load preset").click();
+assert.deepEqual(sent, [{ action: "preset", name: "valleys" }]);
+syncPreset(ui, { epoch: 1, preset: "valleys" });
+select.value = "empty";
+syncPreset(ui, { epoch: 2, preset: "valleys" });
+assert.equal(select.value, "valleys");
+syncPreset(ui, { epoch: 3, preset: "washes" });
+assert.equal(select.value, "washes");
+syncPreset(ui, { epoch: 4, preset: "stage3" });
+assert.equal(select.value, "washes");
+"""
+
+SCRIPTS = {"edit queue": EDIT_QUEUE, "preview": PREVIEW, "geometry": GEOMETRY, "input": INPUT, "presets": PRESETS}
 
 
 @needs_node
