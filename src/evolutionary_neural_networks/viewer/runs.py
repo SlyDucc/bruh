@@ -19,6 +19,7 @@ from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_sum
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
 RECORDING = "foraging-replay.npz"
+FOOD_DENSITY = "extra_food_density"
 LAYER_STAGES = ("stage1", "stage2")
 
 
@@ -67,8 +68,12 @@ def _recording(directory):
     if path.is_symlink() or not path.is_file():
         return None
     with np.load(path, allow_pickle=False) as archive:
-        count = len(archive.files)
-        if not count or set(archive.files) != {str(HOLDOUT_SEED_BASE + i) for i in range(count)}:
+        names = set(archive.files)
+        if len(names) != len(archive.files):
+            return None
+        names.discard(FOOD_DENSITY)
+        count = len(names)
+        if not count or names != {str(HOLDOUT_SEED_BASE + i) for i in range(count)}:
             return None
     return dict(
         id=str(directory),

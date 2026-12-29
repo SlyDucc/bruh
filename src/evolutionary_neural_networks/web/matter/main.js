@@ -203,11 +203,11 @@ function renderAgentsTable() {
   agentsTable.update(snap ? snap.agents : [], current, agentCells);
   $("foraging").hidden = !snap?.foraging;
   if (!snap?.foraging) return;
-  const { cells, meals, score } = snap.foraging;
+  const { cells, meals, score, energy_delta: delta } = snap.foraging;
   $("food-cells").textContent = String(cells);
   foragers.update(snap.agents, current, a => [
     String(a.slot), String(meals[a.slot]), fmt(score[a.slot], 1),
-    fmt(a.energy, 1), a.alive ? fmt(a.health, 1) : "dead",
+    fmt(a.energy, 1), fmt(delta?.[a.slot], 2), a.alive ? fmt(a.health, 1) : "dead",
   ]);
 }
 

@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T03:22:00Z"
+  at: "2026-12-29T08:09:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -229,17 +229,24 @@ Store `foraging-replay.npz` in a separate folder under `runs/` or `experiments/r
 The viewer gives a saved genome in the same folder priority.
 Use consecutive decimal world seeds as archive keys, starting with `31000`.
 
-Each array has shape `(steps, agents, 13)` and type `int8`.
-Values of `-1`, `0`, and `1` encode six motion outputs, one signal, and six interaction scores.
+Each world array has shape `(steps, agents, 13)`.
+Use `int8` for discrete actions or `float32` to keep fractional values.
+Supply six motion outputs, one signal, and six interaction scores.
+Use finite values from −1 to 1 inclusive.
+
+The optional archive key `extra_food_density` holds one finite, nonnegative number for all worlds.
+The viewer adds this food before it chooses spawn points. Recordings without this key use zero extra food.
 The viewer uses spread spawns, the block solver, and one physics tick per step on a 32 × 16 × 32 grid.
 
 The `runs` action marks these entries with `recording: true`. Send `replay` with the run `id` and zero-based `index`.
 For each recorded frame, `GET /api/state` includes a `foraging` object.
 Its `cells` field counts seeds, plants, and fruit. Other worlds return `null` for `foraging`.
 
-The `meals` and `score` arrays use agent slot order.
+The `meals`, `score`, and `energy_delta` arrays use agent slot order.
 A meal counts when the agent eats food with positive energy.
 The score adds the positive energy gain on each meal step after costs and the energy cap.
+The **ΔE** column shows `energy_delta`, the change in energy on the last step, including costs.
+It includes the step when the agent dies. It reads zero at reset and on later steps for a dead agent.
 
 ## Physics sandbox
 
