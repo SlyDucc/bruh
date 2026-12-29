@@ -13,7 +13,7 @@ tags:
   - actions
 generated:
   by: human+agent
-  at: "2026-12-29T10:15:00Z"
+  at: "2026-12-29T20:44:21Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -96,21 +96,51 @@ Call `world_presets()` in the same module for the full list.
 The [sandbox](config-and-presets.md#sandbox-presets-and-scenes) offers a subset of that list.
 Only the environment presets in `environment_names()` accept extra food through `extra_food_density`.
 
+The `groves`, `valleys`, and `washes` presets put food patches near separate shallow pools.
+On a 32 × 16 × 32 grid without extra food, each starts with 32 plant cells, 8 seeds, and 5 fruit.
+Plant and fruit ages vary across and within patches, so the food supply changes at different times.
+Use each as a full environment. The `patchwork` preset draws regions from the smaller list in `biome_names()`.
+
+- Small rock outcrops interrupt sight in `groves`.
+- Longer ridges in `valleys` leave passages around the ends.
+- With the same seed, `washes` keeps the ridges and pools of `valleys` but changes the ground.
+  Plants on sand can bear fruit. Seeds need damp soil to sprout.
+
+All three presets use the [material catalog](#material-catalog) for growth and decay.
+Eating a fruit prevents it from becoming a seed. A plant stops producing fruit when an agent eats it.
+
 The result holds `cells` on the same device as the catalog, an array of spawn positions, and a `metadata` dictionary.
 The `spawn` array has shape `(N, 3)` and contains NumPy `int32` coordinates.
 Presets without fixed spawn positions return an empty array.
 The default terrain can block the floor row that `reset` uses when you omit `spawn_pos`.
 Use Sim to choose safe positions on the finished terrain.
 
-```python
-from evolutionary_neural_networks.sim_adapter.generation import choose_spawns, generate_world, safe_spawn_spots
+This example uses the [random start method](../how-to/run-matter-evolution-stages.md#compare-habitats).
+It starts two agents in `groves` with the grid size and tick count of the joint trainer.
 
-config = WorldConfig(Config(16, 10, 16), max_agents=3)
-world = generate_world(config.grid, chem, seed=42)
+```python
+from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.scenarios.world import WorldConfig
+from evolutionary_neural_networks.sim_adapter import environment
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.generation import generate_world, safe_spawn_spots, sample_spawns
+
+chem = compile_catalog()
+config = WorldConfig(Config(32, 16, 32), max_agents=2, physics_ticks=1)
+world = generate_world(config.grid, chem, seed=42, preset="groves")
 sites = safe_spawn_spots(world.cells, chem)
-spawn = choose_spawns(sites, config.max_agents)
+spawn = sample_spawns(sites, config.max_agents, seed=42)
 frame = environment.reset(config, chem, randomness.key(42), spawn_pos=spawn, cells=world.cells)
 ```
+
+`sample_spawns` sorts distinct sites by `x`, then `z`, then height `y`.
+It samples uniformly without replacement and returns the positions in random slot order.
+The seed reproduces that order for the same set of sites.
+With one safe site per column, a change in height alone keeps the same starting columns.
+
+For spread starts, use `choose_spawns(sites, config.max_agents)` from the same module.
+Add `cluster=True, seed=42` to that call for nearby starts.
 
 For a custom grid, pass a complete integer tensor or NumPy array of catalog IDs in `(X, Y, Z)` order.
 Keep bedrock on all six outer faces.

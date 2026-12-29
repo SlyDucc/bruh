@@ -10,8 +10,8 @@ tags:
   - viewer
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
-stale_after: "2027-06-27"
+  at: "2026-12-29T20:37:31Z"
+stale_after: "2027-06-29"
 ---
 
 # How to use the physics sandbox
@@ -105,6 +105,21 @@ You can also pass `--preset NAME` at start.
 The preset names are `empty`, `ecosystem`, `building`, `step_up`, and `water_cycle`.
 The next names are `fire_cycle`, `plant_cycle`, `support_collapse`, `powder_flow`, and `comm`.
 The environment types are `wetland`, `arid`, `forest`, `highlands`, and `patchwork` (ADR 0024).
+
+Use `groves`, `valleys`, or `washes` to inspect food patches and routes between them.
+Start without agents to watch plants produce fruit at one physics tick per step.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --cpu \
+  --preset groves --grid 32 16 32 --seed 42 --physics-ticks 1
+```
+
+Open **View** and use the top view to locate gaps between the rocks.
+Press **Resume** to watch the world change.
+For a pair of agents and their calls, [load a recording](../reference/http-apis.md#foraging-recordings).
+
+An older Sim library can hide newer presets.
+If a preset is missing, [rebuild the bindings](../../README.md#python) and restart the viewer.
 
 ## Move the camera
 

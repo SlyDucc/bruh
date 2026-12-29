@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-29T05:30:00Z"
+  at: "2026-12-29T20:37:31Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -19,7 +19,7 @@ sources:
   - id: adr-0013
     title: "ADR 0013: matter evolution curriculum"
     resource: ../adr/0013-matter-evolution-curriculum.md
-stale_after: "2027-06-27"
+stale_after: "2027-06-29"
 ---
 
 # Configuration and presets reference
@@ -331,7 +331,8 @@ Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
 
 ## Sandbox presets and scenes
 
-`PRESET_NAMES` in `viewer/sandbox/presets.py` lists the presets that the sandbox offers.
+`PRESET_NAMES` in `viewer/sandbox/presets.py` gives the display order.
+`available_presets()` lists only the presets that the installed Sim library supports.
 `build_preset_scene` asks [Sim to generate the cells](matter-guide.md#world-generation) for the selected name and seed.
 The viewer adds the body slots, clocks, and pass settings.
 
@@ -352,6 +353,9 @@ The viewer adds the body slots, clocks, and pass settings.
 | `forest` | Dense wood trunks with undergrowth and fruit |
 | `highlands` | Steep rock terraces with food on high ground |
 | `patchwork` | A mix of biomes in regions with a default side length of 16 cells |
+| `groves` | Food patches among small rock outcrops |
+| `valleys` | Food patches between rock ridges with passages around the ends |
+| `washes` | Shallow pools with sandy banks and stands of plants between ridges |
 
 `build_preset_scene` uses seed 42 and `max_agents` 8 by default.
 A built scene starts at tick and step zero.

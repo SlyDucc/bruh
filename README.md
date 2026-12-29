@@ -134,6 +134,9 @@ To view a saved checkpoint, choose a run, generation, and world. Click **Load tr
 For a [foraging recording](docs/reference/http-apis.md#foraging-recordings), choose a world and click **Load replay**.
 See [Training controls](docs/reference/http-apis.md#training-controls) for details about playback.
 
+To see how calls affect two foragers, [compare habitats](docs/how-to/run-matter-evolution-stages.md#compare-habitats).
+Try `groves` for small outcrops, `valleys` for longer ridges, or `washes` for sandy banks.
+
 Run a short CPU smoke check of stage 1 evolution.
 
 ```bash
