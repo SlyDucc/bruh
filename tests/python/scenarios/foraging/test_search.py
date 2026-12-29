@@ -67,7 +67,8 @@ def test_one_generation_uses_both_densities_and_replays_the_selected_policy(tmp_
     assert set(report["holdout"]) == {"standard", "rich"}
     for name in report["holdout"]:
         measurements = report["holdout"][name]
-        assert measurements["plant_changes"] >= measurements["plant_digs"] + measurements["plants"]
+        assert measurements["plant_changes"] == measurements["plant_losses"] + measurements["plant_pushes"]
+        assert measurements["plant_losses"] == measurements["plant_digs"] + measurements["plants"]
         assert 0 <= measurements["died_with_energy"] + measurements["finished"] <= 1
         with np.load(result / name / "foraging-replay.npz") as z:
             assert z["signal_channels"] == 1

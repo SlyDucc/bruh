@@ -79,6 +79,8 @@ def activity(frames, commands, after_material, plant, heard):
     horizontal = (x["x"] != x["end_x"]) | (x["z"] != x["end_z"])
     counts = dict(
         plant_digs=(removed & (commands[..., 11] > 0)).sum(1),
+        plant_pushes=(removed & (commands[..., 12] > 0)).sum(1),
+        plant_losses=(removed & ((commands[..., 8] > 0) | (commands[..., 11] > 0))).sum(1),
         plant_changes=removed.sum(1),
         horizontal=(horizontal & live).sum(1),
         vertical=((x["y"] != x["end_y"]) & ~horizontal & live).sum(1),
@@ -96,7 +98,18 @@ def summarize(stats, env):
     result["reserve"] /= (env.steps - env.interval) * CONFIG.body.max_energy
     if env.interval:
         result["higher_value_share"] = float(stats["post_best"].sum() / max(1, stats["post_meals"].sum()))
-    for name in ("meals", "plants", "plant_digs", "plant_changes", "calls", "heard", "horizontal", "vertical"):
+    for name in (
+        "meals",
+        "plants",
+        "plant_digs",
+        "plant_changes",
+        "plant_losses",
+        "plant_pushes",
+        "calls",
+        "heard",
+        "horizontal",
+        "vertical",
+    ):
         if name in result:
             result[name + "_rate"] = 1000 * result[name] / max(1, result["alive"])
     if "heard" in stats:
