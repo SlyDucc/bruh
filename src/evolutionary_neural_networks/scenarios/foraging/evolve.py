@@ -38,6 +38,9 @@ def options(argv=None):
     parser.add_argument("--worlds", type=int, default=64, help="Fresh episodes per density at each refresh")
     parser.add_argument("--duration", type=int, default=800)
     parser.add_argument("--stride", type=int, default=64)
+    parser.add_argument(
+        "--listen-at-receipt", action="store_true", help="Also compare listener variants when agents hear one another"
+    )
     parser.add_argument("--refresh", type=int, default=8)
     parser.add_argument("--samples", type=int, default=12, help="Starts per density for the first round")
     parser.add_argument("--rounds", type=int, default=3)
@@ -96,11 +99,13 @@ def pools(args, agent, refresh):
         game = Ecosystem(args.duration + args.horizon, args.interval, density)
         number = refresh * len(conditions) + i
         worlds = train_worlds(args.seed, number, args.worlds, 0, TRAIN_SEED_MOD)
+        receipts = [] if args.listen_at_receipt and "listen" in args.blocks else None
         states = continuations.combine(
-            continuations.experience(lives, agent, args.duration, args.stride, args.explore)
+            continuations.experience(lives, agent, args.duration, args.stride, args.explore, receipts=receipts)
             for lives in continuations.starts(game, agent, worlds)
         )
-        yield search.Pool.create(states)
+        regular = search.Pool.create(states)
+        yield regular, regular.with_receipts(receipts)
 
 
 def validate(args, agent, generation):
@@ -130,12 +135,15 @@ def evolve(args, base):
             training = list(pools(args, current, (g - 1) // args.refresh))
         block = args.blocks[(g - 1) % len(args.blocks)]
         candidates = search_space.sample(rng, args.population, block)
-        stages = race.compete(rng, training, current, candidates)
+        selected = [listener if block == "listen" else regular for regular, listener in training]
+        stages = race.compete(rng, selected, current, candidates)
         ids, advantage = stages[-1]
         scores = advantage.mean(0)
         search_space = search_space.update(candidates[ids], scores, block)
         current = search.policy(base, search_space.center)
         stats = dict(generation=g, block=block, finalists=ids.tolist(), differences=scores.tolist())
+        if args.listen_at_receipt and block == "listen":
+            stats["receipts"] = [len(b.probabilities) - len(a.probabilities) for a, b in training]
         if g % args.validate_every == 0 or g == args.generations:
             validation = validate(args, current, g)
             stats["validation"] = validation

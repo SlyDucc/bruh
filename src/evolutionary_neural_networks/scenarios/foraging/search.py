@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.foraging import context, refinement, sight, valuation, voice
-from evolutionary_neural_networks.scenarios.foraging.continuations import Lives
+from evolutionary_neural_networks.scenarios.foraging.continuations import Lives, combine
 
 BASE = voice.WIDTH + refinement.WIDTH
 BLOCKS = ("send", "listen", "speech", "tools", "motion", "senses", "sight", "valuation", "all")
@@ -120,6 +120,14 @@ class Pool:
         counts = np.bincount(bins)
         balanced = 1.0 / (np.count_nonzero(counts) * counts[bins])
         return cls(lives, 0.5 * (balanced + 1 / len(level)))
+
+    def with_receipts(self, receipts):
+        """Give equal probability mass to ordinary starts and extra starts with an audible observation."""
+        if not receipts:
+            return self
+        count = sum(len(item.state.step) for item in receipts)
+        probabilities = np.concatenate((self.probabilities, np.full(count, 1 / count)))
+        return Pool(combine([self.lives, *receipts]), probabilities * 0.5)
 
     def draws(self, rng, sizes):
         """Draw round assignments together to avoid reusing starts whenever the pool has enough rows."""
