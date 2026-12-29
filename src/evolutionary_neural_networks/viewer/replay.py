@@ -1,23 +1,35 @@
-"""Reconstruct one training layout with the saved champion in each evolved slot."""
+"""Replay a training checkpoint or recorded foraging actions with the original world layout."""
 
 import time
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
+from evolutionary_neural_networks.scenarios.environments import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
-from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD
+from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs, spawn_pos
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stage_common import train_worlds
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
-from evolutionary_neural_networks.scenarios.world import alive_means, init_world, step_world
+from evolutionary_neural_networks.scenarios.world import (
+    WorldState,
+    alive_means,
+    food_energy_gain,
+    init_world,
+    step_world,
+)
+from evolutionary_neural_networks.scenarios.world.brain_io import decode_actions
+from evolutionary_neural_networks.sim_adapter import environment
+from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
-from evolutionary_neural_networks.viewer.runs import integer
+from evolutionary_neural_networks.viewer.runs import RECORDING, integer
 
 
 def _living_metrics(bodies):
@@ -34,7 +46,42 @@ def _group_state(state, key, brain, count, groups):
     return state.replace(brain_carry=carry, key=rng.split(key_b, groups)[0])
 
 
-class Replay(MatterSimulation):
+class _Episode[State](MatterSimulation):
+    """Share bounded playback, restart and pause behavior between replays."""
+
+    initial: State
+    limit: int
+    unlimited = False
+
+    def control(self, cmd):
+        if cmd.get("action") == "resume" and self._episode_ended():
+            super().control({"action": "reset"})  # Play the episode again, as a video player does.
+        return super().control(cmd)
+
+    def _episode_ended(self):
+        return not self.unlimited and self._step >= self.limit
+
+    def _status_locked(self):
+        return {**super()._status_locked(), "episode_steps": None if self.unlimited else self.limit}
+
+    def reset_state(self, seed=None):
+        with self._lock:
+            self._state = self.initial
+            self._history.clear()
+            self._epoch += 1
+        self._publish(self.initial, None)
+
+    def step_once(self):
+        if not self._episode_ended():
+            self._play_step()
+        if self._episode_ended():
+            self.control({"action": "pause"})
+
+    def _play_step(self):
+        super().step_once()
+
+
+class Replay(_Episode[WorldState]):
     """Run a training episode with the standard viewer transport and playback controls."""
 
     def __init__(self, item, generation, index):
@@ -136,39 +183,76 @@ class Replay(MatterSimulation):
         self._transition = transition
         self._trial_limit = self.limit
 
-    def control(self, cmd):
-        if cmd.get("action") == "resume" and self._episode_ended():
-            super().control({"action": "reset"})  # Play the episode again, as a video player does.
-        return super().control(cmd)
+    def reset_state(self, seed=None):
+        self._carry = self._trial
+        if self._trial is not None:
+            self.limit = self._trial_limit
+        super().reset_state(seed)
 
-    def _episode_ended(self):
-        return not self.unlimited and self._step >= self.limit
+    def _play_step(self):
+        if self._trial is None:
+            return super()._play_step()
+        started = time.perf_counter()
+        self._carry, finished = self._transition(self._carry, self._step)
+        world = self._carry[0]
+        if finished:
+            self.limit = int(world.step)
+        self._publish(world, _living_metrics(world.bodies))
+        self._record_speed(started)
 
-    def _status_locked(self):
-        return {**super()._status_locked(), "episode_steps": None if self.unlimited else self.limit}
+
+def _commands(path, seed):
+    if path.is_symlink():
+        raise ValueError("Choose a local recording")
+    with np.load(path, allow_pickle=False) as archive:
+        commands = archive[str(seed)]
+    if not isinstance(commands, np.ndarray) or commands.ndim != 3:
+        raise ValueError("Expected an array of actions for each world")
+    if not len(commands) or not commands.shape[1]:
+        raise ValueError("Expected recorded steps and agent slots")
+    if commands.shape[-1] != N_ACTIONS or commands.dtype != np.int8 or (commands < -1).any() or (commands > 1).any():
+        raise ValueError(f"Expected {N_ACTIONS} discrete motor outputs per slot")
+    return torch.as_tensor(commands, dtype=torch.float32)
+
+
+class RecordedForaging(_Episode[environment.Frame]):
+    """Replay sampled actions against the same Stage 1 ecosystem, spread spawns and holdout physics key."""
+
+    def __init__(self, item, index):
+        index = integer(index, "world", 0, item["seeds"] - 1)
+        seed, key = holdout_pairs(item["seeds"])[index]
+        commands = _commands(Path(item["id"]) / RECORDING, seed)
+        count = commands.shape[1]
+        config = MatterSimConfig(
+            *stage1_defaults.GRID, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS
+        )
+        super().__init__(config)
+        cells = build_ecosystem_cells(self._world_cfg.grid, self._chem, seed)
+        positions = torch.as_tensor(spawn_pos(cells, self._chem, count), dtype=torch.int32)
+        self.initial = environment.reset(self._world_cfg, self._chem, key, positions, cells)
+        self.limit = len(commands)
+        self.details = dict(id=item["id"], index=index, recording=True, steps=self.limit)
+        self._actions = decode_actions(commands)
+        self._crops = torch.tensor([name in ("seed", "plant", "fruit") for name in self._chem.names])
+        self._meals = torch.zeros(count, dtype=torch.int32)
+        self._score = torch.zeros(count)
+        self.control({"action": "pause"})
 
     def reset_state(self, seed=None):
-        with self._lock:
-            self._state = self.initial
-            self._carry = self._trial
-            if self._trial is not None:
-                self.limit = self._trial_limit
-            self._history.clear()
-            self._epoch += 1
-        self._publish(self.initial, None)
+        self._meals.zero_()
+        self._score.zero_()
+        super().reset_state(seed)
 
-    def step_once(self):
-        if self.unlimited or self._step < self.limit:
-            if self._trial is None:
-                super().step_once()
-            else:
-                started = time.perf_counter()
-                self._carry, finished = self._transition(self._carry, self._step)
-                world = self._carry[0]
-                metrics = _living_metrics(world.bodies)
-                if finished:
-                    self.limit = int(world.step)
-                self._publish(world, metrics)
-                self._record_speed(started)
-        if self._episode_ended():
-            self.control({"action": "pause"})
+    def _advance(self, state, genomes):
+        actions = environment.Actions(*(part[self._step] for part in self._actions))
+        nxt, food, _, _ = environment.step_with_metrics(state, actions, self._chem, self._world_cfg, snapshot=False)
+        self._meals += food > 0
+        self._score += food_energy_gain(state.bodies, nxt.bodies, food)
+        return nxt, _living_metrics(nxt.bodies)
+
+    def _encode_snapshot(self, state):
+        # The page polls status independently. Keep meals and remaining food on the same frame as the bodies.
+        payload = super()._encode_snapshot(state)
+        cells = self._crops[state.cells.material.long()].sum()
+        payload["foraging"] = dict(cells=int(cells), meals=self._meals.tolist(), score=self._score.tolist())
+        return payload

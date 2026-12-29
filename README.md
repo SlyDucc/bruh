@@ -129,7 +129,9 @@ To train and view agents in the 3D viewer, start the local server from the repos
 Open `http://127.0.0.1:8092`, open **Training** in the dock, and choose **Experiments** > **New training run**.
 Choose **Tiny test** for a two-generation run.
 **Training progress** shows charts of the selected run by generation, during the run and after it.
+
 To view a saved checkpoint, choose a run, generation, and world. Click **Load training world**, then **Resume**.
+For a [foraging recording](docs/reference/http-apis.md#foraging-recordings), choose a world and click **Load replay**.
 See [Training controls](docs/reference/http-apis.md#training-controls) for details about playback.
 
 Run a short CPU smoke check of stage 1 evolution.

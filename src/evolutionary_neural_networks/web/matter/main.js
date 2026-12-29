@@ -23,6 +23,7 @@ const els = {
 };
 
 const agentsTable = createAgentsTable(els.agents, select);
+const foragers = createAgentsTable($("foragers"), select);
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
 let energyChart = null, visibility = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
@@ -197,7 +198,18 @@ function agentCells(agent) {
   ];
 }
 
-function renderAgentsTable() { agentsTable.update(snap ? snap.agents : [], selectedAgent(), agentCells); }
+function renderAgentsTable() {
+  const current = selectedAgent();
+  agentsTable.update(snap ? snap.agents : [], current, agentCells);
+  $("foraging").hidden = !snap?.foraging;
+  if (!snap?.foraging) return;
+  const { cells, meals, score } = snap.foraging;
+  $("food-cells").textContent = String(cells);
+  foragers.update(snap.agents, current, a => [
+    String(a.slot), String(meals[a.slot]), fmt(score[a.slot], 1),
+    fmt(a.energy, 1), a.alive ? fmt(a.health, 1) : "dead",
+  ]);
+}
 
 function renderPanels() {
   renderCell();

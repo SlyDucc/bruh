@@ -249,6 +249,8 @@ kbd { font-size: var(--text-xs); opacity: .75; }
   margin-top: var(--space-2);
 }
 #training label:not([hidden]) { display: block; min-width: 0; }
+#replay label[hidden] + label { grid-column: 1 / -1; }
+#foraging .table-wrap { margin-block: var(--space-2); }
 #training :is(input[type="number"], select, progress) { width: 100%; box-sizing: border-box; }
 #training form button { grid-column: 1 / -1; background: var(--accent); color: var(--on-accent); }
 #training button:disabled { opacity: .6; }

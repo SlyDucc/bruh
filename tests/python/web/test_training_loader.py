@@ -61,6 +61,45 @@ process.exit(0);
 """
 
 
+RECORDING = """
+import assert from "node:assert/strict";
+const elements = {};
+const get = id => elements[id] ??= {
+  id, options: [], parentElement: {}, selectedIndex: 0,
+  add(o) { this.options.push(o); this.value ??= o.value; },
+  replaceChildren(...options) { this.options = options; this.value = options[0]?.value; },
+};
+globalThis.document = { getElementById: get, querySelector: () => ({}) };
+globalThis.Option = class { constructor(text, value) { Object.assign(this, { text, value }); } };
+const run = { id: "pair", recording: true, seeds: 2, seed: 31000, checkpoint: null, state: "finished" };
+const info = { stages: [{ id: "a", title: "A" }], revision: 1, seed: 31000,
+  replay: { id: run.id, recording: true, index: 0, steps: 3 } };
+let refresh, loaded;
+globalThis.setInterval = fn => { refresh = fn; };
+globalThis.fetch = async (url, options) => {
+  const cmd = JSON.parse(options.body);
+  if (cmd.action === "replay") loaded = cmd;
+  else assert.equal(cmd.action, "runs");
+  return { ok: true, json: () => ({ revision: info.revision, runs: [run], unlimited: true }) };
+};
+const { initTraining } = await import("./training.js");
+initTraining(info, { onWorldChange: async () => info });
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(get("training-error").textContent, undefined);
+assert.equal(get("replay").hidden, false);
+assert.equal(get("generation").disabled, true);
+assert.equal(get("warm").disabled, true);
+assert.equal(get("checkpoint-controls").hidden, true);
+assert.equal(get("monitor").hidden, true);
+assert.match(get("world-index").options[1].text, /31001/);
+get("world-index").value = "1";
+await refresh();
+await get("replay").onsubmit({ preventDefault() {} });
+assert.deepEqual(loaded, { action: "replay", id: "pair", index: 1 });
+assert.equal(get("training-error").textContent, "");
+"""
+
+
 def _run_in_node(tmp_path: Path, script: str) -> None:
     shutil.copytree(WEB, tmp_path / "web")
     (tmp_path / "web/package.json").write_text('{"type": "module"}', encoding="utf-8")
@@ -78,3 +117,8 @@ def test_a_chosen_world_waits_for_a_followed_one(tmp_path: Path) -> None:
 def test_the_new_run_form_shows_the_choices_of_the_stage(tmp_path: Path) -> None:
     """The first stage counts too: the page selects it without a change event."""
     _run_in_node(tmp_path, FORM)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed.")
+def test_recordings_keep_the_selected_seed_across_polls(tmp_path: Path) -> None:
+    _run_in_node(tmp_path, RECORDING)

@@ -87,6 +87,7 @@ export function decodeSnapshot(raw) {
     topY: decodeBase64Bytes(raw.top_y || ""),
     overlays,
     agents: normalizeAgents(raw.agents),
+    foraging: raw.foraging,
   };
 }
 

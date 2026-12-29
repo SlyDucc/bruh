@@ -1,4 +1,4 @@
-"""Discover evolution checkpoints and manage local stage subprocesses for the viewer."""
+"""Discover evolution checkpoints and foraging recordings and manage local stage subprocesses."""
 
 import json
 import math
@@ -12,10 +12,12 @@ from zipfile import BadZipFile
 
 import numpy as np
 
+from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
+RECORDING = "foraging-replay.npz"
 
 
 def integer(value, name, low, high):
@@ -57,6 +59,26 @@ def _state(directory, summary):
     return states[run_record.is_active(directory)]
 
 
+def _recording(directory):
+    path = directory / RECORDING
+    if path.is_symlink() or not path.is_file():
+        return None
+    with np.load(path, allow_pickle=False) as archive:
+        count = len(archive.files)
+        if not count or set(archive.files) != {str(HOLDOUT_SEED_BASE + i) for i in range(count)}:
+            return None
+    return dict(
+        id=str(directory),
+        updated=path.stat().st_mtime,
+        stage="stage1",
+        state="finished",
+        recording=True,
+        seeds=count,
+        seed=HOLDOUT_SEED_BASE,
+        checkpoint=None,
+    )
+
+
 def _describe(directory):
     summary = directory / "summary.json"
     checkpoint = directory / "best_genome.npz"
@@ -64,6 +86,8 @@ def _describe(directory):
     announced = directory / run_record.RECORD
     if any(p.is_symlink() for p in (checkpoint, summary, history, announced)):
         return None
+    if not checkpoint.is_file() and (directory / RECORDING).is_file():
+        return _recording(directory)
     record = run_record.read(directory)
     data = json.loads(summary.read_text()) if summary.is_file() else {}
     meta, brain = {}, {}
@@ -105,7 +129,7 @@ def _folders(roots):
         if root.is_symlink():
             continue
         for folder, _dirs, files in os.walk(root):
-            if {run_record.RECORD, "best_genome.npz", "summary.json"}.intersection(files):
+            if {run_record.RECORD, "best_genome.npz", "summary.json", RECORDING}.intersection(files):
                 yield Path(folder)
     yield from run_record.registered()
 
