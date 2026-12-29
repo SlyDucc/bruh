@@ -158,8 +158,10 @@ class Policy:
                 values = Scores(values.motion + movement, values.interaction + tools, values.signal)
             if responses is not None and hearing is not None:
                 heard = hearing[1][..., -3]
-                changes = context.scores(responses, obs.scalar, experience.activity, prediction, cells, indices, heard)
-                values = Scores(values.motion, values.interaction + changes.interaction, values.signal)
+                changes = context.scores(responses, obs, experience.activity, prediction, cells, indices, routes, heard)
+                values = Scores(
+                    values.motion + changes.movement, values.interaction + changes.interaction, values.signal
+                )
         if hearing is not None:
             voice, history, vectors = hearing
             correction, signal = voice.scores(

@@ -14,8 +14,28 @@ from evolutionary_neural_networks.scenarios.foraging.policy import TILE
 
 
 def _agent():
-    base = replace(checkpoint.initialize(173), lifetime_rate=0.8, responses=torch.zeros(context.WIDTH))
+    base = replace(checkpoint.initialize(173), lifetime_rate=0.8, responses=torch.zeros(context.LOCAL_WIDTH))
     return search.policy(base, search.parameters(base))
+
+
+def test_landing_senses_use_observed_cells_and_the_probability_of_reaching_them():
+    actions = Actions.create("cpu")
+    routes = actions.routes[1:].expand(2, -1, -1)
+    positions = torch.zeros(2, len(actions.motion), 3)
+    positions[:, :, 1] = 0.4
+    positions[:, :, 2] = 0.15
+    readings = torch.zeros(1, 2, 54, 10)
+    readings[0, 0, 9:27, 0] = 1
+    readings[0, :, 13, 5] = 0.25
+    readings[0, :, 22, 5] = 0.75
+    readings[0, :, 25, 5] = -0.75
+    weights = torch.zeros(context.FIELDS, context.STATE)
+    weights[5, 0] = 1
+    values = context.displacement(weights, readings, torch.zeros(2, 16), torch.zeros(2, NEAR + 1), routes, positions)
+    forward = (actions.motion[:, 1] == 1) & (actions.motion[:, 0] == 0)
+    assert values[0, forward & (actions.motion[:, 3] == 0)].item() == pytest.approx(0.2)
+    assert values[0, forward & (actions.motion[:, 3] == 1)].item() == pytest.approx(-0.25)
+    assert values[1].eq(0).all()
 
 
 def test_available_gain_and_object_estimates_remain_separate_and_private():
@@ -59,6 +79,10 @@ def test_zero_extension_reproduces_the_original_trajectory_and_round_trips(tmp_p
     checkpoint.save(tmp_path / "fit", pair, 8)
     restored = checkpoint.initialize(174, tmp_path / "fit")
     np.testing.assert_array_equal(search.parameters(pair), search.parameters(restored))
+    old = replace(pair, responses=pair.responses[: context.WIDTH])
+    checkpoint.save(tmp_path / "small", old, 4)
+    reloaded = checkpoint.initialize(175, tmp_path / "small")
+    np.testing.assert_array_equal(search.parameters(old), search.parameters(reloaded))
 
 
 def test_contextual_batched_returns_agree_with_individual_episodes():

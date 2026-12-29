@@ -159,6 +159,11 @@ def main(argv=None):
             base = replace(base, lifetime_rate=0.8)
         if args.context and base.responses is None:
             base = replace(base, responses=base.weights.new_zeros(context.WIDTH))
+        if "senses" in args.blocks:
+            full = base.weights.new_zeros(context.LOCAL_WIDTH)
+            if base.responses is not None:
+                full[: len(base.responses)] = base.responses
+            base = replace(base, responses=full)
         manifest = complete_run_manifest(env, args, base.brain.config)
         args.out.mkdir(parents=True, exist_ok=False)
         (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
