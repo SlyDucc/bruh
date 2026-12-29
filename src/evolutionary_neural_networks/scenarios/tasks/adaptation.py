@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import CHUNK_STEPS
+from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY
 from evolutionary_neural_networks.scenarios.world import advance_world, food_energy_gain, run_steps
 from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
 from evolutionary_neural_networks.tensors import tree_map
@@ -17,16 +18,15 @@ def food_ids(chem):
     return [chem.names.index(name) for name in FOODS]
 
 
-def schedule(chem, seed, steps, interval):
-    """Start at catalog values, then rotate by one or two positions at each change."""
+def schedule(chem, seed, steps, interval, *, plant_energy=None):
+    """Alternate seed and fruit values while leaving the cost of eating a plant fixed."""
     periods = (steps + interval - 1) // interval
-    draw = np.random.default_rng([seed, 721])
-    # A nonzero rotation changes the most valuable food without a predictable next winner.
-    rotation = np.r_[0, draw.integers(1, len(FOODS), periods - 1).cumsum()]
-    ids = food_ids(chem)
-    order = np.asarray(ids)[(np.arange(len(ids)) + rotation[:, None]) % len(ids)]
+    # Vary the first choice so that counting steps alone cannot reveal the better food.
+    first_swap = 1 - int(np.random.default_rng([seed, 721]).integers(2))
+    seed_id, plant_id, fruit_id = food_ids(chem)
     energy = chem.energy.expand(periods, -1).clone()
-    energy[:, ids] = chem.energy[torch.as_tensor(order, device=energy.device)]
+    energy[:, plant_id] = PLANT_ENERGY if plant_energy is None else plant_energy
+    energy[first_swap::2, [seed_id, fruit_id]] = chem.energy[[fruit_id, seed_id]]
     return energy
 
 
@@ -78,7 +78,7 @@ def rollout(state, genomes, plan, *, chem, brain, config, steps, interval):
     alive = metrics["alive"]
     reserve = torch.where(alive, metrics["energy"], 0.0)
     food = metrics["food_eaten"][..., after, :]
-    best = chem.energy[food_ids(chem)].max()
+    best = chem.energy[[chem.names.index("seed"), chem.names.index("fruit")]].max()
     return (
         reserve[..., after, :].sum(-2) / (steps - interval) / config.body.max_energy,
         alive.sum(-2),

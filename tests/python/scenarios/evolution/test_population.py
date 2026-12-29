@@ -127,6 +127,7 @@ def test_an_older_archive_keeps_the_values_of_newer_options(tmp_path):
     changed = {
         "initial_energy": 50.0,
         "extra_food_density": 0.03,
+        "plant_energy": -1.0,
         "food_weight": 2.0,
         "neuron_cost": 1.0,
         "mut_add_conn": 0.9,

@@ -74,8 +74,10 @@ def test_defaults_that_decide_the_score():
     assert (ecosystem.curriculum, ecosystem.steps, ecosystem.meal_rest) == ("ecosystem", 4000, 0)
     assert (ecosystem.food_interval, ecosystem.grid, ecosystem.agents_per_world) == (100, [32, 16, 32], 2)
     assert (ecosystem.physics_ticks, ecosystem.extra_food_density) == (1, 0)
+    assert args.plant_energy == ecosystem.plant_energy == -1
     assert stage2_script.parse_args(["--steps", "80"]).food_interval == 40
     lifetime = stage2_script.parse_args(["--curriculum", "lifetime"])
+    assert lifetime.plant_energy is None
     assert (lifetime.steps, lifetime.meal_rest, lifetime.agents_per_world) == (4000, 16, 4)
     assert (lifetime.grid, lifetime.physics_ticks, lifetime.forage_steps, lifetime.forage_weight) == (
         [20, 10, 20],
@@ -102,6 +104,15 @@ def _started(monkeypatch, module, argv, population=None):
     monkeypatch.setattr(stage_cli.RunOptions, "population", population)
     module.main(argv)
     return started[0]
+
+
+@pytest.mark.parametrize("stage", ["stage1", "stage2"])
+def test_fresh_foraging_runs_use_the_plant_cost(monkeypatch, stage):
+    spec, options = _started(monkeypatch, _script(stage), ["--smoke"])
+    ctx = spec.setup(options)
+    evaluator = ctx.evaluator if stage == "stage1" else ctx.forage
+    chem = evaluator._chem
+    assert chem.energy[chem.names.index("plant")] == -1
 
 
 def test_stage1_starts_with_its_final_holdout_and_hashable_grids(monkeypatch):

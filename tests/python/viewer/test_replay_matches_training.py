@@ -102,6 +102,23 @@ def test_stage3_replay_starts_like_training(chem):
     _assert_same(sim.initial, states, INDEX * OPTIONS["stage3"]["pop"])
 
 
+def test_stage1_checkpoint_replay_keeps_a_fixed_food_table_and_preserves_older_runs(chem):
+    options = dict(OPTIONS["stage1"], plant_energy=-1, steps=8)
+    old = _replay("stage1", OPTIONS["stage1"])
+    sim = _replay("stage1", options)
+    ids = adaptation.food_ids(chem)
+    assert old._chem.energy[ids].tolist() == [40, 20, 60]
+    assert sim._chem.energy[ids].tolist() == [40, -1, 60]
+    active = stage_common.with_plant_energy(chem, -1)
+    expected = sim.initial
+    sim.reset_state()
+    for _ in range(sim.limit):
+        expected, _ = replay.step_world(expected, sim._genomes, active, sim._brain, sim._world_cfg)
+        sim.step_once()
+        _assert_equal(sim._state, expected)
+        assert sim.foraging.active(sim._state.step).energy[ids].tolist() == [40, -1, 60]
+
+
 def test_stage2_ecosystem_replay_keeps_the_training_world_and_schedule(chem):
     options = dict(OPTIONS["stage2"], curriculum="ecosystem", steps=24, food_interval=6, extra_food_density=0.05)
     sim = _replay("stage2", options)

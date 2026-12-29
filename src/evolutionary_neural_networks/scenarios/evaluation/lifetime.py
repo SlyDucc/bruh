@@ -30,6 +30,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     run_chunked,
     single_grouped,
     train_worlds,
+    with_plant_energy,
     world_config,
 )
 from evolutionary_neural_networks.scenarios.tasks import adaptation
@@ -55,7 +56,7 @@ def setup(args):
         previous = args.population.state["arguments"]
         if "curriculum" not in previous or previous["curriculum"] != args.curriculum:
             raise ValueError("Use --init-population to discard the original Stage 2 fitness scores.")
-    chem = compile_catalog()
+    chem = with_plant_energy(compile_catalog(), args.plant_energy)
     init, config = stage_start(args, matter_brain_config())
     brain = make_brain(config)
     cfg = world_config(args)
@@ -148,7 +149,12 @@ def ecosystem_scores(ctx, genomes, seeds, keys):
     pairs = list(zip(seeds, keys, strict=True))
     batches = []
     for states, part, capacity in ctx.forage.world_batches(ctx.brain, groups, pairs):
-        plan = torch.stack([adaptation.schedule(ctx.chem, seed, args.steps, args.food_interval) for seed in part])
+        plan = torch.stack(
+            [
+                adaptation.schedule(ctx.chem, seed, args.steps, args.food_interval, plant_energy=args.plant_energy)
+                for seed in part
+            ]
+        )
         inputs = states, repeat_seeds(genomes, len(part)), plan.repeat_interleave(groups, dim=0)
         batches.append(run_chunked(ctx.run, inputs, capacity))
     reserve, alive, reached, food, meals, best, net = (np.concatenate(xs) for xs in zip(*batches, strict=True))

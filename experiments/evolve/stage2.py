@@ -67,6 +67,7 @@ def _check_selection(p, args):
 def _set_curriculum(p, args):
     ecosystem = args.curriculum == "ecosystem"
     defaults = DEFINITION.defaults if ecosystem else DEFINITION.estimates
+    args.plant_energy = defaults["plant_energy"]
     for key in ("grid", "agents_per_world", "physics_ticks"):
         if getattr(args, key) is None:
             setattr(args, key, defaults[key])

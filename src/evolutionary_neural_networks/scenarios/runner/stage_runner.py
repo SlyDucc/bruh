@@ -119,6 +119,7 @@ class RunOptions:
     initial_energy: float | None = None
     environment: str = "ecosystem"
     extra_food_density: float = 0.0
+    plant_energy: float | None = None
     region_side: int = 16
     region_biomes: str = ""
     spawn: str = "spread"

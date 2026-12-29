@@ -5,9 +5,10 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainAction
+from evolutionary_neural_networks.scenarios.stage_common import with_plant_energy
 from evolutionary_neural_networks.scenarios.tasks import adaptation
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
-from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.world.step import observe_world
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
@@ -39,15 +40,17 @@ def _fruit(state, chem):
     return state.replace(cells=cells.replace(material=updated(cells.material, (5, 3, 4), chem.names.index("fruit"))))
 
 
-def test_only_the_three_food_values_rotate_and_the_senses_do_not_reveal_them(world):
+def test_only_seed_and_fruit_exchange_values_and_the_senses_do_not_reveal_them(world):
     chem, cfg, state = world
     ids = adaptation.food_ids(chem)
     plan = adaptation.schedule(chem, 31000, 31, 3)
     assert torch.equal(plan, adaptation.schedule(chem, 31000, 31, 3))
-    assert plan.shape == (11, len(chem.names)) and torch.equal(plan[0], chem.energy)
-    assert (plan[1:, ids] != plan[:-1, ids]).all()
-    assert torch.equal(plan[:, ids].sort().values, chem.energy[ids].sort().values.expand(11, -1))
-    assert ((plan[1:] != plan[:-1]).sum(-1) == 3).all()
+    assert plan.shape == (11, len(chem.names))
+    assert plan[:, ids].tolist() == [[40, -1, 60], [60, -1, 40]] * 5 + [[40, -1, 60]]
+    other = adaptation.schedule(chem, 31002, 31, 3)
+    assert torch.equal(plan[1:], other[:-1])
+    assert torch.equal(plan[0], with_plant_energy(chem, -1).energy)
+    assert chem.energy[ids].tolist() == [40, 20, 60]
     active = adaptation.active_chemistry(chem, plan, torch.tensor(3), 3)
     assert active.toxicity is chem.toxicity and active.color is chem.color
     state = _fruit(state, chem)
@@ -81,9 +84,34 @@ def test_different_worlds_change_at_their_own_step_and_credit_only_available_cap
     states = tree_stack([capped, state.replace(step=state.step + 1), state.replace(step=state.step + 1)])
     plans = torch.stack([adaptation.schedule(chem, s, 4, 1) for s in (31000, 31000, 31002)])
     nxt, row = adaptation.transition(states, torch.zeros(3, 1), chem, Eat(), cfg, plan=plans, interval=1)
-    assert row["food_eaten"].flatten().tolist() == [60, 40, 20]
+    assert row["food_eaten"].flatten().tolist() == [60, 40, 60]
     assert nxt.bodies.energy[0] == cfg.body.max_energy and nxt.last_reward_delta[0] == 1
     assert torch.equal(row["food_energy_gain"], nxt.last_reward_delta)
+
+
+@pytest.mark.parametrize("step", [None, 0, 1, 2], ids=["stage1", "before", "after", "second-change"])
+def test_eating_a_plant_costs_one_extra_energy_and_gives_no_food_credit(world, step):
+    chem, cfg, state = world
+    plant = chem.names.index("plant")
+    cell = (5, 3, 4)
+    state = state.replace(step=state.step + (step or 0))
+    planted = state.replace(cells=state.cells.replace(material=updated(state.cells.material, cell, plant)))
+    plan = adaptation.schedule(chem, 31000, 4, 1)
+
+    def act(s):
+        if step is None:
+            return step_world(s, torch.zeros(1), with_plant_energy(chem, -1), Eat(), cfg)
+        return adaptation.transition(s, torch.zeros(1), chem, Eat(), cfg, plan=plan, interval=1)
+
+    empty, _ = act(state)
+    eaten, row = act(planted)
+    assert eaten.cells.material[cell] != plant and chem.energy[plant] == 20
+    torch.testing.assert_close(eaten.bodies.energy, empty.bodies.energy - 1)
+    assert torch.equal(eaten.bodies.health, empty.bodies.health)
+    assert row["food_eaten"].item() == row["food_energy_gain"].item() == 0
+    assert eaten.last_reward_delta.item() < 0
+    if step is not None:
+        assert torch.equal(eaten.last_reward_delta, eaten.bodies.energy - planted.bodies.energy)
 
 
 def test_terminal_cost_counts_and_an_empty_world_stops_without_credit_for_unplayed_steps(world, monkeypatch):

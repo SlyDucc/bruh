@@ -58,6 +58,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     train_keys,
     train_world_seeds,
     train_worlds,
+    with_plant_energy,
     world_config,
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig
@@ -311,6 +312,7 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, groups: int,
 
 def setup(args: RunOptions, chem):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
+    chem = with_plant_energy(chem, args.plant_energy)
     default_brain_cfg = matter_brain_config(
         retina_out_channels=args.retina_channels,
         retina_evolve=args.evolve_retina,

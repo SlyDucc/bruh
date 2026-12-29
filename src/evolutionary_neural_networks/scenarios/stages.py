@@ -15,7 +15,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
 from evolutionary_neural_networks.scenarios.evaluation.foraging_race import FINALIST_PLACEMENT_OFFSET
 from evolutionary_neural_networks.scenarios.evolution.placement import slot_order
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
-from evolutionary_neural_networks.scenarios.stage_common import sensing_body
+from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, sensing_body
 from evolutionary_neural_networks.scenarios.tasks.comm import build_comm_cells
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
@@ -162,8 +162,9 @@ _DEFINITIONS = (
             "region_biomes": "",
             "spawn": "spread",
             "food_metric": "food_energy_gain",
+            "plant_energy": PLANT_ENERGY,
         },
-        estimates={"agents_per_world": 8, "steps": 400, "physics_ticks": 4},  # The defaults before ADR 0022.
+        estimates={"agents_per_world": 8, "steps": 400, "physics_ticks": 4, "plant_energy": None},
         smoke={**_GROUP_SMOKE, "seeds": 1, "eval_seeds": 1},
         layout=_foraging_layout,
         warm_start=False,
@@ -180,6 +181,7 @@ _DEFINITIONS = (
             "physics_ticks": stage1_defaults.PHYSICS_TICKS,
             "gens": 150,
             "curriculum": "ecosystem",
+            "plant_energy": PLANT_ENERGY,
             "food_interval": 100,
             "extra_food_density": 0.0,
             "color_periods": 8,
@@ -188,6 +190,7 @@ _DEFINITIONS = (
         estimates={
             "steps": CLASSIC_STEPS,
             "curriculum": "classic",
+            "plant_energy": None,
             "agents_per_world": 4,
             "grid": [20, 10, 20],
             "physics_ticks": 4,

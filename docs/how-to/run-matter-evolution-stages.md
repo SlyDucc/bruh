@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T08:39:00Z"
+  at: "2026-12-29T09:11:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -83,6 +83,15 @@ The example uses a 30-minute timeout. Choose a duration that fits your run and G
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--choice-weight`, `--val-seeds`, `--init-genome` |
+
+In new Stage 1 and Stage 2 ecosystem runs, eating a plant costs 1 energy plus the usual action and life costs.
+A plant that an agent eats can no longer make seeds or become fruit.
+The bite gives no food credit and adds no toxicity. The minimum reserve is zero.
+Stage 1 keeps seeds at 40 energy and fruit at 60.
+
+Earlier Stage 1 runs used the catalog value of 20 for plants.
+Their scores do not compare directly with new ones.
+Use `--init-population` to carry the genomes into the new task without the old scores.
 
 All stages accept `--init-genome FILE`.
 Pass `best_genome.npz` or `last_genome.npz` from the prior stage.
@@ -393,10 +402,9 @@ Two agents share a 32 × 16 × 32 world for up to 4,000 steps, with one physics 
 Set `--vision-rays`, `--vision-range`, `--eat-cost`, and `--extra-food-density` to match the Stage 1 run.
 The default world has no extra food.
 
-Seeds start at 40 energy, plants at 20, and fruit at 60.
-After each 100 steps, the three foods exchange values.
-The world seed sets the order. Each change makes a different food the most valuable.
-The colors stay the same. The agent has to taste food to learn its new value.
+Seeds and fruit exchange values of 40 and 60 energy every 100 steps.
+The world seed sets which food starts at 60. The food colors stay the same.
+Plants cost 1 energy throughout the episode, including before the first change.
 
 Agents keep their positions, health, energy and memory across each change.
 They can act on the next step after a meal. They pay the usual costs and can die.
@@ -416,7 +424,7 @@ Read these fields together in `history.jsonl`. The `eval_` prefix marks validati
 
 - `reached_change_frac` gives the fraction of agents alive at the first change.
 - `post_energy_frac` gives the mean reserve fraction after the first change.
-- `post_meals` counts meals per agent after the first change.
+- `post_meals` counts seed and fruit meals per agent after the first change.
 - `post_best_food_frac` gives the share of those meals worth 60 before costs and the energy cap.
   It reads zero when no agent ate after the change.
 - `post_food` sums positive energy gains on meal steps after the change and averages them over agents.

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.scenarios.stage_common import sensing_body
+from evolutionary_neural_networks.scenarios.stage_common import sensing_body, with_plant_energy
 from evolutionary_neural_networks.scenarios.world.brain_io import check_brain_config
 from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.agents.senses import signal_channels_for
@@ -23,6 +23,10 @@ class SavedGenome:
     physics_ticks: int | None
     fluid_flow: bool | None
     arguments: dict = field(default_factory=dict)
+
+    def chemistry(self, chem):
+        """Apply the saved plant value to this world without editing the shared catalog."""
+        return with_plant_energy(chem, self.arguments.get("plant_energy"))
 
 
 def _body_config(brain: BrainConfig, arguments: dict) -> BodyConfig:

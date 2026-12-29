@@ -61,20 +61,20 @@ def test_recorded_meal_and_reset(tmp_path):
     assert _snapshot(sim) == first
 
 
-def test_recording_changes_food_before_the_next_bite_and_resets_to_the_catalog(tmp_path):
+def test_recording_changes_food_before_the_next_bite_and_resets_to_the_initial_values(tmp_path):
     commands = _seed_meal()
     item = _write(tmp_path, commands, food_interval=2)
     assert item["stage"] == "stage2" and item["seeds"] == 1
     sim = RecordedForaging(item, 0)
     sim.reset_state()
     original = _snapshot(sim)
-    assert original["foraging"]["food_values"] == {"seed": 40, "plant": 20, "fruit": 60}
+    assert original["foraging"]["food_values"] == {"seed": 40, "plant": -1, "fruit": 60}
     sim.step_once()
     sim.step_once()
-    assert _snapshot(sim)["foraging"]["food_values"] == {"seed": 20, "plant": 60, "fruit": 40}
+    assert _snapshot(sim)["foraging"]["food_values"] == {"seed": 60, "plant": -1, "fruit": 40}
     sim.step_once()
     after = _snapshot(sim)["foraging"]
-    assert after["meals"] == [1, 0] and 19 < after["energy_delta"][0] < 20
+    assert after["meals"] == [1, 0] and 49 < after["energy_delta"][0] < 52
     sim.reset_state()
     assert _snapshot(sim) == original
 
@@ -83,6 +83,27 @@ def test_recording_changes_food_before_the_next_bite_and_resets_to_the_catalog(t
 def test_invalid_recorded_food_interval(tmp_path, interval):
     item = _write(tmp_path, _seed_meal(), food_interval=interval)
     with pytest.raises(ValueError, match="food_interval"):
+        RecordedForaging(item, 0)
+
+
+def test_only_new_stage1_recordings_use_the_plant_cost(tmp_path):
+    commands = _seed_meal()
+    old = RecordedForaging(_write(tmp_path, commands), 0)
+    new = RecordedForaging(_write(tmp_path, commands, plant_energy=-1), 0)
+    old.reset_state()
+    new.reset_state()
+    assert "food_values" not in _snapshot(old)["foraging"]
+    plant = old._chem.names.index("plant")
+    assert old.foraging.active(old._state.step).energy[plant] == 20
+    for _ in commands:
+        assert _snapshot(new)["foraging"]["food_values"] == {"seed": 40, "plant": -1, "fruit": 60}
+        new.step_once()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), True, [-1], "-1"])
+def test_invalid_recorded_plant_energy(tmp_path, value):
+    item = _write(tmp_path, _seed_meal(), plant_energy=value)
+    with pytest.raises(ValueError, match="plant_energy"):
         RecordedForaging(item, 0)
 
 

@@ -23,7 +23,7 @@ class _Brain:
 def test_world_schedules_stay_with_each_seed_and_scores_stay_in_population_order(monkeypatch, capacity):
     chem = compile_catalog()
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
-    args = SimpleNamespace(curriculum="ecosystem", steps=8, food_interval=2, sparse_synapses=False)
+    args = SimpleNamespace(curriculum="ecosystem", steps=8, food_interval=2, plant_energy=-1.0, sparse_synapses=False)
     evaluator = foraging.ForagingEvaluator(chem, cfg, args.steps)
     seeds = [31000, 31001, 31002]
     keys = [rng.key(s) for s in seeds]
