@@ -14,6 +14,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
+from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_recording_pairs
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 
@@ -67,29 +68,44 @@ def _state(directory, summary):
     return states[run_record.is_active(directory)]
 
 
+def recording_worlds(archive):
+    """Keep explicit pairs in evaluation order and reserve implicit keys for legacy holdouts."""
+    names = set(archive.files)
+    if len(names) != len(archive.files):
+        raise ValueError("Duplicate recording entries")
+    names.difference_update((FOOD_DENSITY, PLANT_ENERGY_KEY, FRUIT_DECAY, FOOD_INTERVAL, SIGNAL_CHANNELS))
+    if "world_seeds" in names or "world_keys" in names:
+        names.difference_update(("world_seeds", "world_keys"))
+        seeds = np.asarray(archive.get("world_seeds"))
+        keys = np.asarray(archive.get("world_keys"))
+        validate_recording_pairs(names, seeds, keys)
+        return seeds.tolist(), keys
+    holdout = list(range(HOLDOUT_SEED_BASE, HOLDOUT_SEED_BASE + len(names)))
+    if not names or names != {str(seed) for seed in holdout}:
+        raise ValueError("Expected consecutive holdout seeds or explicit world_seeds and world_keys")
+    return holdout, None
+
+
 def _recording(directory):
     path = directory / RECORDING
     if path.is_symlink() or not path.is_file():
         return None
     with np.load(path, allow_pickle=False) as archive:
-        names = set(archive.files)
-        if len(names) != len(archive.files):
-            return None
-        stage = "stage2" if FOOD_INTERVAL in names else "stage1"
-        names.difference_update((FOOD_DENSITY, PLANT_ENERGY_KEY, FRUIT_DECAY, FOOD_INTERVAL, SIGNAL_CHANNELS))
-        count = len(names)
-        if not count or names != {str(HOLDOUT_SEED_BASE + i) for i in range(count)}:
-            return None
-    return dict(
+        seeds, keys = recording_worlds(archive)
+        stage = "stage2" if FOOD_INTERVAL in archive.files else "stage1"
+    item = dict(
         id=str(directory),
         updated=path.stat().st_mtime,
         stage=stage,
         state="finished",
         recording=True,
-        seeds=count,
-        seed=HOLDOUT_SEED_BASE,
+        seeds=len(seeds),
+        seed=seeds[0],
         checkpoint=None,
     )
+    if keys is not None:
+        item["world_seeds"] = seeds
+    return item
 
 
 def _describe(directory):

@@ -43,9 +43,11 @@ function renderRun(run, reset) {
     return;
   }
   if (recorded) {
-    $("run-progress").textContent = `Recorded actions · ${run.seeds} holdout ${run.seeds === 1 ? "world" : "worlds"}`;
+    const kind = run.world_seeds ? "" : "holdout ";
+    $("run-progress").textContent = `Recorded actions · ${run.seeds} ${kind}${run.seeds === 1 ? "world" : "worlds"}`;
     if (reset) {
-      const options = Array.from({ length: run.seeds }, (_, i) => new Option(`${i + 1} · seed ${run.seed + i}`, i));
+      const seeds = run.world_seeds ?? Array.from({ length: run.seeds }, (_, i) => run.seed + i);
+      const options = seeds.map((seed, i) => new Option(`${i + 1} · seed ${seed}`, i));
       $("world-index").replaceChildren(...options);
     }
     return;
@@ -249,7 +251,8 @@ export function initTraining(info, hooks = {}) {
       if (runs.some(r => r.id === id)) select.value = id;
       $("train").disabled = runs.some(r => r.owned && ["running", "stopping"].includes(r.state));
       const selected = runs[select.selectedIndex];
-      showRun(selected, old?.id !== selected?.id || (old?.checkpoint == null && !old?.recording), runs);
+      const reordered = old?.world_seeds?.join() !== selected?.world_seeds?.join();
+      showRun(selected, reordered || old?.id !== selected?.id || (old?.checkpoint == null && !old?.recording), runs);
       if (!old && current && current.id === selected?.id) {
         if (!current.recording) $("generation").value = current.generation;
         $("world-index").value = current.index;

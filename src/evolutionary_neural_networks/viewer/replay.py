@@ -38,6 +38,7 @@ from evolutionary_neural_networks.viewer.runs import (
     RECORDING,
     SIGNAL_CHANNELS,
     integer,
+    recording_worlds,
 )
 
 
@@ -312,11 +313,15 @@ def _recorded_food(archive):
     return worlds, interval, plant, decay.item()
 
 
-def _recorded_world(path, seed):
+def _recorded_world(path, index):
     if path.is_symlink():
         raise ValueError("Choose a local recording")
     with np.load(path, allow_pickle=False) as archive:
-        worlds, interval, plant, decay = _recorded_food(archive)
+        seeds, keys = recording_worlds(archive)
+        index = integer(index, "world", 0, len(seeds) - 1)
+        seed = seeds[index]
+        key = holdout_pairs(len(seeds))[index][1] if keys is None else torch.as_tensor(keys[index])
+        food = _recorded_food(archive)
         channels = np.asarray(archive.get(SIGNAL_CHANNELS, 0))
         if channels.ndim or channels.dtype.kind not in "iu" or channels.item() not in (0, 1):
             raise ValueError("Expected signal_channels to be the integer 0 or 1")
@@ -329,16 +334,15 @@ def _recorded_world(path, seed):
         raise ValueError(f"Expected {N_ACTIONS} int8 or float32 motor outputs per slot")
     if not np.isfinite(commands).all() or (commands < -1).any() or (commands > 1).any():
         raise ValueError("Expected finite motor outputs in [-1, 1]")
-    return worlds, interval, plant, decay, channels.item(), torch.as_tensor(commands, dtype=torch.float32)
+    return seed, key, food, channels.item(), torch.as_tensor(commands, dtype=torch.float32)
 
 
 class RecordedForaging(_Episode[environment.Frame]):
-    """Replay sampled actions with the recorded food supply, food changes and holdout physics key."""
+    """Replay sampled actions with the recorded food supply, food changes and physics key."""
 
     def __init__(self, item, index):
-        index = integer(index, "world", 0, item["seeds"] - 1)
-        seed, key = holdout_pairs(item["seeds"])[index]
-        worlds, interval, plant, decay, channels, commands = _recorded_world(Path(item["id"]) / RECORDING, seed)
+        seed, key, food, channels, commands = _recorded_world(Path(item["id"]) / RECORDING, index)
+        worlds, interval, plant, decay = food
         count = commands.shape[1]
         config = MatterSimConfig(
             *stage1_defaults.GRID, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS

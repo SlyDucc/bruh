@@ -90,7 +90,7 @@ const get = id => elements[id] ??= {
 };
 globalThis.document = { getElementById: get, querySelector: () => ({}) };
 globalThis.Option = class { constructor(text, value) { Object.assign(this, { text, value }); } };
-const run = { id: "pair", recording: true, seeds: 2, seed: 31000, checkpoint: null, state: "finished" };
+let run = { id: "pair", recording: true, seeds: 2, seed: 31000, checkpoint: null, state: "finished" };
 const info = { stages: [{ id: "a", title: "A" }], revision: 1, seed: 31000,
   replay: { id: run.id, recording: true, index: 0, steps: 3 } };
 let refresh, loaded;
@@ -110,12 +110,24 @@ assert.equal(get("generation").disabled, true);
 assert.equal(get("warm").disabled, true);
 assert.equal(get("checkpoint-controls").hidden, true);
 assert.equal(get("monitor").hidden, true);
+assert.match(get("run-progress").textContent, /holdout/);
 assert.match(get("world-index").options[1].text, /31001/);
 get("world-index").value = "1";
 await refresh();
 await get("replay").onsubmit({ preventDefault() {} });
 assert.deepEqual(loaded, { action: "replay", id: "pair", index: 1 });
 assert.equal(get("training-error").textContent, "");
+run = { ...run, id: "validation", seed: 10019, world_seeds: [10019, 10000] };
+await refresh();
+assert.doesNotMatch(get("run-progress").textContent, /holdout/);
+assert.deepEqual(get("world-index").options.map(o => o.text), ["1 · seed 10019", "2 · seed 10000"]);
+get("world-index").value = "1";
+await refresh();
+await get("replay").onsubmit({ preventDefault() {} });
+assert.deepEqual(loaded, { action: "replay", id: "validation", index: 1 });
+run = { ...run, seed: 10000, world_seeds: [10000, 10019] };
+await refresh();
+assert.deepEqual(get("world-index").options.map(o => o.text), ["1 · seed 10000", "2 · seed 10019"]);
 """
 
 
