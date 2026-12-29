@@ -10,7 +10,7 @@ import numpy as np
 
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, environment_for_seed
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE
-from evolutionary_neural_networks.scenarios.foraging import context, exploration, refinement, voice
+from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, refinement, voice
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -51,6 +51,7 @@ def readouts(path):
         responses=context.WIDTHS,
         exploration=(exploration.WIDTH,),
         camera_prior=(4,),
+        place_weights=(places.WIDTH,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}

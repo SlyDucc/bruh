@@ -7,7 +7,7 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
-from evolutionary_neural_networks.scenarios.foraging import context, exploration, refinement, sight
+from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, refinement, sight
 from evolutionary_neural_networks.scenarios.foraging import memory as associations
 from evolutionary_neural_networks.scenarios.foraging.actions import (
     AIMS,
@@ -167,6 +167,7 @@ class Policy:
         responses=None,
         view=None,
         exploration_weights=None,
+        recall=None,
     ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
@@ -194,6 +195,9 @@ class Policy:
             values = Scores(values.motion + correction, values.interaction, signal)
             if exploration_weights is not None:
                 rates = exploration.project(exploration_weights, obs.scalar, experience.activity, history[..., -3])
+        if recall is not None:
+            adjustment = places.project(*recall, obs.scalar, self.actions.motion)
+            values = Scores(values.motion + adjustment, values.interaction, values.signal)
         # A population explores calls through weight changes. Random calls would also give away the sender's location.
         chosen = select(*values, keys, epsilon, explore_signal=hearing is None, rates=rates)
         local = selected_cells(cells, indices, chosen)

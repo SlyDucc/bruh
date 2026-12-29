@@ -8,7 +8,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
-from evolutionary_neural_networks.scenarios.foraging import context, memory, partners, sight, templates
+from evolutionary_neural_networks.scenarios.foraging import context, memory, partners, places, sight, templates
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.voice import Voice
 from evolutionary_neural_networks.scenarios.foraging.voice import start as start_hearing
@@ -38,6 +38,7 @@ class Agent:
     responses: Tensor | None = None
     exploration: Tensor | None = None
     camera_prior: Tensor | None = None
+    place_weights: Tensor | None = None
 
 
 def _observe(state, chem, cfg, agent, filters, experience):
@@ -56,6 +57,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     carry = state.brain_carry.copy()
     previous = carry.pop("association", None)
     experience = carry.pop("experience", None)
+    past = carry.pop("places", None)
     history = carry.pop("hearing", None)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
@@ -87,6 +89,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         responses=agent.responses,
         view=view,
         exploration_weights=agent.exploration,
+        recall=None if past is None else (agent.place_weights, past),
     )
     if history is not None:
         updated["hearing"] = history
@@ -108,6 +111,10 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
     )
     before, body = state.bodies, after.bodies
     after = adaptation.energy_feedback(before, after)
+    if "places" in state.brain_carry:
+        past = state.brain_carry["places"]
+        moved = places.learn(past, body.pos - before.pos, after.last_reward_delta, before.alive)
+        after = after.replace(brain_carry={**after.brain_carry, "places": moved})
     if decision is not None:
         bite = after.brain_carry["ret_input"]
         experience = memory.learn(
@@ -193,6 +200,8 @@ def begin(state, seeds, agent, chem, steps, interval):
         initial = {"association": energy.new_zeros((*energy.shape, 3))}
     else:
         initial = {"experience": memory.start(energy, context=agent.responses is not None)}
+    if agent.place_weights is not None:
+        initial["places"] = places.start(energy)
     if agent.voice is not None:
         remember = agent.responses is not None and agent.responses.shape[-1] in context.VALUED
         initial["hearing"] = start_hearing(energy, remember=remember)

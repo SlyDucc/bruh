@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-OPTIONAL = ("feedback", "responses", "exploration")
+OPTIONAL = ("feedback", "responses", "exploration", "place_weights")
 
 
 def check_checkpoint(path: Path):

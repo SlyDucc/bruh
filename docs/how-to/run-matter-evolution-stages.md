@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T22:20:22Z"
+  at: "2026-12-29T23:10:16Z"
 stale_after: "2027-06-29"
 ---
 
@@ -383,6 +383,7 @@ Only the active group changes its weights and mutation variances.
 | `sight` | Movement scores from locations that match remembered colors |
 | `valuation` | How the body's condition affects the value of each predicted interaction |
 | `explore` | Separate probabilities for random movement and random interaction |
+| `places` | Movement and turning from personal memories of energy gains and losses |
 | `all` | All groups together (default) |
 
 Use `--blocks senses` to add 60 movement weights. You can omit `--context`.
@@ -439,6 +440,19 @@ A checkpoint keeps the weights when you omit the group.
 With `--explore 0` the agent always chooses the highest scores.
 With `--explore 1` it always samples both movement and interaction.
 Both settings keep lifetime learning active.
+
+Use `--blocks places` to add place memory. This option is off by default.
+Each agent starts with an empty memory and learns from its own signed energy change on each step, including costs.
+Each of its 12 entries pairs a gain or loss with the position at the end of that step.
+The agent tracks the relative positions from its actual movement along x and z.
+
+The agent can weigh each memory by age, distance, and its current energy.
+It gets no map, calendar, or preset route. Different heights in one column count as the same place.
+A past gain does not tell the agent whether food remains there.
+
+The 16 place weights start at zero. Use `--blocks places motion listen` to train these groups in turn.
+Checkpoints keep the weights in `values.npz` under `place_weights`.
+The default `all` group can update existing place weights. It does not add them to an older policy.
 
 The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
 Each snapshot includes the world, both memories, random streams, and the clock for food values.
@@ -507,7 +521,14 @@ Each policy starts in the same worlds with the same random keys at each food den
 `mute` also stops calls.
 `reverse` reverses the direction of received calls, and `invert` changes their sign.
 The optional `--baseline` runs a second checkpoint unchanged.
-If `--start` has no voice weights, supply `--baseline` to compare only those two checkpoints.
+
+Add `--policies-only` to run only the live pair and any baseline. The command saves the live recording.
+The agents still learn and can use any calls their policy supports.
+With `--baseline`, read `live_minus.baseline` for the paired difference. Without a baseline, `live_minus` is empty.
+
+If `--start` has no voice weights, use `--policies-only` or `--baseline`.
+You cannot combine `--policies-only` with `--mismatched` or `--replies`.
+A comparison of whole policies alone cannot show whether hearing helped.
 
 Add `--partner runs/other-pairs/g0096` to put `--start` in slot 0 and the other checkpoint in slot 1.
 Swap the two paths and use a new output directory to check both starting positions.
@@ -515,7 +536,7 @@ Both agents act, learn from their own outcomes, and use the same call controls.
 The baseline still uses two copies of its own checkpoint.
 
 Both partners need voice weights, the same inherited genome, fitted action weights, and lifetime learning rate.
-Their optional feedback, response, and exploration arrays must match in shape and presence.
+Their optional feedback, response, exploration, and place weights must match in shape and presence.
 The evolved weights can differ between partners.
 The command rejects unknown arrays in `values.npz` during a mixed comparison.
 
