@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, continuations, evolve, search
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, continuations, evolve, search, train
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 
 
@@ -66,10 +66,16 @@ def test_one_generation_uses_both_densities_and_replays_the_selected_policy(tmp_
     assert report["validation"]["generation"] in (0, 1)
     assert set(report["holdout"]) == {"standard", "rich"}
     for name in report["holdout"]:
+        measurements = report["holdout"][name]
+        assert measurements["plant_changes"] >= measurements["plant_digs"] + measurements["plants"]
+        assert 0 <= measurements["died_with_energy"] + measurements["finished"] <= 1
         with np.load(result / name / "foraging-replay.npz") as z:
             assert z["signal_channels"] == 1
             assert z["food_interval"] == 2
             assert z["31000"].shape[1:] == (2, 13)
+    args = train.options(["--start", str(result / "g0001"), "--out", "unused"])
+    with pytest.raises(ValueError, match="foraging.evolve"):
+        train.training_agent(args)
 
 
 @pytest.mark.parametrize("flag,value", [("--rounds", "8"), ("--stride", "0"), ("--discount", "nan")])

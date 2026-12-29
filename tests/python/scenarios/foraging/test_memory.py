@@ -26,12 +26,11 @@ def _predict(state, cells, energy=50):
     actions = Actions.create("cpu")
     targets = actions.targets[1:].expand(2, -1, -1, -1)
     routes = actions.routes[1:].expand(2, -1, -1)
-    forecast = memory.predict(state, cells, targets, routes, torch.full((1, 2), float(energy)), 150)
-    return forecast, forecast.effect, targets
+    return memory.predict(state, cells, targets, routes, torch.full((1, 2), float(energy)), 150), targets
 
 
 def _step(state, cells, reward, *, verb=1, contact=13, energy=50, rate=1.0, alive=(True, True)):
-    forecast, _, targets = _predict(state, cells)
+    forecast, targets = _predict(state, cells)
     tool = (verb - 1) * len(AIMS) + 1 if verb else 0
     choice = torch.tensor([[0, tool, 0], [0, tool, 0]])
     cmd = Actions.create("cpu").commands(choice).view(1, 2, -1)
@@ -59,17 +58,17 @@ def test_opposite_feedback_is_private_and_motion_costs_do_not_pollute_a_cue():
     for _ in range(5):
         learned = _step(learned, cells, [-0.5, -0.5], verb=0, contact=None)
     cells[:, 13, :3] *= 0.7
-    _, values, _ = _predict(learned, cells)
+    values = _predict(learned, cells)[0].effect
     torch.testing.assert_close(values[:, 0, 1], torch.tensor([-1.0, 3.0]))
     assert not values[:, :, 0].any()
     assert not values[:, :, 1 + len(AIMS) :].any()
-    assert not _predict(state, cells)[1].any()
+    assert not _predict(state, cells)[0].effect.any()
 
 
 def test_actual_contact_replaces_intended_cue_and_changes_preferred_movement():
     state, cells = _scene()
     learned = _step(state, cells, [8, 8], contact=14, alive=(True, False))
-    _, values, _ = _predict(learned, cells)
+    values = _predict(learned, cells)[0].effect
     assert values[0, 0, 1] == 0
     assert values[0, 1, 2] > 0
     assert not values[1].any()
@@ -82,9 +81,9 @@ def test_miss_does_not_write_a_contact_value_and_payoff_reversal_updates_the_sam
     learned = _step(state, cells, [6, 6])
     missed = _step(learned, cells, [-1, -1], contact=None, rate=0.5)
     torch.testing.assert_close(missed.outcomes[:, 0, 0], torch.tensor([[0.5, 6.0, -0.5]]).expand(2, -1))
-    torch.testing.assert_close(_predict(missed, cells)[1][:, 0, 1], torch.full((2,), 2.75))
+    torch.testing.assert_close(_predict(missed, cells)[0].effect[:, 0, 1], torch.full((2,), 2.75))
     reverse = _step(missed, cells, [-3, -3])
-    assert (_predict(reverse, cells)[1][:, 0, 1] == -3).all()
+    assert (_predict(reverse, cells)[0].effect[:, 0, 1] == -3).all()
     assert (reverse.last > 0).sum().item() == 2
 
 
@@ -92,8 +91,8 @@ def test_capped_outcome_does_not_erase_a_larger_known_gain():
     state, cells = _scene()
     learned = _step(state, cells, [40, 60])
     capped = _step(learned, cells, [10, 10], energy=150)
-    torch.testing.assert_close(_predict(capped, cells, 140)[1][:, 0, 1], torch.tensor([10.0, 10.0]))
-    torch.testing.assert_close(_predict(capped, cells, 50)[1][:, 0, 1], torch.tensor([40.0, 60.0]))
+    torch.testing.assert_close(_predict(capped, cells, 140)[0].effect[:, 0, 1], torch.tensor([10.0, 10.0]))
+    torch.testing.assert_close(_predict(capped, cells, 50)[0].effect[:, 0, 1], torch.tensor([40.0, 60.0]))
 
 
 def test_pose_estimates_use_actual_displacement_and_remain_local_to_each_body():

@@ -160,7 +160,7 @@ def transition(state, params, chem, brain, config, *, agent, plan, interval, eps
         ),
         -1,
     )
-    data = {"frames": frame, "actions": cmd}
+    data = {"frames": frame, "actions": cmd, "after_material": events[-1][6]}
     if agent.voice is not None:
         data["heard"] = after.brain_carry["hearing"][..., -3:]
     return after, data

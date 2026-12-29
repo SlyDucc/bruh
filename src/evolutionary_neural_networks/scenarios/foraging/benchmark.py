@@ -71,14 +71,35 @@ def measures(frames, interval, best):
     )
 
 
+def activity(frames, commands, after_material, plant, heard):
+    """Separate consumption, digging and relocation. No material identity enters the controller."""
+    x = dict(zip(FIELDS, np.moveaxis(frames, -1, 0), strict=True))
+    live = x["alive"] > 0
+    removed = (x["material"] == plant) & (after_material != plant) & live
+    horizontal = (x["x"] != x["end_x"]) | (x["z"] != x["end_z"])
+    counts = dict(
+        plant_digs=(removed & (commands[..., 11] > 0)).sum(1),
+        plant_changes=removed.sum(1),
+        horizontal=(horizontal & live).sum(1),
+        vertical=((x["y"] != x["end_y"]) & ~horizontal & live).sum(1),
+        finished=(x["survived"][:, -1] > 0),
+        died_with_energy=(live & (x["survived"] == 0) & (x["after_energy"] > 0)).any(1),
+        calls=((commands[..., 6] != 0) & live).sum(1),
+    )
+    if heard is not None:
+        counts["heard"] = ((heard != 0) & live).sum(1)
+    return counts
+
+
 def summarize(stats, env):
     result = {key: float(value.mean()) for key, value in stats.items()}
     result["reserve"] /= (env.steps - env.interval) * CONFIG.body.max_energy
     if env.interval:
         result["higher_value_share"] = float(stats["post_best"].sum() / max(1, stats["post_meals"].sum()))
-    if "heard" in stats:
-        for name in ("meals", "plants", "calls", "heard", "horizontal", "vertical"):
+    for name in ("meals", "plants", "plant_digs", "plant_changes", "calls", "heard", "horizontal", "vertical"):
+        if name in result:
             result[name + "_rate"] = 1000 * result[name] / max(1, result["alive"])
+    if "heard" in stats:
         result["mutual"] = float((stats["heard"] > 0).all(axis=1).mean())
     return result
 
@@ -111,15 +132,9 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
                 directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3], **extra
             )
         stats = measures(x, env.interval, best)
-        if "heard" in result:
-            heard = result["heard"][..., 0].cpu().numpy()
-            alive = x[..., FIELDS.index("alive")] > 0
-            dx, dy, dz = np.moveaxis(x[..., 15:18] - x[..., :3], -1, 0)
-            horizontal = (dx != 0) | (dz != 0)
-            stats["horizontal"] = (horizontal & alive).sum(1)
-            stats["vertical"] = ((dy != 0) & ~horizontal & alive).sum(1)
-            stats["calls"] = ((commands[..., 6] != 0) & alive).sum(1)
-            stats["heard"] = ((heard != 0) & alive).sum(1)
+        heard = result["heard"][..., 0].cpu().numpy() if "heard" in result else None
+        new_material = result["after_material"].cpu().numpy()
+        stats.update(activity(x, commands, new_material, chem.names.index("plant"), heard))
         all_stats.append(stats)
         if recording:
             lengths = x[..., FIELDS.index("alive")].any(2).sum(1)
