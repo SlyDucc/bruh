@@ -1,4 +1,4 @@
-// Reduce RGB-D filter peaks in one CUDA block per body and viewing sector.
+// Reduce RGB-D filter peaks and optional color matches in one CUDA block per body and viewing sector.
 #include <cuda_runtime.h>
 
 #include <stdexcept>
@@ -8,16 +8,26 @@
 namespace bruh::camera {
 namespace {
 constexpr int kThreads = 256, kWarp = 32, kWarps = kThreads / kWarp;
-static_assert(kWarps == kFilters);
+static_assert(kWarps == kFilters && kCues <= kWarps);
 
-__device__ Peak warp_peak(Peak p) {
+template <typename T>
+__device__ Peak<T> warp_peak(Peak<T> p) {
   for (int stride = kWarp / 2; stride; stride /= 2) {
     p.consider({__shfl_down_sync(0xffffffffU, p.score, stride), __shfl_down_sync(0xffffffffU, p.rank, stride),
-                __shfl_down_sync(0xffffffffU, p.proximity, stride)});
+                __shfl_down_sync(0xffffffffU, p.value, stride)});
   }
   return p;
 }
 
+template <typename T, int Count>
+__device__ void collect(Peak<T>* peaks, Peak<T> (&winners)[Count][kWarps]) {
+  for (int i = 0; i < Count; ++i) {
+    const auto peak = warp_peak(peaks[i]);
+    if (threadIdx.x % kWarp == 0) winners[i][threadIdx.x / kWarp] = peak;
+  }
+}
+
+template <bool Query>
 __global__ void encode_sector(Sensor sensor) {
   const int row = blockIdx.x, sector = blockIdx.y;
   const int agents = sensor.source.env.agents, agent = row % agents;
@@ -26,29 +36,41 @@ __global__ void encode_sector(Sensor sensor) {
   auto* out = sensor.features + static_cast<size_t>(row) * kFeatures + sector * kFilters * 4;
   if (!can_see(scene, eye, agent)) {
     if (threadIdx.x < kFilters * 4) out[threadIdx.x] = 0.f;
+    if constexpr (Query) {
+      if (threadIdx.x < kCues * 4) sensor.match_output(row, sector)[threadIdx.x] = 0.f;
+    }
     return;
   }
-  const float* filters = sensor.filters + static_cast<size_t>(row) * kFilters * 5;
-  Peak peaks[kFilters]{};
+  FilterPeak peaks[kFilters]{};
+  Match matches[kCues]{};
   for (int i = threadIdx.x; i < kRays; i += kThreads) {
     const auto hit = trace(scene, eye, sensor.directions + 3 * (sector * kRays + i));
-    sample(peaks, filters, hit, i);
+    sample<Query>(peaks, matches, sensor, row, hit, i);
   }
-  __shared__ Peak winners[kFilters][kWarps];
-  const int lane = threadIdx.x % kWarp, warp = threadIdx.x / kWarp;
-  for (int i = 0; i < kFilters; ++i) {
-    const Peak peak = warp_peak(peaks[i]);
-    if (lane == 0) winners[i][warp] = peak;
-  }
+  __shared__ FilterPeak winners[kFilters][kWarps];
+  __shared__ Match nearest[kCues][kWarps];
+  collect(peaks, winners);
+  if constexpr (Query) collect(matches, nearest);
   __syncthreads();
-  const Peak winner = warp_peak(lane < kWarps ? winners[warp][lane] : Peak{});
-  if (lane == 0) winner.write(out + 4 * warp, sector);
+  const int lane = threadIdx.x % kWarp, warp = threadIdx.x / kWarp;
+  const auto winner = warp_peak(lane < kWarps ? winners[warp][lane] : FilterPeak{});
+  if (lane == 0) write_peak(winner, out + 4 * warp, sector);
+  if constexpr (Query) {
+    if (warp < kCues) {
+      const auto match = warp_peak(lane < kWarps ? nearest[warp][lane] : Match{});
+      if (lane == 0) write_match(match, sensor.match_output(row, sector) + 4 * warp, scene.env.grid, eye);
+    }
+  }
 }
 }  // namespace
 
 void encode_cuda(const Sensor& sensor, int rows, cudaStream_t stream) {
   if (!rows) return;
-  encode_sector<<<dim3(rows, kSectors), kThreads, 0, stream>>>(sensor);
+  const dim3 blocks(rows, kSectors);
+  if (sensor.cues)
+    encode_sector<true><<<blocks, kThreads, 0, stream>>>(sensor);
+  else
+    encode_sector<false><<<blocks, kThreads, 0, stream>>>(sensor);
   const auto status = cudaGetLastError();
   if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
 }
