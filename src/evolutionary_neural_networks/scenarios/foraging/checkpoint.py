@@ -37,7 +37,7 @@ def _readouts(saved, weights, lifetime_rate):
         if voice is None or feedback is None:
             raise ValueError("Contextual responses require voice and feedback weights")
         width = saved["responses"].size
-        if width not in (context.WIDTH, context.LOCAL_WIDTH, context.VISUAL_WIDTH):
+        if width not in context.WIDTHS:
             raise ValueError("Invalid responses weights")
         responses = _matrix(saved, "responses", width, weights)
     return voice, feedback, responses

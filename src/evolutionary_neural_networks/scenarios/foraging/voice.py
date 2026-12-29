@@ -12,8 +12,8 @@ VECTORS = 4
 WIDTH = 2 * INPUTS + CONTEXT * VECTORS * 2
 
 
-def start(energy):
-    return energy.new_zeros((*energy.shape, 8))
+def start(energy, *, remember=False):
+    return energy.new_zeros((*energy.shape, 10 if remember else 8))
 
 
 def _rotate(vectors, turn):
@@ -56,7 +56,12 @@ class Voice:
         old = _rotate(history[..., 1:5].unflatten(-1, (2, 2)), previous[..., :1])
         recent = torch.lerp(old, now, 0.125)
         change = 0.875 * history[..., 0] + obs.reward_delta / 40
-        updated = torch.cat((change[..., None], recent.flatten(-2), heard), -1)
+        features = (change[..., None], recent.flatten(-2))
+        if history.shape[-1] == 10:
+            # A turn changes a remembered bearing but leaves the sign and strength of a call intact.
+            strength = torch.cat((amplitude, amplitude.abs()), -1)
+            features += (torch.lerp(history[..., 5:7], strength, 0.125),)
+        updated = torch.cat((*features, heard), -1)
         vectors = torch.cat((now, recent), -2).flatten(0, -3)
         return torch.where(alive[..., None], updated, 0.0), vectors
 

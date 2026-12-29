@@ -33,7 +33,7 @@ def _step(state, genomes, chem, brain, cfg, *, agent, plan, interval, epsilon, r
         alive=state.bodies.alive,
         meal=food > 0,
         call=cmd[..., 6],
-        heard=after.brain_carry["hearing"][..., 5],
+        heard=after.brain_carry["hearing"][..., -3],
     )
 
 

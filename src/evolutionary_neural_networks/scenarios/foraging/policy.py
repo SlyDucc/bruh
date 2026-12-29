@@ -7,7 +7,7 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
-from evolutionary_neural_networks.scenarios.foraging import context, refinement
+from evolutionary_neural_networks.scenarios.foraging import context, refinement, sight
 from evolutionary_neural_networks.scenarios.foraging import memory as associations
 from evolutionary_neural_networks.scenarios.foraging.actions import (
     AIMS,
@@ -38,6 +38,13 @@ class Weights(NamedTuple):
     value: Tensor
     motor: Tensor
     tool: Tensor
+
+
+class Readouts(NamedTuple):
+    feedback: Tensor | None
+    responses: Tensor | None
+    hearing: tuple | None
+    view: sight.View | None
 
 
 @dataclass(frozen=True)
@@ -97,6 +104,32 @@ def selected_cells(cells, indices, choice):
     return cells.gather(1, ids[..., None].expand(-1, -1, TILE)).flatten(1)
 
 
+def _adjust(values, obs, previous, geometry, experience, energy, capacity, readouts):
+    """Combine lifetime estimates with inherited action scores before choosing any part of the command."""
+    cells, indices, routes, motion = geometry
+    feedback, responses, hearing, view = readouts
+    held = obs.scalar[..., 9:14] if responses is not None else None
+    prices = context.prices(responses, obs.scalar, experience.activity, hearing)
+    prediction = associations.predict(
+        experience, cells, indices, routes, energy, capacity, inventory=held, valuation=prices
+    )
+    movement = values.motion
+    interactions = values.interaction + prediction.effect
+    if feedback is not None:
+        correction, tools = refinement.scores(
+            feedback, obs.scalar, previous, motion, prediction.poses, experience.activity[:, :3]
+        )
+        movement = movement + correction
+        interactions = interactions + tools
+    changes = None
+    if responses is not None and hearing is not None:
+        heard = hearing[1][..., -3]
+        changes = context.scores(responses, obs, experience.activity, prediction, geometry, heard, view, prices)
+        movement = movement + changes.movement
+        interactions = interactions + changes.interaction
+    return Scores(movement, interactions, values.signal), prediction, changes
+
+
 @dataclass(frozen=True)
 class Policy:
     """Keep the recurrent activation layout and action geometry consistent between inference and fitting."""
@@ -147,22 +180,11 @@ class Policy:
         keys = old["rng"].reshape(-1, 2)
         prediction = changes = None
         if experience is not None:
-            routes = self.actions.routes[grounded]
-            held = obs.scalar[..., 9:14] if responses is not None else None
-            prediction = associations.predict(experience, cells, indices, routes, energy, capacity, inventory=held)
-            values = Scores(values.motion, values.interaction + prediction.effect, values.signal)
-            if feedback is not None:
-                movement, tools = refinement.scores(
-                    feedback, obs.scalar, previous, self.actions.motion, prediction.poses, experience.activity[:, :3]
-                )
-                values = Scores(values.motion + movement, values.interaction + tools, values.signal)
-            if responses is not None and hearing is not None:
-                heard = hearing[1][..., -3]
-                geometry = context.Geometry(cells, indices, routes, self.actions.motion)
-                changes = context.scores(responses, obs, experience.activity, prediction, geometry, heard, view)
-                values = Scores(
-                    values.motion + changes.movement, values.interaction + changes.interaction, values.signal
-                )
+            geometry = context.Geometry(cells, indices, self.actions.routes[grounded], self.actions.motion)
+            readouts = Readouts(feedback, responses, hearing, view)
+            values, prediction, changes = _adjust(
+                values, obs, previous, geometry, experience, energy, capacity, readouts
+            )
         if hearing is not None:
             voice, history, vectors = hearing
             correction, signal = voice.scores(

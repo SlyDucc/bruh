@@ -61,7 +61,7 @@ def _lookup(memory, cues):
     return slot, known
 
 
-def _read(memory, cells, energy, capacity, inventory):
+def _read(memory, cells, energy, capacity, inventory, valuation=None):
     sensed = cells[..., :CUE]
     if inventory is not None:
         sensed = torch.cat((sensed, inventory.reshape(-1, 1, CUE)), 1)
@@ -76,14 +76,16 @@ def _read(memory, cells, energy, capacity, inventory):
         return capped, None
     # Saturation limits the immediate payoff. It does not erase the earlier evidence about this cue.
     effects = torch.lerp(miss, hit, contact)
+    if valuation is not None:
+        capped = torch.where(known[..., None], valuation.apply(value, effects), 0.0)
     strongest = effects.gather(-1, effects.abs().argmax(-1, keepdim=True)).squeeze(-1)
     return capped[:, :-1], torch.where(known, (strongest / 10).tanh(), 0.0)
 
 
-def predict(memory, cells, indices, routes, energy, capacity, *, inventory=None):
+def predict(memory, cells, indices, routes, energy, capacity, *, inventory=None, valuation=None):
     """Average over possible end positions before sampling either movement or interaction."""
     key, probs = reach.predict(memory.visits, cells, routes)
-    values, potential = _read(memory, cells, energy, capacity, inventory)
+    values, potential = _read(memory, cells, energy, capacity, inventory, valuation)
     gather = indices.flatten(1)[..., None].expand(-1, -1, VERBS)
     effect = values.gather(1, gather).view(*indices.shape, VERBS)
     expected = (effect * probs[:, :, None, :, None]).sum(-2)

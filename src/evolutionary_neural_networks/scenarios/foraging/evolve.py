@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, TRAIN_SEED_MOD, holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, context, continuations, search
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, context, continuations, search, valuation
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
@@ -153,17 +153,22 @@ def prepare(base, args):
     """Retain each inherited readout and initialize any new projection to zero."""
     if base.lifetime_rate is None:
         base = replace(base, lifetime_rate=0.8)
-    width = context.WIDTH if args.context else 0
-    if "senses" in args.blocks:
-        width = context.LOCAL_WIDTH
-    if "sight" in args.blocks:
-        width = context.VISUAL_WIDTH
     existing = 0 if base.responses is None else len(base.responses)
-    if existing >= width:
+    previous = existing - valuation.WIDTH if existing in context.VALUED else existing
+    valued = existing in context.VALUED or "valuation" in args.blocks
+    camera = existing in context.CAMERA or "sight" in args.blocks
+    width = max(previous, context.WIDTH if args.context else 0)
+    if "senses" in args.blocks or valued:
+        width = max(width, context.LOCAL_WIDTH)
+    if camera:
+        width = context.VISUAL_WIDTH
+    total = width + (valuation.WIDTH if valued else 0)
+    if existing == total:
         return base
-    full = base.weights.new_zeros(width)
+    full = base.weights.new_zeros(total)
     if base.responses is not None:
-        full[:existing] = base.responses
+        full[:previous] = base.responses[:previous]
+        full[width : width + existing - previous] = base.responses[previous:]
     return replace(base, responses=full)
 
 
