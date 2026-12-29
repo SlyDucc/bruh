@@ -15,7 +15,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
 from evolutionary_neural_networks.scenarios.evaluation.foraging_race import FINALIST_PLACEMENT_OFFSET
 from evolutionary_neural_networks.scenarios.evolution.placement import slot_order
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
-from evolutionary_neural_networks.scenarios.stage_common import sensing_body
+from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, sensing_body
 from evolutionary_neural_networks.scenarios.tasks.comm import build_comm_cells
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
@@ -54,6 +54,8 @@ class Stage:
 
     def settings(self, saved: Mapping) -> dict:
         """Return the options of a saved run, and fill in the options that it did not record."""
+        if self.id == "stage2" and saved.get("curriculum") == "ecosystem":
+            return {**self.defaults, **saved}
         # Old communication summaries hold the step count under another name.
         renamed = {"steps": saved["steps_per_trial"]} if "steps_per_trial" in saved else {}
         return {**self.defaults, **self.estimates, **renamed, **saved}
@@ -83,6 +85,10 @@ def _foraging_layout(grid, chem, options, seed, index, gen):
 
 
 def _adaptation_layout(grid, chem, options, seed, index, gen):
+    if options["curriculum"] == "ecosystem":
+        worlds = EnvironmentMix.from_options("ecosystem", extra_food_density=options["extra_food_density"])
+        cells = worlds.build(grid, chem, seed)
+        return cells, spawn_pos(cells, chem, options["agents_per_world"]), {}
     return (*build_stage2_cells(grid, chem, seed, options["agents_per_world"]), {})
 
 
@@ -156,27 +162,40 @@ _DEFINITIONS = (
             "region_biomes": "",
             "spawn": "spread",
             "food_metric": "food_energy_gain",
+            "plant_energy": PLANT_ENERGY,
         },
-        estimates={"agents_per_world": 8, "steps": 400, "physics_ticks": 4},  # The defaults before ADR 0022.
+        estimates={"agents_per_world": 8, "steps": 400, "physics_ticks": 4, "plant_energy": None},
         smoke={**_GROUP_SMOKE, "seeds": 1, "eval_seeds": 1},
         layout=_foraging_layout,
         warm_start=False,
     ),
     Stage(
         id="stage2",
-        title="2 · Adaptation",
+        title="2 · Changing food values",
         summary_key="stage2_pass",
         defaults={
             **_SHARED,
-            "agents_per_world": 4,
+            "agents_per_world": 2,
             "steps": 4000,
-            "grid": [20, 10, 20],
+            "grid": list(stage1_defaults.GRID),
+            "physics_ticks": stage1_defaults.PHYSICS_TICKS,
             "gens": 150,
-            "curriculum": "lifetime",
+            "curriculum": "ecosystem",
+            "plant_energy": PLANT_ENERGY,
+            "food_interval": 100,
+            "extra_food_density": 0.0,
             "color_periods": 8,
-            "meal_rest": 16,
+            "meal_rest": 0,
         },
-        estimates={"steps": CLASSIC_STEPS, "curriculum": "classic", "meal_rest": 0},
+        estimates={
+            "steps": CLASSIC_STEPS,
+            "curriculum": "classic",
+            "plant_energy": None,
+            "agents_per_world": 4,
+            "grid": [20, 10, 20],
+            "physics_ticks": 4,
+            "meal_rest": 0,
+        },
         smoke=_GROUP_SMOKE,
         layout=_adaptation_layout,
     ),

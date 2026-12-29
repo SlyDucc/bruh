@@ -175,6 +175,8 @@ def run_steps(
     config: WorldConfig,
     n_steps: int,
     rate_start_tick=None,
+    *,
+    transition=step_world,
 ) -> tuple[WorldState, dict]:
     """Return the final state and metrics shaped `(..., steps)` or `(..., steps, agents)`.
 
@@ -190,7 +192,7 @@ def run_steps(
     def block(current: WorldState, steps: int) -> tuple[WorldState, dict]:
         history = []
         for _ in range(steps):
-            current, metrics = step_world(
+            current, metrics = transition(
                 current, genomes, chem, brain, config, rate_tick=schedule, policy=rollout_actions
             )
             history.append(metrics)

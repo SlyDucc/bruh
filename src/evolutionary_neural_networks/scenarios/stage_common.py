@@ -19,9 +19,10 @@ from evolutionary_neural_networks.brains.registry import network_size
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
 from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map
+from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, updated
 
 __all__ = [
+    "PLANT_ENERGY",
     "build_batched_states",
     "capacity_metrics",
     "causal_ratio",
@@ -37,8 +38,12 @@ __all__ = [
     "train_keys",
     "train_world_seeds",
     "train_worlds",
+    "with_plant_energy",
     "world_config",
 ]
+
+# Eating a plant removes a source of future seeds and fruit.
+PLANT_ENERGY = -1.0
 
 # Offsets from the run seed that keep the train and eval key streams apart.
 # Saved runs depend on these values: the viewer replays a train world from them.
@@ -98,6 +103,13 @@ def run_paired(rollout, states, genomes_a, genomes_b, extras: Iterable = ()) -> 
     out = rollout(both_states, genomes, *both_extras)
     half = int(tree_leaves(states)[0].shape[0])
     return tuple(x[:half] for x in out), tuple(x[half:] for x in out)
+
+
+def with_plant_energy(chem, value):
+    """Keep catalog values for older runs, which did not record a plant energy override."""
+    if value is None:
+        return chem
+    return chem.replace(energy=updated(chem.energy, chem.names.index("plant"), value))
 
 
 def sensing_body(options: Mapping) -> BodyConfig:

@@ -83,6 +83,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.tasks.building": 2,
     f"{ROOT_PKG}.scenarios.tasks.comm": 2,
     f"{ROOT_PKG}.scenarios.tasks.grid_ops": 1,
+    f"{ROOT_PKG}.scenarios.tasks.adaptation": 3,
     f"{ROOT_PKG}.scenarios.tasks.lifetime": 3,
     f"{ROOT_PKG}.scenarios.tasks.scripted_tasks": 2,
     f"{ROOT_PKG}.scenarios.tasks.stage2": 2,

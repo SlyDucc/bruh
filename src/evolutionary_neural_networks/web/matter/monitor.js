@@ -12,6 +12,22 @@ const PANELS = [
   },
   { title: "Paired coverage", names: { paired_coverage: "training", eval_paired_coverage: "held out" } },
   {
+    title: "Energy reserve after the first change",
+    names: { post_energy_frac: "training", eval_post_energy_frac: "held out" },
+  },
+  {
+    title: "Share of meals with the highest food value",
+    names: { post_best_food_frac: "training", eval_post_best_food_frac: "held out" },
+  },
+  {
+    title: "Meals after the first change",
+    names: { post_meals: "training", eval_post_meals: "held out" },
+  },
+  {
+    title: "Survived to the first change",
+    names: { reached_change_frac: "training", eval_reached_change_frac: "held out" },
+  },
+  {
     title: "Hidden neurons",
     names: { hidden_mean: "active mean", hidden_max: "active max", hidden_capacity: "capacity" },
   },

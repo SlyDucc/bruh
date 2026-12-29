@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T08:09:00Z"
+  at: "2026-12-29T09:11:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -221,7 +221,7 @@ New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/
 ### Foraging recordings
 
 Choose a run marked **(recording)** and a world. Click **Load replay**, then **Resume**.
-The viewer applies the saved actions to a fresh copy of the Stage 1 holdout world.
+The viewer applies the saved actions to a fresh copy of the ecosystem holdout world.
 It runs the current physics code and needs no policy weights.
 Playback stops after the last action. **Resume** then starts the recording again.
 
@@ -238,13 +238,27 @@ The optional archive key `extra_food_density` holds one finite, nonnegative numb
 The viewer adds this food before it chooses spawn points. Recordings without this key use zero extra food.
 The viewer uses spread spawns, the block solver, and one physics tick per step on a 32 × 16 × 32 grid.
 
+Set `plant_energy` to the finite number `-1` for a new Stage 1 recording.
+Stage 1 archives without this key keep the catalog value of 20.
+
+Include the optional key `food_interval` for a Stage 2 recording.
+It holds a positive integer number of steps between changes in food values.
+The world seed sets which food starts at 60 energy and which starts at 40.
+Only these two values change. Stage 2 recordings default to `plant_energy` of −1.
+
 The `runs` action marks these entries with `recording: true`. Send `replay` with the run `id` and zero-based `index`.
-For each recorded frame, `GET /api/state` includes a `foraging` object.
+For recordings and new Stage 1 and Stage 2 ecosystem checkpoint replays, `GET /api/state` includes a `foraging` object.
 Its `cells` field counts seeds, plants, and fruit. Other worlds return `null` for `foraging`.
 
+For runs with a plant value or a food interval, `foraging.food_values` gives the energy for the next step.
+Its keys are `seed`, `plant` and `fruit`.
+The values exclude costs and the energy cap. With unlimited checkpoint playback, the final values stay in effect.
+
 The `meals`, `score`, and `energy_delta` arrays use agent slot order.
-A meal counts when the agent eats food with positive energy.
+A meal counts when the agent eats food with positive energy and no toxicity.
+A plant bite at −1 reduces the reserve without adding a meal.
 The score adds the positive energy gain on each meal step after costs and the energy cap.
+
 The **ΔE** column shows `energy_delta`, the change in energy on the last step, including costs.
 It includes the step when the agent dies. It reads zero at reset and on later steps for a dead agent.
 

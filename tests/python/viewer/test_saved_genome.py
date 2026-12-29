@@ -30,13 +30,16 @@ def _sandbox(path, chem, **options):
 
 
 def test_saved_settings_reach_both_viewers(tmp_path, chem) -> None:
-    path = _save(tmp_path, {**STAGE1, "inventory_size": 4})
+    path = _save(tmp_path, {**STAGE1, "inventory_size": 4, "plant_energy": -1.0})
     body = BodyConfig(vision_rays=True, vision_range=12, eat_cost=0.02, inventory_size=4)
     plain = MatterSimulation(MatterSimConfig(8, 8, 8, genome_path=path), chem=chem)
     assert (plain._world_cfg.body, plain._world_cfg.physics_ticks, plain._world_cfg.fluid_flow) == (body, 1, True)
     assert plain.info()["physics_ticks"] == 1
     sandbox = _sandbox(path, chem)
     state = sandbox._state
+    plant = chem.names.index("plant")
+    assert plain._chem.energy[plant] == state._chem.energy[plant] == -1
+    assert chem.energy[plant] == 20
     assert (state._body_cfg, state._fluid_flow) == (body, True)
     assert state._bodies.inv_has.shape[1] == 4
     for change in ({"action": "reset"}, {"action": "preset", "name": "powder_flow"}):

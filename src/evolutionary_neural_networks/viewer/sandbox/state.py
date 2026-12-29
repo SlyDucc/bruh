@@ -50,6 +50,8 @@ class SandboxState:
         self._config = config
         self._fluid_flow = bool(saved_flow if config.fluid_flow is None else config.fluid_flow)
         self._chem = chem if chem is not None else compile_catalog()
+        if saved is not None:
+            self._chem = saved.chemistry(self._chem)
         self._base_body = BodyConfig() if saved is None else saved.body
         self._loaded_genome = None if saved is None else saved.genome
         self._loaded_cfg = None if saved is None else saved.brain

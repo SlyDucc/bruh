@@ -1,7 +1,8 @@
-"""Select for food choices after experience and for survival in ordinary Stage 1 worlds."""
+"""Select Stage 2 agents under changing food values or the earlier paired color task."""
 
 import time
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import torch
@@ -29,8 +30,10 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     run_chunked,
     single_grouped,
     train_worlds,
+    with_plant_energy,
     world_config,
 )
+from evolutionary_neural_networks.scenarios.tasks import adaptation
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
@@ -49,17 +52,31 @@ def forage_world(grid, smoke: bool) -> tuple[tuple[int, int, int], str]:
 
 
 def setup(args):
-    if args.resume_population and "color_periods" not in args.population.state["arguments"]:
-        raise ValueError("Use --init-population to discard the original Stage 2 fitness scores.")
-    chem = compile_catalog()
+    if args.resume_population:
+        previous = args.population.state["arguments"]
+        if "curriculum" not in previous or previous["curriculum"] != args.curriculum:
+            raise ValueError("Use --init-population to discard the original Stage 2 fitness scores.")
+    chem = with_plant_energy(compile_catalog(), args.plant_energy)
     init, config = stage_start(args, matter_brain_config())
     brain = make_brain(config)
     cfg = world_config(args)
-    forage_grid, environment = forage_world(args.grid, args.smoke)
-    forage_cfg = world_config(replace(args, grid=forage_grid))
-    worlds = EnvironmentMix.from_options(environment)
 
     def bind_brain(ctx):
+        if args.curriculum == "ecosystem":
+            worlds = EnvironmentMix.from_options("ecosystem", extra_food_density=args.extra_food_density)
+            ctx.forage = ForagingEvaluator(chem, cfg, args.steps, worlds)
+            ctx.run = partial(
+                adaptation.rollout,
+                chem=chem,
+                brain=ctx.brain,
+                config=cfg,
+                steps=args.steps,
+                interval=args.food_interval,
+            )
+            return
+        forage_grid, environment = forage_world(args.grid, args.smoke)
+        forage_cfg = world_config(replace(args, grid=forage_grid))
+        worlds = EnvironmentMix.from_options(environment)
         ctx.run = make_rollout(chem, ctx.brain, cfg, args.steps, meal_rest=args.meal_rest)
         ctx.forage = ForagingEvaluator(chem, forage_cfg, args.forage_steps, worlds)
 
@@ -125,10 +142,42 @@ def score_choices(choices, starts):
     return np.mean(scores, axis=0).reshape(-1), float(np.mean(coverage))
 
 
+def ecosystem_scores(ctx, genomes, seeds, keys):
+    """Compare reserves over the same scheduled time, even when one agent dies earlier."""
+    args = ctx.args
+    groups = tree_leaves(genomes)[0].shape[0]
+    pairs = list(zip(seeds, keys, strict=True))
+    batches = []
+    for states, part, capacity in ctx.forage.world_batches(ctx.brain, groups, pairs):
+        plan = torch.stack(
+            [
+                adaptation.schedule(ctx.chem, seed, args.steps, args.food_interval, plant_energy=args.plant_energy)
+                for seed in part
+            ]
+        )
+        inputs = states, repeat_seeds(genomes, len(part)), plan.repeat_interleave(groups, dim=0)
+        batches.append(run_chunked(ctx.run, inputs, capacity))
+    reserve, alive, reached, food, meals, best, net = (np.concatenate(xs) for xs in zip(*batches, strict=True))
+    fitness = reserve.reshape(len(seeds), -1).mean(axis=0, dtype=np.float64)
+    return fitness, dict(
+        fitness_mean=float(fitness.mean()),
+        fitness_best=float(fitness.max()),
+        alive_frac=float(alive.mean() / args.steps),
+        reached_change_frac=float(reached.mean()),
+        post_energy_frac=float(reserve.mean()),
+        post_food=float(food.mean()),
+        post_meals=float(meals.mean()),
+        post_best_food_frac=float(best.sum() / max(1, meals.sum())),
+        net_energy=float(net.mean()),
+    )
+
+
 def measure(ctx, genomes, seeds, keys):
     args = ctx.args
     if args.sparse_synapses:
         genomes = _pack(ctx.brain, genomes)
+    if getattr(args, "curriculum", None) == "ecosystem":
+        return ecosystem_scores(ctx, genomes, seeds, keys)
     choices, starts = paired_choices(ctx, genomes, seeds, keys)
     memory, coverage = score_choices(choices, starts)
     pairs = list(zip(seeds, keys, strict=True))
@@ -203,7 +252,7 @@ def finalize(ctx, result, writer):
         return {f"{prefix}_{k}": v for k, v in row.items()}
 
     outcome = score(result.last_best_single, "final_holdout")
-    if "write" in result.last_best_single:
+    if "write" in result.last_best_single and args.curriculum != "ecosystem":
         outcome.update(score(memory_off(result.last_best_single), "final_holdout_memory_off"))
     with checkpoint_brain(ctx, result):
         outcome.update(score(result.best_single, "holdout"))
@@ -221,16 +270,23 @@ def build_summary(ctx, result, started):
         gens=args.gens,
         steps=args.steps,
         agents_per_world=args.agents_per_world,
-        color_periods=args.color_periods,
-        meal_rest=args.meal_rest,
-        forage_steps=args.forage_steps,
-        forage_weight=args.forage_weight,
         init_genome=str(args.init_genome) if args.init_genome else None,
         elapsed_s=round(time.perf_counter() - started, 1),
     )
     for prefix, row in (("best", result.best_payload), ("final", result.last_payload)):
         data.update({prefix + "_" + k: v for k, v in row.items()})
-    line = f"stage2_pass=unverified best_gen={result.best_gen} memory={data['best_eval_memory_score']:.3f}"
+    line = f"stage2_pass=unverified best_gen={result.best_gen}"
+    if args.curriculum == "ecosystem":
+        data.update(food_interval=args.food_interval, extra_food_density=args.extra_food_density)
+        line += f" reserve={data['best_eval_post_energy_frac']:.3f} alive={data['best_eval_alive_frac']:.3f}"
+    else:
+        data.update(
+            color_periods=args.color_periods,
+            meal_rest=args.meal_rest,
+            forage_steps=args.forage_steps,
+            forage_weight=args.forage_weight,
+        )
+        line += f" memory={data['best_eval_memory_score']:.3f}"
     if result.holdout_outcome:
         data.update(result.holdout_outcome, holdout_seeds=args.holdout_seeds)
         line += f" holdout_fitness={data['holdout_fitness_mean']:.3f}"
@@ -243,6 +299,12 @@ def format_row(row):
     if "hidden_capacity" in row:
         growth = f" hidden={row['hidden_mean']:.1f}/{row['hidden_capacity']}"
         growth += f" layers={row['residual_layers']} slots={row['sparse_slots']}"
+    if "post_energy_frac" in row:
+        return (
+            f"gen {row['gen']} reserve={row['post_energy_frac']:.3f} alive={row['alive_frac']:.3f}"
+            f" reached={row['reached_change_frac']:.3f} best_food={row['post_best_food_frac']:.3f}"
+            f" fitness={row['fitness_mean']:.3f}{growth}"
+        )
     return (
         f"gen {row['gen']} memory={row['memory_score']:.3f} forage={row['forage_alive_frac']:.3f}"
         f" coverage={row['paired_coverage']:.3f} fitness={row['fitness_mean']:.3f}{growth}"

@@ -110,6 +110,7 @@ _OPTIONS_OFF = {
     "finalist_seeds": 0,
     "initial_energy": None,
     "extra_food_density": 0.0,
+    "plant_energy": None,
     "food_weight": 1.0,
     "neuron_cost": 0.0,
     "mut_add_conn": None,

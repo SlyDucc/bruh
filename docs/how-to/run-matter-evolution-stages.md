@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T05:30:00Z"
+  at: "2026-12-29T09:11:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -78,11 +78,20 @@ The example uses a 30-minute timeout. Choose a duration that fits your run and G
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
 | Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
-| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--meal-rest`, `--finalists` |
+| Stage 2 | `experiments/evolve/stage2.py` | Forage as food values change | `--food-interval`, `--extra-food-density` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--choice-weight`, `--val-seeds`, `--init-genome` |
+
+In new Stage 1 and Stage 2 ecosystem runs, eating a plant costs 1 energy plus the usual action and life costs.
+A plant that an agent eats can no longer make seeds or become fruit.
+The bite gives no food credit and adds no toxicity. The minimum reserve is zero.
+Stage 1 keeps seeds at 40 energy and fruit at 60.
+
+Earlier Stage 1 runs used the catalog value of 20 for plants.
+Their scores do not compare directly with new ones.
+Use `--init-population` to carry the genomes into the new task without the old scores.
 
 All stages accept `--init-genome FILE`.
 Pass `best_genome.npz` or `last_genome.npz` from the prior stage.
@@ -295,7 +304,8 @@ A deeper genome increases computation for the batch. The runner releases layers 
 Validation and holdout scores exclude the layer cost. Pass `--layer-cost 0` to skip this charge during training.
 The default per layer depends on the score.
 
-- Stage 2 lifetime, Stage 1 with `--food-weight 0`, and Stage 1 memory selection use `0.001`.
+- Stage 2 uses `0.001` for the ecosystem and lifetime tasks.
+- Stage 1 with `--food-weight 0` and Stage 1 memory selection use `0.001`.
   Memory selection subtracts the cost from the lower confidence bound and stores the original ranks.
 - Other scores use `0.001 * max(1, steps * survival_weight)`.
   At the Stage 1 defaults, a genome with three layers pays `2 × 0.2 = 0.4` fitness.
@@ -347,16 +357,19 @@ Every stage can evolve another brain with `--architecture`: `gru`, `gru_memory`,
 [ADR 0033](../adr/0033-comparison-brains.md) describes them.
 A saved genome or population keeps its brain, and a run that asks for a different one stops.
 
+This comparison uses the memory score from the earlier Stage 2 color task.
 Run each brain with the same options and the same seeds.
 Commit your changes first, because the comparison needs runs from the same code.
 
 ```bash
 for seed in 0 3000 6000 9000 12000; do
   for brain in growing gru gru_memory lstm transformer; do
-    python experiments/evolve/stage2.py --architecture $brain --seed $seed --holdout-seeds 32 \
+    python experiments/evolve/stage2.py --curriculum lifetime --architecture $brain \
+      --seed $seed --holdout-seeds 32 \
       --out-dir runs/brains/$brain-$seed
   done
-  python experiments/evolve/stage2.py --architecture growing --inherit-decay --seed $seed --holdout-seeds 32 \
+  python experiments/evolve/stage2.py --curriculum lifetime --architecture growing --inherit-decay \
+    --seed $seed --holdout-seeds 32 \
     --out-dir runs/brains/growing-inherit-decay-$seed
 done
 python experiments/analysis/compare_brains.py runs/brains/* --metric final_holdout_memory_score
@@ -382,10 +395,49 @@ For a check of this effect, repeat the comparison with one `--mutation-effect` v
 Only the growing brain uses `--inherit-decay`, `--input-rules`, `--evolve-retina`, and the salience heads.
 The growth options, `--scale-connections`, and `--sparse-synapses` also apply only to this brain.
 
-### Stage 2 and Stage 4 options
+### Stage 2 in the ecosystem
 
-Stage 2 uses `--curriculum lifetime` by default.
-Set `--vision-rays`, `--vision-range`, and `--eat-cost` to match the Stage 1 run.
+Stage 2 defaults to `--curriculum ecosystem`.
+Two agents share a 32 × 16 × 32 world for up to 4,000 steps, with one physics tick per step.
+Set `--vision-rays`, `--vision-range`, `--eat-cost`, and `--extra-food-density` to match the Stage 1 run.
+The default world has no extra food.
+
+Seeds and fruit exchange values of 40 and 60 energy every 100 steps.
+The world seed sets which food starts at 60. The food colors stay the same.
+Plants cost 1 energy throughout the episode, including before the first change.
+
+Agents keep their positions, health, energy and memory across each change.
+They can act on the next step after a meal. They pay the usual costs and can die.
+
+Set `--food-interval` to the number of steps between changes.
+Use a positive integer less than `--steps`.
+For runs shorter than 200 steps, the default is half the step count, rounded down.
+For example, with `--food-interval 100`, a bite on step 100 has the old value and one on step 101 has the new value.
+
+The brain receives energy after the step minus energy before it.
+This includes costs, the energy cap and the step when the agent dies.
+For selection, the evaluator averages the fraction of the energy reserve that is full after the first change.
+Each remaining step after death counts as zero. Training subtracts the layer cost.
+Checkpoint selection uses the mean reserve on the validation worlds before that deduction.
+
+Read these fields together in `history.jsonl`. The `eval_` prefix marks validation results.
+
+- `reached_change_frac` gives the fraction of agents alive at the first change.
+- `post_energy_frac` gives the mean reserve fraction after the first change.
+- `post_meals` counts seed and fruit meals per agent after the first change.
+- `post_best_food_frac` gives the share of those meals worth 60 before costs and the energy cap.
+  It reads zero when no agent ate after the change.
+- `post_food` sums positive energy gains on meal steps after the change and averages them over agents.
+- `net_energy` sums signed energy changes over the whole life and averages them over agents.
+
+A high reserve can come from eating any available food.
+These scores alone cannot prove that an agent learned the change.
+The task keeps learning on and reports `stage2_pass` as `null`.
+Use `--init-population` to move a population to a different task and discard its previous scores.
+
+### Stage 2 color tasks
+
+Use `--curriculum lifetime` for the paired color task.
 The evaluator runs both copies of a layout in the same batch, including the final partial batch.
 Each pair starts with the same world, genome, random inputs, color schedule, and colors.
 Only the hidden rule changes. The safe food in one world is toxic in the other.
@@ -431,18 +483,22 @@ The lifetime task keeps learning on and reports `stage2_pass` as `null`.
 Use `--curriculum classic` for the original single change and its learning-off comparison.
 Only that task uses `--pre-weight` and `--survival-weight` in Stage 2.
 
-For a Stage 2 lifetime run with the growing brain, you can add these options separately or together.
+### Stage 2 growth options
+
+For the ecosystem and lifetime tasks with the growing brain, you can add these options separately or together.
 
 - `--scale-connections` increases connection mutations when more than 64 memory slots are active.
   At 96 active neurons, a child gets a second addition and deletion trial at half the usual probabilities.
   At 128, both trials use the full probabilities.
-- `--sparse-synapses` stores weights and traces for active connections in both simulations.
+- `--sparse-synapses` stores weights and traces for active connections.
   It needs floating-point weights and fixed wiring during each life.
   The list grows to a power of two that fits the largest network. Checkpoints keep the dense genome format.
 
 Check `sparse_slots`, `synapse_density`, and `generation_s` as the brain grows.
 The hidden layers stay dense even with `--sparse-synapses`. Large networks can exhaust device memory.
 A different order of floating-point operations can change the trajectory.
+
+### Stage 4 options
 
 Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
@@ -456,7 +512,7 @@ Every `--grid` size must stay even and at least 4.
 ### Score the best genomes again
 
 A few worlds give a noisy score, so a lucky genome can become a parent.
-With `--finalists 16`, a lifetime run scores the best 16 genomes again on new worlds.
+With `--finalists 16`, the Stage 2 ecosystem and lifetime tasks score the best 16 genomes again on new worlds.
 Only finalists can become parents. Their fitness is the mean over all their worlds.
 `--finalist-seeds` sets the number of new worlds, with default `8`.
 
@@ -471,14 +527,16 @@ Both forms run 256 pairs of genome and world seed in each generation.
 The two scores run one after the other, so a generation can take longer on a GPU at the same cost.
 In `history.jsonl`, `fitness_finalist_mean` is the mean score of the finalists on the new worlds only.
 The field `finalist_swaps` counts the parents that the second score changed.
+
 The field `fitness_best` reads high in both forms, because the same scores choose the best genome.
 With finalists, it still includes the score that chose them. Do not compare it between the two forms.
-Each generation rotates which worlds come first, so that the first score covers all landscape types over time.
+Each generation rotates which worlds come first.
 
-With `--holdout-seeds N`, a lifetime run scores the best checkpoint and the last champion on N holdout worlds after selection ends.
+With `--holdout-seeds N`, both tasks score the best checkpoint and the last champion on N worlds after selection ends.
 Selection never reads these worlds, and they are the same for all runs.
-In `summary.json`, the `holdout_` fields belong to the best checkpoint and the `final_holdout_` fields to the last champion.
-To compare two forms of selection, use `final_holdout_fitness_mean` and `final_holdout_memory_score`.
+In `summary.json`, `holdout_` marks the best checkpoint and `final_holdout_` marks the last champion.
+To compare two forms of selection, use `final_holdout_fitness_mean`.
+Also check `final_holdout_post_best_food_frac` for the ecosystem or `final_holdout_memory_score` for the color task.
 If `best_gen` is 0, the best checkpoint can be the starting genome and shows nothing about selection.
 
 ## Check the contribution of hormones

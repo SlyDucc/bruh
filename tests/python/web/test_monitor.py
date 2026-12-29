@@ -72,6 +72,13 @@ assert.equal(charts.at(-1).series.length, 1); // The survival value is not shown
 rewritten = [{ gen: 0, fitness_best: 9 }]; // The file is shorter than the offset, so the server starts again.
 await update(long, null);
 assert.deepEqual(charts[0].series[0].values, [9]);
+rewritten = [{ gen: 0, post_energy_frac: 0.6, eval_post_energy_frac: 0.5, post_meals: 4,
+  reached_change_frac: 0.8, eval_post_best_food_frac: 0.4 }];
+await update({ ...long, id: "stage2" }, null);
+assert.deepEqual(charts.map((c) => c.title), [
+  "Energy reserve after the first change", "Share of meals with the highest food value",
+  "Meals after the first change", "Survived to the first change"]);
+assert.deepEqual(charts[0].series.map((s) => s.values), [[0.6], [0.5]]);
 await update(undefined, null);
 assert.equal(charts.length, 0);
 """

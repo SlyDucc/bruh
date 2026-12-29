@@ -78,6 +78,8 @@ class MatterSimulation:
         self._config = config
         self._chem = chem if chem is not None else compile_catalog()
         saved = None if config.genome_path is None else load_saved_genome(config.genome_path)
+        if saved is not None:
+            self._chem = saved.chemistry(self._chem)
         self._loaded_genome = None if saved is None else saved.genome
         if brain is not None:
             self._brain = brain

@@ -20,7 +20,7 @@ from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evalu
 from evolutionary_neural_networks.scenarios.evolution.placement import slot_order
 from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stages import STAGES
-from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
+from evolutionary_neural_networks.scenarios.tasks import adaptation, comm, lifetime, stage2
 from evolutionary_neural_networks.scenarios.world import WorldState
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import tree_leaves
@@ -100,6 +100,47 @@ def test_stage3_replay_starts_like_training(chem):
     evaluator = Stage3Evaluator(chem, sim._world_cfg, sim.limit)
     states, *_ = evaluator._seed_worlds(schedules, sim._brain, groups=OPTIONS["stage3"]["pop"])
     _assert_same(sim.initial, states, INDEX * OPTIONS["stage3"]["pop"])
+
+
+def test_stage1_checkpoint_replay_keeps_a_fixed_food_table_and_preserves_older_runs(chem):
+    options = dict(OPTIONS["stage1"], plant_energy=-1, steps=8)
+    old = _replay("stage1", OPTIONS["stage1"])
+    sim = _replay("stage1", options)
+    ids = adaptation.food_ids(chem)
+    assert old._chem.energy[ids].tolist() == [40, 20, 60]
+    assert sim._chem.energy[ids].tolist() == [40, -1, 60]
+    active = stage_common.with_plant_energy(chem, -1)
+    expected = sim.initial
+    sim.reset_state()
+    for _ in range(sim.limit):
+        expected, _ = replay.step_world(expected, sim._genomes, active, sim._brain, sim._world_cfg)
+        sim.step_once()
+        _assert_equal(sim._state, expected)
+        assert sim.foraging.active(sim._state.step).energy[ids].tolist() == [40, -1, 60]
+
+
+def test_stage2_ecosystem_replay_keeps_the_training_world_and_schedule(chem):
+    options = dict(OPTIONS["stage2"], curriculum="ecosystem", steps=24, food_interval=6, extra_food_density=0.05)
+    sim = _replay("stage2", options)
+    seeds, keys = _training_schedule()
+    mix = EnvironmentMix.from_options("ecosystem", extra_food_density=0.05)
+    evaluator = ForagingEvaluator(chem, sim._world_cfg, sim.limit, mix)
+    states = evaluator._seed_worlds(list(zip(seeds, keys, strict=True)), sim._brain, groups=2)
+    _assert_same(sim.initial, states, INDEX * 2)
+    plan = adaptation.schedule(chem, seeds[INDEX], sim.limit, 6)
+    expected = sim.initial
+    sim.reset_state()
+    for t in range(sim.limit):
+        assert torch.equal(sim.foraging.active(sim._state.step).energy, plan[t // 6])
+        expected, row = adaptation.transition(
+            expected, sim._genomes, chem, sim._brain, sim._world_cfg, plan=plan, interval=6
+        )
+        sim.step_once()
+        _assert_equal(sim._state, expected)
+        assert torch.equal(sim.foraging.delta, row["reward_delta"])
+    sim.reset_state()
+    _assert_equal(sim._state, sim.initial)
+    assert not sim.foraging.meals.any()
 
 
 def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
