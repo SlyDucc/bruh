@@ -47,7 +47,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     body, hearing = cfg.body, None
     if history is not None:
         # Keep transferred weights and scalar offsets intact. Only the added projection reads the three new inputs.
-        history, vectors = agent.voice.observe(obs, history, carry["state"][..., -N_ACTIONS:], alive)
+        history, vectors = agent.voice.observe(obs, history, carry["state"][..., -N_ACTIONS:], alive, step=state.step)
         hearing = agent.voice, history, vectors
         obs = obs.replace(scalar=obs.scalar[..., :-3])
         body = replace(body, signal_channels=0)

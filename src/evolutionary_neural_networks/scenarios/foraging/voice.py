@@ -36,8 +36,11 @@ class Voice:
     weights: Tensor
     mode: str = "live"
 
-    def observe(self, obs, history, previous, alive):
-        heard = obs.scalar[..., -3:]
+    def hear(self, obs, step):
+        return obs.scalar[..., -3:]
+
+    def observe(self, obs, history, previous, alive, *, step=None):
+        heard = self.hear(obs, step)
         if self.mode in ("mute", "deaf"):
             heard = torch.zeros_like(heard)
         elif self.mode == "invert":

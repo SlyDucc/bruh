@@ -70,6 +70,7 @@ def test_compare_uses_holdout_pairs_and_records_only_live(tmp_path):
         assert env.density == {"standard": 0.0, "rich": 0.05}[directory.parent.name]
         assert directory.name == (agent.voice.mode if agent.voice else "baseline")
     with np.load(out / "pairing.npz") as pairs:
+        assert set(pairs.files) == {"seeds", "keys"}
         np.testing.assert_array_equal(pairs["seeds"], seeds)
         np.testing.assert_array_equal(pairs["keys"], torch.stack(keys).numpy())
     summary = json.loads((out / "summary.json").read_text())
@@ -106,6 +107,8 @@ def test_older_checkpoints_compare_without_adding_a_call_channel(tmp_path):
     args += ["--holdout-worlds", "2", "--steps", "4", "--interval", "2", "--draws", "30"]
     with pytest.raises(ValueError, match="--baseline"):
         compare.main(args)
+    with pytest.raises(ValueError, match="--mismatched"):
+        compare.main([*args, "--baseline", str(source), "--mismatched"])
     compare.main([*args, "--baseline", str(source)])
     summary = json.loads((out / "summary.json").read_text())
     assert set(summary) == {"standard"}

@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T12:24:18Z"
+  at: "2026-12-29T12:47:22Z"
 stale_after: "2027-06-29"
 ---
 
@@ -368,6 +368,15 @@ Each policy starts in the same worlds with the same random keys at each food den
 `reverse` reverses the direction of received calls, and `invert` changes their sign.
 The optional `--baseline` runs a second checkpoint unchanged.
 If `--start` has no voice weights, supply `--baseline` to compare only those two checkpoints.
+
+Add `--mismatched` to test whether hearing the current partner helps more than hearing an unrelated pair.
+This option needs a checkpoint with voice weights.
+Each holdout world gets a different donor world with the same policy, food density, and interval.
+Each listener hears what the corresponding donor heard at that step, then silence after the donor dies.
+The listeners still move, learn, and pay for their own calls.
+
+A listener can hear a donor call even when its actual partner is out of range.
+Check `donor_seeds` and `donor_keys` in `pairing.npz` to match each donor to its holdout row.
 
 Read `live_minus` in the comparison's `summary.json` for the live score minus each control score.
 For example, a positive `meals` difference against `deaf` means that agents ate more when they could hear.
