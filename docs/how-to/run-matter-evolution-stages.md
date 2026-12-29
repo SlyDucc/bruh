@@ -538,7 +538,9 @@ Each policy starts in the same worlds with the same random keys at each food den
 `reverse` reverses the direction of received calls, and `invert` changes their sign.
 The optional `--baseline` runs a second checkpoint unchanged.
 
-Add `--policies-only` to run only the live pair and any baseline. The command saves the live recording.
+Add `--policies-only` to run only the live pair and any baseline.
+This option saves the actions of each policy in its own recording.
+In the viewer, load the same world number from `standard/live` and `standard/baseline` to compare their paths.
 The agents still learn and can use any calls their policy supports.
 With `--baseline`, read `live_minus.baseline` for the paired difference. Without a baseline, `live_minus` is empty.
 
