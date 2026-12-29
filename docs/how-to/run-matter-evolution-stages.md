@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T13:29:58Z"
+  at: "2026-12-29T13:32:08Z"
 stale_after: "2027-06-29"
 ---
 
@@ -350,6 +350,7 @@ Only the active group changes its weights and mutation variances.
 | `tools` | Interactions with objects |
 | `motion` | Movement, turning, and jumps |
 | `senses` | Movement scores from local readings at possible landing cells |
+| `sight` | Movement scores from locations that match remembered colors |
 | `all` | All groups together (default) |
 
 Use `--blocks senses` to add 60 movement weights. You can omit `--context`.
@@ -360,6 +361,20 @@ Hidden cells and cells outside the local view contribute zero.
 
 New weights start at zero. The `all` group updates them only if the policy already has them.
 Use `--blocks senses motion` to alternate between the two sets of movement weights.
+
+Use `--blocks sight send listen` to let an agent use its own memories in the forward camera.
+This option includes the local readings from `senses`.
+Each agent chooses up to two distinct colors from its past interactions.
+It gives priority to the largest estimated energy changes of either sign.
+It uses the most recent estimate to break a tie.
+
+The camera reports the nearest visible match for each color in each sector.
+Two objects of the same color can have different effects.
+
+The `sight` group changes how these observations affect movement and turning.
+The `send` and `listen` groups change how the same observations affect calls and steering in response to calls.
+The ordinary camera features stay available.
+A checkpoint keeps the new weights even when you omit `sight` in a later run.
 
 The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
 Each snapshot includes the world, both memories, random streams, and the clock for food values.
