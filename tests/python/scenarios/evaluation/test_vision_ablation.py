@@ -17,6 +17,8 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     ABLATION_MODES,
+    _ablation_step,
+    _const_sand_far_feature,
     _reduce_mode,
     ablate_observation,
     format_ablation_table,
@@ -84,6 +86,31 @@ def test_ablate_observation_modes_transform_only_observations(chem) -> None:
     np.testing.assert_allclose(np.asarray(sp_blind), 0.0)
     np.testing.assert_allclose(np.asarray(aim_blind), 0.0)
     np.testing.assert_allclose(np.asarray(sc_blind), np.asarray(sc_norm))
+
+
+@pytest.mark.parametrize("mode", ABLATION_MODES)
+def test_meal_does_not_reveal_hidden_material_through_the_retinal_trace(chem, mode):
+    state, cfg, _ = _world_with_front_fruit(chem)
+    brain = GrowingBrain(matter_brain_config(hidden_max=0, hormones=0))
+    genomes = random_population(brain, 1, 3)
+    genomes["input_w"].zero_()
+    genomes["input_bias"].fill_(1.0)
+    genomes["log_noise"].fill_(-torch.inf)
+    genomes["conn_mask"].fill_(1.0)
+    genomes["w0"].zero_()
+    genomes["w0"][:, 8] = 1.0
+    carry = tree_map(lambda x: x[None], brain.initialize_carry(rng.key(1), None))
+    state = state.replace(brain_carry=carry)
+    args = (
+        ABLATION_MODES.index(mode),
+        chem.names.index("sand"),
+        chem.names.index("air"),
+        _const_sand_far_feature(chem, cfg.body),
+    )
+    _, _, expected = ablate_observation(state.cells, state.bodies, chem, cfg.body, *args)
+    after, (gain, _, _, _) = _ablation_step(state, genomes, chem, brain, cfg, *args)
+    assert gain.item() > 0
+    torch.testing.assert_close(after.brain_carry["ret_input"], expected)
 
 
 def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> None:

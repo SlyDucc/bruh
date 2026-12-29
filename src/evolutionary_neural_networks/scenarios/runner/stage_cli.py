@@ -209,7 +209,7 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--input-rules",
         action=argparse.BooleanOptionalAction,
-        help="learn differently from far sight, near sight, the aimed cell, the body, and neurons "
+        help="learn differently from far sight, near sight, the front cell, the body, and neurons "
         "(default: as in the starting file, else off)",
     )
     parser.add_argument(

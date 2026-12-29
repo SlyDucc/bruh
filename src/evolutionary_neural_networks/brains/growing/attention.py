@@ -149,13 +149,35 @@ def _encode_field(
     return torch.tanh(feat @ ret_w + ret_b[None, :]), mean
 
 
+def retinal_traces(genome: dict, carry: dict) -> dict:
+    """Finish the preceding decision's eligibility once the world has resolved movement and eating."""
+    sample = carry["ret_input"]
+    if "ret_mean" in carry:
+        sample = torch.cat([sample, sample[:CONTRAST_CHANNELS] - carry["ret_mean"]])
+    encoded = torch.tanh(sample @ carry["ret_w"] + genome.get("sal_ret_b0", 0.0))
+    decay = sigmoid(genome["ret_logit_trace"])
+
+    def update(old, pre, post):
+        return decay * old + genome["ret_a"] * torch.outer(pre, post) + genome["ret_b"] * pre[:, None]
+
+    trace = update(carry["ret_e"], sample, encoded)
+    if "ret_mask" in genome:
+        trace = trace * (genome["ret_mask"] > 0.5)[None, :]
+    result = {"ret_e": trace}
+    if "sal_eq_far" in carry:
+        salience = torch.tanh(encoded @ carry["sal_q_far"] + genome["sal_b_far"])
+        query = update(carry["sal_eq_far"], encoded, salience)
+        # Bias can produce a nonzero encoding even before the first decision.
+        result["sal_eq_far"] = torch.where(carry["started"], query, carry["sal_eq_far"])
+    return result
+
+
 def update_salience_attention(brain, genome: dict, carry: dict, obs, started, m) -> dict:
-    """Run scene-contrast hit-gated retinal encoding, plastic WTA attention, and trace updates."""
+    """Run scene-contrast hit-gated retinal encoding and plastic WTA attention."""
     ret_w0 = torch.clamp(genome["ret_w0"], -W_MAX, W_MAX)
     ret_w_prev = torch.where(started, carry["ret_w"], ret_w0)
     ret_eta = torch.clamp(torch.exp(genome["ret_log_eta"]), 0.0, 0.5)
     ret_decay = torch.clamp(torch.exp(genome["ret_log_decay"]), 0.0, 1.0)
-    ret_trace = sigmoid(genome["ret_logit_trace"])
     ret_w = torch.clamp(ret_w_prev + ret_decay * (ret_w0 - ret_w_prev) + ret_eta * m * carry["ret_e"], -W_MAX, W_MAX)
 
     near_raw = obs.spatial[:_NEAR_SLOTS]
@@ -167,25 +189,13 @@ def update_salience_attention(brain, genome: dict, carry: dict, obs, started, m)
     near_enc, near_mean = _encode_field(near_raw, ret_w, ret_b, near_hit)
     aim_feat = torch.cat([obs.aim_features, obs.aim_features[:CONTRAST_CHANNELS] - near_mean])
     aim_enc = torch.tanh(aim_feat @ ret_w + ret_b)
-    ret_e = (
-        ret_trace * carry["ret_e"]
-        + genome["ret_a"] * torch.outer(aim_feat, aim_enc)
-        + genome["ret_b"] * aim_feat[:, None]
-    )
 
     parts: list[torch.Tensor] = []
     sal_q_far = None
-    sal_eq_far = None
     if brain.sal_k_far > 0:
         q0 = torch.clamp(genome["sal_q_far0"], -W_MAX, W_MAX)
         q_prev = torch.where(started, carry["sal_q_far"], q0)
         sal_q_far = torch.clamp(q_prev + ret_decay * (q0 - q_prev) + ret_eta * m * carry["sal_eq_far"], -W_MAX, W_MAX)
-        aim_sal = aim_enc @ sal_q_far + genome["sal_b_far"]
-        sal_eq_far = (
-            ret_trace * carry["sal_eq_far"]
-            + genome["ret_a"] * torch.outer(aim_enc, torch.tanh(aim_sal))
-            + genome["ret_b"] * aim_enc[:, None]
-        )
         if brain.sal_far_rays:
             parts.append(
                 _far_summary(far_enc, far_raw, far_hit, sal_q_far, genome["sal_b_far"], genome["sal_log_temp_far"])
@@ -202,7 +212,6 @@ def update_salience_attention(brain, genome: dict, carry: dict, obs, started, m)
     return {
         "x": torch.cat(parts),
         "ret_w": ret_w,
-        "ret_e": ret_e,
+        "ret_mean": near_mean,
         "sal_q_far": sal_q_far,
-        "sal_eq_far": sal_eq_far,
     }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 
 from evolutionary_neural_networks import randomness
-from evolutionary_neural_networks.brains.growing.attention import update_salience_attention
+from evolutionary_neural_networks.brains.growing.attention import retinal_traces, update_salience_attention
 from evolutionary_neural_networks.brains.growing.config import active_layers, input_groups
 from evolutionary_neural_networks.brains.plasticity import (
     W_MAX,
@@ -79,14 +79,22 @@ def _update_retina(brain, genome: dict, carry: dict, obs, started, m) -> dict:
     """Retinal encoding of the observation: plastic filter update first, then the flattened input vector."""
     if not brain.retina:
         return {"x": torch.cat([obs.spatial.reshape(-1), obs.scalar]), "ret_w": None, "ret_e": None}
+    traces = retinal_traces(genome, carry)
+    # Keep the forward view as the fallback. Only an actual meal replaces it during action resolution.
+    previous = {**carry, **traces}
     if brain.salience:
-        return update_salience_attention(brain, genome, carry, obs, started, m)
+        result = update_salience_attention(brain, genome, previous, obs, started, m)
+    else:
+        result = _encode_retina(brain, genome, previous, obs, started, m)
+    return {**result, **traces, "ret_input": obs.aim_features}
+
+
+def _encode_retina(brain, genome, carry, obs, started, m):
     # Update the shared retinal weights from M(t) and the previous trace before viewing obs(t).
     ret_w0 = torch.clamp(genome["ret_w0"], -W_MAX, W_MAX)
     ret_w_prev = torch.where(started, carry["ret_w"], ret_w0)
     ret_eta = torch.exp(genome["ret_log_eta"])
     ret_decay = torch.clamp(torch.exp(genome["ret_log_decay"]), 0.0, 1.0)
-    ret_trace = sigmoid(genome["ret_logit_trace"])
     ret_dw = m * carry["ret_e"]
     kept = decay_weights(ret_w_prev, ret_decay, ret_w0 if brain.inherit_decay else None)
     ret_w = torch.clamp(kept + ret_eta * ret_dw, -W_MAX, W_MAX)
@@ -97,14 +105,7 @@ def _update_retina(brain, genome: dict, carry: dict, obs, started, m) -> dict:
     if ret_mask is not None:
         encoded = encoded * ret_mask[None, :]
     x = torch.cat([encoded.reshape(-1), obs.scalar])
-    u_a = obs.aim_features
-    v_a = torch.tanh(u_a @ ret_w)
-    if ret_mask is not None:
-        v_a = v_a * ret_mask
-    ret_e = ret_trace * carry["ret_e"] + genome["ret_a"] * torch.outer(u_a, v_a) + genome["ret_b"] * u_a[:, None]
-    if ret_mask is not None:
-        ret_e = ret_e * ret_mask[None, :]
-    return {"x": x, "ret_w": ret_w, "ret_e": ret_e}
+    return {"x": x, "ret_w": ret_w}
 
 
 def _update_predictive_coding(
@@ -179,7 +180,7 @@ def _sensory_inputs(brain, genome, x, state_prev):
         weights = genome["input_w"]
         if groups is not None:
             groups = groups[(weights * inputs).abs().argmax(dim=1)]
-        inputs = torch.tanh(weights @ inputs)
+        inputs = torch.tanh(weights @ inputs + genome["input_bias"])
     return inputs, groups
 
 
@@ -310,6 +311,9 @@ def _carry_extras(brain, new_carry: dict, syn: dict, horm: dict, retina: dict, p
     if brain.retina:
         new_carry["ret_w"] = retina["ret_w"]
         new_carry["ret_e"] = retina["ret_e"]
+        new_carry["ret_input"] = retina["ret_input"]
+    if brain.salience:
+        new_carry["ret_mean"] = retina["ret_mean"]
     if brain.sal_k_far > 0:
         new_carry["sal_q_far"] = retina["sal_q_far"]
         new_carry["sal_eq_far"] = retina["sal_eq_far"]

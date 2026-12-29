@@ -10,8 +10,8 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-27T17:20:22Z"
-stale_after: "2027-06-27"
+  at: "2026-12-29T00:08:00Z"
+stale_after: "2027-06-29"
 ---
 
 # How to run matter evolution stages
@@ -221,7 +221,7 @@ The option needs floating-point weights and fixed wiring during each life.
 
 ### Separate learning rules by input
 
-With `--input-rules`, a neuron can learn differently from far sight, near sight, the aimed cell, the body, and other neurons.
+With `--input-rules`, a neuron can learn differently from far sight, near sight, the front cell, the body, and neurons.
 A genome or population from a run without the option starts with zero offsets, so its learning rule does not change at the start.
 Checkpoints save the option, so later stages use it without the flag.
 To turn it off, pass `--no-input-rules`. This removes the saved offsets.

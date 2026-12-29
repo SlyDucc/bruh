@@ -3,7 +3,9 @@
 import pytest
 import torch
 
-from evolutionary_neural_networks.brains.io import BrainAction
+from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig
 from evolutionary_neural_networks.tensors import tree_leaves, updated
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
@@ -17,6 +19,29 @@ def sim():
 
 def _spawn(sim, slot):
     sim.control({"action": "spawn_agent", "kind": "random", "slot": slot, "x": 3 + slot, "y": 4, "z": 4})
+
+
+def test_sandbox_remembers_a_bite_to_the_side_instead_of_the_front_cell(sim):
+    sim.control({"action": "spawn_agent", "kind": "random", "slot": 0, "x": 3, "y": 1, "z": 4})
+    state = sim._state
+    brain = GrowingBrain(BrainConfig(retina=True, hidden_max=0, lifetime_rigl=False))
+    params = brain.init(rng.key(1), None, None)
+    state._brains[0] = brain, params, brain.initialize_carry(rng.key(2), None)
+    state.bodies.facing[0] = 0
+    fruit = state.chem.names.index("fruit")
+    state.cells.material[3, 1, 5] = fruit
+    state.cells.material[4, 1, 4] = state.chem.names.index("air")
+
+    def eat_on_right(_params, carry, obs):
+        logits = torch.zeros(13)
+        logits[[5, 8]] = 1
+        return BrainAction(logits), {**carry, "ret_input": obs.aim_features}
+
+    brain.apply = eat_on_right
+    sim.step_once()
+    assert state.last_reward[0] > 40
+    sample = state._brains[0][2]["ret_input"]
+    torch.testing.assert_close(sample[:3], state.chem.color[fruit].float() / 255)
 
 
 def test_replacement_first_observation_and_neighbor_reward(sim, monkeypatch):

@@ -103,6 +103,10 @@ def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[di
         config = BrainConfig.from_dict(layout, defaults=defaults)
         if layout["GROW_PROJECTION_WIDTH"] and not config.residual_layers:
             raise ValueError("a projected genome requires at least one layer")
+        if config.projection_width and "input_w" in genome and "input_bias" not in genome:
+            # Older projections passed through the origin.
+            weights = genome["input_w"]
+            genome["input_bias"] = weights.new_zeros(weights.shape[:-1])
         check_layers(genome, config, legacy="GROW_PROJECTION_WIDTH" not in saved)
     except (OSError, EOFError, ValueError, TypeError, KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"corrupt genome file {path}: {exc}") from exc

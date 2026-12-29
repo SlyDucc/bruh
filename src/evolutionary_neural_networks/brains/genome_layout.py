@@ -49,8 +49,8 @@ def _check_packed(syn, brain, batch):
 def check_layers(genome: dict, config: BrainConfig, *, legacy: bool = False) -> None:
     """Check one genome or a population, restoring depth for archives that predate per-brain counts."""
     depth, width = config.residual_layers, config.projection_width
-    if not width and "input_w" in genome:
-        raise ValueError("unexpected input_w for a brain without a projection")
+    if not width and {"input_w", "input_bias"} & genome.keys():
+        raise ValueError("unexpected input_w or input_bias for a brain without a projection")
     if not depth:
         if {"layer_w", "layer_gate", "layer_count"} & genome.keys():
             raise ValueError("unexpected layer parameters for a brain with no residual layers")
@@ -64,6 +64,7 @@ def check_layers(genome: dict, config: BrainConfig, *, legacy: bool = False) -> 
     _array(genome, "node_mask", (*batch, brain.m))
     if width:
         _array(genome, "input_w", (*batch, width, brain.n_in + brain.m))
+        _array(genome, "input_bias", (*batch, width))
     if "syn" in genome:
         _check_packed(genome["syn"], brain, batch)
     if "syn" not in genome or brain.levels or "w0" in genome or "conn_mask" in genome:

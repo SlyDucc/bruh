@@ -40,7 +40,7 @@ def stochastic_round(x: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
     return torch.floor(x + u)
 
 
-# Kinds of input that can each have their own learning rule: far sight, near sight, the aimed cell, body, and neurons.
+# Kinds of input that can each have their own learning rule: far sight, near sight, the front cell, body, and neurons.
 INPUT_GROUPS = 5
 _FAR, _NEAR, _AIM, _BODY, _NEURON = range(INPUT_GROUPS)
 _NEAR_CELLS = 27  # the 3x3x3 patch around the body comes first in `BrainObs.spatial`

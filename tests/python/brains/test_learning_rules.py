@@ -9,6 +9,7 @@ from _reference_brain import ReferenceBrain
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing import GrowingBrain, enforce_masks, learning_off
+from evolutionary_neural_networks.brains.growing.attention import retinal_traces
 from evolutionary_neural_networks.brains.growing.config import hash_uniform
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.tensors import tree_map, tree_stack
@@ -118,6 +119,9 @@ def _senses(config, seed):
 
 def _as_matrix(brain, genome, carry):
     """The compared parts of a carry, with a synapse list spread over the full matrix."""
+    if brain.retina:
+        # The reference finalizes immediately. No action resolution changes the input in this brain-only test.
+        carry = {**carry, **retinal_traces(genome, carry)}
     fields = ("state", "last_pre", "ret_w", "ret_e", "hormones", "sal_q_far", "sal_eq_far")
     out = {k: np.asarray(carry[k]) for k in fields if k in carry}
     if brain.list_rigl:

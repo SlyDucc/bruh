@@ -106,7 +106,17 @@ def _ablation_step(
     obs = observations(senses, state.last_reward_delta)
     alive = state.bodies.alive
     logits, carry = rollout_actions(brain, config.body, genomes, state.brain_carry, obs, alive)
-    next_state, food_eaten, _ = resolve_step(state, logits, carry, chem, config, rate_tick=state.tick, snapshot=False)
+    # A disguised or blind observation must not regain the real color through the next learning trace.
+    next_state, food_eaten, _ = resolve_step(
+        state,
+        logits,
+        carry,
+        chem,
+        config,
+        rate_tick=state.tick,
+        snapshot=False,
+        record_bites=mode_id in (_MODE_TO_ID["normal"], _MODE_TO_ID["const_sand_far"]),
+    )
     eat_choice = (logits[..., 7:13].argmax(dim=-1) == _INTERACT_EAT) & alive
     gain = food_energy_gain(state.bodies, next_state.bodies, food_eaten)
     return next_state, (gain, next_state.bodies.alive, alive, eat_choice)

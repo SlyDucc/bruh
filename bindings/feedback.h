@@ -3,6 +3,7 @@
 
 #include "adapter.h"
 #include "events.h"
+#include "senses/bite.h"
 
 namespace bruh {
 
@@ -16,11 +17,13 @@ struct Feedback {
   bool world_energy, world_toxicity;
   Events events;
   sim::Key* physics_keys;
+  senses::BiteTrace bite{};
 
   SIM_HD void finish_agent(int w, int agent) const {
     const size_t i = static_cast<size_t>(w) * env.agents + agent;
     const auto& b = output.bodies;
     const int eaten = -static_cast<int>(b.health[i]) - 1;
+    if (bite.samples && eaten >= 0) bite.record(env, input, b, w, agent, motion, eaten);
     const auto base = static_cast<size_t>(w) * env.chem.kinds;
     const float gain = eaten < 0 ? 0.f : env.tables.energy[(world_energy ? base : 0) + eaten];
     const float poison = eaten < 0 ? 0.f : env.tables.toxicity[(world_toxicity ? base : 0) + eaten];
@@ -101,6 +104,7 @@ void training_step(const Backend& backend, const Settings& settings, Buffers buf
                 buffers.take<int32_t>(rows), buffers.take<int32_t>(rows), buffers.take<uint8_t>(rows),
                 buffers.take<uint8_t>(rows)};
   }
+  if (buffers.remaining) f.bite = {buffers.take<float>(rows * kSpatialChannels), settings.colors != 0};
   buffers.finish();
   const Observe<Backend> exec{backend, f};
   if (events && env.agents > 1) {
