@@ -21,6 +21,7 @@ import torch
 from evolutionary_neural_networks.brains.genome_layout import check_layers
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.growing.config import add_residual_layers
+from evolutionary_neural_networks.brains.growing.temporal import with_value_head
 from evolutionary_neural_networks.brains.io import BrainConfig, BrainObs
 from evolutionary_neural_networks.tensors import as_numpy, tree_map
 
@@ -298,6 +299,7 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
     """
     old_brain, new_brain = _upgrade_brains(genome, old_cfg, new_cfg)
     template = new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg, device=key.device))
+    genome = with_value_head(genome, old_cfg, new_cfg)
     if new_cfg.camera and not old_cfg.camera:
         genome = {**genome, "camera_filters": template["camera_filters"]}
     if "syn" in genome:

@@ -36,6 +36,8 @@ def _script(name):
         ("stage1", ["--architecture", "gru", "--residual-layers", "2"], "--architecture growing"),
         ("stage2", ["--hidden-layers", "-1"], "--hidden-layers"),
         ("stage1", ["--camera", "--direct-readout"], "--camera requires"),
+        ("stage1", ["--plastic-layers", "--direct-readout"], "--plastic-layers requires"),
+        ("stage2", ["--td-value", "--architecture", "gru"], "--td-value requires"),
         ("stage2", ["--camera", "--architecture", "gru"], "--camera requires"),
         ("stage1", ["--hidden-layers", "1", "--direct-readout"], "--direct-readout"),
         ("stage1", ["--direct-readout", "--architecture", "gru"], "--architecture growing"),
@@ -119,6 +121,18 @@ def test_all_stages_start_with_growth_and_accept_layer_settings(monkeypatch, nam
     assert (options.mut_add_layers, options.mut_del_layers, options.layer_cost) == (0.0, 1.0, 0.25)
 
 
+def test_td_and_layer_learning_are_independent_and_accept_explicit_motor_counts(monkeypatch):
+    script = _script("stage1")
+    default = script.parse_args([])
+    assert (default.td_value, default.plastic_layers, default.init_conns) == (None, None, 16)
+    _, td = _started(monkeypatch, script, ["--td-value"])
+    assert td.td_value and td.plastic_layers is None and td.init_conns == 16
+    _, plastic = _started(monkeypatch, script, ["--plastic-layers", "--no-td-value"])
+    assert plastic.plastic_layers and not plastic.td_value and plastic.init_conns == 13 * 256
+    both = script.parse_args(["--td-value", "--plastic-layers", "--init-conns", "32"])
+    assert both.td_value and both.plastic_layers and both.init_conns == 32
+
+
 def test_classic_stage2_also_grows_and_accepts_the_old_flag():
     parse = _script("stage2").parse_args
     argv = ["--curriculum", "classic", "--layer-cost", "0"]
@@ -150,6 +164,15 @@ def test_local_vision_keeps_the_wide_hidden_layer(monkeypatch, stage):
     assert not ctx.brain_cfg.camera and "camera_filters" not in ctx.genomes
     assert ctx.genomes["input_w"].shape == (options.pop, 256, 201)
     assert ctx.genomes["layer_w"].shape == (options.pop, 1, 256, 256)
+
+
+@pytest.mark.parametrize("stage", ["stage1", "stage2"])
+def test_delayed_learning_reaches_new_populations_in_both_stages(monkeypatch, stage):
+    spec, options = _started(monkeypatch, _script(stage), ["--smoke", "--td-value", "--plastic-layers"])
+    ctx = spec.setup(options)
+    assert ctx.brain_cfg.td_value and ctx.brain_cfg.plastic_layers
+    assert ctx.genomes["td_w0"].shape == (options.pop, 1 + 540 + 16 + 96)
+    assert ctx.genomes["conn_mask"][:, -13:].all()
 
 
 def test_stage2_can_still_start_with_a_direct_readout(monkeypatch):

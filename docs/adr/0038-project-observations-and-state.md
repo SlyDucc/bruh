@@ -8,7 +8,7 @@ tags:
   - learning
 generated:
   by: human+agent
-  at: "2026-12-29T04:48:00Z"
+  at: "2026-12-29T05:30:00Z"
 sources:
   - id: design-issue
     title: "Design issue 455"
@@ -43,8 +43,10 @@ Start a fresh brain with random hidden weights and `g = 1`.
 When adding a layer to an existing brain, use an identity matrix with `g = 0` to preserve its features.
 
 Use a plastic 77 × 256 matrix to drive the next memory values and action outputs.
-Start with 16 active connections to the outputs and no active memory slots.
-Keep the hidden layer fixed during a life. The readout and retina can learn at each step.
+By default, start with 16 active connections to the outputs and no active memory slots.
+In this mode, keep the hidden layer fixed during a life. The readout and retina can learn at each step.
+The optional [plastic layers](../explanation/agent-loop-and-learning.md#plastic-layers)
+let a growing brain learn the projection and hidden weights during a life.
 
 Save the feature width in `GROW_PROJECTION_WIDTH`. Keep each checkpoint at its saved width.
 Checkpoints without this field keep the direct recurrent layout.

@@ -77,7 +77,12 @@ def rollout_actions(brain, body, genomes, carry, obs, alive, can_act=None):
     """Use one policy for regular rollouts, paired worlds and the corresponding vision controls."""
     policy = brain_actions
     if alive.is_cuda and _growing(brain) and _can_compile_cuda():
-        split = bool(brain.config.projection_width) and "mix_layers" in vars(type(brain))
+        # Lifetime layer changes need the genome and the same per-agent traces in one call.
+        split = (
+            bool(brain.config.projection_width)
+            and not brain.config.plastic_layers
+            and "mix_layers" in vars(type(brain))
+        )
         layout = _projected_layout(brain.config) if split else brain.config
         policy = _cuda_policy(layout, getattr(brain, "slots", 0), can_act is not None, split)
     return policy(brain, body, genomes, carry, obs, alive, can_act)

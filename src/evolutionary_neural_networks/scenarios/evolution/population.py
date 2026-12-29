@@ -10,6 +10,7 @@ from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
 from evolutionary_neural_networks.brains.growing import add_input_rules
 from evolutionary_neural_networks.brains.growing.config import add_residual_layers, initial_camera_filters
+from evolutionary_neural_networks.brains.growing.temporal import with_value_head
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, BrainConfig
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
@@ -35,7 +36,7 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
-BRAIN_OPTIONS = ("architecture", "inherit_decay", "input_rules", "camera")
+BRAIN_OPTIONS = ("architecture", "inherit_decay", "input_rules", "camera", "td_value", "plastic_layers")
 
 
 def _brain_layout(args, genomes, config):
@@ -59,6 +60,8 @@ def _brain_layout(args, genomes, config):
         if asked["camera"]:
             raise ValueError("--camera requires a growing brain with an input projection")
         asked["camera"] = False
+    if genomes is None and asked["plastic_layers"]:
+        asked["init_conns"] = getattr(args, "init_conns", None) or config.projection_width * config.n_outputs
     return replace(config, **{name: value for name, value in asked.items() if value is not None})
 
 
@@ -81,6 +84,8 @@ def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None,
         raise ValueError("--no-camera cannot remove the camera from a saved brain")
     if updated.camera and not config.camera:
         genomes = _expand_camera(genomes, args.seed)
+    if config.td_value or updated.td_value:
+        genomes = with_value_head(genomes, config, updated)
     if updated.input_rules:
         genomes = add_input_rules(genomes)
     else:
@@ -147,6 +152,8 @@ def _check_resume(state, config, args):
             raise ValueError(f"Changed {name} on resume. Use --init-population to start a new curriculum.")
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
+    if args.init_conns is None:
+        ignored.add("init_conns")
     for key, old in {**_OPTIONS_OFF, **state["arguments"]}.items():
         if key in ignored:
             continue

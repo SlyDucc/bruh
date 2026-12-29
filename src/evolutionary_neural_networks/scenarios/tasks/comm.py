@@ -9,11 +9,12 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
+from evolutionary_neural_networks.brains.io import camera_bank
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.grid_ops import mask_at
 from evolutionary_neural_networks.scenarios.world import WorldConfig, WorldState, resolve_step
 from evolutionary_neural_networks.scenarios.world.brain_io import brain_step
-from evolutionary_neural_networks.scenarios.world.step import observe_world
+from evolutionary_neural_networks.scenarios.world.step import observe_world, record_action_cost
 from evolutionary_neural_networks.sim_adapter.agents.actions import N_ACTIONS
 from evolutionary_neural_networks.sim_adapter.agents.bodies import compute_grounded, signal_array, signal_width
 from evolutionary_neural_networks.sim_adapter.cells import Cells, Config
@@ -142,10 +143,8 @@ def _choose(mask, yes, no):
     return tree_map(select, yes, no)
 
 
-def _pair_filters(scout, listener):
+def _pair_filters(a, b):
     """Allow a scripted partner to share the same scene as an agent with a camera."""
-    a = scout.get("camera_filters") if isinstance(scout, dict) else None
-    b = listener.get("camera_filters") if isinstance(listener, dict) else None
     if a is None:
         if b is None:
             return None
@@ -159,7 +158,8 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx, playing):
     """Run both roles on the same observation before advancing the batch once."""
     chem, cfg = ctx.chem, ctx.cfg
     alive = st.bodies.alive & playing[..., None]
-    obs = observe_world(st, chem, cfg, _pair_filters(genome_s, genome_l))
+    filters = _pair_filters(camera_bank(genome_s, c_s), camera_bank(genome_l, c_l))
+    obs = observe_world(st, chem, cfg, filters)
 
     def role(i, brain, genome, carry):
         apply = brain_step(brain, cfg.body)
@@ -174,9 +174,13 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx, playing):
     slots = torch.arange(scout.size(-1), device=scout.device)
     scout = torch.where((slots == 6) | (slots >= N_ACTIONS), scout, 0.0)
     logits = torch.where(alive[..., None], torch.stack((scout, listener), dim=-2), 0.0)
-    nxt, food, _ = resolve_step(
-        st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks, snapshot=False
+    costs = any(isinstance(c, dict) and "td_cost" in c for c in (c_s, c_l))
+    nxt, food, resolved = resolve_step(
+        st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks, snapshot=costs
     )
+    if costs:
+        next_s = record_action_cost(next_s, resolved[2][..., 0], cfg.body, alive[..., 0])
+        next_l = record_action_cost(next_l, resolved[2][..., 1], cfg.body, alive[..., 1])
     return nxt, next_s, next_l, food
 
 

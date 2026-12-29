@@ -53,7 +53,7 @@ def _run(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -> i
 
 def _record_brain_options(options: RunOptions, args: argparse.Namespace) -> argparse.Namespace:
     """Replace each unset brain option with the setting that the run uses, so that its records match the brain."""
-    unset = [name for name in BRAIN_OPTIONS if getattr(args, name, False) is None]
+    unset = [name for name in (*BRAIN_OPTIONS, "init_conns") if getattr(args, name, False) is None]
     if not unset:
         return args
     _, config = stage_start(options, matter_brain_config())
@@ -217,6 +217,16 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         help="append 96 forward RGB-D features to the input projection (default: saved setting or on)",
     )
+    parser.add_argument(
+        "--td-value",
+        action=argparse.BooleanOptionalAction,
+        help="learn a local value prediction and use its error, including action costs, for plasticity",
+    )
+    parser.add_argument(
+        "--plastic-layers",
+        action=argparse.BooleanOptionalAction,
+        help="learn camera filters, projection and hidden matrices from local perturbations during a life",
+    )
     layout = parser.add_mutually_exclusive_group()
     layout.add_argument(
         "--hidden-layers",
@@ -242,6 +252,10 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
 
 def check_brain_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Stop with a usage error when the mutation effect limit or the layer count is out of range."""
+    if args.td_value and args.architecture not in (None, "growing"):
+        parser.error("--td-value requires --architecture growing")
+    if args.plastic_layers and (args.direct_readout or args.architecture not in (None, "growing")):
+        parser.error("--plastic-layers requires a growing brain with an input projection")
     if args.camera and (args.direct_readout or args.architecture not in (None, "growing")):
         parser.error("--camera requires a growing brain with an input projection")
     if args.residual_layers is not None and args.residual_layers < 0:

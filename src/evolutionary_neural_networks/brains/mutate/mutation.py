@@ -5,6 +5,8 @@ The hook reads the output count from `BrainConfig.n_outputs`, so structural edit
 
 from __future__ import annotations
 
+import math
+
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.config import active_layers, enforce_masks
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
@@ -38,14 +40,32 @@ def _extra_connections(params, add_key, del_key, p_add, p_del, n_out, n_spatial)
     return params
 
 
-def perturb(key, genome: dict, std: float, frozen: tuple[str, ...], limit) -> dict:
+def _scale_matrices(noise, scale_dense):
+    """Match the initial 1/sqrt(fan-in) scale before limiting changes to action logits."""
+    if scale_dense:
+        for name in ("input_w", "layer_w", "w0"):
+            noise[name] = noise[name] / math.sqrt(noise[name].shape[-1])
+    if "td_w0" in noise:
+        noise["td_w0"] = noise["td_w0"] / math.sqrt(noise["td_w0"].shape[-1])
+
+
+def perturb(key, genome: dict, std: float, frozen: tuple[str, ...], limit, *, scale_dense=False) -> dict:
     """Draw noise in archive order, with new genes last to preserve the original genes' random streams."""
     if _disabled(std):
         return genome
-    order = {"layer_gate": 1, "layer_w": 2, "input_w": 3, "input_bias": 4, "camera_filters": 5}
+    order = {
+        "layer_gate": 1,
+        "layer_w": 2,
+        "input_w": 3,
+        "input_bias": 4,
+        "camera_filters": 5,
+        "td_w0": 6,
+        "td_log_eta": 7,
+    }
     names = sorted(genome.keys() - frozen - {"layer_count"}, key=lambda name: (order.get(name, 0), name))
     keys = randomness.split(key, len(names))
     noise = {name: std * randomness.normal(k, genome[name].shape) for name, k in zip(names, keys, strict=True)}
+    _scale_matrices(noise, scale_dense)
     if "layer_count" in genome and "layer_gate" in genome:
         active = active_layers(genome)
         if "layer_gate" in noise:
@@ -64,6 +84,7 @@ def mutate_growing(
     *,
     scale_connections: bool = False,
     noise_scale=None,
+    scale_dense=False,
     p_add_conn: float = 0.25,
     p_del_conn: float = 0.15,
     p_add_neuron: float = 0.08,
@@ -80,7 +101,7 @@ def mutate_growing(
     """
     k_cont, k_add_c, k_del_c, k_add_n, k_del_n, k_add_r, k_del_r = randomness.split(rng, 7)
     mask_keys = ("conn_mask", "node_mask", "ret_mask")
-    out = perturb(k_cont, params, std, mask_keys, noise_scale)
+    out = perturb(k_cont, params, std, mask_keys, noise_scale, scale_dense=scale_dense)
     out = enforce_masks(out, n_out=n_out, n_spatial=n_spatial)
     if not _disabled(p_add_retina):
         out = add_retina_channel(k_add_r, out, p_add_retina, n_spatial=n_spatial)
@@ -122,6 +143,7 @@ def growing_mutator(config: BrainConfig, *, scale_connections: bool = False, eff
             std,
             scale_connections=scale_connections,
             noise_scale=noise_scale,
+            scale_dense=config.plastic_layers,
             p_add_conn=p_add_c,
             p_del_conn=p_del_c,
             p_add_neuron=p_add_n,

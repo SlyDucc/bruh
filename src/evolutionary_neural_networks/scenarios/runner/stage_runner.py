@@ -114,7 +114,7 @@ class RunOptions:
     salience_far_heads: int = 0
     salience_near_heads: int = 0
     salience_far_rays: bool = True
-    init_conns: int = 16
+    init_conns: int | None = None
     eat_cost: float | None = None
     initial_energy: float | None = None
     environment: str = "ecosystem"
@@ -172,6 +172,8 @@ class RunOptions:
     residual_layers: int | None = None
     direct_readout: bool = False
     camera: bool | None = None
+    td_value: bool | None = None
+    plastic_layers: bool | None = None
     mutation_effect: float = 0.0
     color_periods: int = 8
     meal_rest: int = 0
