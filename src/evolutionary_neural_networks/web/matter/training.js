@@ -27,6 +27,15 @@ function updateHiddenLayers() {
   input.parentElement.hidden = input.disabled;
 }
 
+function worldLabel(seed, habitat) {
+  const name = habitat?.replace(/[_-]/g, " ");
+  return name ? `seed ${seed} · ${name[0].toUpperCase()}${name.slice(1)}` : `seed ${seed}`;
+}
+
+function spawnLabel(run) {
+  return run.spawn ? ` · ${run.spawn} spawn` : "";
+}
+
 function renderRun(run, reset) {
   const ready = run?.checkpoint != null, recorded = Boolean(run?.recording);
   $("replay").hidden = !ready && !recorded;
@@ -44,10 +53,14 @@ function renderRun(run, reset) {
   }
   if (recorded) {
     const kind = run.world_seeds ? "" : "holdout ";
-    $("run-progress").textContent = `Recorded actions · ${run.seeds} ${kind}${run.seeds === 1 ? "world" : "worlds"}`;
+    const count = `${run.seeds} ${kind}${run.seeds === 1 ? "world" : "worlds"}`;
+    $("run-progress").textContent = `Recorded actions · ${count}${spawnLabel(run)}`;
     if (reset) {
       const seeds = run.world_seeds ?? Array.from({ length: run.seeds }, (_, i) => run.seed + i);
-      const options = seeds.map((seed, i) => new Option(`${i + 1} · seed ${seed}`, i));
+      const options = seeds.map((seed, i) => {
+        const label = worldLabel(seed, run.world_habitats?.[i] ?? run.habitat);
+        return new Option(`${i + 1} · ${label}`, i);
+      });
       $("world-index").replaceChildren(...options);
     }
     return;
@@ -100,7 +113,8 @@ function renderReconstruction(info) {
   $("leave-replay").hidden = !current;
   $("checkpoint-controls").hidden = Boolean(current?.recording);
   if (current?.recording) {
-    $("reconstruction").textContent = `Replaying ${current.id} · seed ${info.seed} · ${current.steps} recorded steps.`;
+    const label = worldLabel(info.seed, current.habitat) + spawnLabel(current);
+    $("reconstruction").textContent = `Replaying ${current.id} · ${label} · ${current.steps} recorded steps.`;
     return;
   }
   $("reconstruction").textContent = current
@@ -251,8 +265,8 @@ export function initTraining(info, hooks = {}) {
       if (runs.some(r => r.id === id)) select.value = id;
       $("train").disabled = runs.some(r => r.owned && ["running", "stopping"].includes(r.state));
       const selected = runs[select.selectedIndex];
-      const reordered = old?.world_seeds?.join() !== selected?.world_seeds?.join();
-      showRun(selected, reordered || old?.id !== selected?.id || (old?.checkpoint == null && !old?.recording), runs);
+      const changed = old?.habitat !== selected?.habitat || old?.world_seeds?.join() !== selected?.world_seeds?.join();
+      showRun(selected, changed || old?.id !== selected?.id || (old?.checkpoint == null && !old?.recording), runs);
       if (!old && current && current.id === selected?.id) {
         if (!current.recording) $("generation").value = current.generation;
         $("world-index").value = current.index;

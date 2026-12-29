@@ -94,6 +94,15 @@ def test_invalid_offsets_do_not_wrap_or_reuse_worlds(tmp_path):
             sequence(2, offset=last)
 
 
+def test_comparison_selects_one_habitat_and_spawn_layout_per_run(tmp_path):
+    args = ["--start", str(tmp_path), "--out", str(tmp_path)]
+    options = compare.options(args)
+    assert (options.habitat, options.spawn) == ("ecosystem", "spread")
+    for flag, value in [("--habitat", "unknown"), ("--habitat", "forest,wetland"), ("--spawn", "unknown")]:
+        with pytest.raises(SystemExit):
+            compare.options([*args, flag, value])
+
+
 def test_offset_matches_the_same_rows_in_a_larger_comparison(tmp_path):
     source, baseline = tmp_path / "agent", tmp_path / "baseline"
     full, part = tmp_path / "full", tmp_path / "slice"
@@ -106,6 +115,10 @@ def test_offset_matches_the_same_rows_in_a_larger_comparison(tmp_path):
         str(source),
         "--baseline",
         str(baseline),
+        "--habitat",
+        "groves",
+        "--spawn",
+        "random",
         "--mismatched",
         "--replies",
         "--extra-food-density",
@@ -121,7 +134,14 @@ def test_offset_matches_the_same_rows_in_a_larger_comparison(tmp_path):
             with np.load(a / mode / record) as original, np.load(b / mode / record) as subset:
                 for field in set(original.files) - {"fields"}:
                     np.testing.assert_array_equal(subset[field], original[field][1:])
-    with np.load(b / "live" / "foraging-replay.npz") as replay, np.load(full / "pairing.npz") as pairs:
+    with (
+        np.load(a / "live" / "foraging-replay.npz") as original,
+        np.load(b / "live" / "foraging-replay.npz") as replay,
+        np.load(full / "pairing.npz") as pairs,
+    ):
+        assert replay["habitat"].item() == "groves"
+        assert replay["spawn"].item() == "random"
+        np.testing.assert_array_equal(replay["layout_sha256"], original["layout_sha256"][1:], strict=True)
         np.testing.assert_array_equal(replay["world_seeds"], pairs["seeds"][1:])
         np.testing.assert_array_equal(replay["world_keys"], pairs["keys"][1:])
 
@@ -142,6 +162,7 @@ def test_compare_uses_holdout_pairs_and_records_only_live(tmp_path):
         agent, env, pairs, epsilon, directory = call.args
         torch.testing.assert_close(pairs, expected)
         assert epsilon == 0.08
+        assert (env.habitat, env.spawn) == ("ecosystem", "spread")
         assert env.density == {"standard": 0.0, "rich": 0.05}[directory.parent.name]
         assert directory.name == (agent.voice.mode if agent.voice else "baseline")
     with np.load(out / "pairing.npz") as pairs:
@@ -195,4 +216,4 @@ def test_older_checkpoints_compare_without_adding_a_call_channel(tmp_path):
     assert "meals" in changes["baseline"] and "mutual" not in changes["baseline"]
     assert all(metric == {"delta": 0, "ci95": [0, 0]} for metric in changes["baseline"].values())
     with np.load(out / "standard/live/foraging-replay.npz") as data:
-        assert "signal_channels" not in data
+        assert {"signal_channels", "habitat", "spawn", "layout_sha256"}.isdisjoint(data.files)

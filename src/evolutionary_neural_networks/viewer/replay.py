@@ -10,9 +10,15 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
+from evolutionary_neural_networks.scenarios.environments import (
+    DEFAULT_ENVIRONMENT,
+    EnvironmentMix,
+    environment_for_seed,
+    spawn_pos,
+)
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
-from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs, spawn_pos
+from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs
+from evolutionary_neural_networks.scenarios.foraging.benchmark import layout_digest
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, train_worlds, with_plant_energy
@@ -38,6 +44,7 @@ from evolutionary_neural_networks.viewer.runs import (
     RECORDING,
     SIGNAL_CHANNELS,
     integer,
+    recording_layout,
     recording_worlds,
 )
 
@@ -290,14 +297,15 @@ class Replay(_Episode[WorldState]):
         self._record_speed(started)
 
 
-def _recorded_food(archive):
+def _recorded_environment(archive, world_count):
+    habitat, spawn, digests = recording_layout(archive, world_count)
     decay = np.asarray(archive.get(FRUIT_DECAY, False))
     if decay.ndim or decay.dtype.kind != "b":
         raise ValueError("Expected a boolean fruit_decays_to_seed scalar")
     density = np.asarray(archive.get(FOOD_DENSITY, 0.0))
     if density.ndim or density.dtype.kind not in "iuf":
         raise ValueError("Expected a numeric extra_food_density scalar")
-    worlds = EnvironmentMix.from_options("ecosystem", extra_food_density=density.item())
+    worlds = EnvironmentMix.from_options(habitat, extra_food_density=density.item())
     interval = None
     if FOOD_INTERVAL in archive.files:
         value = np.asarray(archive[FOOD_INTERVAL])
@@ -310,7 +318,7 @@ def _recorded_food(archive):
         if value.ndim or value.dtype.kind not in "iuf" or not np.isfinite(value):
             raise ValueError("Expected a finite numeric plant_energy scalar")
         plant = value.item()
-    return worlds, interval, plant, decay.item()
+    return worlds, spawn, digests, interval, plant, decay.item()
 
 
 def _recorded_world(path, index):
@@ -321,7 +329,7 @@ def _recorded_world(path, index):
         index = integer(index, "world", 0, len(seeds) - 1)
         seed = seeds[index]
         key = holdout_pairs(len(seeds))[index][1] if keys is None else torch.as_tensor(keys[index])
-        food = _recorded_food(archive)
+        settings = _recorded_environment(archive, len(seeds))
         channels = np.asarray(archive.get(SIGNAL_CHANNELS, 0))
         if channels.ndim or channels.dtype.kind not in "iu" or channels.item() not in (0, 1):
             raise ValueError("Expected signal_channels to be the integer 0 or 1")
@@ -334,15 +342,15 @@ def _recorded_world(path, index):
         raise ValueError(f"Expected {N_ACTIONS} int8 or float32 motor outputs per slot")
     if not np.isfinite(commands).all() or (commands < -1).any() or (commands > 1).any():
         raise ValueError("Expected finite motor outputs in [-1, 1]")
-    return seed, key, food, channels.item(), torch.as_tensor(commands, dtype=torch.float32)
+    return seed, key, settings, channels.item(), torch.as_tensor(commands, dtype=torch.float32)
 
 
 class RecordedForaging(_Episode[environment.Frame]):
     """Replay sampled actions with the recorded food supply, food changes and physics key."""
 
     def __init__(self, item, index):
-        seed, key, food, channels, commands = _recorded_world(Path(item["id"]) / RECORDING, index)
-        worlds, interval, plant, decay = food
+        seed, key, settings, channels, commands = _recorded_world(Path(item["id"]) / RECORDING, index)
+        worlds, spawn, digests, interval, plant, decay = settings
         count = commands.shape[1]
         config = MatterSimConfig(
             *stage1_defaults.GRID, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS
@@ -352,10 +360,18 @@ class RecordedForaging(_Episode[environment.Frame]):
         self.foraging = _Foraging(self._chem, count, seed, len(commands), interval, plant)
         self._chem = self.foraging.chem
         cells = worlds.build(self._world_cfg.grid, self._chem, seed)
-        positions = torch.as_tensor(spawn_pos(cells, self._chem, count), dtype=torch.int32)
+        positions = torch.as_tensor(spawn_pos(cells, self._chem, count, layout=spawn, seed=seed), dtype=torch.int32)
         self.initial = environment.reset(self._world_cfg, self._chem, key, positions, cells)
+        if digests is not None:
+            actual = layout_digest(self.initial.cells.material, self.initial.bodies.pos)
+            if not np.array_equal(actual, digests[index]):
+                raise ValueError(f"Recorded layout differs for seed {seed}. Use the original Sim world generator.")
         self.limit = len(commands)
         self.details = dict(id=item["id"], index=index, recording=True, steps=self.limit)
+        if worlds.names != (DEFAULT_ENVIRONMENT,):
+            self.details["habitat"] = environment_for_seed(worlds.names, seed)
+        if spawn != "spread":
+            self.details["spawn"] = spawn
         self._actions = decode_actions(commands)
         self.control({"action": "pause"})
 

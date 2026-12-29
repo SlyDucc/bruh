@@ -128,6 +128,21 @@ assert.deepEqual(loaded, { action: "replay", id: "validation", index: 1 });
 run = { ...run, seed: 10000, world_seeds: [10000, 10019] };
 await refresh();
 assert.deepEqual(get("world-index").options.map(o => o.text), ["1 · seed 10000", "2 · seed 10019"]);
+run = { ...run, habitat: "groves" };
+await refresh();
+assert.equal(get("world-index").options[0].text, "1 · seed 10000 · Groves");
+run = { ...run, habitat: "valleys,groves", world_habitats: ["valleys", "groves"], spawn: "cluster" };
+await refresh();
+assert.match(get("run-progress").textContent, /cluster spawn/);
+assert.equal(get("world-index").options[0].text, "1 · seed 10000 · Valleys");
+assert.equal(get("world-index").options[1].text, "2 · seed 10019 · Groves");
+get("world-index").value = "1";
+await refresh();
+info.seed = 10019;
+info.replay = { ...info.replay, id: run.id, index: 1, habitat: "groves", spawn: run.spawn };
+await get("replay").onsubmit({ preventDefault() {} });
+assert.deepEqual(loaded, { action: "replay", id: "validation", index: 1 });
+assert.match(get("reconstruction").textContent, /seed 10019 · Groves · cluster spawn/);
 """
 
 

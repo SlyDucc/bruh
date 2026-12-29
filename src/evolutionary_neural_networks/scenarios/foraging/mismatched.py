@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from evolutionary_neural_networks.scenarios.environments import environment_for_seed, parse_mix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.voice import Voice
@@ -17,13 +18,17 @@ def donor_pairs(count, *, offset=0):
     return world_sequence(HOLDOUT_SEED_BASE + 2**31, count, offset=offset)
 
 
-def _check_pairs(recipients, donors):
+def _check_pairs(recipients, donors, habitat):
     if len(recipients) != len(donors):
         raise ValueError("Each recipient world needs its own donor")
     seeds, keys = zip(*recipients, *donors, strict=True)
     unique = np.unique(torch.stack(keys).cpu().numpy(), axis=0)
     if len(unique) != len(keys) or len(set(seeds)) != len(seeds):
         raise ValueError("Donors and recipients need distinct world seeds and keys")
+    mix = parse_mix(habitat)
+    for (seed, _), (donor, _) in zip(recipients, donors, strict=True):
+        if environment_for_seed(mix, seed) != environment_for_seed(mix, donor):
+            raise ValueError(f"World {seed} and donor {donor} need the same habitat")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -51,14 +56,14 @@ class Mismatched(Ecosystem):
 
     donors: list[tuple[int, Tensor]]
 
-    def episodes(self, agent, pairs, epsilon, training):
+    def episodes(self, agent, pairs, epsilon, training, *, layouts=None):
         if training or agent.voice is None or agent.voice.mode != "live":
             raise ValueError("Mismatched hearing needs a live voice policy in evaluation")
-        _check_pairs(pairs, self.donors)
+        _check_pairs(pairs, self.donors, self.habitat)
         start = 0
         for seeds, data in super().episodes(agent, self.donors, epsilon, False):
             stop = start + len(seeds)
             voice = RecordedVoice.from_live(agent.voice, data["heard"], self.steps)
             del data
-            yield from super().episodes(replace(agent, voice=voice), pairs[start:stop], epsilon, False)
+            yield from super().episodes(replace(agent, voice=voice), pairs[start:stop], epsilon, False, layouts=layouts)
             start = stop

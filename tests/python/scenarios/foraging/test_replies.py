@@ -61,6 +61,19 @@ def test_repeated_call_does_not_cancel_a_reply_to_a_single_initial_caller(tmp_pa
     assert counts["two_way_simultaneous_returns"] == counts["two_way"] == 1
     assert counts["two_way_changes"]["motion"] == 1
     assert counts["two_way_changes"]["displacement"] == 0
+    assert counts["single_listener_two_way"] == counts["single_listener_two_way_changes"]["motion"] == 0
+    assert counts["triggered_replies"] == 1 and counts["first_sign_changes"] == 0
+
+
+@pytest.mark.parametrize("simultaneous", [False, True])
+def test_reversing_a_call_is_separate_from_triggering_one(tmp_path, simultaneous):
+    trials = _decisions(simultaneous=simultaneous, repeat=simultaneous)
+    listener = 0 if simultaneous else 1
+    trials["deaf"][1][0, 1, listener, 6] = -trials["live"][1][0, 1, listener, 6]
+    counts, row = _check(tmp_path, trials)
+    assert "call" in row["first"]["changed"]
+    assert counts["first_sign_changes"] == int(not simultaneous)
+    assert counts["triggered_replies"] == counts["two_way"] == counts["single_listener_two_way"] == 0
 
 
 @pytest.mark.parametrize("case", ["simultaneous", "later", "spontaneous"])
@@ -83,6 +96,8 @@ def test_separate_command_changes_from_displacement_and_voice(tmp_path):
     counts, row = _check(tmp_path, trials)
     assert row["return"]["changed"] == ["motion", "aim", "verb", "call"]
     assert counts["two_way_changes"] == dict(command=1, motion=1, aim=1, verb=1, call=1, displacement=1)
+    assert counts["single_listener_two_way"] == 1
+    assert counts["single_listener_two_way_changes"] == counts["two_way_changes"]
 
 
 @pytest.mark.parametrize(
@@ -112,17 +127,20 @@ def test_missing_reply_changes_only_the_selected_ear_across_batches_and_chunks(m
     keys = eval_keys(20261228, 16)
     pairs = [(10012, keys[12]), (10010, keys[10])]
     report = replies.ReplyCheck()
-    for seeds, data in env.episodes(agent, pairs, 1.0, False):
+    live_layouts, control_layouts = [], []
+    for seeds, data in env.episodes(agent, pairs, 1.0, False, layouts=live_layouts):
         report.observer("live")(seeds, *(data[k].numpy() for k in ("frames", "actions", "heard")))
     control = report.control(env)
     active = 0
-    for seeds, data in control.episodes(agent, pairs, 1.0, False):
+    for seeds, data in control.episodes(agent, pairs, 1.0, False, layouts=control_layouts):
         event = report.returned[seeds[0]]
         life = replies._Life(*(data[k][0].numpy() for k in ("frames", "actions", "heard")))
         if event.compare(seeds[0], life, "miss_reply") is not None:
             active += 1
             assert not life.heard[event.step, event.slot].any()
     assert active
+    assert len(control_layouts) == len(pairs)
+    np.testing.assert_array_equal(control_layouts, live_layouts)
 
 
 def test_compare_includes_silent_worlds_and_reuses_full_paired_scores(tmp_path):

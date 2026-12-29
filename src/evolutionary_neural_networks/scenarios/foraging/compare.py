@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS, SPAWN_LAYOUTS
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired, partners
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
@@ -38,6 +39,10 @@ def options(argv=None):
     parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS)
     parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
     parser.add_argument("--explore", type=float, default=0.08)
+    parser.add_argument(
+        "--habitat", choices=tuple(ENVIRONMENTS), default="ecosystem", help="One habitat for all policies and donors"
+    )
+    parser.add_argument("--spawn", choices=SPAWN_LAYOUTS, default="spread", help="Starting layout for both bodies")
     parser.add_argument("--extra-food-density", type=float, default=0.05, help="Set to zero for standard worlds only")
     parser.add_argument("--draws", type=int, default=4000, help="Number of bootstrap resamples of whole worlds")
     parser.add_argument("--bootstrap-seed", type=int, default=89231)
@@ -104,8 +109,10 @@ def compare(args, agents, name, env, pairs, draws, donors):
     replies = ReplyCheck() if args.replies else None
     for mode, agent in agents.items():
         directory = args.out / name / mode
-        scene = Mismatched(env.steps, env.interval, env.density, donors) if mode == "mismatched" else env
-        if replies and mode == "miss_reply":
+        scene = env
+        if mode == "mismatched":
+            scene = Mismatched(env.steps, env.interval, env.density, donors, habitat=env.habitat, spawn=env.spawn)
+        elif replies and mode == "miss_reply":
             scene = replies.control(env)
         observe = replies.observer(mode) if replies else None
         scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live", observe=observe)
@@ -116,7 +123,7 @@ def compare(args, agents, name, env, pairs, draws, donors):
         print(name, mode, scores[mode], flush=True)
     live = samples.pop("live")
     changes = {mode: paired.difference(live, values) for mode, values in samples.items()}
-    result = dict(density=env.density, scores=scores, live_minus=changes)
+    result = dict(habitat=env.habitat, spawn=env.spawn, density=env.density, scores=scores, live_minus=changes)
     if replies:
         result["replies"] = replies.save(args.out / name / "replies.json", seeds)
     return result
@@ -135,7 +142,7 @@ def main(argv=None):
         draws = rng.integers(len(pairs), size=(args.draws, len(pairs)))
         summary = {}
         for name, density in settings(args):
-            env = Ecosystem(args.steps, args.interval, density)
+            env = Ecosystem(args.steps, args.interval, density, habitat=args.habitat, spawn=args.spawn)
             summary[name] = compare(args, agents, name, env, pairs, draws, donors)
         (args.out / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
 

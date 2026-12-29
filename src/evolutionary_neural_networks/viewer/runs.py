@@ -13,8 +13,9 @@ from zipfile import BadZipFile
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, environment_for_seed
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
-from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_recording_pairs
+from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_recording_pairs
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 
@@ -25,6 +26,9 @@ FOOD_INTERVAL = "food_interval"
 PLANT_ENERGY_KEY = "plant_energy"
 FRUIT_DECAY = "fruit_decays_to_seed"
 SIGNAL_CHANNELS = "signal_channels"
+HABITAT = "habitat"
+SPAWN = "spawn"
+LAYOUT_SHA256 = "layout_sha256"
 LAYER_STAGES = ("stage1", "stage2")
 
 
@@ -68,12 +72,37 @@ def _state(directory, summary):
     return states[run_record.is_active(directory)]
 
 
+def _recorded_text(archive, name, default):
+    if name not in archive.files:
+        return default
+    value = np.asarray(archive[name])
+    if value.ndim or value.dtype.kind != "U":
+        raise ValueError(f"Expected a Unicode {name} scalar")
+    return value.item()
+
+
+def recording_layout(archive, world_count):
+    """Read the recorded terrain mix and spawn layout, using the original defaults for older archives."""
+    habitat = validate_habitat(_recorded_text(archive, HABITAT, DEFAULT_ENVIRONMENT))
+    spawn = _recorded_text(archive, SPAWN, "spread")
+    if spawn not in SPAWN_LAYOUTS:
+        raise ValueError(f"Unknown spawn layout {spawn!r}")
+    digests = None
+    if LAYOUT_SHA256 in archive.files:
+        digests = np.asarray(archive[LAYOUT_SHA256])
+        if digests.dtype != np.uint8 or digests.shape != (world_count, 32):
+            raise ValueError("Expected one 32-byte uint8 layout_sha256 row per recorded world")
+    return habitat, spawn, digests
+
+
 def recording_worlds(archive):
     """Keep explicit pairs in evaluation order and reserve implicit keys for legacy holdouts."""
     names = set(archive.files)
     if len(names) != len(archive.files):
         raise ValueError("Duplicate recording entries")
-    names.difference_update((FOOD_DENSITY, PLANT_ENERGY_KEY, FRUIT_DECAY, FOOD_INTERVAL, SIGNAL_CHANNELS))
+    names.difference_update(
+        (FOOD_DENSITY, PLANT_ENERGY_KEY, FRUIT_DECAY, FOOD_INTERVAL, SIGNAL_CHANNELS, HABITAT, SPAWN, LAYOUT_SHA256)
+    )
     if "world_seeds" in names or "world_keys" in names:
         names.difference_update(("world_seeds", "world_keys"))
         seeds = np.asarray(archive.get("world_seeds"))
@@ -92,6 +121,7 @@ def _recording(directory):
         return None
     with np.load(path, allow_pickle=False) as archive:
         seeds, keys = recording_worlds(archive)
+        habitat, spawn, _ = recording_layout(archive, len(seeds))
         stage = "stage2" if FOOD_INTERVAL in archive.files else "stage1"
     item = dict(
         id=str(directory),
@@ -105,6 +135,13 @@ def _recording(directory):
     )
     if keys is not None:
         item["world_seeds"] = seeds
+    if spawn != "spread":
+        item["spawn"] = spawn
+    if habitat != DEFAULT_ENVIRONMENT:
+        item["habitat"] = habitat
+        if "," in habitat:
+            mix = tuple(habitat.split(","))
+            item["world_habitats"] = [environment_for_seed(mix, seed) for seed in seeds]
     return item
 
 
