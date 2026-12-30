@@ -195,6 +195,14 @@ Positive yaw points right and positive pitch points up. A filter with no winner 
 
 The brain receives 3 × 8 × 4 = 96 values. The sensor computes them without storing a full image per body.
 
+The optional `camera_query` call also compares two colors per body with the same visible hits.
+For each color, divide its RGB channels by the largest channel. Three zeros turn off that cue.
+The camera scales each hit the same way. A hit matches when each channel differs by less than 0.04.
+
+Each sector reports the nearest match per cue, with the same pixel order for ties.
+The four values are a match flag and the cell offsets forward, up and right from the body.
+A miss gives four zeros. These results stay separate from the 96 filter values.
+
 ## The growing brain in matter mode
 
 `GrowingBrain` in `brains/growing/brain.py` runs in matter mode from `BrainObs`.

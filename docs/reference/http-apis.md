@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T10:15:00Z"
+  at: "2026-12-29T22:26:20Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -182,6 +182,9 @@ The run list shows each training run of this checkout, from the viewer or the co
 It also shows remote runs while [`vast_batch.sh`](../how-to/run-on-vast-ai.md) copies them to `runs/`.
 At its start, a run writes `run.json` with its stage and arguments, and adds its folder to `.cache/run-index.txt`.
 Set `ENN_RUN_INDEX` to use another index file. The viewer also scans `runs/` and `experiments/results/`.
+Use **Find a run** to filter by name, stage, state, habitat, or grid. Try `seasonal 64x16x64`.
+To skip a backup tree during the scan, put an empty `.viewer-ignore` file in its top folder.
+The viewer still reads runs in the index.
 A run with `--no-write` keeps no files, so the viewer cannot show it.
 
 A run is `running` while its process is alive on this computer, and `finished` after it writes its summary.
@@ -218,25 +221,91 @@ Recorded settings take priority. The viewer estimates missing settings from stag
 For older Stage 1 runs, it uses the historical defaults of eight agents and 400 steps for missing values.
 New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/0022-survival-costs.md).
 
+### Joint foraging checkpoints
+
+The viewer lists a folder with both `body.npz` and `values.npz` as a joint policy.
+Choose a world and click **Run checkpoint**. The viewer reads the settings from the parent run's `manifest.json`.
+It runs both agents on the CPU. Each agent forms its own memories from the start of the episode.
+If the original validation settings are absent, the page labels the new worlds as examples.
+
+The `runs` response gives `joint`, `preview_type`, and the available `world_seeds`.
+For a policy that needs older code, the viewer can play saved actions from its validation trace.
+In this case, `recorded_trace` is true and **Load replay** offers only the saved seeds.
+If the viewer cannot run the policy or play a trace, `playback_error` gives the reason.
+These checkpoints use a fixed episode length. They cannot start a new population from the page.
+
+On **Metrics**, the daylight strip in a seasonal world shows the measured sky light along the x axis.
+The numbers show where the living agents are. The light below a canopy can be lower.
+Move the pointer over a history plot to hold its values while you read them.
+Move the pointer away to see the latest samples.
+
 ### Foraging recordings
 
 Choose a run marked **(recording)** and a world. Click **Load replay**, then **Resume**.
-The viewer applies the saved actions to a fresh copy of the ecosystem holdout world.
+The viewer rebuilds the world from the recorded habitat and seed, then applies the saved actions.
 It runs the current physics code and needs no policy weights.
 Playback stops after the last action. **Resume** then starts the recording again.
 
+For exact playback, keep the original Sim library. A change to world generation can change the map for the same seed.
+The run's `manifest.json` gives the Sim revision in `replay.revision` and the library hash in `replay.library_sha256`.
+
 Store `foraging-replay.npz` in a separate folder under `runs/` or `experiments/results/`.
 The viewer gives a saved genome in the same folder priority.
-Use consecutive decimal world seeds as archive keys, starting with `31000`.
+Use each decimal world seed as the key for its action array.
+Older recordings use consecutive seeds from `31000` and the corresponding holdout physics keys.
+
+For other worlds, include both `world_seeds` and `world_keys` in the same archive.
+For `N` worlds, use an `int64` vector of `N` unique seeds from 0 to 4294967295 and an `int32` array of shape `(N, 2)`.
+Each row of `world_keys` holds the two signed integers passed to Sim at reset for the matching seed.
+The `runs` response includes `world_seeds` in the recorded order. The world selector uses the same order.
+
+The optional archive key `habitat` holds a scalar Unicode string.
+Use one [environment name](matter-guide.md#world-generation) or a comma list such as `groves,valleys`.
+The world seed modulo the list length chooses the entry, starting at zero.
+The viewer uses `ecosystem` when the key is absent.
+
+For a nondefault habitat or a mix, the run list includes `habitat`.
+For a mix, `world_habitats` lists the names in the same order as the recorded worlds.
+The world selector shows the habitat next to each seed.
+After you load a world, `GET /api/info` gives its name in `replay.habitat`.
 
 Each world array has shape `(steps, agents, 13)`.
 Use `int8` for discrete actions or `float32` to keep fractional values.
 Supply six motion outputs, one signal, and six interaction scores.
 Use finite values from −1 to 1 inclusive.
 
+Set the optional integer `signal_channels` to 1 for a signed voice channel.
+With 0 or no key, calls produce ambient sound and the viewer hides the call table.
+Both modes use the same 13 outputs.
+
 The optional archive key `extra_food_density` holds one finite, nonnegative number for all worlds.
 The viewer adds this food before it chooses spawn points. Recordings without this key use zero extra food.
-The viewer uses spread spawns, the block solver, and one physics tick per step on a 32 × 16 × 32 grid.
+The viewer uses the block solver and one physics tick per step.
+
+The optional `grid` key holds three even integers in x, y, z order. The default is 32 × 16 × 32.
+The optional `season_steps` key holds the number of agent steps in one [year][seasons].
+A missing key or a value of zero gives constant sunlight.
+With a different grid or a seasonal cycle, both the run list and `replay` include `grid` and `season_steps`.
+
+[seasons]: ../how-to/run-matter-evolution-stages.md#change-the-grid-and-the-seasons
+
+The optional `spawn` key holds a scalar Unicode string with the starting layout.
+Use `spread` (default), `cluster`, or `random`.
+The viewer uses each world seed to reconstruct the [starting positions](matter-guide.md#world-generation).
+For `cluster` and `random`, the run list includes `spawn` and `GET /api/info` includes `replay.spawn`.
+The viewer labels the starting layout in the recording details.
+
+The optional `layout_sha256` key holds a `uint8` array of shape `(N, 32)` in world order.
+The recorder adds it when the run changes the default habitat, starting layout, grid, or daylight cycle.
+Each row holds the 32 bytes of a SHA-256 digest. At reset, hash these two arrays in sequence.
+
+1. The `uint8` material IDs in C order over `(X, Y, Z)`.
+2. The starting `(x, y, z)` coordinates as little-endian `int32` in agent slot order.
+
+The viewer checks the selected world before playback.
+If its digest differs, load that world with the original Sim library. Other worlds remain available.
+The check covers the initial materials and positions. Later physics can still differ.
+The viewer skips this check for archives without the key.
 
 Set `plant_energy` to the finite number `-1` for a new Stage 1 recording.
 Stage 1 archives without this key keep the catalog value of 20.
@@ -265,6 +334,13 @@ The score adds the positive energy gain on each meal step after costs and the en
 
 The **ΔE** column shows `energy_delta`, the change in energy on the last step, including costs.
 It includes the step when the agent dies. It reads zero at reset and on later steps for a dead agent.
+
+For recordings with a voice channel, `foraging.calls` contains four arrays in agent slot order.
+`sent` gives each call on the displayed step. `heard` gives each listener's input for its next decision.
+The **Source** column uses `forward` and `right` to show the direction relative to the listener.
+
+Distance weakens the signal. A listener cannot hear its own call.
+An agent can send a call on the step it dies. No listener hears that call on the next step.
 
 ## Physics sandbox
 

@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T10:19:00Z"
+  at: "2026-12-29T23:24:04Z"
 stale_after: "2027-06-29"
 ---
 
@@ -156,7 +156,7 @@ Run `--help` on the stage file for the full list.
 | `--environment` | `ecosystem` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md)) |
 | `--region-side` | `16` | Width in cells of each `patchwork` region; 8 or more |
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
-| `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
+| `--spawn` | `spread` | Space starts along the safe site list, group them (`cluster`), or sample them (`random`) |
 | `--selection` | `generation` | `generation` sorts by the fitness of each generation; `memory` uses rank scores, a fitness memory for elites, and random placement ([ADR 0026](../adr/0026-selection-under-noisy-fitness.md)) |
 | `--lcb-weight` | `0.15` | Uncertainty penalty `mean - w/sqrt(count)` for `--selection memory` elites (`0` disables) |
 | `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds evaluated once on the winning checkpoint after selection ends. No selection step reads this score. Stage 2 has it too, with default `0` |
@@ -253,7 +253,6 @@ Starting from a checkpoint keeps its wiring. A resumed run keeps both saved sett
 Use the joint trainer to fit one policy for both agents in each ecosystem.
 The growing brain keeps its inherited genome and learns during life.
 Its recurrent state receives the previous motor command.
-Each agent also remembers recent colors and the energy changes that followed them.
 It scores moves together with the actions it could take at nearby cells.
 
 The trainer updates turning, movement, jumping, aim, interaction, and sound together after each batch.
@@ -275,6 +274,22 @@ Stage 1 starts with a new brain unless you pass a projected growing genome with 
 A genome file starts new action values.
 A checkpoint directory transfers both `body.npz` and `values.npz`.
 
+The joint Stage 1 trainer keeps the original color memory by default.
+In Stage 2, each agent learns an energy estimate for each action and sensory cue during its life.
+It compares outcomes with similar movements without an interaction.
+The agent remembers the color, physical state, and density of what it consumed.
+It learns separate estimates for missed bites and uses movement outcomes to predict which cell it can reach.
+
+The agent uses these estimates when it chooses both movement and interaction.
+The batch fit accounts for the estimate at the current and next decisions to count each energy change once.
+Each new life starts with empty tables.
+The checkpoint saves the learning rate and the action weights.
+
+Use `--lifetime-rate` to set how much of each prediction error the agent learns from an observation.
+Choose a value greater than zero and at most one.
+The joint trainer uses the saved rate unless you supply this option.
+Without a saved rate, Stage 2 uses `0.8`. You can also set a rate in Stage 1.
+
 When you transfer a policy, the fit keeps the starting weights for choices it has no data for.
 Use `--transfer-ridge` to change how strongly the fit favors the starting weights.
 The default is `0.05`. A value of `0` uses the same fit as a new policy.
@@ -288,10 +303,425 @@ The first six batches use standard food density.
 The next eight add `0.05` to food density.
 Use `--extra-food-density 0` to keep the usual food supply.
 
+Both `foraging.train` and `foraging.evolve` use `--habitat ecosystem` by default.
+The separate [Stage 1 script](#stage-1-flags) calls this option `--environment`.
+Pass `--habitat groves` for one habitat or `--habitat groves,valleys` for a mix.
+The world seed modulo the list length chooses the entry, starting at zero.
+In this mix, even seeds use `groves` and odd seeds use `valleys`.
+
+Repeat a name to give it more weight.
+Keep the same list when you continue training on that mix.
+See [Compare habitats](#compare-habitats) for a test of one checkpoint across layouts.
+
+Choose starting positions with `--spawn` in either trainer or the comparison.
+
+| Layout | How Sim places a pair |
+| :--- | :--- |
+| `spread` (default) | Use the first and last safe sites. The agents can start beyond hearing range. |
+| `cluster` | Choose a site from the world seed and place the other agent nearby. |
+| `random` | Draw two distinct safe sites uniformly from the world seed. Distance varies across worlds. |
+
 Read `history.jsonl` for changes in action weights and validation scores.
 The final checkpoint plays 256 separate holdout worlds per food density.
 Open the `standard` or `rich` recording in the training viewer.
-Use `trace.npz` in that directory to inspect the first three worlds.
+
+To inspect the first three worlds, open `trace.npz` in that directory.
+Use `fields` to find `alive` in `frames`. Keep steps where the agent started alive.
+This includes its last step and skips any padding.
+
+When either trainer evaluates a mix, it adds the first world from each habitat missing from those traces.
+Match the `habitats` and `seeds` arrays by row in `trace.npz`.
+For a single habitat the trace has no `habitats` array.
+
+For a mix, look for `by-habitat.json` next to `scores.npz` in each validation or holdout directory.
+For example, `groves.worlds` counts the worlds in `groves` and `groves.scores` gives their results.
+A habitat with zero worlds has `null` scores.
+Validation still gives each world equal weight within a food density.
+
+### Evolve a pair of foragers
+
+Start with the [joint Stage 2 checkpoint](#train-movement-and-interaction-together).
+Use the same command to continue from a checkpoint that already has call or movement weights.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.evolve \
+  --device cuda --start runs/joint-stage2/b14 --out runs/pairs --generations 96 --seed 20267481
+```
+
+Two agents share the inherited policy.
+Each agent keeps its own brain state and learns from its own energy changes.
+The policy can use recent movement and the predicted outcome of each move to adjust steering, jumps, and interactions.
+
+It can send either sign or stay silent.
+The other agent can hear the call and its direction at the next decision if both agents live and stay in range.
+The `--explore` value sets the base probability of a random choice for movement and for interaction.
+Mutations explore the choice of calls.
+
+Add `--context` to let each agent use its own estimates for nearby objects and the object it carries.
+A cue combines color, physical state, and density.
+An agent can use the outcome of one action to guide another action on a similar object.
+It remembers the estimate even when a full energy reserve limits the immediate gain.
+
+The agent tracks how often it gains energy over short and long periods.
+These histories, recent movement, and object estimates can affect the choice of call.
+They can also affect how the agent steers when it hears a call from a given direction.
+Each agent keeps its own history.
+New context weights start at zero. A checkpoint keeps these weights when you omit `--context`.
+
+Use `--blocks` to choose which weights can mutate each generation.
+For example, `--blocks send listen tools motion` repeats a cycle of four generations.
+Only the active group changes its weights and mutation variances.
+
+| Group | Weights that can change |
+| --- | --- |
+| `send` | Choice of call or silence |
+| `listen` | Responses to calls in steering and, with `valuation`, interactions |
+| `speech` | Both `send` and `listen` |
+| `tools` | Interactions with objects |
+| `motion` | Movement, turning, and jumps |
+| `senses` | Movement scores from local readings at possible landing cells |
+| `sight` | Movement scores from locations that match remembered colors |
+| `valuation` | How the body's condition affects the value of each predicted interaction |
+| `explore` | Separate probabilities for random movement and random interaction |
+| `places` | Movement and turning from personal memories of energy gains and losses |
+| `health` | How a health deficit affects decisions |
+| `all` | All groups together (default) |
+
+Use `--blocks senses` to add 60 movement weights. You can omit `--context`.
+The agent compares each visible landing cell with its current cell.
+Its energy, health, temperature, and oxygen affect how it weighs local readings and learned cue values.
+It scales each difference by the estimated chance of reaching that cell.
+Hidden cells and cells outside the local view contribute zero.
+
+New weights start at zero. The `all` group updates them only if the policy already has them.
+Use `--blocks senses motion` to alternate between the two sets of movement weights.
+
+Use `--blocks sight send listen` to let an agent use its own memories in the forward camera.
+This option includes the local readings from `senses`.
+Each agent chooses up to two distinct colors from its past interactions.
+It gives priority to the largest estimated energy changes of either sign.
+It uses the most recent estimate to break a tie.
+
+The camera reports the nearest visible match for each color in each sector.
+Two objects of the same color can have different effects.
+
+The `sight` group changes how these observations affect movement and turning.
+The `send` and `listen` groups change how the same observations affect calls and steering in response to calls.
+The ordinary camera features stay available.
+A checkpoint keeps the new weights even when you omit `sight` in a later run.
+
+Use `--camera-prior` with `sight` or a checkpoint with camera weights to learn one initial color.
+The trainer first runs the current policy for `--duration` steps on the first training worlds.
+For each body, it reads the two colors and signed effects that the camera would use next.
+It limits the contribution of each body and gives zero weight to a missing observation.
+It keeps the color with the strongest average effect of either sign.
+
+The training estimate can replace the weaker camera query.
+The agent's own memory of the same color takes priority, even for a zero effect.
+Each agent starts with empty personal tables for interactions and movement.
+A checkpoint keeps the training estimate on later runs.
+
+Use `--blocks valuation listen` to let each agent adjust interaction scores for its own condition and recent calls.
+This option includes the local readings from `senses`.
+The agent estimates how much energy it could gain and how much of that gain its reserve could hold.
+The `valuation` group uses the agent's energy, health, and recent gains to weigh these estimates.
+
+The `listen` group uses the sign and strength of current and recent calls.
+It can change the score of each interaction and use past results for objects that the agent recognizes.
+The costs of actions and the reward calculation stay the same.
+
+Use `--blocks explore motion tools` to evolve when an agent tries a random action.
+Each agent uses its energy, health, load, recent movement, recent energy changes, and any call it hears.
+It also compares its two highest scores for movement and then for interaction at the chosen move.
+The two sets of weights adjust the odds of a random choice separately.
+The call choice still uses the highest score.
+
+The new weights start at zero and preserve the base probability.
+A checkpoint keeps the weights when you omit the group.
+With `--explore 0` the agent always chooses the highest scores.
+With `--explore 1` it always samples both movement and interaction.
+Both settings keep lifetime learning active.
+
+Use `--blocks places` to add place memory. This option is off by default.
+Each agent starts with an empty memory and learns from its own signed energy change on each step, including costs.
+Each of its 12 entries pairs a gain or loss with the position at the end of that step.
+The agent tracks the relative positions from its actual movement along x and z.
+
+The agent can weigh each memory by age, distance, and its current energy.
+It gets no map, calendar, or preset route. Different heights in one column count as the same place.
+A past gain does not tell the agent whether food remains there.
+
+The 16 place weights start at zero. Use `--blocks places motion listen` to train these groups in turn.
+Checkpoints keep the weights in `values.npz` under `place_weights`.
+The default `all` group can update existing place weights. It does not add them to an older policy.
+
+The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
+Each snapshot includes the world, both memories, random streams, and the clock for food values.
+The trainer samples across reserve levels and keeps lives with one survivor.
+Candidates start from the same snapshots.
+Each round compares candidates with the current policy.
+Later rounds compare fewer candidates on more starts.
+
+Use `--blocks health` to train responses to injury.
+Even if many agents lose health during a life, injuries can affect only a small share of their decisions.
+An ordinary sample of snapshots can miss these decisions.
+
+Only existing weights that multiply the fraction of health missing can change in this group.
+They affect movement, interaction and, where available, local sensing, valuation and exploration.
+At full health, these terms are zero. With the same inputs, memory and random draw, the decision stays the same.
+The world, inputs and reward stay the same. Each agent still learns from its own signed change in energy.
+
+In `health` rounds, regular snapshots with at least one injured living agent share half the sampling weight equally.
+The trainer gives the other half to all regular snapshots in the usual proportions.
+A snapshot with an injured agent can receive weight from both parts.
+If no snapshot qualifies, the trainer keeps the usual weights.
+In `history.jsonl`, `injured_starts` counts the available snapshots with injuries for each food density.
+
+Use `--listen-at-receipt` to include extra snapshots in the `listen` rounds.
+In each `--stride` interval, the trainer saves the first step when either agent hears a call.
+It saves the state before either agent acts on that step.
+It omits a duplicate if the call arrives at the start of the interval.
+
+The trainer gives the extra snapshots half the sampling weight and the regular snapshots the other half.
+It draws without replacement when enough snapshots exist for all rounds.
+If no extra snapshots exist, the trainer uses only regular snapshots.
+Each `receipts` entry in `history.jsonl` gives the number of extra snapshots available in each food density.
+Validation and holdout still start at birth.
+
+Use `--selection` to choose how the trainer ranks the population in each round.
+Both modes give each agent the same signed reward on each step, including the step when it dies.
+The reward equals energy after the step minus energy before it.
+
+- `return` (default) sums the discounted energy changes of both agents.
+- `live-reserve` uses the same calculation but sets each dead agent's reserve to zero for scoring.
+  If an agent dies with energy left, the trainer subtracts that amount at the discount for the step of death.
+  For example, at a discount of `0.5`, death on the second step with `20` energy lowers the score by `10`.
+  The two scores agree if no agent dies with energy left.
+
+The trainer updates the weights toward finalists that beat the current policy in the last round.
+If no finalist beats it, the trainer keeps the current weights.
+
+Read `history.jsonl` to find the best generation, including generation zero.
+Validation starts each pair at birth.
+The trainer chooses the highest mean reserve after the first food change, with equal weight for each food density.
+It divides by the maximum possible reserve over those steps and counts dead agents as zero.
+The winner plays separate holdout worlds once.
+Use `--holdout-worlds 0` to defer that check.
+
+Open the winning recording in the training viewer to follow each agent's calls, meals, and energy.
+In `scores.npz`, `plant_losses` counts plants that agents ate or destroyed by digging.
+`plant_pushes` counts plants that agents moved.
+The summary gives rates per 1,000 live steps.
+The fraction `mutual` counts worlds in which each agent heard at least one call.
+That fraction alone cannot show whether a call helped either agent.
+
+### Compare calls on holdout worlds
+
+Use `--holdout-worlds 0` during evolution to save the holdout worlds for this comparison.
+Choose the checkpoint from `validation.generation` in `runs/pairs/summary.json`.
+Replace `g0096` with that generation directory.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.compare \
+  --device cuda --start runs/pairs/g0096 --baseline runs/joint-stage2/b14 --out runs/pair-comparison
+```
+
+The comparison starts at world seed 31000 by default.
+If you used the first 256 worlds during development, add `--holdout-offset 256 --holdout-worlds 512`.
+This compares the checkpoint on seeds 31256 through 31767.
+Each world keeps its original physics key, including in the viewer.
+Choose the checkpoint before you check those worlds.
+
+Each policy starts in the same worlds with the same random keys at each food density.
+`deaf` blocks hearing but permits calls and their costs.
+`mute` also stops calls.
+`reverse` reverses the direction of received calls, and `invert` changes their sign.
+The optional `--baseline` runs a second checkpoint unchanged.
+
+Add `--policies-only` to run only the live pair and any baseline.
+This option saves the actions of each policy in its own recording.
+In the viewer, load the same world number from `standard/live` and `standard/baseline` to compare their paths.
+The agents still learn and can use any calls their policy supports.
+With `--baseline`, read `live_minus.baseline` for the paired difference. Without a baseline, `live_minus` is empty.
+
+If `--start` has no voice weights, use `--policies-only` or `--baseline`.
+You cannot combine `--policies-only` with `--mismatched` or `--replies`.
+A comparison of whole policies alone cannot show whether hearing helped.
+
+Add `--partner runs/other-pairs/g0096` to put `--start` in slot 0 and the other checkpoint in slot 1.
+Swap the two paths and use a new output directory to check both starting positions.
+Both agents act, learn from their own outcomes, and use the same call controls.
+The baseline still uses two copies of its own checkpoint.
+
+Both partners need voice weights, the same inherited genome, fitted action weights, and lifetime learning rate.
+Their optional feedback, response, exploration, and place weights must match in shape and presence.
+The evolved weights can differ between partners.
+The command rejects unknown arrays in `values.npz` during a mixed comparison.
+
+Add `--mismatched` to test whether hearing the current partner helps more than hearing an unrelated pair.
+This option needs a checkpoint with voice weights.
+Each donor uses the same habitat, starting layout, policies, food density, and interval as its holdout world.
+The donor's seed gives it a separate map and initial positions.
+Each listener hears what the corresponding donor heard at that step, then silence after the donor dies.
+The listeners still move, learn, and pay for their own calls.
+
+A listener can hear a donor call even when its actual partner is out of range.
+The same offset applies to the separate sequence of donor worlds.
+Check `donor_seeds` and `donor_keys` in `pairing.npz` to match each donor to its holdout row.
+
+Read `live_minus` in the comparison's `summary.json` for the live score minus each control score.
+For example, a positive `meals` difference against `deaf` means that agents ate more when they could hear.
+`both_fed` gives the fraction of worlds where both agents ate.
+
+`shorter_life` gives the average number of steps that both agents started alive.
+It includes the step when an agent dies.
+`both_finished` gives the fraction of worlds where both agents survived the last step.
+Both measures include agents that never ate.
+A `both_finished` difference of 0.05 means that the live pair's completion rate was 5 percentage points higher.
+
+Each `ci95` gives a 95% bootstrap interval for one difference.
+Each draw keeps both agents and all policies together for each world seed.
+Open `standard/live` or `rich/live` in the viewer to inspect the live pair.
+
+### Change the grid and the seasons
+
+The two-agent commands `foraging.train`, `foraging.evolve`, and `foraging.compare` accept the same world options.
+The default grid is 32 × 16 × 32 with constant sunlight.
+Use `--grid 64 16 64` to give both agents one continuous world with four times the floor area.
+The middle number is the height. Use even dimensions.
+The evaluator reduces the number of worlds in each batch as the grid grows.
+
+Set `--season-steps 960` for a year of 960 agent steps. Each year, winter moves across the map toward increasing x.
+Sunlight at a site falls to one quarter of full strength and then recovers.
+When the sun is too weak for growth, plants and seeds stop aging. Shade alone does not stop aging.
+Fruit still decays to seed. Spring can bring new growth where plants or seeds remain.
+The season does not add food or show the agents where to go.
+
+Use `--spawn random` to vary the starting season. With `spread`, both agents can start near the winter edge.
+Run for several years. The life pass runs every two physics ticks, so a one-step or two-step year can hide the change.
+This example compares the same checkpoint and seeds for four years in each world.
+
+```bash
+for year in 0 960
+do
+  .venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.compare \
+    --device cuda --start runs/pairs/g0096 --out "runs/valleys-year-$year" \
+    --habitat valleys --spawn random --grid 64 16 64 --season-steps "$year" \
+    --steps 3840 --interval 100 --holdout-worlds 32 --extra-food-density 0 --mismatched --replies
+done
+```
+
+Use the **Light** overlay to inspect sunlight. Compare both sets of scores without another simulation.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.habitats \
+  --vary season-steps runs/valleys-year-0 runs/valleys-year-960 --out runs/seasons.json
+```
+
+Check `standard.layouts_verified`. The command compares the reset keys and the initial layouts in the recordings.
+A missing layout digest gives `false`. Different layouts stop the comparison.
+Read `standard.vs_reference.960.live.reserve` for the change in living reserve.
+Read `standard.vs_reference.960.live_minus.deaf.reserve` for the change in the effect of hearing.
+Compare meals, time alive together, and living energy reserves on the same seeds.
+The moving season also reduces average sunlight. A difference can reflect both the timing and the amount of light.
+To check the effect of size, repeat the simulation on another grid and use new output directories.
+Pass `--vary grid` and compare two directories with the same daylight cycle.
+In `valleys`, the initial food supply scales with area. In `ecosystem`, the initial amount stays fixed.
+
+### Compare habitats
+
+In [patchy habitats](../reference/matter-guide.md#world-generation), rock can hide a food patch from one agent.
+An agent can hear a partner up to 24 cells away, even through rock.
+The call gives the caller's direction. The listener still has to find a route.
+Both agents can forage and call. Each call costs energy.
+
+Use one habitat per comparison. Choose a checkpoint with voice weights before you open the holdout worlds.
+Replace `g0096` with the [winning generation](#compare-calls-on-holdout-worlds).
+This example uses random starts and the standard food supply on seeds 32024 through 32151.
+Increase `--holdout-offset` if you used those seeds during development.
+
+```bash
+for habitat in ecosystem groves valleys washes
+do
+  .venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.compare \
+    --device cuda --start runs/pairs/g0096 --out "runs/check-$habitat" \
+    --habitat "$habitat" --spawn random --holdout-offset 1024 --holdout-worlds 128 \
+    --extra-food-density 0 --mismatched --replies
+done
+```
+
+Keep the same spawn option across habitats.
+Each habitat uses the same seeds and reset keys. Terrain and starting positions can differ.
+To check transfer, keep one habitat such as `washes` out of training and checkpoint selection.
+Call counts alone [can mislead](https://arxiv.org/abs/1903.05168).
+
+In each `summary.json`, check `standard.live_minus.deaf.shorter_life`.
+A positive `delta` means both agents stayed alive together longer on average with hearing.
+If `ci95` includes zero, the direction of that effect remains uncertain.
+Check the same measure against `mismatched` to see whether calls from the actual partner helped.
+Each interval covers one habitat. To compare habitats, pair results by seed.
+
+Check `both_finished` under `standard.scores.live` and `standard.scores.deaf`.
+If both equal 1, every pair reached the time limit. That comparison cannot show a survival gain.
+
+[Load a recording](../reference/http-apis.md#foraging-recordings) from `runs/check-groves/standard/live`.
+In **Training**, pause when **Heard** shows a call. **Source** points toward the caller.
+Press **Step** to see what the listener does next. Follow its route and check **Meals** and **ΔE**.
+
+### Compare habitats on the same seeds
+
+Use the saved comparisons to measure changes across habitats. Choose the habitats before you read the scores.
+The first directory sets the reference. This example keeps `washes` separate for a transfer check.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.habitats \
+  runs/check-ecosystem runs/check-groves runs/check-valleys --out runs/habitats.json
+```
+
+The command checks the recorded settings, source versions, checkpoint hashes, seeds, and reset keys.
+For older comparisons without checkpoint hashes, `checkpoint_identity` shows `paths`.
+In that case, check that each checkpoint kept the same contents.
+The command reads saved scores. It does not run the simulation.
+
+- `standard.mean.live_minus.deaf.reserve` shows the effect of hearing on mean energy reserve.
+  Each habitat gets the same weight. Multiply `delta` by 100 for percentage points.
+- `standard.vs_reference.valleys.live.shorter_life` measures the change in time alive together from ecosystem to valleys.
+- `standard.vs_reference.valleys.live_minus.deaf.shorter_life` measures how the effect of hearing changed.
+  A positive value means hearing helped more or hurt less in valleys.
+
+Each bootstrap draw uses the same seed list in every habitat and control. Both agents stay together.
+Each `ci95` applies to one comparison. If you added food, read `rich` separately from `standard`.
+Omit `--out` to print the report. Use a new filename to save it.
+
+### Check for replies
+
+Add `--replies` to the comparison command for a checkpoint with voice weights.
+At the first call that either agent hears, compare the listener's command with its command in `deaf`.
+Count a triggered reply only if one agent hears the call, replies immediately, and stays silent in `deaf`.
+
+The extra `miss_reply` run blocks the first return that reaches a caller one step after the partner heard it.
+Only that caller misses the sound and its direction for that step.
+If both agents receive a return together, the world seed modulo two chooses the listener to block.
+The agents still issue their own commands and pay their costs.
+
+Read `standard.replies` in `summary.json` and `rich.replies` if you used extra food.
+For a first call with one listener, compare that listener's output in both runs.
+`first_sign_changes` counts worlds where the listener calls with opposite signs in `live` and `deaf`.
+These worlds never count toward `triggered_replies` because the listener also called in `deaf`.
+
+`two_way` counts worlds where the triggered reply reaches the caller and changes its next command.
+It excludes simultaneous opening calls and later exchanges.
+Both agents can hear on the return step because the control changes only one listener.
+`two_way_changes` separates motion, aim, interaction verb, voice, and actual displacement.
+
+`single_listener_two_way` counts the subset with one listener on each of the two steps.
+Check `single_listener_two_way_changes.displacement` to see how often the reply changed the caller's actual movement.
+A different motion command can still leave the caller in the same cell.
+
+Open `standard/replies.json` or `rich/replies.json` for each world seed, including silent worlds.
+Decision numbers start at one and agent slots start at zero.
+Use `live_minus.miss_reply` to check for a benefit across all worlds, including later returns.
+A change in a command alone cannot show that a reply helped.
 
 ### Separate learning rules by input
 
@@ -790,12 +1220,36 @@ Both scripts exit with 1 when a gate fails.
 
 Pass `--full-adr` to `experiments/gates/ecosystem_gates.py` for 32 seeds and 10000 ticks.
 
+To inspect a habitat without agents, use `--environment` and match the joint trainer's pass schedule.
+
+```bash
+.venv/bin/python experiments/gates/ecosystem_gates.py --environment groves --physics-ticks 1 \
+  --ticks 4000 --out experiments/results/groves-health.json
+```
+
+`--physics-ticks` sets the pass rates for Gates 2 to 4. The default is 4.
+`--ticks` sets the duration in physics updates.
+Read `evolution.ticks` for the start and end of each window.
+Each row of `evolution.materials.fruit` counts fruit cells in one intact world at those times.
+Use `evolution.materials.plant` and `evolution.materials.seed` to track the sources of future fruit.
+
+Check `all_pass` and each entry under `gates`.
+Gate 1 runs only movement for up to 200 ticks. Each world must keep the same count of each material.
+
+Gate 2 measures the fraction of interior cells whose material differs between the start and end of a window.
+In this example it skips the first two intervals of 100 ticks each.
+The median and at least half of the remaining measurements must fall between 0.005 and 0.35.
+
 Gate 3 deletes every edible cell before it measures recovery.
 With the [default catalog](../reference/matter-materials.md),
 this deletes all seed, plant, fruit, and rot cells.
 Only seeds produce plants, only plants produce fruit, and only fruit produces seeds.
 With this catalog, no food source remains after deletion.
 The gate can fail even when food grows in an intact world.
+
+Gate 4 checks three cycles under `gates.gate4_cycles.cycles`.
+Water, fire, and plant growth must each complete a cycle in at least half the worlds.
+A habitat without ignition can sustain plants and still fail the fire check.
 
 ## Troubleshooting
 

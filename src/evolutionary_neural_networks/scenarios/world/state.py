@@ -26,6 +26,7 @@ class WorldConfig:
     use_pass_rates: bool = True
     persist_world: bool = False
     fluid_flow: bool = False
+    season_ticks: int = 0
 
 
 @tensor_record

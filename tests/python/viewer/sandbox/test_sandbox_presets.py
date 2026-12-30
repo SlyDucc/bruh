@@ -13,6 +13,7 @@ ingredients up front and must move material counts in the expected direction aft
 """
 
 import dataclasses
+import io
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +37,10 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.generation import generate_world
 from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 from evolutionary_neural_networks.tensors import as_numpy
+from evolutionary_neural_networks.viewer.sandbox import presets
 from evolutionary_neural_networks.viewer.sandbox.presets import (
     AGENT_KINDS,
     PRESET_NAMES,
@@ -56,6 +59,9 @@ PHYSICS_TICKS = 16
 REQUIRED_PRESETS = (
     "empty",
     "ecosystem",
+    "groves",
+    "valleys",
+    "washes",
     "building",
     "step_up",
     "water_cycle",
@@ -143,6 +149,36 @@ def test_all_presets_build_cleanly_and_pass_scene_roundtrip(chem: Chemistry, tmp
         if name == "empty":
             assert int(as_numpy(loaded.bodies.alive).sum()) == 0, "empty: living agents after load"
         assert_scene_equal(scene, loaded, name)
+
+
+def test_sandbox_only_offers_and_loads_its_supported_presets(sandbox_sim, monkeypatch):
+    monkeypatch.setattr(presets, "world_presets", lambda: ("stage3", "groves", "empty"))
+    assert sandbox_sim.info()["presets"] == ["empty", "groves"]
+    before = sandbox_sim.status()
+    for name in ("stage3", "valleys", "washes"):
+        with pytest.raises(ValueError, match="unknown sandbox preset"):
+            sandbox_sim.control({"action": "preset", "name": name})
+    assert sandbox_sim.status()["epoch"] == before["epoch"]
+    assert sandbox_sim.status()["preset"] == before["preset"]
+
+
+@pytest.mark.parametrize("name", ["groves", "valleys", "washes"])
+def test_sandbox_habitat_control_and_scene_reload_match_sim(name, sandbox_sim, chem):
+    grid = Config(32, 16, 32)
+    assert name in sandbox_sim.info()["presets"]
+    sandbox_sim.control({"action": "preset", "name": name, "grid": grid.shape, "seed": SEED})
+    assert sandbox_sim.status()["preset"] == name
+    saved = sandbox_sim.export_scene_bytes()
+    sandbox_sim.control({"action": "preset", "name": "empty", "seed": SEED + 1})
+    assert sandbox_sim.status()["preset"] == "empty"
+    sandbox_sim.import_scene_bytes(saved)
+    assert sandbox_sim.status()["preset"] == name
+    expected = generate_world(grid, chem, SEED, preset=name).cells
+    for raw in (saved, sandbox_sim.export_scene_bytes()):
+        scene = load_scene(io.BytesIO(raw), chem)
+        assert (scene.preset, scene.seed) == (name, SEED)
+        assert torch.equal(scene.cells.material, expected.material)
+        assert torch.equal(scene.cells.moisture, expected.moisture)
 
 
 def _stepped_fast_cycle(name: str, chem: Chemistry, ticks: int = PHYSICS_TICKS):

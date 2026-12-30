@@ -17,9 +17,9 @@ from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 
 def _preset_names() -> list[str]:
     # Loads on first use: `presets` pulls in the brain and scenario packages.
-    from evolutionary_neural_networks.viewer.sandbox.presets import PRESET_NAMES
+    from evolutionary_neural_networks.viewer.sandbox.presets import available_presets
 
-    return list(PRESET_NAMES)
+    return available_presets()
 
 
 def _jsonable(value):

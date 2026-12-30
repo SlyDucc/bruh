@@ -61,7 +61,7 @@ def _add_environment_args(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--region-side", type=int, help="patchwork region width in cells")
     p.add_argument("--region-biomes", help="comma list of biomes for patchwork regions (default: all)")
-    p.add_argument("--spawn", choices=SPAWN_LAYOUTS, help="spread agents over the map or start them together")
+    p.add_argument("--spawn", choices=SPAWN_LAYOUTS, help="spread, cluster or sample distinct safe starting cells")
     p.add_argument(
         "--extra-food-density",
         type=float,

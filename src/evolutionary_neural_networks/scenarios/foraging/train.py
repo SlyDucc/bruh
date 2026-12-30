@@ -15,7 +15,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import (
     holdout_pairs,
 )
 from evolutionary_neural_networks.scenarios.foraging.actions import MOVES
-from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, add_world_options, evaluate, world_args
 from evolutionary_neural_networks.scenarios.foraging.checkpoint import initialize, save
 from evolutionary_neural_networks.scenarios.foraging.fit import Fit, lives
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -24,7 +24,7 @@ from evolutionary_neural_networks.scenarios.stage_common import eval_keys, train
 from evolutionary_neural_networks.scenarios.stages import STAGES
 
 
-def options(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="New directory for checkpoints and scores")
     parser.add_argument("--start", type=Path, help="Joint checkpoint directory or a growing genome for a fresh readout")
@@ -36,8 +36,12 @@ def options(argv=None):
     parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS)
     parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
     parser.add_argument("--standard-batches", type=int, default=6, help="Batches before adding extra food")
+    add_world_options(parser)
     parser.add_argument("--extra-food-density", type=float, default=0.05)
     parser.add_argument("--discount", type=float, default=0.99)
+    parser.add_argument(
+        "--lifetime-rate", type=float, help="Update cue and action estimates during life (Stage 2 default: 0.8)"
+    )
     parser.add_argument(
         "--transfer-ridge", type=float, default=0.05, help="Regularization toward transferred values (0 to disable)"
     )
@@ -45,7 +49,7 @@ def options(argv=None):
     parser.add_argument("--eval-explore", type=float, default=0.08)
     parser.add_argument("--eval-worlds", type=int, default=64)
     parser.add_argument("--holdout-worlds", type=int, default=256)
-    args = parser.parse_args(argv)
+    args = world_args(parser, argv)
     if (
         min(args.steps, args.batches, args.worlds, args.eval_worlds) < 1
         or min(args.holdout_worlds, args.standard_batches) < 0
@@ -57,7 +61,23 @@ def options(argv=None):
         parser.error("Food density and transfer regularization must be finite and nonnegative")
     if not 0 <= args.explore <= 1 or not 0 <= args.eval_explore <= 1 or not 0 <= args.discount < 1:
         parser.error("Invalid exploration rate or discount")
+    if args.lifetime_rate is not None and not 0 < args.lifetime_rate <= 1:
+        parser.error("Lifetime rate must be in (0, 1]")
     return args
+
+
+options = parse_args
+
+
+def training_agent(args):
+    """Use a transferred learning rate when available and retain Stage 1's original readout by default."""
+    agent = initialize(args.seed, args.start)
+    if agent.voice is not None or agent.feedback is not None:
+        raise ValueError("Use foraging.evolve to continue a checkpoint with evolved action scores")
+    rate = args.lifetime_rate if args.lifetime_rate is not None else agent.lifetime_rate
+    if rate is None and args.stage == 2:
+        rate = 0.8
+    return replace(agent, lifetime_rate=rate)
 
 
 def changes(layout, diff):
@@ -81,7 +101,10 @@ def advance(agent, fit, env, pairs, epsilon, prior, transfer_ridge):
         positive += int((reward > 0).sum())
         negative += int((reward < 0).sum())
         total += float(reward.double().sum())
-        fit.add(rows)
+        if agent.lifetime_rate is None:
+            fit.add(rows)
+        else:
+            fit.add(rows[:, 1:], prediction=rows[:, 0])
     updated = fit.solve(transfer_ridge, prior) if prior is not None else fit.solve()
     stats = dict(
         live_steps=fit.count - before,
@@ -106,7 +129,7 @@ def train(args, agent, interval, output):
     for n in range(1, args.batches + 1):
         start = time.perf_counter()
         density = 0.0 if n <= args.standard_batches else args.extra_food_density
-        env = Ecosystem(args.steps, interval, density)
+        env = Ecosystem.from_options(args, args.steps, interval, density)
         pairs = train_worlds(args.seed, n - 1, args.worlds, 0, TRAIN_SEED_MOD)
         epsilon = 1.0 if cold and n == 1 else args.explore
         agent, stats = advance(agent, fit, env, pairs, epsilon, prior, args.transfer_ridge)
@@ -125,10 +148,11 @@ def train(args, agent, interval, output):
 
 @torch.no_grad()
 def main(argv=None):
-    args = options(argv)
+    args = parse_args(argv)
     with torch.device(args.device):
         env = capture_run_environment(argv)
-        agent = initialize(args.seed, args.start)
+        agent = training_agent(args)
+        args.lifetime_rate = agent.lifetime_rate
         manifest = complete_run_manifest(env, args, agent.brain.config)
         interval = args.interval if args.stage == 2 else 0
         output = args.out
@@ -143,7 +167,7 @@ def main(argv=None):
             if args.extra_food_density:
                 densities["rich"] = args.extra_food_density
             for name, density in densities.items():
-                game = Ecosystem(args.steps, interval, density)
+                game = Ecosystem.from_options(args, args.steps, interval, density)
                 scores[name] = evaluate(agent, game, pairs, args.eval_explore, output / name, recording=True)
                 print("Holdout", name, scores[name], flush=True)
         (output / "summary.json").write_text(json.dumps(scores, indent=2, allow_nan=False) + "\n")

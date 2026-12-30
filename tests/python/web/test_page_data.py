@@ -31,6 +31,20 @@ const { x, inv_mat, inv_count, oxygen } = snap.agents[1];
 assert.deepEqual([x, inv_mat, inv_count, oxygen], [2, 6, 3, 0.25]);
 """
 
+SEASON = """
+import { seasonView } from "./season.js";
+const light = { lo: 0, hi: 1, shape: [4, 2, 1], data: [0, 0, 0, 0, 64, 110, 255, 110] };
+const snap = { shape: light.shape, step: 960, overlays: { light },
+  agents: [{ slot: 0, x: 2, alive: true }, { slot: 1, x: 3, alive: false }] };
+assert.equal(seasonView(snap, 0), null);
+const first = seasonView(snap, 960);
+assert.deepEqual([first.year, first.day], [1, 960]);
+assert.deepEqual(first.bodies, [{ slot: 0, x: 2, light: 1 }]);
+assert.deepEqual(first.sky, [64/255, 110/255, 1, 110/255]);
+const next = seasonView({ ...snap, step: 961 }, 960);
+assert.deepEqual([next.year, next.day], [2, 1]);
+"""
+
 CONTROL_STATE = """
 import { createControlState, isStalePoll, percentile } from "./playbar.js";
 const control = createControlState({ paused: false, status: "running", step: 9, tick: 36 });
@@ -139,7 +153,9 @@ globalThis.fetch = async (url) => {
   asked.push(since);
   return { ok: true, json: async () => rows.filter((row) => row.step > since) };
 };
-const chart = createEnergyChart({ replaceChildren: (steps) => { shown = steps; } });
+const events = {};
+const chart = createEnergyChart({ replaceChildren: (steps) => { shown = steps; },
+  addEventListener: (name, fn) => { events[name] = fn; } });
 const world = (...steps) => { rows = steps.map((step) => ({ step, energy_mean: 1, alive_count: 1 })); };
 const update = (step) => { now += 1000; return chart.update(step); };
 
@@ -162,6 +178,20 @@ assert.equal(timers.length, 1);
 world(...Array.from({ length: 2005 }, (_, i) => i + 1));
 await update(2005);
 assert.deepEqual([shown.length, shown.at(-1)], [2000, 2005]); // The oldest rows go first.
+
+// The simulator took more steps between producing a snapshot and answering the history request.
+world(2006, 2007, 2008, 2009);
+await update(2006);
+await update(2007);
+assert.deepEqual(asked.slice(-2), [2005, 2009]);
+assert.equal(shown.length, 2000);
+assert.equal(shown.at(-1), 2009);
+events.pointermove({target: {closest: () => true}});
+world(2010, 2011);
+await update(2011);
+assert.equal(shown.at(-1), 2009);
+events.pointerleave();
+assert.equal(shown.at(-1), 2011);
 """
 
 SLICES = """
@@ -190,6 +220,7 @@ assert.deepEqual(overlayColor("temp", 1), [200, 40, 30, 0.55]);
 
 SCRIPTS = {
     "decode": DECODE,
+    "season": SEASON,
     "control state": CONTROL_STATE,
     "playbar": PLAYBAR,
     "line chart": LINE_CHART,

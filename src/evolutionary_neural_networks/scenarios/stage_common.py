@@ -40,6 +40,7 @@ __all__ = [
     "train_worlds",
     "with_plant_energy",
     "world_config",
+    "world_sequence",
 ]
 
 # Eating a plant removes a source of future seeds and fruit.
@@ -154,6 +155,21 @@ def train_worlds(seed: int, gen: int, seeds: int, finalist_seeds: int, mod: int)
 def eval_keys(seed: int, count: int) -> list[torch.Tensor]:
     """Return one PRNG key per eval world, from a stream apart from every train generation."""
     return list(rng.split(rng.key(seed + _EVAL_KEY_OFFSET), count))
+
+
+def world_sequence(base: int, count: int, *, offset: int = 0) -> list[tuple[int, torch.Tensor]]:
+    """Read a slice of consecutive world seeds and their original physics keys."""
+    start = base + offset
+    if offset < 0 or start + count > 2**32:
+        raise ValueError("Expected a nonnegative offset within the unsigned 32-bit world seed range")
+    key = rng.key(base)
+    if offset:
+        # Index the original split without allocating all the preceding keys (test_compare.py).
+        indices = torch.arange(offset, offset + count, device=key.device)
+        keys = rng.fold_in(key.expand(count, -1), indices)
+    else:
+        keys = rng.split(key, count)
+    return list(zip(range(start, start + count), keys, strict=True))
 
 
 def causal_ratio(numerator: float, denominator: float) -> float:

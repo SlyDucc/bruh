@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -11,16 +12,9 @@ from functools import partial
 import numpy as np
 import torch
 
-from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain, network_size
-from evolutionary_neural_networks.scenarios.environments import (
-    SPAWN_LAYOUTS,
-    EnvironmentMix,
-    cluster_spawns,
-    safe_spawn_cells,
-    spread_spawns,
-)
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix, spawn_pos
 from evolutionary_neural_networks.scenarios.evaluation.competitive import (
     evaluate_shared_population,
     find_candidate_index,
@@ -40,6 +34,7 @@ from evolutionary_neural_networks.scenarios.evolution.paired_race import PairedR
 from evolutionary_neural_networks.scenarios.evolution.placement import placed_episode
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import ChunkedRollout
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
@@ -59,6 +54,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     train_worlds,
     with_plant_energy,
     world_config,
+    world_sequence,
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
@@ -80,16 +76,6 @@ def _seed_slices(seeds: int, worlds_per_seed: int, capacity: int):
 def checkpoint_key(eval_food_plastic: float) -> tuple[float]:
     """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
     return (float(eval_food_plastic),)
-
-
-def spawn_pos(cells, chem, count: int, layout: str = "spread", seed: int = 0) -> np.ndarray:
-    """Return `count` safe spawn cells: spread evenly, or clustered around an anchor drawn from `seed`."""
-    if layout not in SPAWN_LAYOUTS:
-        raise ValueError(f"unknown spawn layout {layout!r}; choices: {', '.join(SPAWN_LAYOUTS)}")
-    spots = safe_spawn_cells(cells, chem, count)
-    if layout == "cluster":
-        return cluster_spawns(spots, count, seed)
-    return spread_spawns(spots, count)
 
 
 def _prefetch_enabled() -> bool:
@@ -165,11 +151,13 @@ class ForagingEvaluator:
         return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, keys, groups)
 
     def _batch_capacity(self, brain):
-        """Keep the feature count near that of the 128-wide, four-agent rollout (issue 278)."""
+        """Bound both projection features (issue 278) and simultaneous cells (ADR 0025)."""
         width = getattr(getattr(brain, "config", None), "projection_width", 0)
         features = self._cfg.max_agents * width
         baseline = 4 * 128
-        return max(1, MAX_WORLDS * baseline // max(baseline, features))
+        by_features = MAX_WORLDS * baseline // max(baseline, features)
+        by_cells = MAX_WORLDS * math.prod(stage1_defaults.GRID) // math.prod(self._cfg.grid.shape)
+        return max(1, min(by_features, by_cells))
 
     def world_batches(self, brain, groups, seed_keys):
         """Share Stage 1 terrain, spawn keys and batch sizes with tasks that change the rules during a life."""
@@ -262,14 +250,13 @@ class ForagingEvaluator:
         return food[:half], alive[:half], food[half:]
 
 
-def holdout_pairs(count: int) -> list[tuple[int, torch.Tensor]]:
-    """Return the `(world seed, key)` pairs of the first `count` holdout worlds (ADR 0026 rule 4).
+def holdout_pairs(count: int, *, offset: int = 0) -> list[tuple[int, torch.Tensor]]:
+    """Return `count` holdout worlds starting at the given offset (ADR 0026 rule 4).
 
     The seeds and the keys do not depend on the run seed, so all runs report on the same worlds.
     Selection must not read a score from these worlds.
     """
-    keys = list(rng.split(rng.key(HOLDOUT_SEED_BASE), int(count)))
-    return list(zip([HOLDOUT_SEED_BASE + i for i in range(int(count))], keys, strict=True))
+    return world_sequence(HOLDOUT_SEED_BASE, int(count), offset=offset)
 
 
 def _eval_mean_food(evaluator: ForagingEvaluator, brain, grouped_genomes, seed_keys) -> float:

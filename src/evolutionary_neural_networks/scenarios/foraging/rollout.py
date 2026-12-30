@@ -1,6 +1,6 @@
 """Run the joint readout inside the standard ecosystem step with optional food value changes."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 import torch
@@ -8,12 +8,16 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
+from evolutionary_neural_networks.scenarios.foraging import context, memory, partners, places, sight, templates
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
+from evolutionary_neural_networks.scenarios.foraging.voice import Voice
+from evolutionary_neural_networks.scenarios.foraging.voice import start as start_hearing
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import CHUNK_STEPS
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 from evolutionary_neural_networks.scenarios.tasks import adaptation
 from evolutionary_neural_networks.scenarios.world import resolve_step, run_steps
 from evolutionary_neural_networks.scenarios.world.step import observe_world
+from evolutionary_neural_networks.sim_adapter.agents.camera import camera_query
 from evolutionary_neural_networks.tensors import tree_map
 
 FIELDS = (
@@ -28,37 +32,136 @@ class Agent:
     genome: dict
     policy: Policy
     weights: Tensor
+    lifetime_rate: float | None = None
+    voice: Voice | None = None
+    feedback: Tensor | None = None
+    responses: Tensor | None = None
+    exploration: Tensor | None = None
+    camera_prior: Tensor | None = None
+    place_weights: Tensor | None = None
+
+
+def _observe(state, chem, cfg, agent, filters, experience):
+    if agent.responses is None or agent.responses.shape[-1] not in context.CAMERA:
+        return observe_world(state, chem, cfg, filters), None
+    colors, effects = templates.retrieve(experience, agent.camera_prior)
+    cues = colors.view(*state.bodies.alive.shape, *colors.shape[1:])
+    peaks, hits = camera_query(state.cells, state.bodies, chem, cfg.body, filters, cues)
+    obs = observe_world(state, chem, cfg).replace(camera=peaks)
+    return obs, sight.View(hits.flatten(0, -4), effects)
 
 
 def decide(state, params, chem, agent, cfg, policy, epsilon):
     """Let plastic activation and the executed command both affect the next decision."""
     alive = state.bodies.alive
     carry = state.brain_carry.copy()
-    previous = carry.pop("association")
-    obs = observe_world(state, chem, cfg, camera_bank(params, carry))
-    _, updated = policy(agent.brain, cfg.body, params, carry, obs, alive)
-    # Use the same sensory sample as the plastic retina, without a food ID or a schedule input.
+    previous = carry.pop("association", None)
+    experience = carry.pop("experience", None)
+    past = carry.pop("places", None)
+    history = carry.pop("hearing", None)
+    obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
+    body, hearing = cfg.body, None
+    if history is not None:
+        # Keep transferred weights and scalar offsets intact. Only the added projection reads the three new inputs.
+        history, vectors = agent.voice.observe(obs, history, carry["state"][..., -N_ACTIONS:], alive, step=state.step)
+        hearing = agent.voice, history, vectors
+        obs = obs.replace(scalar=obs.scalar[..., :-3])
+        body = replace(body, signal_channels=0)
+    _, updated = policy(agent.brain, body, params, carry, obs, alive)
+    # Older readouts learned coefficients for a single decaying color vector.
     sample = carry["ret_input"][..., :3]
-    memory = 0.98 * previous + sample * (obs.reward_delta[..., None] / 40)
-    cmd, inputs = agent.policy.choose(obs, carry, updated, memory, agent.weights, epsilon)
+    association = torch.zeros_like(sample)
+    if previous is not None:
+        association = 0.98 * previous + sample * (obs.reward_delta[..., None] / 40)
+        updated["association"] = torch.where(alive[..., None], association, previous)
+    cmd, inputs, decision = agent.policy.choose(
+        obs,
+        carry,
+        updated,
+        association,
+        agent.weights,
+        epsilon,
+        experience,
+        state.bodies.energy,
+        cfg.body.max_energy,
+        hearing=hearing,
+        feedback=agent.feedback,
+        responses=agent.responses,
+        view=view,
+        exploration_weights=agent.exploration,
+        recall=None if past is None else (agent.place_weights, past),
+    )
+    if history is not None:
+        updated["hearing"] = history
+        if agent.voice.mode == "mute":
+            cmd = torch.cat((cmd[..., :6], torch.zeros_like(cmd[..., 6:7]), cmd[..., 7:]), -1)
     issued = torch.where(alive[..., None], cmd, 0.0)
     last = torch.where(alive[..., None], cmd, carry["state"][..., -N_ACTIONS:])
     updated["state"] = torch.cat((updated["state"][..., :-N_ACTIONS], last), -1)
-    updated["association"] = torch.where(alive[..., None], memory, previous)
-    return issued, inputs, updated
+    return issued, inputs, updated, decision
 
 
-def transition(state, params, chem, brain, config, *, agent, plan, interval, epsilon, training, rate_tick, policy):
-    if plan is not None:
-        chem = adaptation.active_chemistry(chem, plan, state.step, interval)
-    cmd, inputs, carry = decide(state, params, chem, agent, config, policy, epsilon)
+def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate):
+    # Sim overwrites this buffer only on consumption. Keep an unambiguous miss even for a bite straight ahead.
+    forward = carry["ret_input"]
+    if decision is not None:
+        carry = {**carry, "ret_input": torch.full_like(forward, -1)}
     after, food, events = resolve_step(
         state, cmd, carry, chem, config, rate_tick, record_events=not training, snapshot=not training
     )
+    before, body = state.bodies, after.bodies
+    after = adaptation.energy_feedback(before, after)
+    if "places" in state.brain_carry:
+        past = state.brain_carry["places"]
+        moved = places.learn(past, body.pos - before.pos, after.last_reward_delta, before.alive)
+        after = after.replace(brain_carry={**after.brain_carry, "places": moved})
+    if decision is not None:
+        bite = after.brain_carry["ret_input"]
+        experience = memory.learn(
+            state.brain_carry["experience"],
+            decision,
+            cmd,
+            body.pos - before.pos,
+            bite,
+            after.last_reward_delta,
+            body.energy,
+            config.body.max_energy,
+            before.alive,
+            rate,
+        )
+        retinal = torch.where(bite[..., :1] >= 0, bite, forward)
+        after = after.replace(brain_carry={**after.brain_carry, "ret_input": retinal, "experience": experience})
+    return after, food, events
+
+
+def advance(state, params, chem, agent, config, *, plan, interval, epsilon, training, rate_tick, policy):
+    """Use the same physical transition when collecting features, recording and comparing continuations."""
+    if plan is not None:
+        chem = adaptation.active_chemistry(chem, plan, state.step, interval)
+    cmd, inputs, carry, decision = decide(state, params, chem, agent, config, policy, epsilon)
+    after, food, events = _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate)
+    return after, food, events, cmd, inputs, decision
+
+
+def transition(state, params, chem, brain, config, *, agent, plan, interval, epsilon, training, rate_tick, policy):
+    after, food, events, cmd, inputs, decision = advance(
+        state,
+        params,
+        chem,
+        agent,
+        config,
+        plan=plan,
+        interval=interval,
+        epsilon=epsilon,
+        training=training,
+        rate_tick=rate_tick,
+        policy=policy,
+    )
     b, a = state.bodies, after.bodies
-    after = adaptation.energy_feedback(b, after)
     reward = after.last_reward_delta
     if training:
+        if decision is not None:
+            inputs = torch.cat((decision.prediction.view(*reward.shape, 1), inputs), -1)
         labels = torch.stack((reward, b.alive, a.alive), -1)
         return after, {"samples": torch.cat((inputs, labels), -1)}
     # The positive food marker omits negative consumption. Inspect reserve before settlement and add back action cost.
@@ -81,16 +184,34 @@ def transition(state, params, chem, brain, config, *, agent, plan, interval, eps
         ),
         -1,
     )
-    return after, {"frames": frame, "actions": cmd}
+    data = {"frames": frame, "actions": cmd, "after_material": events[-1][6]}
+    if agent.voice is not None:
+        data["heard"] = after.brain_carry["hearing"][..., -3:]
+    return after, data
+
+
+def begin(state, seeds, agent, chem, steps, interval):
+    """Initialize private experience once at birth, including in worlds that will later branch."""
+    plan = None
+    if interval:
+        plan = torch.stack([adaptation.schedule(chem, seed, steps, interval) for seed in seeds])
+    energy = state.bodies.energy
+    if agent.lifetime_rate is None:
+        initial = {"association": energy.new_zeros((*energy.shape, 3))}
+    else:
+        initial = {"experience": memory.start(energy, context=agent.responses is not None)}
+    if agent.place_weights is not None:
+        initial["places"] = places.start(energy)
+    if agent.voice is not None:
+        remember = agent.responses is not None and agent.responses.shape[-1] in context.VALUED
+        initial["hearing"] = start_hearing(energy, remember=remember)
+    return state.replace(brain_carry={**state.brain_carry, **initial}), plan
 
 
 def play(state, seeds, agent, chem, cfg, *, steps, interval, epsilon, training):
     """Carry each agent's full history across rollout chunks and reset it at the next birth."""
-    plan = None
-    if interval:
-        plan = torch.stack([adaptation.schedule(chem, seed, steps, interval) for seed in seeds])
-    association = state.bodies.energy.new_zeros((*state.bodies.energy.shape, 3))
-    state = state.replace(brain_carry={**state.brain_carry, "association": association})
+    agent = partners.expand(agent, len(seeds))
+    state, plan = begin(state, seeds, agent, chem, steps, interval)
     params = tree_map(torch.Tensor.contiguous, single_grouped(agent.genome, cfg.max_agents, len(seeds)))
     advance = partial(transition, agent=agent, plan=plan, interval=interval, epsilon=epsilon, training=training)
     parts = []

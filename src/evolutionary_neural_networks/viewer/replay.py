@@ -10,9 +10,15 @@ import torch
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
+from evolutionary_neural_networks.scenarios.environments import (
+    DEFAULT_ENVIRONMENT,
+    environment_for_seed,
+    spawn_pos,
+)
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
-from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs, spawn_pos
-from evolutionary_neural_networks.scenarios.foraging.recording import RECORDING, recorded_food
+from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs
+from evolutionary_neural_networks.scenarios.foraging.benchmark import layout_digest
+from evolutionary_neural_networks.scenarios.foraging.recording import RECORDING, SIGNAL_CHANNELS, recorded_food
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stage_common import train_worlds, with_plant_energy
@@ -27,10 +33,15 @@ from evolutionary_neural_networks.scenarios.world import (
 )
 from evolutionary_neural_networks.scenarios.world.brain_io import decode_actions
 from evolutionary_neural_networks.sim_adapter import environment
-from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
+from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS, SCALAR_INPUTS, signal_array
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
-from evolutionary_neural_networks.viewer.runs import integer
+from evolutionary_neural_networks.viewer.runs import (
+    integer,
+    recording_layout,
+    recording_region,
+    recording_worlds,
+)
 
 
 def _living_metrics(bodies):
@@ -77,7 +88,7 @@ class _Foraging:
         self.score += food_energy_gain(before, after, food)
         self.delta = torch.where(before.alive, after.energy - before.energy, 0.0)
 
-    def snapshot(self, state):
+    def snapshot(self, state, body):
         cells = self.crops[state.cells.material.long()].sum()
         data: dict = dict(
             cells=int(cells), meals=self.meals.tolist(), score=self.score.tolist(), energy_delta=self.delta.tolist()
@@ -85,6 +96,15 @@ class _Foraging:
         if self.show_values:
             values = self.active(state.step).energy[adaptation.food_ids(self.chem)].tolist()
             data["food_values"] = dict(zip(adaptation.FOODS, values, strict=True))
+        if body.signal_channels == 1:
+            # The published frame holds this step's emissions and the next decision's sensor inputs.
+            ears = environment.observe(state, self.chem, body).scalar[:, SCALAR_INPUTS:]
+            data["calls"] = dict(
+                sent=signal_array(state.bodies, body)[:, 0].tolist(),
+                heard=ears[:, 0].tolist(),
+                forward=ears[:, 1].tolist(),
+                right=ears[:, 2].tolist(),
+            )
         return data
 
 
@@ -119,7 +139,7 @@ class _Episode[State](MatterSimulation):
     def _encode_snapshot(self, state):
         payload = super()._encode_snapshot(state)
         if self.foraging is not None:
-            payload["foraging"] = self.foraging.snapshot(state)
+            payload["foraging"] = self.foraging.snapshot(state, self._world_cfg.body)
         return payload
 
     def step_once(self):
@@ -272,11 +292,24 @@ class Replay(_Episode[WorldState]):
         self._record_speed(started)
 
 
-def _recorded_world(path, seed):
+def _recorded_environment(archive, world_count):
+    habitat, spawn, digests = recording_layout(archive, world_count)
+    worlds, interval, plant, decay = recorded_food(archive, habitat)
+    return worlds, spawn, digests, interval, plant, decay, *recording_region(archive)
+
+
+def _recorded_world(path, index):
     if path.is_symlink():
         raise ValueError("Choose a local recording")
     with np.load(path, allow_pickle=False) as archive:
-        worlds, interval, plant, decay = recorded_food(archive)
+        seeds, keys = recording_worlds(archive)
+        index = integer(index, "world", 0, len(seeds) - 1)
+        seed = seeds[index]
+        key = holdout_pairs(len(seeds))[index][1] if keys is None else torch.as_tensor(keys[index])
+        settings = _recorded_environment(archive, len(seeds))
+        channels = np.asarray(archive.get(SIGNAL_CHANNELS, 0))
+        if channels.ndim or channels.dtype.kind not in "iu" or channels.item() not in (0, 1):
+            raise ValueError("Expected signal_channels to be the integer 0 or 1")
         commands = archive[str(seed)]
     if not isinstance(commands, np.ndarray) or commands.ndim != 3:
         raise ValueError("Expected an array of actions for each world")
@@ -286,28 +319,40 @@ def _recorded_world(path, seed):
         raise ValueError(f"Expected {N_ACTIONS} int8 or float32 motor outputs per slot")
     if not np.isfinite(commands).all() or (commands < -1).any() or (commands > 1).any():
         raise ValueError("Expected finite motor outputs in [-1, 1]")
-    return worlds, interval, plant, decay, torch.as_tensor(commands, dtype=torch.float32)
+    return seed, key, settings, channels.item(), torch.as_tensor(commands, dtype=torch.float32)
 
 
 class RecordedForaging(_Episode[environment.Frame]):
-    """Replay sampled actions with the recorded food supply, food changes and holdout physics key."""
+    """Replay sampled actions with the recorded food supply, food changes and physics key."""
 
     def __init__(self, item, index):
-        index = integer(index, "world", 0, item["seeds"] - 1)
-        seed, key = holdout_pairs(item["seeds"])[index]
-        worlds, interval, plant, decay, commands = _recorded_world(Path(item["id"]) / RECORDING, seed)
+        seed, key, settings, channels, commands = _recorded_world(Path(item["id"]) / RECORDING, index)
+        worlds, spawn, digests, interval, plant, decay, grid, season_steps = settings
         count = commands.shape[1]
-        config = MatterSimConfig(
-            *stage1_defaults.GRID, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS
-        )
+        config = MatterSimConfig(*grid, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS)
         super().__init__(config, chem=compile_catalog(fruit_decays_to_seed=decay))
+        self._world_cfg = replace(
+            self._world_cfg,
+            body=replace(self._world_cfg.body, signal_channels=channels),
+            season_ticks=season_steps * config.physics_ticks,
+        )
         self.foraging = _Foraging(self._chem, count, seed, len(commands), interval, plant)
         self._chem = self.foraging.chem
         cells = worlds.build(self._world_cfg.grid, self._chem, seed)
-        positions = torch.as_tensor(spawn_pos(cells, self._chem, count), dtype=torch.int32)
+        positions = torch.as_tensor(spawn_pos(cells, self._chem, count, layout=spawn, seed=seed), dtype=torch.int32)
         self.initial = environment.reset(self._world_cfg, self._chem, key, positions, cells)
+        if digests is not None:
+            actual = layout_digest(self.initial.cells.material, self.initial.bodies.pos)
+            if not np.array_equal(actual, digests[index]):
+                raise ValueError(f"Recorded layout differs for seed {seed}. Use the original Sim world generator.")
         self.limit = len(commands)
         self.details = dict(id=item["id"], index=index, recording=True, steps=self.limit)
+        if grid != stage1_defaults.GRID or season_steps:
+            self.details.update(grid=grid, season_steps=season_steps)
+        if worlds.names != (DEFAULT_ENVIRONMENT,):
+            self.details["habitat"] = environment_for_seed(worlds.names, seed)
+        if spawn != "spread":
+            self.details["spawn"] = spawn
         self._actions = decode_actions(commands)
         self.control({"action": "pause"})
 

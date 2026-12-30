@@ -1,0 +1,113 @@
+"""Run a saved joint policy one decision at a time on the viewer's CPU."""
+
+from functools import partial
+from pathlib import Path
+
+import torch
+
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, partners, rollout
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults
+from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, eval_keys, single_grouped
+from evolutionary_neural_networks.scenarios.world import WorldState
+from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.sim_adapter import environment
+from evolutionary_neural_networks.tensors import tree_map
+from evolutionary_neural_networks.viewer import joint_catalog
+from evolutionary_neural_networks.viewer.joint_trace import RecordedTrace
+from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig
+from evolutionary_neural_networks.viewer.replay import _Episode, _Foraging, _living_metrics
+from evolutionary_neural_networks.viewer.runs import integer
+
+
+class UnsupportedCheckpoint(ValueError):
+    """The saved joint model cannot run with this version of the foraging policy."""
+
+
+def _agent(directory, seed):
+    if directory.is_symlink() or any((directory / name).is_symlink() for name in ("body.npz", "values.npz")):
+        raise ValueError("Choose a local joint checkpoint")
+    _, reason = joint_catalog.readouts(directory / "values.npz")
+    if reason:
+        raise UnsupportedCheckpoint(reason)
+    try:
+        return checkpoint.initialize(seed, directory)
+    except (KeyError, ValueError) as error:
+        raise UnsupportedCheckpoint(f"Cannot load this joint checkpoint ({error})") from error
+
+
+def _ecosystem(item):
+    options = item["options"]
+    defaults = {"grid": stage1_defaults.GRID, "season_steps": 0}
+    custom = {key: options[key] for key, value in defaults.items() if options.get(key, value) != value}
+    try:
+        return Ecosystem(
+            item["steps"], options["interval"], item["density"], habitat=item["habitat"], spawn=item["spawn"], **custom
+        )
+    except TypeError as error:
+        raise ValueError(f"Unsupported joint world settings {custom}") from error
+
+
+def _single(batch):
+    return tree_map(lambda t: t[0], batch)
+
+
+def load(item, index):
+    """Honor the catalog's advertised playback mode even when the files change between requests."""
+    if item.get("playback_error"):
+        raise UnsupportedCheckpoint(item["playback_error"])
+    if item.get("recorded_trace"):
+        return RecordedTrace(item, index, _ecosystem(item))
+    return JointForaging(item, index)
+
+
+class JointForaging(_Episode[WorldState]):
+    """Preserve both bodies' private memories throughout a live validation or example episode."""
+
+    @torch.no_grad()
+    def __init__(self, item, index):
+        index = integer(index, "world", 0, item["seeds"] - 1)
+        options = item["options"]
+        seed = item["world_seeds"][index]
+        with torch.device("cpu"):
+            key = eval_keys(options["key_seed"], item["seeds"])[index]
+            agent = _agent(Path(item["id"]), seed)
+            game = _ecosystem(item)
+            state, seeds, chem, cfg = next(game.worlds(agent, [(seed, key)]))
+            agent = partners.expand(agent, len(seeds))
+            config = MatterSimConfig(
+                *cfg.grid.shape, num_agents=cfg.max_agents, seed=seed, physics_ticks=cfg.physics_ticks
+            )
+            super().__init__(config, chem=chem, brain=agent.brain)
+            self._world_cfg = cfg
+            self.initial, plan = rollout.begin(state, seeds, agent, chem, game.steps, game.interval)
+            self._genomes = tree_map(torch.Tensor.contiguous, single_grouped(agent.genome, cfg.max_agents, len(seeds)))
+            self._decision = partial(
+                rollout.advance,
+                chem=chem,
+                agent=agent,
+                config=cfg,
+                plan=plan,
+                interval=game.interval,
+                epsilon=options["epsilon"],
+                training=False,
+                rate_tick=None,
+                policy=rollout_actions,
+            )
+            self.foraging = _Foraging(chem, cfg.max_agents, seed, game.steps, game.interval or None, PLANT_ENERGY)
+        self.limit = game.steps
+        self.details = joint_catalog.details(item, index, self.limit)
+        self.control({"action": "pause"})
+
+    def _encode_snapshot(self, state):
+        # Private experience is indexed by body. Only the physical frame has one removable world axis.
+        frame = environment.Frame(state.cells, state.bodies, state.key, state.tick, state.step)
+        return super()._encode_snapshot(_single(frame))
+
+    @torch.no_grad()
+    def _advance(self, state, genomes):
+        assert self.foraging is not None
+        after, food, *_ = self._decision(state, genomes)
+        bodies = _single(after.bodies)
+        self.foraging.update(_single(state.bodies), bodies, food[0])
+        return after, _living_metrics(bodies)

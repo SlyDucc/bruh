@@ -46,6 +46,9 @@ def test_greedy_and_explored_actions_agree_with_training_features():
     total = values.motion[:, :, None, None] + values.interaction[:, :, :, None] + values.signal[:, None, None, :]
     for epsilon in (0.0, 1.0):
         choice = select(*values, keys, epsilon)
+        deliberate = select(*values, keys, epsilon, explore_signal=False)
+        torch.testing.assert_close(deliberate[:, :2], choice[:, :2])
+        torch.testing.assert_close(deliberate[:, 2], values.signal.argmax(-1))
         local = selected_cells(cells, indices, choice)
         raw = torch.cat((projected, context, local, choice), 1)
         estimated = design(raw, layout) @ weights

@@ -67,14 +67,23 @@ struct Request {
     bruh::observe(env, frame, p, out);
   }
 
-  void camera() {
+  void camera() { encode_camera(false); }
+  void camera_query() { encode_camera(true); }
+
+  void encode_camera(bool query) {
     using namespace bruh::camera;
     const size_t rows = static_cast<size_t>(spec.worlds) * spec.agents;
     if (rows > std::numeric_limits<int>::max()) throw std::invalid_argument("too many camera rows");
     const auto frame = buffers.frame(env).read();
     const bruh::Perception p{.world_colors = spec.colors != 0};
-    const Sensor sensor{{env, frame, p}, buffers.take<float>(kSide * kSide * 3),
-                        buffers.take<float>(rows * kFilters * 5), buffers.take<float>(rows * kFeatures)};
+    Sensor sensor{{env, frame, p},
+                  buffers.take<float>(kSide * kSide * 3),
+                  buffers.take<float>(rows * kFilters * 5),
+                  buffers.take<float>(rows * kFeatures)};
+    if (query) {
+      sensor.cues = buffers.take<float>(rows * kCues * 3);
+      sensor.matches = buffers.take<float>(rows * kSectors * kCues * 4);
+    }
     buffers.finish();
 #ifdef SIM_CUDA
     if (cuda) return encode_cuda(sensor, rows, static_cast<cudaStream_t>(stream));
@@ -100,6 +109,7 @@ struct Request {
 
   void ticks() {
     auto schedule = sim::Schedule{};
+    schedule.season_ticks = env.season_ticks;
     schedule.ticks = options[0];
     schedule.direct = options[1];
     schedule.iterations = options[2];
@@ -130,6 +140,8 @@ struct Request {
 
 }  // namespace
 
+extern "C" size_t bruh_settings_size() { return sizeof(bruh::Settings); }
+
 extern "C" const char* workspace_size(const bruh::Settings* spec, int work, size_t* bytes) {
   return bruh::checked([&] { *bytes = size(spec->environment(), static_cast<Work>(work)); });
 }
@@ -157,4 +169,5 @@ BRUH_CALL(reset)
 BRUH_CALL(step)
 BRUH_CALL(observe)
 BRUH_CALL(camera)
+BRUH_CALL(camera_query)
 BRUH_CALL(ticks)

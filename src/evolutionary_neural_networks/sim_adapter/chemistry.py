@@ -136,12 +136,12 @@ def catalog_tables() -> dict[str, np.ndarray]:
 
 
 def compile_catalog(*, device=None, fruit_decays_to_seed=True) -> Chemistry:
-    """Build private world tables. Older action recordings use Sim's original fruit rules."""
+    """Copy Sim's tables to the requested device and restore earlier settings for old recordings."""
     chem = Chemistry(material_names(), **{k: torch.tensor(v, device=device) for k, v in catalog_tables().items()})
-    if fruit_decays_to_seed:
-        # A fruit can leave a seed only if it survives until decay (test_fruit_decay.py).
+    if not fruit_decays_to_seed:
+        # Recordings from Sim 63b000dd depend on the original probability per life pass (test_fruit_decay.py).
         fruit = chem.names.index("fruit")
-        chem.age_into[fruit] = chem.names.index("seed")
-        chem.emit_product[fruit].fill_(-1)
-        chem.emit_chance[fruit].zero_()
+        chem.age_into[fruit] = chem.names.index("rot")
+        chem.emit_product[fruit, 0] = chem.names.index("seed")
+        chem.emit_chance[fruit, 0] = 0.024690088
     return chem

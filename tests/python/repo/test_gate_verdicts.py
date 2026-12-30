@@ -1,4 +1,4 @@
-"""Check the pass rules and exit codes of the gate and sweep scripts on made-up measurements."""
+"""Check the configuration, results and exit codes of the gate and sweep scripts."""
 
 import importlib.util
 import sys
@@ -59,7 +59,7 @@ def test_ecosystem_rules_match_in_the_gates_and_the_sweep(monkeypatch, change, v
 @pytest.mark.parametrize("passes", [True, False])
 def test_ecosystem_gates_exit_with_the_verdict(monkeypatch, passes):
     gates = _script(monkeypatch, "gates/ecosystem_gates.py")
-    for name in ("_stack_cells", "compile_catalog", "_print_table"):
+    for name in ("_stack_cells", "compile_catalog", "_print_table", "_evolution_block"):
         monkeypatch.setattr(gates, name, lambda *args: None)
     monkeypatch.setattr(gates, "_run_gate1", lambda *args: (np.array([True, passes]), 0.0))
     monkeypatch.setattr(gates, "_run_health_recovery", lambda *args: (None, None, {}))
@@ -95,6 +95,35 @@ def test_health_commands_record_the_effective_thresholds(monkeypatch):
         assert (config["activity_lo"], config["activity_hi"], config["settle_windows"]) == (0.1, 0.2, 1)
     report = SimpleNamespace(activity_per_window=[[0, 0.2]])
     assert gates._gate2_block(report, args)["pass"]
+
+
+def test_ecosystem_gate_schedule_and_environment(monkeypatch):
+    from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, run_ticks
+
+    gates = _script(monkeypatch, "gates/ecosystem_gates.py")
+    defaults = gates.parse_args([])
+    assert defaults.environment == "ecosystem"
+    assert pass_rates_for_ticks(defaults.physics_ticks) == DEFAULT_PASS_RATES
+    for bad in (["--physics-ticks", "0"], ["--environment", "unknown"]):
+        with pytest.raises(SystemExit):
+            gates.parse_args(bad)
+
+    args = gates.parse_args(["--smoke", "--environment", "wetland", "--physics-ticks", "1"])
+    result = gates.run_gates(args)
+    assert result["config"]["environment"] == "wetland"
+    assert result["config"]["physics_ticks"] == 1
+    history = result["evolution"]
+    assert history["ticks"] == [0, 50, 100]
+    chem = gates.compile_catalog()
+    keys = gates.rng.split(gates.rng.key(0), 2)
+    rates = pass_rates_for_ticks(1)
+    for seed in range(2):
+        start = gates.build_environment_cells("wetland", gates.Config(*args.grid), chem, seed)
+        for index, tick in enumerate(history["ticks"]):
+            cells = run_ticks(start, chem, keys[seed], 0, tick, rates=rates)
+            expected = np.bincount(cells.material.numpy().ravel(), minlength=len(chem.names))
+            actual = [history["materials"][name][seed][index] for name in chem.names]
+            np.testing.assert_array_equal(actual, expected)
 
 
 def test_sweep_ranks_the_best_candidate_first(monkeypatch):

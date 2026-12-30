@@ -60,8 +60,12 @@ class Fit:
         target = system.new_zeros(layout.size)
         return cls(layout, discount, system, target, target.clone())
 
-    def add(self, rows, block=8192):
+    def add(self, rows, block=8192, *, prediction=None):
         """Use the next executed choice for bootstrapping and include the terminal reward exactly once."""
+        reward = rows[:, -3]
+        if prediction is not None:
+            # Q = x @ weights + the prediction available at decision time. Fit only the residual.
+            reward = reward - prediction + self.discount * rows[:, -1] * prediction.roll(-1)
         for start in range(0, len(rows), block):
             stop = min(start + block, len(rows))
             # Read one overlapping row so a block boundary never substitutes for death.
@@ -72,7 +76,7 @@ class Fit:
                 future = torch.cat((future, torch.zeros_like(x[:1])))
             delta = torch.addcmul(x, future, rows[start:stop, -1:], value=-self.discount)
             self.normal.add_(x.T @ delta)
-            self.target.add_(x.T @ rows[start:stop, -3])
+            self.target.add_(x.T @ reward[start:stop])
             self.second.add_(x.square().sum(0))
         self.count += len(rows)
 

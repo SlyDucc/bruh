@@ -33,6 +33,8 @@ FRONTEND_FILES = [
     "matter/main.js",
     "matter/dock.js",
     "matter/training.js",
+    "matter/run_list.js",
+    "matter/season.js",
     "matter/monitor.js",
     "matter/metrics_chart.js",
     "matter/line_chart.js",

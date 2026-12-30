@@ -9,8 +9,10 @@ import { createDock } from "./dock.js";
 import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar_controller.js";
 import { createEnergyChart } from "./metrics_chart.js";
+import { renderSeason } from "./season.js";
 import { createVisibility } from "./visibility.js";
 import { createAgentsTable } from "./agents_table.js";
+import { createForagingPanel } from "./foraging.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -23,7 +25,7 @@ const els = {
 };
 
 const agentsTable = createAgentsTable(els.agents, select);
-const foragers = createAgentsTable($("foragers"), select);
+const renderForaging = createForagingPanel(select, fmt);
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
 let energyChart = null, visibility = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
@@ -201,23 +203,13 @@ function agentCells(agent) {
 function renderAgentsTable() {
   const current = selectedAgent();
   agentsTable.update(snap ? snap.agents : [], current, agentCells);
-  $("foraging").hidden = !snap?.foraging;
-  if (!snap?.foraging) return;
-  const { cells, meals, score, energy_delta: delta } = snap.foraging;
-  $("food-cells").textContent = String(cells);
-  const values = snap.foraging.food_values;
-  $("food-values").hidden = !values;
-  if (values) $("food-values").textContent =
-    `Next step · Seed ${values.seed} · Plant ${values.plant} · Fruit ${values.fruit}`;
-  foragers.update(snap.agents, current, a => [
-    String(a.slot), String(meals[a.slot]), fmt(score[a.slot], 1),
-    fmt(a.energy, 1), fmt(delta?.[a.slot], 2), a.alive ? fmt(a.health, 1) : "dead",
-  ]);
+  renderForaging(snap, current);
 }
 
 function renderPanels() {
   renderCell();
   renderWorld();
+  renderSeason($("season"), snap, info?.replay?.season_steps);
   renderAgentsTable();
   renderOverlayScale();
   if (energyChart && snap) void energyChart.update(snap.step);

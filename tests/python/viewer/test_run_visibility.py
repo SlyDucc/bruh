@@ -39,6 +39,16 @@ def test_run_index_is_in_this_checkout_by_default(monkeypatch):
     assert run_record._index() == ROOT / ".cache/run-index.txt"
 
 
+def test_scratch_copy_marker_applies_only_to_its_tree(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENN_RUN_INDEX", os.devnull)
+    for name in ("original", "backup"):
+        folder = tmp_path / name / "one"
+        folder.mkdir(parents=True)
+        (folder / "summary.json").write_text('{"stage3_pass": true}')
+    (tmp_path / "backup" / ".viewer-ignore").touch()
+    assert list(runs.discover([tmp_path])) == [str(tmp_path / "original" / "one")]
+
+
 def test_run_in_any_folder_is_listed_from_setup_to_summary(writer, tmp_path):
     folder = writer.directory
     writer.announce()

@@ -7,7 +7,7 @@ import { createEditQueue } from "./edits.js";
 import { createSandboxLive } from "./live.js";
 import { applyMaterial, buildHelpCard, buildInspectorCard, buildPaletteCard, buildPlaneCard,
   buildSimulationCard, buildToolsCard, inspectSelection, setTool, syncBrush, syncEyes,
-  syncPasses, syncPlane, syncTools } from "./cards.js";
+  syncPasses, syncPlane, syncPreset, syncTools } from "./cards.js";
 
 function _initialState(info) {
   const palette = info.palette || { names: [], colors: [], states: [], empty: [] };
@@ -89,5 +89,5 @@ export function initSandbox(ctx) {
     dropPendingEdits: editQueue.dropPending, focusSearch, onSelection: () => inspectSelection(u),
     onNewWorld: () => { u.inspector.clearAgent(); u.input.cancelBox(); },
     onSnapshot: () => { sandboxLive.onSnapshot(); u.inspector.refresh(); },
-    onStatus: (status) => { syncPasses(u, status); return sandboxLive.onStatus(status); } };
+    onStatus: (status) => { syncPreset(u, status); syncPasses(u, status); return sandboxLive.onStatus(status); } };
 }

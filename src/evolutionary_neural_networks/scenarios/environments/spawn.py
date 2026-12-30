@@ -1,4 +1,4 @@
-"""Spawn cells for seeded worlds: spread evenly over the map, or clustered around one seeded anchor."""
+"""Choose safe starting cells by spread, proximity to a seeded anchor or random sampling."""
 
 from __future__ import annotations
 
@@ -6,11 +6,23 @@ import numpy as np
 
 from evolutionary_neural_networks.sim_adapter.cells import Cells
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
-from evolutionary_neural_networks.sim_adapter.generation import choose_spawns, safe_spawn_spots
+from evolutionary_neural_networks.sim_adapter.generation import choose_spawns, safe_spawn_spots, sample_spawns
 
-__all__ = ["SPAWN_LAYOUTS", "cluster_spawns", "safe_spawn_cells", "safe_spawn_spots", "spread_spawns"]
+__all__ = ["SPAWN_LAYOUTS", "cluster_spawns", "safe_spawn_cells", "safe_spawn_spots", "spawn_pos", "spread_spawns"]
 
-SPAWN_LAYOUTS = ("spread", "cluster")
+SPAWN_LAYOUTS = ("spread", "cluster", "random")
+
+
+def spawn_pos(cells: Cells, chem: Chemistry, count: int, layout: str = "spread", seed: int = 0) -> np.ndarray:
+    """Return the same safe starts for training and replay, independent of evaluation order."""
+    if layout not in SPAWN_LAYOUTS:
+        raise ValueError(f"unknown spawn layout {layout!r}; choices: {', '.join(SPAWN_LAYOUTS)}")
+    spots = safe_spawn_cells(cells, chem, count)
+    if layout == "cluster":
+        return cluster_spawns(spots, count, seed)
+    if layout == "random":
+        return sample_spawns(spots, count, seed)
+    return spread_spawns(spots, count)
 
 
 def safe_spawn_cells(cells: Cells, chem: Chemistry, count: int) -> np.ndarray:

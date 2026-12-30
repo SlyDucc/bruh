@@ -1,4 +1,4 @@
-"""Run ADR 0012 Gates 1 to 4 over seeded ecosystem worlds.
+"""Run ADR 0012 Gates 1 to 4 on a seeded environment without agents.
 
 Gate 1 checks move conservation. Gate 2 checks windowed activity.
 Gate 3 checks edible recovery after deletion. Gate 4 checks the
@@ -30,7 +30,11 @@ from dataclasses import fields
 import torch
 
 from evolutionary_neural_networks import randomness as rng
-from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.environments import (
+    DEFAULT_ENVIRONMENT,
+    ENVIRONMENTS,
+    build_environment_cells,
+)
 from evolutionary_neural_networks.scenarios.health import (
     CycleCounts,
     check_move_conservation,
@@ -43,6 +47,7 @@ from evolutionary_neural_networks.scenarios.runner import health_cli
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.flow import enable_flow
+from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gates.json"
@@ -51,16 +56,26 @@ CYCLE_EVENT_FIELDS = tuple(field.name for field in fields(CycleCounts))
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse gate runner arguments, applying `--full-adr` and `--smoke` overrides."""
-    parser = argparse.ArgumentParser(description="Run ADR 0012 Gates 1-4 over seeded ecosystem worlds.")
+    parser = argparse.ArgumentParser(description="Run ADR 0012 Gates 1-4 on a seeded environment without agents.")
+    parser.add_argument("--environment", choices=sorted(ENVIRONMENTS), default=DEFAULT_ENVIRONMENT)
+    parser.add_argument(
+        "--physics-ticks",
+        type=int,
+        default=4,
+        help="select the pass rates for this many ticks per agent step (default 4). --ticks sets the total duration",
+    )
     health_cli.add_health_options(parser, DEFAULT_OUT)
     parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
     parser.add_argument("--full-adr", action="store_true", help="override to 32 seeds, 10000 ticks, 32 16 32 grid")
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, 100 ticks, window 50, grid 8 8 8")
-    return health_cli.parse_health_options(parser, argv)
+    args = health_cli.parse_health_options(parser, argv)
+    if not 1 <= args.physics_ticks < 2**31:
+        parser.error("--physics-ticks must be a positive signed 32-bit integer")
+    return args
 
 
-def _stack_cells(grid: Config, chem, seeds: int):
-    cells = [build_ecosystem_cells(grid, chem, seed) for seed in range(seeds)]
+def _stack_cells(grid: Config, chem, seeds: int, environment: str):
+    cells = [build_environment_cells(environment, grid, chem, seed) for seed in range(seeds)]
     return tree_stack(cells)
 
 
@@ -71,15 +86,15 @@ def _run_gate1(stacked, chem, keys, gate1_ticks):
     return as_numpy(conserved), time.perf_counter() - t0
 
 
-def _run_health_recovery(stacked, chem, keys, n_windows, window_ticks):
+def _run_health_recovery(stacked, chem, keys, n_windows, window_ticks, rates):
     """Time the two measurements separately, including the wait for device work."""
     t0 = time.perf_counter()
-    report = measure_health(stacked, chem, keys, n_windows, window_ticks)
+    report = measure_health(stacked, chem, keys, n_windows, window_ticks, rates=rates)
     if keys.is_cuda:
         torch.cuda.synchronize(keys.device)
     timings = {"gate2_gate4_s": time.perf_counter() - t0}
     t0 = time.perf_counter()
-    rec = measure_recovery(stacked, chem, keys, n_windows, window_ticks)
+    rec = measure_recovery(stacked, chem, keys, n_windows, window_ticks, rates=rates)
     if keys.is_cuda:
         torch.cuda.synchronize(keys.device)
     timings["gate3_s"] = time.perf_counter() - t0
@@ -120,9 +135,20 @@ def _gate4_block(report) -> dict:
 def _config_block(args: argparse.Namespace, gate1_ticks: int) -> dict:
     return {
         **health_cli.health_config(args),
+        "environment": args.environment,
+        "physics_ticks": args.physics_ticks,
         "gate1_ticks": gate1_ticks,
         "full_adr": bool(args.full_adr),
         "fluid_flow": args.fluid_flow,
+    }
+
+
+def _evolution_block(report, chem, window_ticks: int) -> dict:
+    """Keep the unperturbed trajectory separate from the edible deletion check."""
+    counts = as_numpy(report.material_history)
+    return {
+        "ticks": [i * window_ticks for i in range(counts.shape[-2])],
+        "materials": {name: counts[..., i].tolist() for i, name in enumerate(chem.names)},
     }
 
 
@@ -133,12 +159,13 @@ def run_gates(args: argparse.Namespace) -> dict:
     n_windows = args.ticks // args.window_ticks
     gate1_ticks = min(200, args.ticks)
     started = time.perf_counter()
-    stacked = _stack_cells(grid, chem, args.seeds)
+    stacked = _stack_cells(grid, chem, args.seeds, args.environment)
     if args.fluid_flow:
         stacked = enable_flow(stacked, chem)
     keys = rng.split(rng.key(0), args.seeds)
     conserved, gate1_s = _run_gate1(stacked, chem, keys, gate1_ticks)
-    report, rec, timings = _run_health_recovery(stacked, chem, keys, n_windows, args.window_ticks)
+    rates = pass_rates_for_ticks(args.physics_ticks)
+    report, rec, timings = _run_health_recovery(stacked, chem, keys, n_windows, args.window_ticks, rates)
     timings = {"gate1_s": gate1_s, **timings, "total_s": time.perf_counter() - started}
     config = _config_block(args, gate1_ticks)
     gates = {
@@ -151,6 +178,7 @@ def run_gates(args: argparse.Namespace) -> dict:
         "config": config,
         "timings_s": {k: float(v) for k, v in timings.items()},
         "gates": gates,
+        "evolution": _evolution_block(report, chem, args.window_ticks),
         "all_pass": bool(all(g["pass"] for g in gates.values())),
     }
 
@@ -158,7 +186,8 @@ def run_gates(args: argparse.Namespace) -> dict:
 def _print_table(result: dict) -> None:
     cfg, gates, timings = result["config"], result["gates"], result["timings_s"]
     grid_text = "x".join(map(str, cfg["grid"]))
-    print(f"matter gates: {cfg['seeds']} seeds x {cfg['ticks']} ticks, grid {grid_text}, window {cfg['window_ticks']}")
+    print(f"matter gates: {cfg['environment']}, pass rates for {cfg['physics_ticks']} physics ticks per step")
+    print(f"{cfg['seeds']} seeds x {cfg['ticks']} ticks, grid {grid_text}, window {cfg['window_ticks']}")
     print(
         f"timings_s gate1={timings['gate1_s']:.2f} gate2+4={timings['gate2_gate4_s']:.2f} "
         f"gate3={timings['gate3_s']:.2f} total={timings['total_s']:.2f}"

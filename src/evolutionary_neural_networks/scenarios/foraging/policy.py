@@ -7,6 +7,8 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
+from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, refinement, sight
+from evolutionary_neural_networks.scenarios.foraging import memory as associations
 from evolutionary_neural_networks.scenarios.foraging.actions import (
     AIMS,
     KINDS,
@@ -36,6 +38,13 @@ class Weights(NamedTuple):
     value: Tensor
     motor: Tensor
     tool: Tensor
+
+
+class Readouts(NamedTuple):
+    feedback: Tensor | None
+    responses: Tensor | None
+    hearing: tuple | None
+    view: sight.View | None
 
 
 @dataclass(frozen=True)
@@ -95,6 +104,32 @@ def selected_cells(cells, indices, choice):
     return cells.gather(1, ids[..., None].expand(-1, -1, TILE)).flatten(1)
 
 
+def _adjust(values, obs, previous, geometry, experience, energy, capacity, readouts):
+    """Combine lifetime estimates with inherited action scores before choosing any part of the command."""
+    cells, indices, routes, motion = geometry
+    feedback, responses, hearing, view = readouts
+    held = obs.scalar[..., 9:14] if responses is not None else None
+    prices = context.prices(responses, obs.scalar, experience.activity, hearing)
+    prediction = associations.predict(
+        experience, cells, indices, routes, energy, capacity, inventory=held, valuation=prices
+    )
+    movement = values.motion
+    interactions = values.interaction + prediction.effect
+    if feedback is not None:
+        correction, tools = refinement.scores(
+            feedback, obs.scalar, previous, motion, prediction.poses, experience.activity[:, :3]
+        )
+        movement = movement + correction
+        interactions = interactions + tools
+    changes = None
+    if responses is not None and hearing is not None:
+        heard = hearing[1][..., -3]
+        changes = context.scores(responses, obs, experience.activity, prediction, geometry, heard, view, prices)
+        movement = movement + changes.movement
+        interactions = interactions + changes.interaction
+    return Scores(movement, interactions, values.signal), prediction, changes
+
+
 @dataclass(frozen=True)
 class Policy:
     """Keep the recurrent activation layout and action geometry consistent between inference and fitting."""
@@ -115,21 +150,59 @@ class Policy:
         shared = config.scalar_inputs + CAMERA_INPUTS + active.numel() + AUX
         return cls(Actions.create(nodes.device), active, Layout(config.projection_width, shared))
 
-    def choose(self, obs, old, updated, memory, weights, epsilon):
+    def choose(
+        self,
+        obs,
+        old,
+        updated,
+        memory,
+        weights,
+        epsilon,
+        experience,
+        energy,
+        capacity,
+        *,
+        hearing=None,
+        feedback=None,
+        responses=None,
+        view=None,
+        exploration_weights=None,
+        recall=None,
+    ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
         state = updated["state"].index_select(-1, self.active)
         reward = obs.reward_delta[..., None] / 40
         bias = torch.ones_like(reward)
         inputs = torch.cat((obs.camera, obs.scalar, state, previous, reward, memory, bias), -1)
-        shared = inputs.flatten(0, -2)
         cells = tiles(obs.spatial, obs.scalar[..., 0], memory).flatten(0, -3)
-        indices = self.actions.targets[(obs.scalar[..., 3] > 0.5).long().flatten()]
-        values = scores(shared, cells, indices, self.layout.split(weights))
+        grounded = (obs.scalar[..., 3] > 0.5).long().flatten()
+        indices = self.actions.targets[grounded]
+        values = scores(inputs.flatten(0, -2), cells, indices, self.layout.split(weights))
         keys = old["rng"].reshape(-1, 2)
-        chosen = select(*values, keys, epsilon)
+        prediction = changes = rates = None
+        if experience is not None:
+            geometry = context.Geometry(cells, indices, self.actions.routes[grounded], self.actions.motion)
+            readouts = Readouts(feedback, responses, hearing, view)
+            values, prediction, changes = _adjust(
+                values, obs, previous, geometry, experience, energy, capacity, readouts
+            )
+        if hearing is not None:
+            voice, history, vectors = hearing
+            correction, signal = voice.scores(
+                obs, previous, history, vectors, self.actions.motion, values.signal, changes=changes
+            )
+            values = Scores(values.motion + correction, values.interaction, signal)
+            if exploration_weights is not None:
+                rates = exploration.project(exploration_weights, obs.scalar, experience.activity, history[..., -3])
+        if recall is not None:
+            adjustment = places.project(*recall, obs.scalar, self.actions.motion)
+            values = Scores(values.motion + adjustment, values.interaction, values.signal)
+        # A population explores calls through weight changes. Random calls would also give away the sender's location.
+        chosen = select(*values, keys, epsilon, explore_signal=hearing is None, rates=rates)
         local = selected_cells(cells, indices, chosen)
+        decision = associations.selected(prediction, local, chosen) if prediction is not None else None
         batch = inputs.shape[:-1]
         command = self.actions.commands(chosen).view(*batch, N_ACTIONS)
         raw = torch.cat((updated["last_pre"], inputs, local.view(*batch, LOCAL), chosen.view(*batch, 3)), -1)
-        return command, raw
+        return command, raw, decision

@@ -13,10 +13,27 @@ from zipfile import BadZipFile
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, environment_for_seed
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
-from evolutionary_neural_networks.scenarios.foraging.recording import FOOD_INTERVAL, METADATA_KEYS, RECORDING
+from evolutionary_neural_networks.scenarios.foraging.benchmark import (
+    CONFIG,
+    validate_habitat,
+    validate_recording_pairs,
+    validate_world,
+)
+from evolutionary_neural_networks.scenarios.foraging.recording import (
+    FOOD_INTERVAL,
+    GRID,
+    HABITAT,
+    LAYOUT_SHA256,
+    METADATA_KEYS,
+    RECORDING,
+    SEASON_STEPS,
+    SPAWN,
+)
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
+from evolutionary_neural_networks.viewer import joint_catalog
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
 LAYER_STAGES = ("stage1", "stage2")
@@ -62,29 +79,91 @@ def _state(directory, summary):
     return states[run_record.is_active(directory)]
 
 
+def _recorded_text(archive, name, default):
+    if name not in archive.files:
+        return default
+    value = np.asarray(archive[name])
+    if value.ndim or value.dtype.kind != "U":
+        raise ValueError(f"Expected a Unicode {name} scalar")
+    return value.item()
+
+
+def recording_layout(archive, world_count):
+    """Read the recorded terrain mix and spawn layout, using the original defaults for older archives."""
+    habitat = validate_habitat(_recorded_text(archive, HABITAT, DEFAULT_ENVIRONMENT))
+    spawn = _recorded_text(archive, SPAWN, "spread")
+    if spawn not in SPAWN_LAYOUTS:
+        raise ValueError(f"Unknown spawn layout {spawn!r}")
+    digests = None
+    if LAYOUT_SHA256 in archive.files:
+        digests = np.asarray(archive[LAYOUT_SHA256])
+        if digests.dtype != np.uint8 or digests.shape != (world_count, 32):
+            raise ValueError("Expected one 32-byte uint8 layout_sha256 row per recorded world")
+    return habitat, spawn, digests
+
+
+def recording_region(archive):
+    """Default only absent fields so invalid worlds cannot silently play at the old size or in constant light."""
+    grid = np.asarray(archive.get(GRID, CONFIG.grid.shape))
+    steps = np.asarray(archive.get(SEASON_STEPS, 0))
+    if grid.shape != (3,) or grid.dtype.kind not in "iu":
+        raise ValueError("Expected three integer grid dimensions")
+    if steps.ndim or steps.dtype.kind not in "iu":
+        raise ValueError("Expected an integer season_steps scalar")
+    shape = tuple(grid.tolist())
+    validate_world(shape, steps.item())
+    return shape, steps.item()
+
+
+def recording_worlds(archive):
+    """Keep explicit pairs in evaluation order and reserve implicit keys for legacy holdouts."""
+    names = set(archive.files)
+    if len(names) != len(archive.files):
+        raise ValueError("Duplicate recording entries")
+    names.difference_update(METADATA_KEYS)
+    if "world_seeds" in names or "world_keys" in names:
+        names.difference_update(("world_seeds", "world_keys"))
+        seeds = np.asarray(archive.get("world_seeds"))
+        keys = np.asarray(archive.get("world_keys"))
+        validate_recording_pairs(names, seeds, keys)
+        return seeds.tolist(), keys
+    holdout = list(range(HOLDOUT_SEED_BASE, HOLDOUT_SEED_BASE + len(names)))
+    if not names or names != {str(seed) for seed in holdout}:
+        raise ValueError("Expected consecutive holdout seeds or explicit world_seeds and world_keys")
+    return holdout, None
+
+
 def _recording(directory):
     path = directory / RECORDING
     if path.is_symlink() or not path.is_file():
         return None
     with np.load(path, allow_pickle=False) as archive:
-        names = set(archive.files)
-        if len(names) != len(archive.files):
-            return None
-        stage = "stage2" if FOOD_INTERVAL in names else "stage1"
-        names.difference_update(METADATA_KEYS)
-        count = len(names)
-        if not count or names != {str(HOLDOUT_SEED_BASE + i) for i in range(count)}:
-            return None
-    return dict(
+        seeds, keys = recording_worlds(archive)
+        habitat, spawn, _ = recording_layout(archive, len(seeds))
+        grid, season_steps = recording_region(archive)
+        stage = "stage2" if FOOD_INTERVAL in archive.files else "stage1"
+    item = dict(
         id=str(directory),
         updated=path.stat().st_mtime,
         stage=stage,
         state="finished",
         recording=True,
-        seeds=count,
-        seed=HOLDOUT_SEED_BASE,
+        seeds=len(seeds),
+        seed=seeds[0],
         checkpoint=None,
     )
+    if keys is not None:
+        item["world_seeds"] = seeds
+    if grid != CONFIG.grid.shape or season_steps:
+        item.update(grid=grid, season_steps=season_steps)
+    if spawn != "spread":
+        item["spawn"] = spawn
+    if habitat != DEFAULT_ENVIRONMENT:
+        item["habitat"] = habitat
+        if "," in habitat:
+            mix = tuple(habitat.split(","))
+            item["world_habitats"] = [environment_for_seed(mix, seed) for seed in seeds]
+    return item
 
 
 def _describe(directory):
@@ -96,6 +175,8 @@ def _describe(directory):
         return None
     if not checkpoint.is_file() and (directory / RECORDING).is_file():
         return _recording(directory)
+    if not checkpoint.is_file() and (directory / "body.npz").is_file() and (directory / "values.npz").is_file():
+        return joint_catalog.describe(directory)
     record = run_record.read(directory)
     data = json.loads(summary.read_text()) if summary.is_file() else {}
     meta, brain = {}, {}
@@ -136,8 +217,13 @@ def _folders(roots):
     for root in roots:
         if root.is_symlink():
             continue
-        for folder, _dirs, files in os.walk(root):
-            if {run_record.RECORD, "best_genome.npz", "summary.json", RECORDING}.intersection(files):
+        for folder, dirs, files in os.walk(root):
+            # A scratch copy can contain an entire second runs tree, including test fixtures.
+            if ".viewer-ignore" in files:
+                dirs.clear()
+                continue
+            regular = {run_record.RECORD, "best_genome.npz", "summary.json", RECORDING}.intersection(files)
+            if regular or {"body.npz", "values.npz"}.issubset(files):
                 yield Path(folder)
     yield from run_record.registered()
 

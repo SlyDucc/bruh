@@ -148,8 +148,9 @@ def test_cli_parse_sandbox_flags() -> None:
     assert sandbox.scene is None
 
     # An explicit preset wins over the sandbox default.
-    preset = matter_cli.parse_args(["--sandbox", "--preset", "ecosystem"])
-    assert preset.sandbox is True and preset.preset == "ecosystem"
+    for name in ("ecosystem", "groves", "valleys", "washes"):
+        preset = matter_cli.parse_args(["--sandbox", "--preset", name])
+        assert preset.sandbox is True and preset.preset == name
 
     # --scene implies --sandbox and carries no preset default.
     scene = matter_cli.parse_args(["--scene", "saved.npz"])
