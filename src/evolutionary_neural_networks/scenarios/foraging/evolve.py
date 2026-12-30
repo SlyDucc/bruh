@@ -16,6 +16,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     context,
     continuations,
     exploration,
+    places,
     search,
     templates,
     valuation,
@@ -196,6 +197,12 @@ def prepare(base, args):
         base = replace(base, lifetime_rate=0.8)
     if base.exploration is None and "explore" in args.blocks:
         base = replace(base, exploration=base.weights.new_zeros(exploration.WIDTH))
+    if base.place_weights is None and "places" in args.blocks:
+        base = replace(base, place_weights=base.weights.new_zeros(places.WIDTH))
+    return _prepare_context(base, args)
+
+
+def _prepare_context(base, args):
     existing = 0 if base.responses is None else len(base.responses)
     previous = existing - valuation.WIDTH if existing in context.VALUED else existing
     valued = existing in context.VALUED or "valuation" in args.blocks

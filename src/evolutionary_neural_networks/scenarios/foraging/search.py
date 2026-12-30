@@ -5,36 +5,57 @@ from dataclasses import dataclass, replace
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import context, exploration, refinement, sight, valuation, voice
+from evolutionary_neural_networks.scenarios.foraging import (
+    context,
+    exploration,
+    places,
+    refinement,
+    sight,
+    valuation,
+    voice,
+)
 from evolutionary_neural_networks.scenarios.foraging.continuations import Lives, combine
 
 BASE = voice.WIDTH + refinement.WIDTH
-BLOCKS = ("send", "listen", "speech", "tools", "motion", "senses", "sight", "valuation", "explore", "all")
+BLOCKS = ("send", "listen", "speech", "tools", "motion", "senses", "sight", "valuation", "explore", "places", "all")
 
 
 def parameters(agent):
     """Start new projections at zero and preserve the values in a transferred policy."""
     calls = agent.voice.weights if agent.voice else agent.weights.new_zeros(voice.WIDTH)
     body = agent.feedback if agent.feedback is not None else agent.weights.new_zeros(refinement.WIDTH)
-    extra = tuple(x for x in (agent.responses, agent.exploration) if x is not None)
+    extra = tuple(x for x in (agent.responses, agent.exploration, agent.place_weights) if x is not None)
     return torch.cat((calls, body, *extra)).cpu().double().numpy()
 
 
 def _split(agent, weights):
     context_width = 0 if agent.responses is None else agent.responses.shape[-1]
     rate_width = 0 if agent.exploration is None else exploration.WIDTH
-    calls, body, extra, rates = weights.split((voice.WIDTH, refinement.WIDTH, context_width, rate_width), -1)
-    return calls, body, extra if context_width else None, rates if rate_width else None
+    place_width = 0 if agent.place_weights is None else places.WIDTH
+    widths = (voice.WIDTH, refinement.WIDTH, context_width, rate_width, place_width)
+    calls, body, extra, rates, locations = weights.split(widths, -1)
+    return (
+        calls,
+        body,
+        extra if context_width else None,
+        rates if rate_width else None,
+        locations if place_width else None,
+    )
 
 
 def policy(agent, vector):
     weights = torch.as_tensor(vector, dtype=agent.weights.dtype, device=agent.weights.device)
-    calls, body, responses, rates = _split(agent, weights)
-    return replace(agent, voice=voice.Voice(calls), feedback=body, responses=responses, exploration=rates)
+    calls, body, responses, rates, locations = _split(agent, weights)
+    return replace(
+        agent, voice=voice.Voice(calls), feedback=body, responses=responses, exploration=rates, place_weights=locations
+    )
 
 
-def scales(width=BASE, *, adaptive=False):
+def scales(width=BASE, *, adaptive=False, with_places=False):
     """Keep mutation scales separate for call logits, direction gains and the joint action values."""
+    if with_places:
+        inherited = scales(width - places.WIDTH, adaptive=adaptive)
+        return np.concatenate((inherited, places.SCALES))
     if adaptive:
         inherited = scales(width - exploration.WIDTH)
         rates = [0.85, 0.75, 0.75, 0.65, 0.65, 0.85, 0.85, 1.25, 1.0, 1.0, 0.8] * 2
@@ -60,8 +81,11 @@ def scales(width=BASE, *, adaptive=False):
     return np.array(calls + response + body + extra)
 
 
-def mask(width, block, *, adaptive=False):
+def mask(width, block, *, adaptive=False, with_places=False):
     """Group the old and new inputs to the same output so other readouts stay constant during a round."""
+    if with_places:
+        inherited = mask(width - places.WIDTH, block, adaptive=adaptive)
+        return np.concatenate((inherited, np.full(places.WIDTH, block in ("places", "all"))))
     if adaptive:
         inherited = mask(width - exploration.WIDTH, block)
         return np.concatenate((inherited, np.full(exploration.WIDTH, block in ("explore", "all"))))
@@ -90,15 +114,18 @@ class Population:
     center: np.ndarray
     variance: np.ndarray
     adaptive: bool = False
+    with_places: bool = False
 
     @classmethod
     def create(cls, agent):
         center = parameters(agent)
         adaptive = agent.exploration is not None
-        return cls(center, scales(len(center), adaptive=adaptive) ** 2, adaptive)
+        with_places = agent.place_weights is not None
+        initial = scales(len(center), adaptive=adaptive, with_places=with_places)
+        return cls(center, initial**2, adaptive, with_places)
 
     def active(self, block):
-        return mask(len(self.center), block, adaptive=self.adaptive)
+        return mask(len(self.center), block, adaptive=self.adaptive, with_places=self.with_places)
 
     def sample(self, rng, size, block="all"):
         perturbations = rng.normal(size=(size // 2, len(self.center))) * np.sqrt(self.variance)
@@ -114,7 +141,7 @@ class Population:
         center = self.center + 0.6 * (selected.mean(0) - self.center)
         spread = np.mean((selected - self.center) ** 2, 0)
         variance = 0.9 * self.variance + 0.1 * spread
-        initial = scales(len(center), adaptive=self.adaptive) ** 2
+        initial = scales(len(center), adaptive=self.adaptive, with_places=self.with_places) ** 2
         variance = variance.clip(0.1 * initial, 2.0 * initial)
         active = self.active(block)
         return replace(
@@ -179,9 +206,16 @@ class Race:
     def returns(self, starts, agent, candidates):
         """The two copies of each candidate share a group score and keep separate lifetime rewards."""
         rows = torch.as_tensor(candidates, dtype=agent.weights.dtype, device=agent.weights.device)
-        calls, feedback, responses, rates = _split(agent, rows)
+        calls, feedback, responses, rates, locations = _split(agent, rows)
         outcomes = starts.compare(
-            agent, calls, self.horizon, self.epsilon, feedback=feedback, responses=responses, exploration=rates
+            agent,
+            calls,
+            self.horizon,
+            self.epsilon,
+            feedback=feedback,
+            responses=responses,
+            exploration=rates,
+            place_weights=locations,
         )
         return self.score(outcomes, starts.state.bodies)
 

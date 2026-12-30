@@ -67,12 +67,18 @@ def _modes(summary, args, policies):
     modes = {"live"}
     if "baseline" in policies:
         modes.add("baseline")
+    if getattr(args, "policies_only", False):
+        if args.mismatched or args.replies:
+            raise ValueError("--policies-only cannot be combined with --mismatched or --replies")
+        return sorted(modes)
     if "deaf" in summary["scores"] or "partner" in policies or args.mismatched or args.replies:
         modes.update(("deaf", "mute", "reverse", "invert"))
     if args.mismatched:
         modes.add("mismatched")
     if args.replies:
         modes.add("miss_reply")
+    if modes == {"live"}:
+        raise ValueError("A comparison without controls requires --policies-only")
     return sorted(modes)
 
 
@@ -99,10 +105,12 @@ def _samples(path, summary, env, modes, seeds, draws):
     )
     if layout != env.layout or summary["density"] != env.density:
         raise ValueError(f"{path}: summary disagrees with comparison settings")
-    if len(modes) < 2 or set(summary["scores"]) != set(modes) or set(summary["live_minus"]) != set(modes) - {"live"}:
+    if set(summary["scores"]) != set(modes) or set(summary["live_minus"]) != set(modes) - {"live"}:
         raise ValueError(f"{path}: missing or unexpected control in summary")
     samples = {}
     hashes = summary.get("scores_sha256")
+    if hashes is not None and set(hashes) != set(modes):
+        raise ValueError(f"{path}: missing or unexpected control in score hashes")
     for mode in modes:
         file = path / mode / "scores.npz"
         if hashes is not None and hashes[mode] != hashlib.sha256(file.read_bytes()).hexdigest():

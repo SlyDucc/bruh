@@ -13,6 +13,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     continuations,
     exploration,
     memory,
+    places,
     search,
 )
 from evolutionary_neural_networks.scenarios.foraging.actions import NEAR, Actions
@@ -65,7 +66,10 @@ def test_available_gain_and_object_estimates_remain_separate_and_private():
 
 @pytest.mark.parametrize("block", search.BLOCKS)
 def test_each_block_changes_only_the_selected_parameters_and_their_spread(block):
-    initial = search.Population.create(replace(_agent(), exploration=torch.zeros(exploration.WIDTH)))
+    agent = replace(_agent(), exploration=torch.zeros(exploration.WIDTH))
+    if block == "places":
+        agent = replace(agent, place_weights=torch.zeros(places.WIDTH))
+    initial = search.Population.create(agent)
     members = initial.sample(np.random.default_rng(73), 4, block)
     selected = initial.update(members, np.array([0.0, 2.0, 1.0, -1.0]), block)
     active = initial.active(block)

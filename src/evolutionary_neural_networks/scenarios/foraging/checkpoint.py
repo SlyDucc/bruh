@@ -9,7 +9,7 @@ import torch
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.scenarios.foraging import context, exploration, refinement
+from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, refinement
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.rollout import Agent
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -30,7 +30,9 @@ def fingerprints(path: Path) -> dict[str, str]:
 
 def _matrix(saved, name, width, weights):
     values = saved[name]
-    if values.shape != (width,) or not np.isfinite(values).all():
+    if values.shape != (width,) or values.dtype.kind not in "biuf":
+        raise ValueError(f"Invalid {name} weights")
+    if not np.isfinite(values).all() or float(np.abs(values).max()) > torch.finfo(weights.dtype).max:
         raise ValueError(f"Invalid {name} weights")
     return torch.as_tensor(values, dtype=weights.dtype, device=weights.device)
 
@@ -86,7 +88,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     lifetime_rate = None
-    voice = feedback = responses = rates = prior = None
+    voice = feedback = responses = rates = prior = place_weights = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
             values = z["weights"]
@@ -100,8 +102,10 @@ def initialize(seed, source: Path | None = None):
                     raise ValueError("Invalid lifetime learning rate")
             voice, feedback, responses, rates = _readouts(z, weights, lifetime_rate)
             prior = _camera_prior(z, weights, responses)
+            if "place_weights" in z:
+                place_weights = _matrix(z, "place_weights", places.WIDTH, weights)
             weights.copy_(torch.from_numpy(values))
-    return Agent(brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates, prior)
+    return Agent(brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates, prior, place_weights)
 
 
 def save(path: Path, agent: Agent, batch: int):
@@ -120,4 +124,6 @@ def save(path: Path, agent: Agent, batch: int):
         values["exploration"] = agent.exploration.cpu().numpy()
     if agent.camera_prior is not None:
         values["camera_prior"] = agent.camera_prior.cpu().numpy()
+    if agent.place_weights is not None:
+        values["place_weights"] = agent.place_weights.cpu().numpy()
     np.savez(path / "values.npz", **values)
