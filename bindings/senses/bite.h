@@ -1,4 +1,5 @@
-// Encode what an agent consumed for the retinal learning trace before physics changes the scene.
+// Encode what an agent consumed for the retinal learning trace before physics
+// changes the scene.
 #pragma once
 
 #include "agents/lifecycle.h"
@@ -11,7 +12,7 @@ struct BiteTrace {
   bool world_colors{};
 
   SIM_HD void record(const sim::Environment& env, sim::ReadFrame input, sim::Bodies output, int w, int agent,
-                     const float* motion, int eaten) const {
+                     const float* motion, int eaten, const float* pose) const {
     namespace actions = sim::agents::action_detail;
     const size_t row = static_cast<size_t>(w) * env.agents + agent;
     const size_t offset = world_colors ? static_cast<size_t>(w) * env.chem.kinds * 3 : 0;
@@ -20,7 +21,8 @@ struct BiteTrace {
     auto* out = samples + row * kSpatialChannels;
     Reading sample;
 
-    // A held item has no cell at the bite site. Match the inventory reading in sense_scalars.
+    // A held item has no cell at the bite site. Match the inventory reading in
+    // sense_scalars.
     const size_t first = row * env.body.inventory_size;
     for (int j = 0; j < env.body.inventory_size; ++j) {
       const size_t slot = first + j;
@@ -33,10 +35,12 @@ struct BiteTrace {
 
     const auto body = output.world(w, env.agents, env.body);
     const actions::Command cmd{motion + row * sim::kMotionWidth, sim::Interaction::Eat, nullptr};
-    const auto delta = actions::aim(cmd, body.facing[agent]);
+    const auto delta = pose ? sim::agents::continuous::aim(pose + row * sim::kPoseWidth, body.facing[agent])
+                            : actions::aim(cmd, body.facing[agent]);
     const auto target = (actions::position(body, agent) + delta).clipped(env.grid);
     const int site = target.index(env.grid);
-    // An earlier actor can replace this voxel. Sim's consumption marker identifies the item in either case.
+    // An earlier actor can replace this voxel. Sim's consumption marker
+    // identifies the item in either case.
     const bool same = scene.cells.material[site] == eaten;
     material_features(scene, eaten, same && scene.cells.moisture ? scene.cells.moisture[site] : 0, sample.values);
     if (same) sample.values[5] = temperature(scene.cells.temp[site]);

@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from .._buffers import Buffers
-from ..fields import FluidCells
+from ..fields import POSE_WIDTH, FluidCells
 
 SIDE = 129
 SECTORS = 3
@@ -38,6 +38,8 @@ def _camera_buffers(cells, bodies, chem, body, filters: torch.Tensor) -> tuple[B
 def camera_features(cells, bodies, chem, body, filters: torch.Tensor) -> torch.Tensor:
     """Return strength, weighted yaw, pitch and inverse depth for each sector and filter."""
     buf, result = _camera_buffers(cells, bodies, chem, body, filters)
+    if bodies.pose is not None:
+        buf.add("camera pose", bodies.pose, (*buf.rows, POSE_WIDTH), torch.float32)
     buf.call("camera")
     return result
 
@@ -53,5 +55,7 @@ def camera_query(
     buf, features = _camera_buffers(cells, bodies, chem, body, filters)
     buf.add("camera cues", cues, (*buf.rows, CUES, 3), torch.float32)
     matches = buf.output("camera matches", (*buf.rows, SECTORS, CUES, 4), torch.float32)
+    if bodies.pose is not None:
+        buf.add("camera pose", bodies.pose, (*buf.rows, POSE_WIDTH), torch.float32)
     buf.call("camera_query")
     return features, matches

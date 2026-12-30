@@ -61,6 +61,7 @@ class Family:
     rates: Tensor
     rules: Tensor | None
     credit_rules: Tensor | None = None
+    motors: Tensor | None = None
 
     @classmethod
     def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08):
@@ -86,7 +87,8 @@ class Family:
         rates[0] = rate
         rules = None if agent.local_rule is None else draw(agent.local_rule.cpu().numpy())
         credit_rules = None if agent.credit_rule is None else draw(agent.credit_rule.cpu().numpy())
-        return cls(agent, brains, policy, action, values, rates, rules, credit_rules)
+        motors = None if agent.steering is None else draw(agent.steering.cpu().numpy())
+        return cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors)
 
     def member(self, index):
         genome = tree_map(lambda x: x[index].clone(), self.brains)
@@ -97,7 +99,13 @@ class Family:
         rule = None if self.rules is None else self.rules[index].clone()
         credit = None if self.credit_rules is None else self.credit_rules[index].clone()
         return replace(
-            child, policy=policy, weights=align(child, policy), lifetime_rate=rate, local_rule=rule, credit_rule=credit
+            child,
+            policy=policy,
+            weights=align(child, policy),
+            lifetime_rate=rate,
+            local_rule=rule,
+            credit_rule=credit,
+            steering=None if self.motors is None else self.motors[index].clone(),
         )
 
     def with_reference(self, agent):
@@ -122,6 +130,7 @@ class Family:
             rates=first(self.rates, self.rates.new_tensor(agent.lifetime_rate)),
             rules=optional(self.rules, agent.local_rule),
             credit_rules=optional(self.credit_rules, agent.credit_rule),
+            motors=optional(self.motors, agent.steering),
         )
 
     def compact(self):
@@ -145,6 +154,7 @@ class Family:
             lifetime_rate=self.rates[bodies],
             local_rule=rule,
             credit_rule=credit,
+            steering=None if self.motors is None else self.motors[bodies],
         )
         return agent, params
 

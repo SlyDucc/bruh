@@ -1,4 +1,5 @@
-// Collect learning signals and query Sim body effects at sandbox and scenario edit boundaries.
+// Collect learning signals and query Sim body effects at sandbox and scenario
+// edit boundaries.
 #pragma once
 
 #include "adapter.h"
@@ -18,12 +19,14 @@ struct Feedback {
   Events events;
   sim::Key* physics_keys;
   senses::BiteTrace bite{};
+  analog::Buffers poses{};
+  float* saved_pose{};
 
   SIM_HD void finish_agent(int w, int agent) const {
     const size_t i = static_cast<size_t>(w) * env.agents + agent;
     const auto& b = output.bodies;
     const int eaten = -static_cast<int>(b.health[i]) - 1;
-    if (bite.samples && eaten >= 0) bite.record(env, input, b, w, agent, motion, eaten);
+    if (bite.samples && eaten >= 0) bite.record(env, input, b, w, agent, motion, eaten, poses.after);
     const auto base = static_cast<size_t>(w) * env.chem.kinds;
     const float gain = eaten < 0 ? 0.f : env.tables.energy[(world_energy ? base : 0) + eaten];
     const float poison = eaten < 0 ? 0.f : env.tables.toxicity[(world_toxicity ? base : 0) + eaten];
@@ -31,8 +34,12 @@ struct Feedback {
     food[i] = poison <= 0.f && gain > 0.f ? gain : 0.f;
     b.energy[i] = (input.bodies.energy[i] + gain) - cost[i];
     b.health[i] = input.bodies.health[i] + (eaten < 0 ? 0.f : -poison);
-    if (events.dig && env.agents == 1) single_event(env, input, output, w, motion, interaction, events);
+    if (events.dig && env.agents == 1) single_event(env, input, output, w, motion, interaction, events, poses.after);
     if (snapshot.bodies.pos) {
+      if (saved_pose) {
+        const size_t start = i * sim::kPoseWidth;
+        for (size_t j = start; j < start + sim::kPoseWidth; ++j) saved_pose[j] = poses.after[j];
+      }
       const auto src = b.world(w, env.agents, env.body);
       const auto dst = snapshot.bodies.world(w, env.agents, env.body);
       sim::agents::copy_body(src.read(), dst, env.body, agent);
@@ -69,7 +76,7 @@ void training_step(const Backend& backend, const Settings& settings, Buffers buf
   auto input = buffers.frame(env).read();
   const auto actions = buffers.actions(env);
   const auto output = buffers.frame(env);
-  const sim::StepOptions clock{{buffers.take<int32_t>(worlds), worlds}};
+  sim::StepOptions clock{{buffers.take<int32_t>(worlds), worlds}};
   const auto bytes = sim::environment_bytes(env);
   const std::span workspace{buffers.take<std::byte>(bytes), bytes};
   auto* cost = buffers.take<float>(rows);
@@ -87,9 +94,10 @@ void training_step(const Backend& backend, const Settings& settings, Buffers buf
              {},
              nullptr};
 
-  // Sim adds the meal's energy, subtracts costs and subtracts toxicity before testing either
-  // reserve. Zero baselines expose exact costs and a one-based food ID even at full energy.
-  // Compare the restored frame against public step in tests/python/matter/test_native.py.
+  // Sim adds the meal's energy, subtracts costs and subtracts toxicity before
+  // testing either reserve. Zero baselines expose exact costs and a one-based
+  // food ID even at full energy. Compare the restored frame against public step
+  // in tests/python/matter/test_native.py.
   input.bodies.energy = cost;
   input.bodies.health = food;
   env.tables.energy = buffers.take<float>(env.chem.kinds);
@@ -104,17 +112,25 @@ void training_step(const Backend& backend, const Settings& settings, Buffers buf
                 buffers.take<int32_t>(rows), buffers.take<int32_t>(rows), buffers.take<uint8_t>(rows),
                 buffers.take<uint8_t>(rows)};
   }
+  // The optional bite trace alone adds one buffer. Continuous commands supply a
+  // complete pose pair and effort.
+  if (buffers.remaining > 1) {
+    const size_t count = rows * sim::kPoseWidth;
+    f.poses = {buffers.take<float>(count), buffers.take<float>(count), buffers.take<float>(rows)};
+    clock.continuous = {{f.poses.before, count}, {f.poses.after, count}, {f.poses.effort, rows}};
+    if (snapshot) f.saved_pose = buffers.take<float>(count);
+  }
   if (buffers.remaining) f.bite = {buffers.take<float>(rows * kSpatialChannels), settings.colors != 0};
   buffers.finish();
   const Observe<Backend> exec{backend, f};
   if (events && env.agents > 1) {
     const auto ws = sim::agents::check_step(env, f.input, actions, output, ticks, workspace, clock);
     trace_events(backend, f.env, f.input, output,
-                 {f.events, f.motion, f.interaction, actions.signal.data(), ws.scratch});
+                 {f.events, f.motion, f.interaction, actions.signal.data(), ws.scratch, f.poses});
   }
   if (actions_only) {
     const auto ws = sim::agents::check_step(env, input, actions, output, ticks, workspace, clock);
-    sim::agents::act(exec, env, input, actions, output, ticks, ws);
+    sim::agents::act(exec, env, input, actions, output, ticks, ws, f.poses);
     exec.finish(ws.physics_keys);
     return;
   }

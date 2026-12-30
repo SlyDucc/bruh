@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     exploration,
     places,
     refinement,
+    steering,
     voice,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
@@ -25,6 +26,7 @@ from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS, SCALAR_INPUTS
 from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.fields import POSE_WIDTH
 
 # foraging.train fixes the validation stream across training seeds. foraging.evolve uses each run's seed.
 _TRAIN_KEY_SEED = 20261228
@@ -63,6 +65,7 @@ def readouts(path):
         place_weights=(places.WIDTH,),
         local_rule=(SCALAR_INPUTS + 2,),
         credit_rule=(credit.WIDTH,),
+        steering=(steering.WIDTH,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
@@ -233,7 +236,7 @@ def seasonal_source(directory):
     return json.loads(manifest.read_text()), recording
 
 
-def _seasonal(item, directory, device):
+def _seasonal(item, directory, device, continuous):
     meta, path = seasonal_source(directory)
     if meta["fields"] != climate.FIELDS or not path.is_file():
         raise ValueError("Missing or incompatible seasonal recording")
@@ -250,7 +253,10 @@ def _seasonal(item, directory, device):
         raise ValueError("Expected a positive seasonal recording length")
     with ZipFile(path) as saved:
         shape = (count, game.steps, game.config.max_agents)
-        if _shape(saved, "track") != (*shape, len(climate.FIELDS)) or _shape(saved, "command") != (*shape, N_ACTIONS):
+        if continuous and _shape(saved, "pose") != (*shape, POSE_WIDTH):
+            raise ValueError("Seasonal pose does not match its manifest")
+        width = N_ACTIONS + int(continuous)
+        if _shape(saved, "track") != (*shape, len(climate.FIELDS)) or _shape(saved, "command") != (*shape, width):
             raise ValueError("Seasonal recording does not match its manifest")
     item.update(
         **game.layout,
@@ -283,7 +289,7 @@ def describe(directory: Path):
     item["updated"] = max(body.stat().st_mtime, values.stat().st_mtime)
     if (directory / "seasonal").is_dir():
         try:
-            _seasonal(item, directory, args.get("device"))
+            _seasonal(item, directory, args.get("device"), "steering" in fields)
         except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
             item.update(playback_error=f"Invalid seasonal recording. {error}", preview_type="unavailable")
     elif reason:

@@ -69,7 +69,7 @@ assert.equal(ghost, 0);
 GEOMETRY = """
 import { brushOffsets, packGhostInstances, pickVoxelWithFace } from "./sandbox/geom3d.js";
 import { cameraBasis, cameraRay, packInstances, pickVoxel } from "./view3d/geom.js";
-import { packMarkers } from "./view3d/markers.js";
+import { agentPicker, packMarkers } from "./view3d/markers.js";
 const shape = [6, 6, 6], at = (x, y, z) => (z * 6 + y) * 6 + x;
 const material = new Uint8Array(216);
 const snap = { shape, material, agents: [], overlays: {} };
@@ -117,6 +117,12 @@ assert.equal(markers([agent, { ...agent, alive: false }], {}).opaqueCount, 3);
 const nose = (facing) => [...markers([{ ...agent, facing }], {}).opaque.slice(20, 26)];
 const reach = [0, 1, 2, 3].map((f) => [nose(f)[0] + nose(f)[3] / 2 - 3.5, nose(f)[2] + nose(f)[5] / 2 - 2.5]);
 assert.deepEqual(reach.map((p) => p.map((v) => Math.sign(Math.round(v * 10)))), [[1, 0], [0, 1], [-1, 0], [0, -1]]);
+const shifted = { ...agent, pose: [0.4, 0, 0, 0, 0, 0, -0.5, 0, 0] };
+const boxes = markers([shifted], {}).opaque;
+assert.ok(Math.abs(boxes[0] - 3.55) < 0.00001);
+assert.ok(boxes[20] < 3.5 && boxes[22] > 2.7);
+const pickShifted = agentPicker([4.1, 2.5, 0], [0, 0, 1], { ...snap, agents: [shifted] });
+assert.equal(pickShifted([4, 2, 2]).slot, 0);
 const agentHit = (y) => pickVoxelWithFace([9, y, 2.5], [-1, 0, 0], { ...snap, agents: [agent] }, info,
   { agents: true, hiddenMaterials: [1] });
 assert.deepEqual([agentHit(2.5).kind, agentHit(2.99)], ["agent", null]); // The ray over the head misses.

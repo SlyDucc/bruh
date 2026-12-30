@@ -180,13 +180,36 @@ def test_camera_query_uses_strict_channel_tolerance_and_checks_inputs(chem):
 
 
 @pytest.mark.slow
-def test_camera_cuda_matches_cpu_for_batched_views(chem):
+def test_camera_follows_fractional_heading_and_eye_position(chem):
+    cells, chem = _scene(chem)
+    bodies = _bodies([EYE]).continuous()
+    bodies.pose[0, 0] = 0.25
+    bodies.pose[0, 6] = 0.4
+    cues = torch.tensor([[[1.0, 0, 0], [0, 0, 0]]])
+    _, matches = camera_query(cells, bodies, chem, BodyConfig(), _bank(1), cues)
+    angle = math.pi * 0.2
+    expected = torch.tensor([1, 37.75 * math.cos(angle), 0, -37.75 * math.sin(angle)])
+    torch.testing.assert_close(matches[0, 0, 0], expected)
+    assert not matches[0, 1:].any()
+    bodies.pose[0, 8] = -0.4
+    _, centered = camera_query(cells, bodies, chem, BodyConfig(), _bank(1), cues)
+    torch.testing.assert_close(centered[0, 1, 0], expected)
+    assert not centered[0, 0].any()
+
+
+@pytest.mark.parametrize("continuous", [False, True])
+def test_camera_cuda_matches_cpu_for_batched_views(chem, continuous):
     if not cuda_available():
         pytest.skip("needs a CUDA build and device")
     cells, _ = _scene(chem)
     cells.material[8, 3, 23] = chem.names.index("rock")
     cells.material[21, 7, 12] = chem.names.index("fruit")
     bodies = _bodies([EYE, (21, 6, 6), (3, 3, 4)], facing=[0, 1, 2], alive=[True, True, False])
+    if continuous:
+        bodies = bodies.continuous()
+        bodies.pose[:, 0] = 0.125
+        bodies.pose[:, 6] = -0.22
+        bodies.pose[:, 7] = 0.1
     cells, bodies = tree_stack([(cells, bodies)] * 3)
     filters = rng.normal(rng.key(98), (3, 3, 8, 5))
     expected = camera_features(cells, bodies, chem, BodyConfig(), filters)

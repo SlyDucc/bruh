@@ -1,6 +1,8 @@
-// Trace the forward RGB-D camera and select filter peaks and optional color matches in each sector.
+// Trace the forward RGB-D camera and select filter peaks and optional color
+// matches in each sector.
 #pragma once
 
+#include "agents/continuous.h"
 #include "projection.h"
 
 namespace bruh::camera {
@@ -16,8 +18,29 @@ struct Sensor {
   float* features;
   const float* cues = nullptr;
   float* matches = nullptr;
+  const float* poses = nullptr;
 
   SIM_HD float* match_output(size_t row, int sector) const { return matches + (row * kSectors + sector) * kCues * 4; }
+};
+
+namespace motion = sim::agents::continuous;
+
+struct View {
+  float f{}, u{}, r{};
+  motion::Rotation body{1, 0}, yaw{1, 0}, pitch{1, 0};
+
+  SIM_HD View(const Sensor& sensor, size_t row, const senses::Frame& eye) {
+    if (!sensor.poses) return;
+    const float* p = sensor.poses + row * sim::kPoseWidth;
+    const float x = motion::offset(p[motion::X]), z = motion::offset(p[motion::Z]);
+    f = x * eye.fx + z * eye.fz;
+    u = motion::offset(p[motion::Y]);
+    r = z * eye.fx - x * eye.fz;
+    const float heading = motion::offset(p[motion::Heading]);
+    body = motion::rotation(0, heading);
+    yaw = motion::rotation(0, heading + motion::control(p[motion::Yaw]));
+    pitch = motion::rotation(0, motion::control(p[motion::Pitch]));
+  }
 };
 
 struct Axis {
@@ -25,8 +48,10 @@ struct Axis {
   int sign;
   float stride, next;
 
-  SIM_HD explicit Axis(float component)
-      : sign(component < 0 ? -1 : 1), stride(component == 0 ? 1.e20f : 1.f / fabsf(component)), next(0.5f * stride) {}
+  SIM_HD explicit Axis(float component, float origin)
+      : sign(component < 0 ? -1 : 1),
+        stride(component == 0 ? 1.e20f : 1.f / fabsf(component)),
+        next(component == 0 ? 1.e20f : (0.5f - sign * origin) * stride) {}
 
   SIM_HD void advance() {
     offset += sign;
@@ -39,8 +64,13 @@ struct Hit {
   int site;
 };
 
-SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye, const float* direction) {
-  Axis forward(direction[0]), up(direction[1]), right(direction[2]);
+SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye, const View& view,
+                        const float* direction) {
+  const auto y = view.yaw, p = view.pitch;
+  const float fwd = p.x * direction[0] - p.z * direction[1];
+  Axis forward(y.x * fwd - y.z * direction[2], view.f);
+  Axis up(p.z * direction[0] + p.x * direction[1], view.u);
+  Axis right(y.z * fwd + y.x * direction[2], view.r);
   const auto& grid = scene.env.grid;
   for (;;) {
     if (forward.next <= right.next && forward.next <= up.next)
@@ -55,7 +85,7 @@ SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye
     const int kind = scene.env.chem.id(scene.cells.material[site]);
     const bool body = senses::occupied(scene, point);
     if (!body && scene.env.chem.empty[kind]) continue;
-    const float f = forward.offset, u = up.offset, r = right.offset;
+    const float f = forward.offset - view.f, u = up.offset - view.u, r = right.offset - view.r;
     const float proximity = 1.f / sqrtf(f * f + u * u + r * r);
     if (body) return {1.f, 0.f, 1.f, proximity, site};
     const float scale = (1.f - 0.35f * scene.cells.moisture[site] / 255.f) / 255.f;
@@ -88,26 +118,30 @@ SIM_HD inline void write_peak(FilterPeak peak, float* out, int sector) {
   out[3] = strength * peak.value;
 }
 
-SIM_HD inline void write_match(Match match, float* out, const sim::Grid& grid, const senses::Frame& eye) {
+SIM_HD inline void write_match(Match match, float* out, const sim::Grid& grid, const senses::Frame& eye,
+                               const View& view) {
   if (!match.score) {
     out[0] = out[1] = out[2] = out[3] = 0.f;
     return;
   }
   const int dx = grid.x(match.value) - eye.eye.x, dz = grid.z(match.value) - eye.eye.z;
   out[0] = 1.f;
-  out[1] = dx * eye.fx + dz * eye.fz;
-  out[2] = grid.y(match.value) - eye.eye.y;
-  out[3] = dz * eye.fx - dx * eye.fz;
+  const float f = dx * eye.fx + dz * eye.fz - view.f, r = dz * eye.fx - dx * eye.fz - view.r;
+  out[1] = view.body.x * f + view.body.z * r;
+  out[2] = grid.y(match.value) - eye.eye.y - view.u;
+  out[3] = view.body.x * r - view.body.z * f;
 }
 
-// Prefer a ray close to the sector center on a flat surface. Row order breaks any remaining ties.
+// Prefer a ray close to the sector center on a flat surface. Row order breaks
+// any remaining ties.
 SIM_HD inline int rank(int index) {
   const int x = index % kWidth - kWidth / 2, y = index / kWidth - kSide / 2;
   return (x * x + y * y) * kRays + index;
 }
 
 SIM_HD inline void match_colors(Match* matches, const float* cues, Hit hit, int index) {
-  // As in foraging.memory._cue, dividing out brightness removes the effect of moisture.
+  // As in foraging.memory._cue, dividing out brightness removes the effect of
+  // moisture.
   const float maximum = fmaxf(hit.red, fmaxf(hit.green, hit.blue));
   if (!maximum) return;
   const float r = hit.red / maximum, g = hit.green / maximum, b = hit.blue / maximum;

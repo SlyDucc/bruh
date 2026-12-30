@@ -21,6 +21,7 @@ function normalizeAgents(raw) {
     x: raw.x ? raw.x[i] : 0,
     y: raw.y ? raw.y[i] : 0,
     z: raw.z ? raw.z[i] : 0,
+    ...(raw.pose ? { pose: raw.pose[i] } : {}),
     facing: raw.facing ? raw.facing[i] : 0,
     energy: raw.energy ? raw.energy[i] : 0,
     health: raw.health ? raw.health[i] : 0,

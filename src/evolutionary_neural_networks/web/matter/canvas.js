@@ -96,7 +96,7 @@ export function drawSideView(canvas, snap, info, opts) {
     if (!agent.alive) continue;
     const dz = Math.abs(agent.z - z);
     if (dz > 1 || agent.x < 0 || agent.y < 0 || agent.x >= sizeX || agent.y >= sizeY) continue;
-    const cx = agent.x, cy = sizeY - 1 - agent.y;
+    const cx = agent.x + (agent.pose?.[0] ?? 0), cy = sizeY - 1 - agent.y - (agent.pose?.[1] ?? 0);
     ctx.strokeStyle = slotColor(opts, agent.slot);
     ctx.lineWidth = BACKING_PX;
     if (dz === 1) {
@@ -158,13 +158,14 @@ export function drawTopView(canvas, snap, info, opts) {
   for (const agent of snap.agents) {
     if (!agent.alive) continue;
     if (agent.x < 0 || agent.z < 0 || agent.x >= sizeX || agent.z >= sizeZ) continue;
-    const cx = agent.x, cy = agent.z;
+    const cx = agent.x + (agent.pose?.[0] ?? 0), cy = agent.z + (agent.pose?.[2] ?? 0);
     ctx.fillStyle = slotColor(opts, agent.slot);
     ctx.fillRect(cx, cy, 1, 1);
     ctx.strokeStyle = cssVar(opts, "--surface");
     ctx.lineWidth = BACKING_PX;
-    const ex = cx + 0.5 + [0.4, 0, -0.4, 0][agent.facing] || cx + 0.5;
-    const ey = cy + 0.5 + [0, 0.4, 0, -0.4][agent.facing] || cy + 0.5;
+    const angle = (agent.facing + (agent.pose?.[6] ?? 0)) * Math.PI / 2;
+    const ex = cx + 0.5 + (agent.pose ? 0.4 * Math.cos(angle) : [0.4, 0, -0.4, 0][agent.facing]);
+    const ey = cy + 0.5 + (agent.pose ? 0.4 * Math.sin(angle) : [0, 0.4, 0, -0.4][agent.facing]);
     ctx.beginPath();
     ctx.moveTo(cx + 0.5, cy + 0.5);
     ctx.lineTo(ex, ey);

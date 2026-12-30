@@ -104,7 +104,7 @@ def encode_agents(bodies: Bodies) -> dict:
     """Encode every agent slot as strict-JSON lists.
 
     Dead slots stay in place because the slot index is the identity.
-    Floats round to 2 decimals and non-finite values become 0.0.
+    Vital signs round to 2 decimals. Keep fractional positions precise for the camera and pointer.
     `facing` is in 0..3 (0 = +x, 1 = +z, 2 = -x, 3 = -z). Inventory
     fields read the top filled slot, or report empty when there is no slot.
     """
@@ -121,7 +121,12 @@ def encode_agents(bodies: Bodies) -> dict:
         inv_has = [False] * count
         inv_mat = [0] * count
         inv_count = [0] * count
+    pose = None
+    if bodies.pose is not None:
+        motion = as_numpy(bodies.pose, dtype=np.float32)[:, :9]
+        pose = np.where(np.isfinite(motion), motion, 0.0).tolist()
     return {
+        "pose": pose,
         "slot": list(range(count)),
         "alive": as_numpy(bodies.alive, dtype=bool).tolist(),
         "x": pos[:, 0].tolist(),

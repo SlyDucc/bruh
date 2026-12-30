@@ -46,8 +46,12 @@ def _check(name, array, shape, dtype=torch.float32):
         raise ValueError(f"expected {name} {shape} {dtype}, got {tuple(array.shape)} {array.dtype}")
 
 
-def motor_actions(logits: Tensor, alive: Tensor, body: BodyConfig) -> Actions:
+def motor_actions(logits: Tensor, alive: Tensor, body: BodyConfig, *, continuous=False) -> Actions:
     """Check motor outputs before splitting them into native command fields."""
+    if continuous and logits.shape[-1] == n_actions_for(body) + 1:
+        _check("logits", logits, (*alive.shape, n_actions_for(body) + 1))
+        command = decode_actions(logits[..., :-1])
+        return command._replace(motion=torch.cat((command.motion, logits[..., -1:]), -1))
     _check("logits", logits, (*alive.shape, n_actions_for(body)))
     return decode_actions(logits)
 

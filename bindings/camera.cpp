@@ -13,12 +13,13 @@ static void encode_rows(const Sensor& sensor, int rows) {
     const auto scene = sensor.source.scene_at(row / agents);
     const int agent = row % agents;
     const senses::Frame eye(scene.bodies, agent);
+    const View view(sensor, row, eye);
     for (int sector = 0; sector < kSectors; ++sector) {
       FilterPeak peaks[kFilters]{};
       Match matches[kCues]{};
       if (can_see(scene, eye, agent)) {
         for (int i = 0; i < kRays; ++i) {
-          const auto hit = trace(scene, eye, sensor.directions + 3 * (sector * kRays + i));
+          const auto hit = trace(scene, eye, view, sensor.directions + 3 * (sector * kRays + i));
           sample<Query>(peaks, matches, sensor, row, hit, i);
         }
       }
@@ -26,7 +27,7 @@ static void encode_rows(const Sensor& sensor, int rows) {
       for (int i = 0; i < kFilters; ++i) write_peak(peaks[i], out + i * 4, sector);
       if constexpr (Query) {
         auto* targets = sensor.match_output(row, sector);
-        for (int i = 0; i < kCues; ++i) write_match(matches[i], targets + i * 4, scene.env.grid, eye);
+        for (int i = 0; i < kCues; ++i) write_match(matches[i], targets + i * 4, scene.env.grid, eye, view);
       }
     }
   }

@@ -199,6 +199,8 @@ def _step(
         data["actions"] = cmd
         data["target"] = torch.stack(events[-1][2:6], -1)
     if record:
+        if after.bodies.pose is not None:
+            data["pose"] = after.bodies.pose
         data["edits"] = _edits(events[-1], exposed.bodies, after.bodies)
     return after, data
 

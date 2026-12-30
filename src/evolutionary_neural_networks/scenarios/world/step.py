@@ -70,7 +70,7 @@ def act_step(
     cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, bite_samples=None, *, record_events=False
 ) -> ActedStep:
     """Run Sim through the action phase and leave physics for the caller."""
-    actions = motor_actions(logits, bodies.alive, body_cfg)
+    actions = motor_actions(logits, bodies.alive, body_cfg, continuous=bodies.pose is not None)
     resolved, food_eaten, physics_key, next_key = environment.act(
         cells, bodies, actions, chem, body_cfg, key, record_events=record_events, bite_samples=bite_samples
     )
@@ -112,7 +112,7 @@ def resolve_step(
     avoid a second grid copy. When requested, action events always come last.
     """
     before = state.bodies
-    actions = motor_actions(logits, before.alive, config.body)
+    actions = motor_actions(logits, before.alive, config.body, continuous=before.pose is not None)
     samples = None
     if record_bites and isinstance(brain_carry, dict) and "ret_input" in brain_carry:
         # Keep hypothetical actions independent when the same decision is replayed against different worlds.

@@ -748,6 +748,29 @@ Use `upper_crop_meals` to count positive meals that target a seed or fruit on th
 `foraged_between_visits` counts those that also eat a crop outside the area during that time.
 These counts do not change selection.
 
+### Use continuous movement
+
+Add `--continuous` to a seasonal training command. Start from a joint checkpoint and use a new output directory.
+A checkpoint with continuous controls keeps them when you resume training.
+Older checkpoints keep the original movement unless you add the option.
+
+The agent first chooses a movement and an interaction. A second matrix adjusts the movement and aim.
+It reads the camera, body sensors, recent motion, position within the cell, and the chosen action.
+The matrix starts at zero. Evolution changes its weights.
+
+During each life, the agent also tries small changes to its controls.
+The difference between the latest energy change and its recent average adjusts the weights for that life.
+
+The agent can turn through part of a quarter turn and combine forward and sideways movement.
+A jump can cover part of a cell. Digging can take part of a stroke.
+Eating, picking up an item, placing it, and pushing still act on one target cell.
+The grid and the number of physics ticks stay the same.
+
+The viewer checks each recorded pose when it plays a seasonal run.
+In `seasonal/live.npz`, the last column of `command` gives dig effort for these runs.
+The first three columns of `pose` give the offsets from the center of the occupied cell after each step.
+Add them to `end_x`, `end_y`, and `end_z` in `track` to follow a body between cell centers.
+
 ### Compare habitats
 
 In [patchy habitats](../reference/matter-guide.md#world-generation), rock can hide a food patch from one agent.

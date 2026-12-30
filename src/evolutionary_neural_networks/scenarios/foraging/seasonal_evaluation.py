@@ -32,7 +32,7 @@ def summary(data, cfg):
     np.testing.assert_array_equal(x["reward"], (x["after_energy"] - x["energy"]) * x["alive"])
     dug, placed = terrain_edits(data)
     pickup, held = data["edits"][..., 2:4].astype(bool).transpose(3, 0, 1, 2)
-    attempts = (data["actions"][..., 7:].argmax(-1) == 3) & (x["alive"] > 0)
+    attempts = (data["actions"][..., 7:13].argmax(-1) == 3) & (x["alive"] > 0)
     cold = np.maximum(cfg.temp_comfort_lo - x["temp"], 0) * x["alive"]
     return dict(
         reserve=float(climate.scores(track).mean() * 100 / cfg.max_energy),

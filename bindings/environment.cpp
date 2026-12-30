@@ -1,4 +1,5 @@
-// Dispatch frame, sensor and grid requests to the linked CPU or CUDA implementation.
+// Dispatch frame, sensor and grid requests to the linked CPU or CUDA
+// implementation.
 #include "adapter.h"
 #include "senses/camera.h"
 
@@ -84,6 +85,7 @@ struct Request {
       sensor.cues = buffers.take<float>(rows * kCues * 3);
       sensor.matches = buffers.take<float>(rows * kSectors * kCues * 4);
     }
+    if (buffers.remaining) sensor.poses = buffers.take<float>(rows * sim::kPoseWidth);
     buffers.finish();
 #ifdef SIM_CUDA
     if (cuda) return encode_cuda(sensor, rows, static_cast<cudaStream_t>(stream));

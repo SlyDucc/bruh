@@ -165,8 +165,8 @@ function renderCell() {
   const box = makeEl("div", "stats");
   addRow(box, "Slot", String(agent.slot));
   addRow(box, "Status", agent.alive ? "alive" : "dead");
-  addRow(box, "Pos", `(${agent.x}, ${agent.y}, ${agent.z})`);
-  addRow(box, "Facing", FACING_LABELS[agent.facing] || String(agent.facing));
+  addRow(box, "Pos", agentPosition(agent));
+  addRow(box, "Facing", agentHeading(agent));
   addRow(box, "Energy", fmt(agent.energy, 2));
   addRow(box, "Health", fmt(agent.health, 2));
   addRow(box, "Oxygen", fmt(agent.oxygen * 100, 0) + "%");
@@ -188,12 +188,23 @@ function renderWorld() {
   addRow(els.world, "Seed", String(status ? status.seed : info.seed));
 }
 
+function agentPosition({ x, y, z, pose }) {
+  const coords = [x, y, z];
+  const point = pose ? coords.map((value, i) => fmt(value + pose[i], 2)) : coords;
+  return "(" + point.join(", ") + ")";
+}
+
+function agentHeading({ facing, pose }) {
+  if (!pose) return FACING_LABELS[facing] || String(facing);
+  return fmt(((facing + pose[6] + 4) % 4) * 90, 1) + "°";
+}
+
 function agentCells(agent) {
   return [
     String(agent.slot),
     agent.alive ? "alive" : "dead",
-    `(${agent.x}, ${agent.y}, ${agent.z})`,
-    FACING_LABELS[agent.facing] || String(agent.facing),
+    agentPosition(agent),
+    agentHeading(agent),
     fmt(agent.energy, 1),
     fmt(agent.health, 1),
     carryName(agent),

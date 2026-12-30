@@ -1,10 +1,12 @@
-// Attribute construction changes to the actor that actually completed each edit.
+// Attribute construction changes to the actor that actually completed each
+// edit.
 #pragma once
 
 #include "agents/lifecycle.h"
 
 namespace bruh {
 
+namespace analog = sim::agents::continuous;
 namespace actions = sim::agents::action_detail;
 
 struct Events {
@@ -32,13 +34,14 @@ SIM_HD inline bool item_used(sim::ReadBodies input, sim::Bodies output, int agen
 }
 
 SIM_HD inline void single_event(const sim::Environment& env, sim::ReadFrame input, sim::Frame output, int w,
-                                const float* motion, const uint8_t* codes, Events events) {
+                                const float* motion, const uint8_t* codes, Events events, const float* pose) {
   const auto& cfg = env.body;
   const auto before = sim::agents::world(env, input, w);
   const auto after = sim::agents::world(env, output, w);
   const actions::Command command{motion + static_cast<size_t>(w) * sim::kMotionWidth, actions::interaction(codes[w]),
                                  nullptr};
-  const auto aim = actions::aim(command, after.bodies.facing[0]);
+  const auto aim = pose ? analog::aim(pose + w * sim::kPoseWidth, after.bodies.facing[0])
+                        : actions::aim(command, after.bodies.facing[0]);
   const auto target = (actions::position(after.bodies, 0) + aim).clipped(env.grid);
   const int site = target.index(env.grid);
   events.record(w, target, command.interaction, before.cells.material[site], after.cells.material[site],
@@ -51,6 +54,7 @@ struct Trace {
   const uint8_t* codes;
   const float* signals;
   sim::agents::AgentScratch* scratch;
+  analog::Buffers poses{};
 
   SIM_HD void resolve(const sim::agents::Scene& scene, sim::ReadBodies before, size_t base, int agent,
                       uint8_t air) const {
@@ -58,6 +62,18 @@ struct Trace {
     const auto& b = scene.bodies;
     const actions::Command action{motion + row * sim::kMotionWidth, actions::interaction(codes[row]),
                                   signals + row * scene.cfg.signal_width()};
+    if (poses.before) {
+      const analog::Effort work{poses.before + row * sim::kPoseWidth, poses.after + row * sim::kPoseWidth,
+                                poses.effort[row]};
+      const auto plan = analog::prepare(scene, agent, action, work.prev, work.pose);
+      const auto target = (plan.end + plan.delta).clipped(scene.grid);
+      const int site = target.index(scene.grid);
+      const uint8_t original = scene.cells.material[site];
+      analog::execute(scene, agent, action, air, plan, work);
+      events.record(row, target, action.interaction, original, scene.cells.material[site],
+                    item_used(before, b, agent, scene.cfg.inventory_size));
+      return;
+    }
     const int facing = (static_cast<unsigned>(b.facing[agent]) + actions::step(action[sim::kTurn])) & 3U;
     const auto start = actions::position(b, agent);
     const auto end = b.alive[agent] ? actions::destination(scene, agent, start, action, facing) : start;
@@ -70,8 +86,9 @@ struct Trace {
   }
 };
 
-// A later actor can overwrite the same site. Replay only a requested multi-agent trace
-// in the output allocation before Sim reuses it for step. See test_bodies_actions_race.py.
+// A later actor can overwrite the same site. Replay only a requested
+// multi-agent trace in the output allocation before Sim reuses it for step. See
+// test_bodies_actions_race.py.
 template <class Exec>
 void trace_events(const Exec& exec, const sim::Environment& env, sim::ReadFrame input, sim::Frame output, Trace trace) {
   sim::agents::copy_cells(exec, env.grid, input.cells, output.cells);
