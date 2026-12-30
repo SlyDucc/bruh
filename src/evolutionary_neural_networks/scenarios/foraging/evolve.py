@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, TRAIN_SEED_MOD, holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, context, continuations, search
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, context, continuations, search, valuation
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
@@ -38,6 +38,9 @@ def options(argv=None):
     parser.add_argument("--worlds", type=int, default=64, help="Fresh episodes per density at each refresh")
     parser.add_argument("--duration", type=int, default=800)
     parser.add_argument("--stride", type=int, default=64)
+    parser.add_argument(
+        "--listen-at-receipt", action="store_true", help="Also compare listener variants when agents hear one another"
+    )
     parser.add_argument("--refresh", type=int, default=8)
     parser.add_argument("--samples", type=int, default=12, help="Starts per density for the first round")
     parser.add_argument("--rounds", type=int, default=3)
@@ -96,11 +99,13 @@ def pools(args, agent, refresh):
         game = Ecosystem(args.duration + args.horizon, args.interval, density)
         number = refresh * len(conditions) + i
         worlds = train_worlds(args.seed, number, args.worlds, 0, TRAIN_SEED_MOD)
+        receipts = [] if args.listen_at_receipt and "listen" in args.blocks else None
         states = continuations.combine(
-            continuations.experience(lives, agent, args.duration, args.stride, args.explore)
+            continuations.experience(lives, agent, args.duration, args.stride, args.explore, receipts=receipts)
             for lives in continuations.starts(game, agent, worlds)
         )
-        yield search.Pool.create(states)
+        regular = search.Pool.create(states)
+        yield regular, regular.with_receipts(receipts)
 
 
 def validate(args, agent, generation):
@@ -130,12 +135,15 @@ def evolve(args, base):
             training = list(pools(args, current, (g - 1) // args.refresh))
         block = args.blocks[(g - 1) % len(args.blocks)]
         candidates = search_space.sample(rng, args.population, block)
-        stages = race.compete(rng, training, current, candidates)
+        selected = [listener if block == "listen" else regular for regular, listener in training]
+        stages = race.compete(rng, selected, current, candidates)
         ids, advantage = stages[-1]
         scores = advantage.mean(0)
         search_space = search_space.update(candidates[ids], scores, block)
         current = search.policy(base, search_space.center)
         stats = dict(generation=g, block=block, finalists=ids.tolist(), differences=scores.tolist())
+        if args.listen_at_receipt and block == "listen":
+            stats["receipts"] = [len(b.probabilities) - len(a.probabilities) for a, b in training]
         if g % args.validate_every == 0 or g == args.generations:
             validation = validate(args, current, g)
             stats["validation"] = validation
@@ -153,17 +161,22 @@ def prepare(base, args):
     """Retain each inherited readout and initialize any new projection to zero."""
     if base.lifetime_rate is None:
         base = replace(base, lifetime_rate=0.8)
-    width = context.WIDTH if args.context else 0
-    if "senses" in args.blocks:
-        width = context.LOCAL_WIDTH
-    if "sight" in args.blocks:
-        width = context.VISUAL_WIDTH
     existing = 0 if base.responses is None else len(base.responses)
-    if existing >= width:
+    previous = existing - valuation.WIDTH if existing in context.VALUED else existing
+    valued = existing in context.VALUED or "valuation" in args.blocks
+    camera = existing in context.CAMERA or "sight" in args.blocks
+    width = max(previous, context.WIDTH if args.context else 0)
+    if "senses" in args.blocks or valued:
+        width = max(width, context.LOCAL_WIDTH)
+    if camera:
+        width = context.VISUAL_WIDTH
+    total = width + (valuation.WIDTH if valued else 0)
+    if existing == total:
         return base
-    full = base.weights.new_zeros(width)
+    full = base.weights.new_zeros(total)
     if base.responses is not None:
-        full[:existing] = base.responses
+        full[:previous] = base.responses[:previous]
+        full[width : width + existing - previous] = base.responses[previous:]
     return replace(base, responses=full)
 
 

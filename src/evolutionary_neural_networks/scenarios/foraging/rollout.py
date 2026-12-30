@@ -39,7 +39,7 @@ class Agent:
 
 
 def _observe(state, chem, cfg, agent, filters, experience):
-    if agent.responses is None or agent.responses.shape[-1] != context.VISUAL_WIDTH:
+    if agent.responses is None or agent.responses.shape[-1] not in context.CAMERA:
         return observe_world(state, chem, cfg, filters), None
     colors, effects = templates.retrieve(experience)
     cues = colors.view(*state.bodies.alive.shape, *colors.shape[1:])
@@ -191,7 +191,8 @@ def begin(state, seeds, agent, chem, steps, interval):
     else:
         initial = {"experience": memory.start(energy, context=agent.responses is not None)}
     if agent.voice is not None:
-        initial["hearing"] = start_hearing(energy)
+        remember = agent.responses is not None and agent.responses.shape[-1] in context.VALUED
+        initial["hearing"] = start_hearing(energy, remember=remember)
     return state.replace(brain_carry={**state.brain_carry, **initial}), plan
 
 

@@ -5,7 +5,7 @@ from typing import NamedTuple
 import torch
 from torch import Tensor
 
-from evolutionary_neural_networks.scenarios.foraging import sight
+from evolutionary_neural_networks.scenarios.foraging import sight, valuation
 from evolutionary_neural_networks.scenarios.foraging.actions import KINDS
 from evolutionary_neural_networks.scenarios.foraging.voice import VECTORS
 
@@ -19,6 +19,9 @@ FIELDS = 12
 STATE = 5
 LOCAL_WIDTH = WIDTH + FIELDS * STATE
 VISUAL_WIDTH = LOCAL_WIDTH + sight.WIDTH
+VALUED = (LOCAL_WIDTH + valuation.WIDTH, VISUAL_WIDTH + valuation.WIDTH)
+CAMERA = (VISUAL_WIDTH, VISUAL_WIDTH + valuation.WIDTH)
+WIDTHS = (WIDTH, LOCAL_WIDTH, VISUAL_WIDTH, *VALUED)
 
 
 class Geometry(NamedTuple):
@@ -40,7 +43,7 @@ def _expected(field, indices, poses):
     return (landed * poses[:, :, None, :]).sum(-1)
 
 
-def _interaction(weights, scalar, held, nearby, material_state, indices, poses):
+def _interaction(weights, scalar, held, nearby, material_state, indices, poses, prices):
     """Let the effect learned through one action inform any other action on the same kind of object."""
     energy, loaded = scalar[:, 0], scalar[:, 8]
     state = torch.stack((torch.ones_like(energy), 2 * energy - 1, energy.pow(8)), -1)
@@ -49,6 +52,9 @@ def _interaction(weights, scalar, held, nearby, material_state, indices, poses):
     a, b, c = weights.reshape(-1, VERBS, 12).split((5, 4, 3), -1)
     direct = (a * seen[:, None]).sum(-1)
     stored = (b * carried[:, None]).sum(-1)
+    if prices is not None:
+        direct = direct + prices.targets
+        stored = stored + prices.offsets
     holding = (c * state[:, None]).sum(-1) * loaded[:, None]
     expected = _expected(nearby, indices, poses)
     phase = _expected(material_state, indices, poses)
@@ -74,7 +80,13 @@ def displacement(weights, spatial, scalar, nearby, routes, poses):
     return ordinary * poses[..., 1] + elevated * poses[..., 2]
 
 
-def scores(weights, obs, activity, prediction, geometry, heard, view):
+def prices(weights, scalar, activity, hearing):
+    if weights is None or weights.shape[-1] not in VALUED:
+        return None
+    return valuation.project(weights[..., -valuation.WIDTH :], scalar, activity, hearing[1])
+
+
+def scores(weights, obs, activity, prediction, geometry, heard, view, adjustment):
     """Use only sensors and earlier outcomes, without the material catalog or an agent identifier."""
     scalar = obs.scalar.flatten(0, -2)
     cells, indices, routes, motion = geometry
@@ -85,7 +97,7 @@ def scores(weights, obs, activity, prediction, geometry, heard, view):
     if weights.shape[-1] >= LOCAL_WIDTH:
         local = weights[..., WIDTH:LOCAL_WIDTH]
         movement = displacement(local, obs.spatial, scalar, nearby, routes, prediction.poses)
-    interaction = _interaction(tools, scalar, held, nearby, cells[..., 3], indices, prediction.poses)
+    interaction = _interaction(tools, scalar, held, nearby, cells[..., 3], indices, prediction.poses, adjustment)
     # Two time scales of observed gains distinguish a single change from repeated success.
     strongest = nearby.topk(2, -1).values
     private = torch.cat((strongest, scalar[:, 8:9], held[:, None], activity[:, :2], activity[:, 3:]), -1)
@@ -93,6 +105,7 @@ def scores(weights, obs, activity, prediction, geometry, heard, view):
     listener = torch.cat((private, heard.abs().reshape(-1, 1)), -1)
     gains = (listen.reshape(-1, 2, VECTORS, FEATURES + 1) * listener[:, None, None]).sum(-1)
     if view is not None:
-        extra = sight.project(weights[..., LOCAL_WIDTH:], view, scalar, activity, motion, prediction.poses)
+        visual = weights[..., LOCAL_WIDTH:VISUAL_WIDTH]
+        extra = sight.project(visual, view, scalar, activity, motion, prediction.poses)
         return Changes(movement + extra[0], interaction, calls + extra[1], gains + extra[2])
     return Changes(movement, interaction, calls, gains)
