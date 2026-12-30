@@ -11,6 +11,7 @@ from evolutionary_neural_networks.brains.growing.synapses_list import list_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
 from evolutionary_neural_networks.scenarios.foraging import (
     context,
+    credit,
     memory,
     partners,
     places,
@@ -49,6 +50,7 @@ class Agent:
     camera_prior: Tensor | None = None
     place_weights: Tensor | None = None
     local_rule: Tensor | None = None
+    credit_rule: Tensor | None = None
 
 
 def compact(brain, genomes):
@@ -83,6 +85,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     past = carry.pop("places", None)
     history = carry.pop("hearing", None)
     links = carry.pop("local_links", None)
+    trace = carry.pop("action_credit", None)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
     if history is not None:
@@ -119,6 +122,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         view=view,
         exploration_weights=agent.exploration,
         recall=None if past is None else (agent.place_weights, past),
+        delayed=None if trace is None else credit.scores(trace, state.bodies, cfg.body),
     )
     if history is not None:
         updated["hearing"] = history
@@ -130,13 +134,13 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     return issued, inputs, updated, decision
 
 
-def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate):
+def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate, record_events):
     # Sim overwrites this buffer only on consumption. Keep an unambiguous miss even for a bite straight ahead.
     forward = carry["ret_input"]
     if decision is not None:
         carry = {**carry, "ret_input": torch.full_like(forward, -1)}
     after, food, events = resolve_step(
-        state, cmd, carry, chem, config, rate_tick, record_events=not training, snapshot=not training
+        state, cmd, carry, chem, config, rate_tick, record_events=record_events or not training, snapshot=not training
     )
     before, body = state.bodies, after.bodies
     after = adaptation.energy_feedback(before, after)
@@ -163,12 +167,27 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
     return after, food, events
 
 
-def advance(state, params, chem, agent, config, *, plan, interval, epsilon, training, rate_tick, policy):
+def advance(
+    state, params, chem, agent, config, *, plan, interval, epsilon, training, rate_tick, policy, record_events=False
+):
     """Use the same physical transition when collecting features, recording and comparing continuations."""
     if plan is not None:
         chem = adaptation.active_chemistry(chem, plan, state.step, interval)
     cmd, inputs, carry, decision = decide(state, params, chem, agent, config, policy, epsilon)
-    after, food, events = _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate)
+    after, food, events = _resolve(
+        state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate, record_events
+    )
+    if agent.credit_rule is not None:
+        learned = credit.learn(
+            state.brain_carry["action_credit"],
+            agent.credit_rule,
+            inputs[..., -3:],
+            state.bodies,
+            after.bodies,
+            after.last_reward_delta,
+            config.body,
+        )
+        after = after.replace(brain_carry={**after.brain_carry, "action_credit": learned})
     return after, food, events, cmd, inputs, decision
 
 
@@ -231,6 +250,8 @@ def begin(state, seeds, agent, chem, steps, interval):
         initial = {"experience": memory.start(energy, context=agent.responses is not None)}
     if agent.local_rule is not None:
         initial["local_links"] = plastic_readout.start(energy, agent.local_rule)
+    if agent.credit_rule is not None:
+        initial["action_credit"] = credit.start(energy)
     if agent.place_weights is not None:
         initial["places"] = places.start(energy)
     if agent.voice is not None:

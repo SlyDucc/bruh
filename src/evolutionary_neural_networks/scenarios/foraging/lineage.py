@@ -60,6 +60,7 @@ class Family:
     values: Tensor
     rates: Tensor
     rules: Tensor | None
+    credit_rules: Tensor | None = None
 
     @classmethod
     def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08):
@@ -84,7 +85,8 @@ class Family:
         rates = draw(np.asarray([logit])).flatten().sigmoid()
         rates[0] = rate
         rules = None if agent.local_rule is None else draw(agent.local_rule.cpu().numpy())
-        return cls(agent, brains, policy, action, values, rates, rules)
+        credit_rules = None if agent.credit_rule is None else draw(agent.credit_rule.cpu().numpy())
+        return cls(agent, brains, policy, action, values, rates, rules, credit_rules)
 
     def member(self, index):
         genome = tree_map(lambda x: x[index].clone(), self.brains)
@@ -93,7 +95,34 @@ class Family:
         policy = Policy.create(child.brain.config, genome)
         rate = self.parent.lifetime_rate if index == 0 else float(self.rates[index])
         rule = None if self.rules is None else self.rules[index].clone()
-        return replace(child, policy=policy, weights=align(child, policy), lifetime_rate=rate, local_rule=rule)
+        credit = None if self.credit_rules is None else self.credit_rules[index].clone()
+        return replace(
+            child, policy=policy, weights=align(child, policy), lifetime_rate=rate, local_rule=rule, credit_rule=credit
+        )
+
+    def with_reference(self, agent):
+        """Compare a different parent's offspring to the incumbent in slot zero on the same maps."""
+        if self.parent.brain.config != agent.brain.config:
+            raise ValueError("A reference policy must have the same brain configuration")
+
+        def first(rows, one):
+            return torch.cat((one[None], rows[1:]))
+
+        def optional(rows, one):
+            if (rows is None) != (one is None):
+                raise ValueError("The reference policy and its challengers need matching learning rules")
+            return None if rows is None else first(rows, one)
+
+        return replace(
+            self,
+            parent=agent,
+            brains=tree_map(first, self.brains, agent.genome),
+            action=first(self.action, align(agent, self.policy)),
+            values=first(self.values, self.values.new_tensor(search.parameters(agent))),
+            rates=first(self.rates, self.rates.new_tensor(agent.lifetime_rate)),
+            rules=optional(self.rules, agent.local_rule),
+            credit_rules=optional(self.credit_rules, agent.credit_rule),
+        )
 
     def compact(self):
         """Use a separate rollout representation so selection always inherits the original dense genome."""
@@ -108,16 +137,24 @@ class Family:
         params = tree_map(lambda x: x.index_select(0, bodies).unflatten(0, (-1, slots)), self.brains)
         agent = search.policy(self.parent, self.values[bodies])
         rule = None if self.rules is None else self.rules[bodies]
+        credit = None if self.credit_rules is None else self.credit_rules[bodies]
         agent = replace(
-            agent, policy=self.policy, weights=self.action[bodies], lifetime_rate=self.rates[bodies], local_rule=rule
+            agent,
+            policy=self.policy,
+            weights=self.action[bodies],
+            lifetime_rate=self.rates[bodies],
+            local_rule=rule,
+            credit_rule=credit,
         )
         return agent, params
 
 
-def simulate(family, trial, start, worlds, *, detail=False):
+def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=None):
     """Evaluate all siblings on each map before moving to the next seed."""
     env = trial.ecosystem()
     pairs = world_sequence(start, worlds)
+    if panel is not None:
+        pairs.extend(world_sequence(*panel))
     count = len(family.action)
     if family.action.is_cuda:
         family = family.compact()
@@ -134,6 +171,7 @@ def simulate(family, trial, start, worlds, *, detail=False):
             weather=weather,
             epsilon=trial.explore,
             detail=detail,
+            record=record,
             **trial.nutrition(chem, ids),
         )
         _, data = run_steps(state, params, chem, current.brain, cfg, env.steps, transition=step)

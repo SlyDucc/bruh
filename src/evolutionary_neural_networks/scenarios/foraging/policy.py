@@ -180,6 +180,7 @@ class Policy:
         view=None,
         exploration_weights=None,
         recall=None,
+        delayed=None,
     ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
@@ -210,6 +211,9 @@ class Policy:
         if recall is not None:
             adjustment = places.project(*recall, obs.scalar, self.actions.motion)
             values = Scores(values.motion + adjustment, values.interaction, values.signal)
+        if delayed is not None:
+            travel, tool = delayed
+            values = Scores(values.motion + travel, values.interaction + tool[:, None], values.signal)
         # A population explores calls through weight changes. Random calls would also give away the sender's location.
         chosen = select(*values, keys, epsilon, explore_signal=hearing is None, rates=rates)
         local = selected_cells(cells, indices, chosen)

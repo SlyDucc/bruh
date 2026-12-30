@@ -12,16 +12,18 @@ from evolutionary_neural_networks.scenarios.foraging.weather import Climate
 from evolutionary_neural_networks.viewer import joint, joint_catalog
 
 
-@pytest.fixture
-def recorded(tmp_path):
+@pytest.fixture(params=[False, True], ids=["legacy", "live"])
+def recorded(tmp_path, request):
     directory = tmp_path / "g0096"
     agent = checkpoint.initialize(27)
     checkpoint.save(directory, agent, 96)
-    episode = climate.Trial(Climate(12), years=2, crop_range=(20, 80))
+    episode = climate.Trial(Climate(12, dynamic_shelter=request.param), years=2, crop_range=(20, 80))
     track = climate.collect(agent, episode, 170007, 2)
     meta = dict(
         settings=asdict(episode), seed=170007, count=2, fields=climate.FIELDS, source=checkpoint.fingerprints(directory)
     )
+    if not request.param:
+        del meta["settings"]["climate"]["dynamic_shelter"]
     folder = directory / "seasonal"
     folder.mkdir()
     (folder / "manifest.json").write_text(json.dumps(meta))

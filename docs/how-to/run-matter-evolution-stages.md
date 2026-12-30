@@ -628,6 +628,38 @@ To check the effect of size, repeat the simulation on another grid and use new o
 Pass `--vary grid` and compare two directories with the same daylight cycle.
 In `valleys`, the initial food supply scales with area. In `ecosystem`, the initial amount stays fixed.
 
+### Train with wind and changes to the terrain
+
+Start with a [pair of foragers](#evolve-a-pair-of-foragers) that has personal memory and call weights.
+Use a new output directory.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --start runs/pairs/g0096 --out runs/winter \
+  --generations 32 --worlds 12 --archive-worlds 4 --validation 64 --holdout 128
+```
+
+Two agents share each world for up to two years of 800 steps each.
+Wind changes direction each year. A solid block or loose soil can protect either agent downwind at the same height.
+Each decision uses the current terrain. A block that falls or breaks can leave an agent exposed.
+The energy values of fruit and seeds can change in spring and autumn.
+
+Each agent starts with an empty memory of earlier actions.
+It compares the changes in its energy, health, and temperature with its predictions.
+The initial rule uses only the energy difference to adjust the scores of earlier moves and interactions.
+Evolution can change that rule. A dig or a placement gives no bonus. Digging costs energy.
+
+The trainer compares each child with the current parent on fresh maps.
+The score averages energy over both lives and counts zero after death.
+The archive keeps parents with different numbers of completed digs and placements on a separate set of maps.
+Use `--archive-worlds 0` to omit the archive.
+
+Read `validation.json` to compare checkpoints with generation zero.
+The checkpoint with the highest validation score plays the holdout maps once.
+Open `runs/winter/winner` in **Training** to replay those lives.
+Use `trace.json` to check the first agent's path, meals, and edits.
+The `placements` count excludes empty attempts and crops. A placement alone does not show that an agent learned to build.
+
 ### Compare habitats
 
 In [patchy habitats](../reference/matter-guide.md#world-generation), rock can hide a food patch from one agent.

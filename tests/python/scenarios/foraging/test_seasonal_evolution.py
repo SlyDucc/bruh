@@ -1,0 +1,131 @@
+"""Check archive sampling, paired selection, disjoint maps and the recorded two-body holdout."""
+
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+import torch
+
+from evolutionary_neural_networks.scenarios.foraging import (
+    checkpoint,
+    climate,
+    credit,
+    diversity,
+    lineage,
+    search,
+    seasonal,
+)
+from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.viewer import joint, joint_catalog
+
+
+def _parent():
+    agent = checkpoint.initialize(37)
+    return replace(
+        agent,
+        lifetime_rate=0.56,
+        voice=Voice(torch.zeros(WIDTH)),
+        feedback=torch.zeros(search.BASE - WIDTH),
+        credit_rule=credit.initial(agent.weights),
+    )
+
+
+def test_paired_margin_rejects_a_lucky_outlier_and_prefers_consistent_improvement():
+    reserve = np.array([[12, 12, 13], [25, 25, 26], [35, 62, 36]], dtype=float)
+    assert diversity.paired_winner(reserve, 0)[0] == 1
+    index, gains = diversity.paired_winner(reserve, 1.5)
+    assert index == 2 and gains[1] < 0
+    assert diversity.paired_winner(reserve[:, :2], 1.5)[0] == 0
+
+
+def test_archive_counts_completed_terrain_changes_on_the_panel_only():
+    edits = np.zeros((3, 2, 4, 2, 5), dtype=np.int32)
+    targets = np.zeros((*edits.shape[:-1], 4), dtype=np.int32)
+    names = compile_catalog().names
+    edits[..., -1] = names.index("clay")
+    edits[0, ..., 1] = 1
+    edits[1, 0, :3, 0, 1] = 1
+    edits[2, 1, :, 1, 0] = 1
+    targets[2, 1, :, 1, 3] = names.index("soil")
+    edits[1, 1, :, 1, 0] = 1
+    targets[1, 1, :, 1, 3] = names.index("plant")
+    keys = diversity.niches(dict(edits=edits, target=targets), 1)
+    assert keys == [(0, 2), (3, 0)]
+
+
+def test_archive_parent_changes_the_children_without_changing_the_reference_or_reset():
+    parent = _parent()
+    family = lineage.Family.sample(parent, 19, 3)
+    archive = diversity.Archive()
+    archive.update(family, 1, [(1, 0), (1, 0), (1, 0)], [20.0, 29.0, 22.0])
+    donor, _ = archive.parent(np.random.default_rng(177))
+    assert donor.index == 1
+    challengers = lineage.Family.sample(donor.agent, 331, 2)
+    group = challengers.with_reference(parent)
+    trial = climate.Trial(climate.Climate(8), years=1)
+    data = lineage.simulate(group, trial, 30, 2, panel=(76, 1), record=True)
+    assert data["seeds"].tolist() == [30, 31, 76]
+    for index, agent in enumerate((parent, challengers.member(1))):
+        separate = climate.collect(agent, trial, 30, 2, record=True, detail=False)
+        for key in ("track", "actions", "target", "edits"):
+            np.testing.assert_array_equal(data[key][:2, index], separate[key])
+        np.testing.assert_array_equal(
+            data["track"][:2, index], climate.collect(agent, trial, 30, 2, detail=False)["track"]
+        )
+
+
+@pytest.mark.parametrize("option", ["--archive-start", "--validation-start", "--holdout-start"])
+def test_trainer_rejects_overlap_before_allocating_worlds(option):
+    with pytest.raises(SystemExit):
+        seasonal.parse_args(["--start", "agent", "--out", "run", option, "810001"])
+
+
+def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path):
+    source, out = tmp_path / "source", tmp_path / "out"
+    checkpoint.save(source, replace(_parent(), credit_rule=None), 27)
+    argv = [
+        "--start",
+        str(source),
+        "--out",
+        str(out),
+        "--worlds",
+        "2",
+        "--archive-worlds",
+        "1",
+        "--children",
+        "1",
+        "--generations",
+        "2",
+        "--every",
+        "2",
+        "--period",
+        "4",
+        "--habitat",
+        "forest,highlands",
+        "--years",
+        "1",
+        "--validation",
+        "1",
+        "--holdout",
+        "2",
+    ]
+    args = seasonal.parse_args(argv)
+    result = seasonal.fit(args, argv)
+    scores = json.loads((out / "validation.json").read_text())
+    assert result["best"] == max(scores, key=lambda s: s["reserve"])
+    log = [json.loads(row) for row in (out / "history.jsonl").read_text().splitlines()]
+    assert [row["trace"]["seed"] for row in log] == [810000, 810002]
+    assert log[0]["source"] is None and log[1]["source"]["generation"] == 1
+    winner = out / "winner"
+    assert checkpoint.initialize(0, winner).credit_rule is not None
+    item = joint_catalog.describe(winner)
+    assert item["generation"] == result["best"]["generation"] and "batch" not in item
+    assert item["world_seeds"] == [860000, 860001] and item["preview_type"] == "recorded"
+    assert item["world_habitats"] == ["forest", "highlands"]
+    replay = joint.load(item, 1)
+    replay.reset_state()
+    for _ in range(replay.limit):
+        replay.step_once()
+    assert replay.status()["step"] == 4

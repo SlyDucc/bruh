@@ -1,4 +1,4 @@
-"""Supply seasonal air and vegetation temperatures to ordinary Sim worlds with high rock outcrops."""
+"""Apply seasonal air and vegetation temperatures in the lee of the current terrain."""
 
 from dataclasses import dataclass
 
@@ -7,6 +7,7 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
+from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
 
 
 @dataclass(frozen=True)
@@ -18,10 +19,13 @@ class Climate:
     reach: int = 7
     reverse: bool = False
     offset: int = 0
+    dynamic_shelter: bool = True
 
     def __post_init__(self):
         if self.period < 1 or self.reach < 1 or not np.isfinite(self.low) or self.low > 20:
             raise ValueError("Expected positive period and reach and a finite winter low at most 20")
+        if type(self.dynamic_shelter) is not bool:
+            raise ValueError("Expected a boolean dynamic_shelter setting")
 
 
 def wind_shadows(rock: Tensor, reach: int) -> Tensor:
@@ -57,7 +61,33 @@ def _temperature(material, temp, field, affected):
     mask = material == affected[0]
     for kind in affected[1:]:
         mask = mask | (material == kind)
-    return torch.where(mask, field[:, :, None, :].to(temp.dtype), temp)
+    if field.ndim == 3:
+        field = field[:, :, None, :]
+    return torch.where(mask, field.to(temp.dtype), temp)
+
+
+def windbreaks(chem):
+    """Loose soil and stacked blocks interrupt wind. The crop canopy remains permeable."""
+    return ((chem.state == SOLID) | (chem.state == POWDER)) & ~chem.edible.bool()
+
+
+def _live_shadow(material, barriers, wind, reach):
+    """Look upwind at the height of each cell, stopping before the outer shell."""
+    _, nx, ny, nz = material.shape
+    sites = torch.arange(nx * ny * nz, device=material.device)
+    along_x = wind[:, None] < 2
+    positive = (wind[:, None] & 1) == 0
+    offset = torch.where(along_x, sites // (ny * nz), sites % nz)
+    extent = torch.where(along_x, nx, nz)
+    limit = torch.where(positive, offset - 1, extent - 2 - offset)
+    stride = torch.where(along_x, ny * nz, 1) * torch.where(positive, -1, 1)
+    obstacle = barriers[material.long()].flatten(1)
+    strength = torch.zeros_like(obstacle, dtype=torch.float32)
+    for distance in range(1, reach + 1):
+        index = (sites + distance * stride).clamp(0, sites.numel() - 1)
+        hit = (limit >= distance) & obstacle.gather(1, index)
+        strength = torch.maximum(strength, hit * (1 - (distance - 1) / reach))
+    return strength.view_as(material)
 
 
 @dataclass(frozen=True)
@@ -65,10 +95,12 @@ class Weather:
     climate: Climate
     protection: Tensor
     affected: tuple[int, ...]
+    wind: Tensor | None = None
+    barriers: Tensor | None = None
 
     @classmethod
     def prepare(cls, climate, cells, chem, seeds):
-        """Use the initial high terrain as a fixed windbreak throughout an episode."""
+        """Keep the original cliff map for old recordings and as a fixed reference for analysis."""
         rock = cells.material[:, :, -2, :] == chem.names.index("rock")
         shadow = wind_shadows(rock, climate.reach)
         winds = np.array([np.random.default_rng([int(seed), 7051]).integers(4) for seed in seeds])
@@ -76,20 +108,28 @@ class Weather:
         index = torch.as_tensor(np.stack((winds, winds ^ 1), 1), device=rock.device)
         protection = shadow[torch.arange(len(seeds), device=rock.device)[:, None], index]
         affected = tuple(chem.names.index(k) for k in ("air", "plant", "seed", "fruit"))
-        return cls(climate, protection, affected)
+        if not climate.dynamic_shelter:
+            return cls(climate, protection, affected)
+        return cls(climate, protection, affected, index[:, 0], windbreaks(chem))
 
-    def field(self, step):
+    def field(self, step, material=None):
         year, chill = season(step, self.climate)
-        even, odd = self.protection.unbind(1)
-        shadow = torch.where((year % 2 == 0)[:, None, None], even, odd)
+        if self.wind is None:
+            even, odd = self.protection.unbind(1)
+            shadow = torch.where((year % 2 == 0)[:, None, None], even, odd)
+        else:
+            if material is None:
+                raise ValueError("Live wind requires the current terrain")
+            shade = cuda_kernel(_live_shadow) if material.is_cuda else _live_shadow
+            shadow = shade(material, self.barriers, self.wind ^ (year & 1), self.climate.reach)
         # This prescribed atmospheric input leaves 25 percent of the cooling at the nearest lee cell.
-        drop = (20 - self.climate.low) * chill[:, None, None]
+        drop = (20 - self.climate.low) * chill.view(-1, *([1] * (shadow.ndim - 1)))
         return 20 - drop * (1 - 0.75 * shadow), shadow
 
     def apply(self, state):
         """Expose the normal sensors and native growth and settlement passes to the same temperatures."""
-        field, shadow = self.field(state.step)
         cells = state.cells
+        field, shadow = self.field(state.step, cells.material)
         update = cuda_kernel(_temperature) if cells.material.is_cuda else _temperature
         temp = update(cells.material, cells.temp, field, self.affected)
         return state.replace(cells=cells.replace(temp=temp)), shadow
