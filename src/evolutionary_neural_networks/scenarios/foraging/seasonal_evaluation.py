@@ -49,18 +49,41 @@ def summary(data, cfg):
     )
 
 
-def orchard_access(track, plateau, top=TOP):
+def _crop_visits(plateau, top, target, inside, arrived, meals):
+    """Require a crop target on the eater's side of the rim to distinguish visits from carried meals."""
+    names = compile_catalog(device="cpu").names
+    x, y, z, material = np.moveaxis(target, -1, 0)
+    over = plateau[np.arange(len(plateau))[:, None, None], x, z]
+    crop = meals & np.isin(material, [names.index("seed"), names.index("fruit")])
+    upper = arrived & crop & over & (y >= top)
+    earlier = np.logical_or.accumulate(upper, axis=1)
+    later = np.logical_or.accumulate(upper[:, ::-1], axis=1)[:, ::-1]
+    away = ~inside & earlier & later
+    return dict(
+        upper_crop_meals=int(upper.sum()),
+        returned_for_crop=int(away.any(1).sum()),
+        foraged_between_visits=int((away & crop & ~over).any(1).sum()),
+    )
+
+
+def orchard_access(track, plateau, top=TOP, *, target=None):
     """Count plateau visits and meals separately from midair jumps over the lowland."""
     x = dict(zip(climate.FIELDS, np.moveaxis(track, -1, 0), strict=True))
     world = np.arange(len(track))[:, None, None]
     high = plateau[world, x["end_x"].astype(int), x["end_z"].astype(int)]
-    arrived = high & (x["end_y"] >= np.asarray(top).reshape(-1, 1, 1)) & (x["alive"] > 0)
-    ate = arrived & (x["food"] > 0)
-    return dict(
+    top = np.asarray(top).reshape(-1, 1, 1)
+    live = x["alive"] > 0
+    arrived = high & (x["end_y"] >= top) & live
+    meals = live & (x["food"] > 0)
+    ate = arrived & meals
+    outcome = dict(
         reached_plateau=int(arrived.any(1).sum()),
         ate_on_plateau=int(ate.any(1).sum()),
         worlds_fed_on_plateau=int(ate.any((1, 2)).sum()),
     )
+    if target is not None:
+        outcome.update(_crop_visits(plateau, top, target, high, arrived, meals))
+    return outcome
 
 
 def trace(data, world=0, slot=0):
@@ -91,7 +114,8 @@ def _metrics(data, cfg, score_from):
     if score_from:
         outcome["selection_reserve"] = float(reserve(data["track"], cfg.max_energy, score_from).mean())
     if "plateau" in data:
-        outcome.update(orchard_access(data["track"], data["plateau"], data.get("plateau_y", TOP)))
+        top = data.get("plateau_y", TOP)
+        outcome.update(orchard_access(data["track"], data["plateau"], top, target=data["target"]))
     return outcome
 
 

@@ -48,6 +48,10 @@ def parse_args(argv=None):
         metavar=("REGULAR", "CLIFF", "SLOPE", "STRICT"),
         help="Relative shares of ecosystems, raised orchards, orchards with steps and fixed bare cliffs",
     )
+    parser.add_argument(
+        "--harvest-every", type=int, default=0, help="Add two fruit midway through each interval on cliffs and slopes"
+    )
+    parser.add_argument("--harvest-jitter", type=int, default=0, help="Vary each harvest by up to this many steps")
     parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
     parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
@@ -180,6 +184,8 @@ def _trial(args):
         crop_range=tuple(args.crops),
         footholds=args.footholds,
         map_mix=tuple(args.map_mix) if args.map_mix is not None else None,
+        harvest_every=args.harvest_every,
+        harvest_jitter=args.harvest_jitter,
         lowland=args.lowland,
         fixed=args.fixed_orchard,
         separate=args.separate,

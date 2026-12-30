@@ -87,14 +87,15 @@ def test_same_worlds_and_physics_as_unmixed_controls():
         assert torch.equal(chem.energy, expected.energy)
 
 
-def test_grouping_does_not_mix_panel_seeds_or_change_trajectories():
+@pytest.mark.parametrize("every,jitter", [(0, 0), (4, 1)])
+def test_grouping_does_not_mix_panel_seeds_or_change_trajectories(every, jitter):
     parent = replace(
         checkpoint.initialize(13),
         lifetime_rate=0.56,
         voice=Voice(torch.zeros(WIDTH)),
         feedback=torch.zeros(search.BASE - WIDTH),
     )
-    trial = _trial()
+    trial = replace(_trial(), harvest_every=every, harvest_jitter=jitter)
     family = lineage.Family.sample(parent, 19, 2)
     data = lineage.simulate(family, trial, 63, 4, panel=(31, 4), record=True)
     assert data["seeds"].tolist() == [63, 64, 65, 66, 31, 32, 33, 34]

@@ -1,0 +1,138 @@
+"""Check recurrent fruit placement, timing, native physics and replay across a mixed batch."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+import torch
+
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, seasonal, seasonal_evaluation
+from evolutionary_neural_networks.scenarios.stage_common import world_sequence
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.viewer import joint, joint_catalog
+
+
+def _trial():
+    return climate.Trial(climate.Climate(16), 2, 16, "ecosystem", map_mix=(1, 1, 1, 1), harvest_every=8)
+
+
+def _batch(trial, start=0, count=3):
+    game = trial.ecosystem()
+    state, seeds, chem, _ = next(game.worlds(checkpoint.initialize(23), world_sequence(start, count)))
+    return state, trial.harvest(game, state.cells, chem, seeds)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "--harvest-every 120",
+        "--map-mix 1 0 0 1 --harvest-every 120",
+        "--map-mix 0 1 0 0 --harvest-every -1",
+        "--map-mix 0 1 0 0 --harvest-jitter 1",
+        "--map-mix 0 1 0 0 --harvest-every 8 --harvest-jitter 4",
+    ],
+)
+def test_reject_invalid_harvest_before_training(flags):
+    with pytest.raises(SystemExit):
+        seasonal.parse_args(f"--start a --out b {flags}".split())
+
+
+def test_calendar_uses_elapsed_steps_and_preserves_map_specific_draws():
+    trial = _trial()
+    state, harvest = _batch(trial)
+    assert harvest.dates.tolist() == [[-1] * 4, [4, 12, 20, 28], [4, 12, 20, 28]]
+    assert _batch(trial, 3, 1)[1] is None
+    assert _batch(replace(trial, harvest_every=0))[1] is None
+    for i in range(32):
+        added = harvest.additions(state.replace(step=state.step + i))
+        expected = [0, 2, 2] if i % 8 == 4 else [0, 0, 0]
+        assert added.flatten(1).sum(1).tolist() == expected
+    jitter = replace(trial, harvest_jitter=3)
+    _, both = _batch(jitter)
+    _, single = _batch(jitter, 2, 1)
+    assert torch.equal(harvest.sites, both.sites)
+    assert torch.equal(both.dates[2], single.dates[0])
+    assert torch.equal(both.sites[2], single.sites[0])
+    assert (both.dates - harvest.dates).abs().max() <= 3
+    assert not torch.equal(both.dates, harvest.dates)
+
+
+def test_harvest_skips_crops_agents_builds_and_missing_soil_without_resetting_the_world():
+    state, harvest = _batch(_trial(), 1, 1)
+    cells = state.cells
+    sites = harvest.sites[0]
+    material = cells.material.flatten()
+    _, _, height, side = cells.material.shape
+    original = material[sites].clone()
+    candidates = sites[(original == harvest.air) & (material[sites - side] == harvest.soil)]
+    assert len(candidates) == 3
+    a, b, c = candidates
+    brick = compile_catalog().names.index("brick")
+    material[a] = brick
+    state.bodies.pos[0, 0] = torch.stack((b // (side * height), b // side % height, b % side))
+    state = state.replace(step=state.step + 4)
+    cells.age.fill_(42)
+    cells.dig_progress.fill_(7)
+    after = harvest.apply(state)
+    assert after.bodies is state.bodies
+    assert torch.equal(after.step, state.step)
+    changed = (after.cells.material != cells.material).flatten()
+    rim = sites[material[sites - side] == harvest.rock]
+    assert changed.sum() == 2 and changed[c] and changed[rim].sum() == 1
+    assert cells.material.flatten()[c] == harvest.air and after.cells.material.flatten()[c] == harvest.fruit
+    for name in ("age", "burn", "charge", "dig_progress", "moisture"):
+        before, current = getattr(cells, name).flatten(), getattr(after.cells, name).flatten()
+        assert current[c] == 0 and torch.equal(current[~changed], before[~changed])
+    material[c - side] = harvest.air
+    assert harvest.additions(state).flatten()[rim].sum() == 2
+    material[rim] = brick
+    assert not harvest.additions(state).any()
+
+
+def test_replay_keeps_calendar_and_simulates_the_same_crops(tmp_path):
+    trial = _trial()
+    agent = checkpoint.initialize(71)
+    actual = climate.collect(agent, trial, 0, 4, detail=True, record=True)
+    prior = climate.collect(agent, replace(trial, harvest_every=0), 0, 4, detail=True, record=True)
+    for key in ("track", "actions", "counts", "stock"):
+        np.testing.assert_array_equal(actual[key][[0, 3]], prior[key][[0, 3]])
+        np.testing.assert_array_equal(actual[key][:, :4], prior[key][:, :4])
+    np.testing.assert_array_equal(actual["counts"][:, 4, 1] - prior["counts"][:, 4, 1], [0, 2, 2, 0])
+    out = tmp_path / "winner"
+    scores = seasonal_evaluation.record(out, agent, 6, trial, 0, 4)
+    assert scores["foraged_between_visits"] <= scores["returned_for_crop"] <= scores["ate_on_plateau"]
+    assert scores["by_map"]["ecosystem"]["upper_crop_meals"] == 0
+    item = joint_catalog.describe(out)
+    assert item["options"]["trial"].harvest_every == 8
+    replay = joint.load(item, 1)
+    replay.reset_state()
+    for _ in range(replay.limit):
+        replay.step_once()
+    assert replay.status()["step"] == 32
+
+
+def test_returns_require_two_local_meals_by_the_same_agent_and_an_exit():
+    mask = np.zeros((3, 16, 16), dtype=bool)
+    mask[:, 8:12, 1:9] = True
+    track = np.zeros((3, 3, 2, len(climate.FIELDS)))
+    track[..., 5] = 1
+    track[..., 6:9] = [8, 6, 4]
+    track[..., 13] = 20
+    track[:, 1, :, 6:9] = [6, 4, 4]
+    names = compile_catalog().names
+    target = np.zeros((3, 3, 2, 4), dtype=int)
+    target[:] = [9, 6, 4, names.index("fruit")]
+    target[:, 1] = [5, 4, 4, names.index("seed")]
+    # World zero has a real trip and a return with a carried snack outside.
+    target[0, 1, 1, 3] = names.index("air")
+    # One agent stays up high. Its partner reaches across the rim from outside.
+    track[1, 1, 0, 6:9] = [8, 6, 4]
+    track[1, 1, 1, 6:9] = [7, 5, 4]
+    target[1, 1] = [8, 6, 4, names.index("seed")]
+    # Neither partner completes both visits in world two.
+    track[2, 0, 0, 13] = 0
+    track[2, 2, 1, 13] = 0
+    stats = seasonal_evaluation.orchard_access(track, mask, np.array([6, 5, 6]), target=target)
+    assert stats["upper_crop_meals"] == 11
+    assert stats["returned_for_crop"] == 3
+    assert stats["foraged_between_visits"] == 1

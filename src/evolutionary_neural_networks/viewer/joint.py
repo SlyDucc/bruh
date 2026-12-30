@@ -158,6 +158,7 @@ class SeasonalTrace(_BatchedEpisode):
             self._world_cfg = cfg
             self.initial = state
             self.weather = Weather.prepare(trial.climate, state.cells, chem, seeds)
+            self.harvest = trial.harvest(game, state.cells, chem, seeds)
             self.foraging = _Foraging(chem, cfg.max_agents, seed, game.steps, None, PLANT_ENERGY)
             if schedule := trial.nutrition(chem, seeds):
                 self.foraging.plan = schedule["plan"][0]
@@ -167,7 +168,7 @@ class SeasonalTrace(_BatchedEpisode):
 
     def _checked_step(self, state, index):
         assert self.foraging is not None
-        exposed, shadow = self.weather.apply(state)
+        exposed, shadow = climate.expose(state, self.weather, self.harvest)
         chem = self.foraging.active(state.step[0])
         cmd = self._commands[index].unsqueeze(0)
         after, food, _ = resolve_step(exposed, cmd, None, chem, self._world_cfg, snapshot=False)
