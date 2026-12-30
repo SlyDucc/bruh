@@ -1,0 +1,168 @@
+"""Evolve movement, interaction and communication together on paired Stage 2 ecosystem lives."""
+
+import argparse
+import json
+import math
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, TRAIN_SEED_MOD, holdout_pairs
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, continuations, search
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults
+from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
+from evolutionary_neural_networks.scenarios.stage_common import eval_keys, train_worlds
+from evolutionary_neural_networks.scenarios.stages import STAGES
+
+
+def options(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--start", type=Path, required=True, help="Directory with a fitted foraging checkpoint")
+    parser.add_argument("--out", type=Path, required=True, help="New output directory")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--seed", type=int, default=20264150)
+    parser.add_argument("--generations", type=int, default=96)
+    parser.add_argument("--population", type=int, default=16)
+    parser.add_argument("--worlds", type=int, default=64, help="Fresh episodes per density at each refresh")
+    parser.add_argument("--duration", type=int, default=800)
+    parser.add_argument("--stride", type=int, default=64)
+    parser.add_argument("--refresh", type=int, default=8)
+    parser.add_argument("--samples", type=int, default=12, help="Starts per density for the first round")
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--horizon", type=int, default=80)
+    parser.add_argument("--explore", type=float, default=0.08)
+    parser.add_argument("--discount", type=float, default=0.99)
+    parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
+    parser.add_argument("--extra-food-density", type=float, default=0.05)
+    parser.add_argument("--validate-every", type=int, default=16)
+    parser.add_argument("--eval-worlds", type=int, default=64)
+    parser.add_argument("--eval-steps", type=int, default=1600)
+    parser.add_argument("--holdout-worlds", type=int, default=256)
+    parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS, help="Holdout episode length")
+    args = parser.parse_args(argv)
+    _check(args, parser)
+    return args
+
+
+def _check(args, parser):
+    counts = (
+        args.generations,
+        args.population,
+        args.worlds,
+        args.duration,
+        args.stride,
+        args.refresh,
+        args.samples,
+        args.rounds,
+        args.horizon,
+        args.validate_every,
+        args.eval_worlds,
+    )
+    if min(counts) <= 0 or args.holdout_worlds < 0:
+        parser.error("Counts must be positive except --holdout-worlds, which may be zero")
+    if args.population >> (args.rounds - 1) < 2:
+        parser.error("At least two candidates must reach the last round")
+    if not 0 < args.interval < min(args.eval_steps, args.steps):
+        parser.error("The food interval must be shorter than evaluation and holdout episodes")
+    if not 0 <= args.explore <= 1 or not 0 <= args.discount < 1:
+        parser.error("Invalid exploration rate or discount")
+    if not 0 <= args.extra_food_density or not math.isfinite(args.extra_food_density):
+        parser.error("Extra food density must be finite and nonnegative")
+    if not args.start.is_dir():
+        parser.error("--start must name a fitted checkpoint directory")
+
+
+def settings(args):
+    yield "standard", 0.0
+    if args.extra_food_density:
+        yield "rich", args.extra_food_density
+
+
+def pools(args, agent, refresh):
+    conditions = list(settings(args))
+    for i, (_, density) in enumerate(conditions):
+        game = Ecosystem(args.duration + args.horizon, args.interval, density)
+        number = refresh * len(conditions) + i
+        worlds = train_worlds(args.seed, number, args.worlds, 0, TRAIN_SEED_MOD)
+        states = continuations.combine(
+            continuations.experience(lives, agent, args.duration, args.stride, args.explore)
+            for lives in continuations.starts(game, agent, worlds)
+        )
+        yield search.Pool.create(states)
+
+
+def validate(args, agent, generation):
+    directory = args.out / f"g{generation:04}"
+    checkpoint.save(directory, agent, generation)
+    seeds = range(EVAL_SEED_BASE, EVAL_SEED_BASE + args.eval_worlds)
+    pairs = list(zip(seeds, eval_keys(args.seed, args.eval_worlds), strict=True))
+    summary = {}
+    for name, density in settings(args):
+        env = Ecosystem(args.eval_steps, args.interval, density)
+        summary[name] = evaluate(agent, env, pairs, args.explore, directory / name)
+    score = sum(row["reserve"] for row in summary.values()) / len(summary)
+    return dict(generation=generation, score=score, worlds=summary)
+
+
+def evolve(args, base):
+    rng = np.random.default_rng(args.seed)
+    search_space = search.Population.create(base)
+    race = search.Race(args.horizon, args.discount, args.explore, args.samples, args.rounds)
+    current = search.policy(base, search_space.center)
+    best = validate(args, current, 0)
+    print("Initial validation", json.dumps(best), flush=True)
+    training = []
+    for g in range(1, args.generations + 1):
+        start = time.perf_counter()
+        if (g - 1) % args.refresh == 0:
+            training = list(pools(args, current, (g - 1) // args.refresh))
+        candidates = search_space.sample(rng, args.population)
+        stages = race.compete(rng, training, current, candidates)
+        ids, advantage = stages[-1]
+        scores = advantage.mean(0)
+        search_space = search_space.update(candidates[ids], scores)
+        current = search.policy(base, search_space.center)
+        stats = dict(generation=g, finalists=ids.tolist(), differences=scores.tolist())
+        if g % args.validate_every == 0 or g == args.generations:
+            validation = validate(args, current, g)
+            stats["validation"] = validation
+            if validation["score"] > best["score"]:
+                best = validation
+        stats.update(seconds=time.perf_counter() - start, best=best["generation"])
+        line = json.dumps(stats, allow_nan=False)
+        with (args.out / "history.jsonl").open("a") as stream:
+            stream.write(line + "\n")
+        print(line, flush=True)
+    return best
+
+
+@torch.no_grad()
+def main(argv=None):
+    args = options(argv)
+    with torch.device(args.device):
+        env = capture_run_environment(argv)
+        base = checkpoint.initialize(args.seed, args.start)
+        if base.lifetime_rate is None:
+            base = replace(base, lifetime_rate=0.8)
+        manifest = complete_run_manifest(env, args, base.brain.config)
+        args.out.mkdir(parents=True, exist_ok=False)
+        (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        best = evolve(args, base)
+        winner = checkpoint.initialize(args.seed, args.out / f"g{best['generation']:04}")
+        holdout = {}
+        if args.holdout_worlds:
+            pairs = holdout_pairs(args.holdout_worlds)
+            for name, density in settings(args):
+                world = Ecosystem(args.steps, args.interval, density)
+                holdout[name] = evaluate(winner, world, pairs, args.explore, args.out / name, recording=True)
+        summary = json.dumps(dict(validation=best, holdout=holdout), indent=2, allow_nan=False)
+        (args.out / "summary.json").write_text(summary + "\n")
+        print("Winner", best["generation"], flush=True)
+
+
+if __name__ == "__main__":
+    main()

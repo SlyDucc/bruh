@@ -8,6 +8,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
 from evolutionary_neural_networks.scenarios.foraging import memory as associations
+from evolutionary_neural_networks.scenarios.foraging import refinement
 from evolutionary_neural_networks.scenarios.foraging.actions import (
     AIMS,
     KINDS,
@@ -116,7 +117,9 @@ class Policy:
         shared = config.scalar_inputs + CAMERA_INPUTS + active.numel() + AUX
         return cls(Actions.create(nodes.device), active, Layout(config.projection_width, shared))
 
-    def choose(self, obs, old, updated, memory, weights, epsilon, experience, energy, capacity):
+    def choose(
+        self, obs, old, updated, memory, weights, epsilon, experience, energy, capacity, *, hearing=None, feedback=None
+    ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
         state = updated["state"].index_select(-1, self.active)
@@ -133,10 +136,20 @@ class Policy:
         if experience is not None:
             routes = self.actions.routes[grounded]
             prediction = associations.predict(experience, cells, indices, routes, energy, capacity)
-            values = Scores(values.motion, values.interaction + prediction[1], values.signal)
-        chosen = select(*values, keys, epsilon)
+            values = Scores(values.motion, values.interaction + prediction.effect, values.signal)
+            if feedback is not None:
+                movement, tools = refinement.scores(
+                    feedback, obs.scalar, previous, self.actions.motion, prediction.poses, experience.activity
+                )
+                values = Scores(values.motion + movement, values.interaction + tools, values.signal)
+        if hearing is not None:
+            voice, history, vectors = hearing
+            correction, signal = voice.scores(obs, previous, history, vectors, self.actions.motion, values.signal)
+            values = Scores(values.motion + correction, values.interaction, signal)
+        # A population explores calls through weight changes. Random calls would also give away the sender's location.
+        chosen = select(*values, keys, epsilon, explore_signal=hearing is None)
         local = selected_cells(cells, indices, chosen)
-        decision = associations.selected(*prediction, local, chosen) if prediction is not None else None
+        decision = associations.selected(prediction, local, chosen) if prediction is not None else None
         batch = inputs.shape[:-1]
         command = self.actions.commands(chosen).view(*batch, N_ACTIONS)
         raw = torch.cat((updated["last_pre"], inputs, local.view(*batch, LOCAL), chosen.view(*batch, 3)), -1)

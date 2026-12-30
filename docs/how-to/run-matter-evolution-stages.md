@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T10:19:00Z"
+  at: "2026-12-29T12:15:25Z"
 stale_after: "2027-06-29"
 ---
 
@@ -307,6 +307,49 @@ Read `history.jsonl` for changes in action weights and validation scores.
 The final checkpoint plays 256 separate holdout worlds per food density.
 Open the `standard` or `rich` recording in the training viewer.
 Use `trace.npz` in that directory to inspect the first three worlds.
+
+### Evolve a pair of foragers
+
+Start with the [joint Stage 2 checkpoint](#train-movement-and-interaction-together).
+Use the same command to continue from a checkpoint that already has call or movement weights.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.evolve \
+  --device cuda --start runs/joint-stage2/b14 --out runs/pairs --generations 96 --seed 20267481
+```
+
+Two agents share the inherited policy.
+Each agent keeps its own brain state and learns from its own energy changes.
+The policy can use recent movement and the predicted outcome of each move to adjust steering, jumps, and interactions.
+
+It can send either sign or stay silent.
+The other agent can hear the call and its direction at the next decision if both agents live and stay in range.
+Movement and interaction still use random exploration.
+Mutations explore the choice of calls.
+
+The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
+Each snapshot includes the world, both memories, random streams, and the clock for food values.
+The trainer samples across reserve levels and keeps lives with one survivor.
+Candidates start from the same snapshots.
+Each round compares the discounted sum of both agents' energy changes with the current policy.
+Later rounds compare fewer candidates on more starts.
+
+The trainer updates the weights toward finalists that beat the current policy in the last round.
+If no finalist beats it, the trainer keeps the current weights.
+
+Read `history.jsonl` to find the best generation, including generation zero.
+Validation starts each pair at birth.
+The trainer chooses the highest mean reserve after the first food change, with equal weight for each food density.
+It divides by the maximum possible reserve over those steps and counts dead agents as zero.
+The winner plays separate holdout worlds once.
+Use `--holdout-worlds 0` to defer that check.
+
+Open the winning recording in the training viewer to follow each agent's calls, meals, and energy.
+In `scores.npz`, `plant_losses` counts plants that agents ate or destroyed by digging.
+`plant_pushes` counts plants that agents moved.
+The summary gives rates per 1,000 live steps.
+The fraction `mutual` counts worlds in which each agent heard at least one call.
+That fraction alone cannot show whether a call helped either agent.
 
 ### Separate learning rules by input
 

@@ -68,6 +68,8 @@ def options(argv=None):
 def training_agent(args):
     """Use a transferred learning rate when available and retain Stage 1's original readout by default."""
     agent = initialize(args.seed, args.start)
+    if agent.voice is not None or agent.feedback is not None:
+        raise ValueError("Use foraging.evolve to continue a checkpoint with evolved action scores")
     rate = args.lifetime_rate if args.lifetime_rate is not None else agent.lifetime_rate
     if rate is None and args.stage == 2:
         rate = 0.8

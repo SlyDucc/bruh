@@ -1,6 +1,6 @@
 """Measure complete lives on paired ecosystem worlds and save the sampled motor commands for the viewer."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -24,11 +24,16 @@ class Ecosystem:
     interval: int
     density: float
 
-    def episodes(self, agent: Agent, pairs, epsilon, training):
+    def worlds(self, agent: Agent, pairs):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)
         mix = EnvironmentMix.from_options("ecosystem", extra_food_density=self.density)
-        env = ForagingEvaluator(chem, CONFIG, self.steps, mix, "spread")
+        cfg = CONFIG if agent.voice is None else replace(CONFIG, body=replace(CONFIG.body, signal_channels=1))
+        env = ForagingEvaluator(chem, cfg, self.steps, mix, "spread")
         for state, seeds, _ in env.world_batches(agent.brain, 1, pairs):
+            yield state, seeds, chem, cfg
+
+    def episodes(self, agent: Agent, pairs, epsilon, training):
+        for state, seeds, chem, cfg in self.worlds(agent, pairs):
             yield (
                 seeds,
                 play(
@@ -36,7 +41,7 @@ class Ecosystem:
                     seeds,
                     agent,
                     chem,
-                    CONFIG,
+                    cfg,
                     steps=self.steps,
                     interval=self.interval,
                     epsilon=epsilon,
@@ -66,20 +71,60 @@ def measures(frames, interval, best):
     )
 
 
+def activity(frames, commands, after_material, plant, heard):
+    """Separate consumption, digging and relocation. No material identity enters the controller."""
+    x = dict(zip(FIELDS, np.moveaxis(frames, -1, 0), strict=True))
+    live = x["alive"] > 0
+    removed = (x["material"] == plant) & (after_material != plant) & live
+    horizontal = (x["x"] != x["end_x"]) | (x["z"] != x["end_z"])
+    counts = dict(
+        plant_digs=(removed & (commands[..., 11] > 0)).sum(1),
+        plant_pushes=(removed & (commands[..., 12] > 0)).sum(1),
+        plant_losses=(removed & ((commands[..., 8] > 0) | (commands[..., 11] > 0))).sum(1),
+        plant_changes=removed.sum(1),
+        horizontal=(horizontal & live).sum(1),
+        vertical=((x["y"] != x["end_y"]) & ~horizontal & live).sum(1),
+        finished=(x["survived"][:, -1] > 0),
+        died_with_energy=(live & (x["survived"] == 0) & (x["after_energy"] > 0)).any(1),
+        calls=((commands[..., 6] != 0) & live).sum(1),
+    )
+    if heard is not None:
+        counts["heard"] = ((heard != 0) & live).sum(1)
+    return counts
+
+
 def summarize(stats, env):
     result = {key: float(value.mean()) for key, value in stats.items()}
     result["reserve"] /= (env.steps - env.interval) * CONFIG.body.max_energy
     if env.interval:
         result["higher_value_share"] = float(stats["post_best"].sum() / max(1, stats["post_meals"].sum()))
+    for name in (
+        "meals",
+        "plants",
+        "plant_digs",
+        "plant_changes",
+        "plant_losses",
+        "plant_pushes",
+        "calls",
+        "heard",
+        "horizontal",
+        "vertical",
+    ):
+        if name in result:
+            result[name + "_rate"] = 1000 * result[name] / max(1, result["alive"])
+    if "heard" in stats:
+        result["mutual"] = float((stats["heard"] > 0).all(axis=1).mean())
     return result
 
 
-def _write_recording(directory, env, actions):
+def _write_recording(directory, env, actions, voice):
     arrays: dict[str, Any] = dict(
         actions, plant_energy=PLANT_ENERGY, extra_food_density=env.density, fruit_decays_to_seed=True
     )
     if env.interval:
         arrays["food_interval"] = env.interval
+    if voice is not None:
+        arrays["signal_channels"] = 1
     temp = directory / "recording.tmp.npz"
     np.savez_compressed(temp, **arrays)
     temp.replace(directory / "foraging-replay.npz")
@@ -95,10 +140,15 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
         x = result["frames"].cpu().numpy()
         commands = result["actions"].cpu().numpy()
         if not all_stats:
+            extra = {"heard": result["heard"][:3].cpu().numpy()} if "heard" in result else {}
             np.savez_compressed(
-                directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3]
+                directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3], **extra
             )
-        all_stats.append(measures(x, env.interval, best))
+        stats = measures(x, env.interval, best)
+        heard = result["heard"][..., 0].cpu().numpy() if "heard" in result else None
+        new_material = result["after_material"].cpu().numpy()
+        stats.update(activity(x, commands, new_material, chem.names.index("plant"), heard))
+        all_stats.append(stats)
         if recording:
             lengths = x[..., FIELDS.index("alive")].any(2).sum(1)
             for seed, cmd, n in zip(seeds, commands, lengths, strict=True):
@@ -106,5 +156,5 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
     stats: dict[str, Any] = {k: np.concatenate([v[k] for v in all_stats]) for k in all_stats[0]}
     np.savez(directory / "scores.npz", seeds=[seed for seed, _ in pairs], **stats)
     if recording:
-        _write_recording(directory, env, actions)
+        _write_recording(directory, env, actions, agent.voice)
     return summarize(stats, env)
