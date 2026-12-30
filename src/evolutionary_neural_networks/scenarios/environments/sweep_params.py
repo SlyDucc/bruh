@@ -24,7 +24,7 @@ _SWEEP_FIELDS = (
 
 @dataclass(frozen=True)
 class SweepParams:
-    """One sweep candidate: heat speed, evaporation rate, plant seed rate, plant age, and two scales."""
+    """One sweep candidate covers heat speed, evaporation rate, fruit production rate, plant age, and two scales."""
 
     heat_speedup: float
     evap_rate: float

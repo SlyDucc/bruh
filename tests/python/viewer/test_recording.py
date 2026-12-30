@@ -61,6 +61,28 @@ def test_recorded_meal_and_reset(tmp_path):
     assert _snapshot(sim) == first
 
 
+@pytest.mark.parametrize("settings", [{}, {"fruit_decays_to_seed": False}, {"fruit_decays_to_seed": True}])
+def test_recording_keeps_the_original_fruit_cycle(tmp_path, settings):
+    sim = RecordedForaging(_write(tmp_path, _seed_meal(), **settings), 0)
+    sim.reset_state()
+    chem = sim._chem
+    fruit = chem.names.index("fruit")
+    decay = settings.get("fruit_decays_to_seed", False)
+    assert bool(chem.emit_chance[fruit].any()) == (not decay)
+    site = (7, 1, 7)
+    sim.initial.cells.material[site] = fruit
+    sim.initial.cells.age[site] = int(chem.max_age[fruit]) - 1
+    sim.step_once()
+    assert sim._state.cells.material[site] == chem.names.index("seed" if decay else "rot")
+
+
+@pytest.mark.parametrize("value", [1, 0.0, "False", [True]])
+def test_invalid_recorded_fruit_decay(tmp_path, value):
+    item = _write(tmp_path, _seed_meal(), fruit_decays_to_seed=value)
+    with pytest.raises(ValueError, match="fruit_decays_to_seed"):
+        RecordedForaging(item, 0)
+
+
 def test_recording_changes_food_before_the_next_bite_and_resets_to_the_initial_values(tmp_path):
     commands = _seed_meal()
     item = _write(tmp_path, commands, food_interval=2)

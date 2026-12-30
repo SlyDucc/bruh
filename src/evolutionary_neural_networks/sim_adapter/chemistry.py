@@ -135,6 +135,13 @@ def catalog_tables() -> dict[str, np.ndarray]:
     return defaults
 
 
-def compile_catalog(*, device=None) -> Chemistry:
-    """Return a private copy of every native table on the requested PyTorch device."""
-    return Chemistry(material_names(), **{k: torch.tensor(v, device=device) for k, v in catalog_tables().items()})
+def compile_catalog(*, device=None, fruit_decays_to_seed=True) -> Chemistry:
+    """Copy Sim's tables to the requested device and restore earlier settings for old recordings."""
+    chem = Chemistry(material_names(), **{k: torch.tensor(v, device=device) for k, v in catalog_tables().items()})
+    if not fruit_decays_to_seed:
+        # Recordings from Sim 63b000dd depend on the original probability per life pass (test_fruit_decay.py).
+        fruit = chem.names.index("fruit")
+        chem.age_into[fruit] = chem.names.index("rot")
+        chem.emit_product[fruit, 0] = chem.names.index("seed")
+        chem.emit_chance[fruit, 0] = 0.024690088
+    return chem

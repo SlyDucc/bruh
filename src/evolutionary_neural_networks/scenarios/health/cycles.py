@@ -17,7 +17,7 @@ class CycleCounts(TensorRecord):
     """Accumulated cycle event counts over a running total.
 
     Each field holds an `int32` count per world. Use `add` to fold the events of
-    one tick into a running total.
+    one tick into a running total. The seed count includes seeds left by aging fruit.
     """
 
     evap: Tensor | int = 0
@@ -103,15 +103,21 @@ def _count_transition(prev, nxt, prev_burn, next_burn, masks, chem, burnout_seen
 
     sprouter, grower = masks.sprouter[nxt], masks.grower[nxt]
     was_sprouter = masks.sprouter[prev]
+    # A seed that sprouts in the same life pass never appears in the snapshots (test_fruit_decay.py).
+    ages_into_seed = masks.aging_edible & masks.sprouter[chem.age_into.clamp_min(0)]
+    instant_sprout = ages_into_seed[prev] & grower
+    matured = (masks.aging_edible[prev] & (nxt == chem.age_into[prev])) | instant_sprout
+    new_seeds = ((masks.empty[prev] | matured) & sprouter) | instant_sprout
+    sprouts = (was_sprouter & grower) | instant_sprout
     deltas = CycleCounts(
         evap=evap,
         condense=condense,
         ignitions=torch.maximum(direct_ign, net_ign),
         burnouts=burnouts,
         post_fire_growth=torch.where(seen, _sum(~masks.edible[prev] & masks.edible[nxt]), 0),
-        sprouts=torch.maximum(_sum(was_sprouter & grower), _sum(grower) - _sum(masks.grower[prev])),
-        seed_emits=torch.maximum(_sum(masks.empty[prev] & sprouter), _sum(sprouter) - _sum(was_sprouter)),
-        maturations=_sum(masks.aging_edible[prev] & (nxt == chem.age_into[prev])),
+        sprouts=torch.maximum(_sum(sprouts), _sum(grower) - _sum(masks.grower[prev])),
+        seed_emits=torch.maximum(_sum(new_seeds), _sum(sprouter) - _sum(was_sprouter)),
+        maturations=_sum(matured),
     )
     return deltas, seen
 

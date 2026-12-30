@@ -10,7 +10,7 @@ tags:
   - evolution
 generated:
   by: human+agent
-  at: "2026-12-29T09:11:00Z"
+  at: "2026-12-29T10:19:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -495,7 +495,7 @@ Stage 1 tests forage in a seeded ecosystem.
 Stage 2 swaps the energy values of seeds and fruit during each life.
 
 In both ecosystems a plant bite costs 1 energy plus the usual costs.
-A plant that stays in the world can produce seeds and become fruit.
+A plant can produce more fruit while it stays alive. Each fruit that reaches age 80 becomes one seed.
 
 Stage 3 tests tool and terrain use.
 Stage 4 tests building on a step-up ledge.

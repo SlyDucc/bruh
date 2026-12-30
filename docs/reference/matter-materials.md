@@ -10,8 +10,8 @@ tags:
   - materials
 generated:
   by: human+agent
-  at: "2026-12-27T00:00:00Z"
-stale_after: "2027-06-27"
+  at: "2026-12-29T10:15:00Z"
+stale_after: "2027-06-29"
 ---
 
 # Matter materials: compiled catalog reference
@@ -21,7 +21,7 @@ Use `.venv/bin/python scripts/gen_matter_reference.py` to regenerate this file.
 The generator reads the native Sim tables with `compile_catalog`.
 Numbers in this file come from the compiled catalog only.
 
-This file lists 24 materials, 8 reaction slots, 3 emit rules, and 19 transforms.
+This file lists 24 materials, 8 reaction slots, 2 emit rules, and 19 transforms.
 
 ## Materials
 
@@ -45,7 +45,7 @@ Infinite bounds show as `inf` or `-inf`.
 | 11 | glass | solid (0) | 170, 220, 230 | 2500 | 39.1 | 0 | 30 | 1 | sand | break | 1 | 0.5 | 0.5 | false | false | 20 | 1000 | 0.9 | 4e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0 | false | 0 |
 | 12 | seed | powder (1) | 200, 170, 80 | 900 | 14 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 1500 | 0 | 1.48148e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 10 | ash | 50 | false | none (-1) | 150 | air | 0.1 | 40 | 0 | 0 | true | false | 0.632121 | 0 | false | 0 |
 | 13 | plant | solid (0) | 70, 175, 80 | 800 | 12.5 | 0 | 5 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.301067 | 40 | ash | 313.9 | false | none (-1) | 220 | rot | 0.05 | 20 | 0 | 0 | false | false | 0.632121 | 0.5 | false | 0.004 |
-| 14 | fruit | solid (0) | 225, 80, 70 | 900 | 14.1 | 0 | 10 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 20 | ash | 80 | false | none (-1) | 80 | rot | 0.3 | 60 | 0 | 0 | true | false | 0.632121 | 0 | false | 0 |
+| 14 | fruit | solid (0) | 225, 80, 70 | 900 | 14.1 | 0 | 10 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 20 | ash | 80 | false | none (-1) | 80 | seed | 0.3 | 60 | 0 | 0 | true | false | 0.632121 | 0 | false | 0 |
 | 15 | rot | powder (1) | 95, 75, 55 | 900 | 14.1 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 25 | air | 0.5 | 5 | 5 | 0 | false | false | 0.632121 | 0.6 | false | 0.004 |
 | 16 | wood | solid (0) | 145, 105, 65 | 600 | 9.4 | 0 | 40 | 3 | ash | break | 5 | 15 | 3 | false | false | 20 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.163978 | 200 | ash | 523.2 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0.4 | false | 0.005 |
 | 17 | metal | solid (0) | 165, 170, 180 | 8000 | 125 | 0 | 90 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 1000 | 0 | 6.25e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | true | chargedmetal | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | false | 0 |
@@ -154,7 +154,6 @@ Each row lists one emit slot with a product material.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | seed | 0 | plant | self | 0.0416095 | none (-1) | soil | 0.5 | 0.1 | 0.07 | 5 | 40 |
 | plant | 0 | fruit | any | 0.0222488 | none (-1) | none (-1) | 0.5 | 0.1 | 0.05 | 10 | 35 |
-| fruit | 0 | seed | any | 0.0246901 | none (-1) | none (-1) | 0.3 | 0 | 0 | 5 | 40 |
 
 ## Transforms
 
@@ -170,7 +169,7 @@ Each row lists one transform with a product material.
 | plant | burn | burn counter reaches 0 | ash | flammability 0.301067 per tick; burn_ticks 40; burn_heat 313.9 degrees per second |
 | plant | age | age >= max_age 220 | rot | max_age 220 |
 | fruit | burn | burn counter reaches 0 | ash | flammability 0.0722565 per tick; burn_ticks 20; burn_heat 80 degrees per second |
-| fruit | age | age >= max_age 80 | rot | max_age 80 |
+| fruit | age | age >= max_age 80 | seed | max_age 80 |
 | rot | age | age >= max_age 25 | air | max_age 25 |
 | wood | burn | burn counter reaches 0 | ash | flammability 0.163978 per tick; burn_ticks 200; burn_heat 523.2 degrees per second |
 | wood | break | support distance > span 3 | ash | span 3 |

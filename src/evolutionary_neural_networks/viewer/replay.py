@@ -28,8 +28,16 @@ from evolutionary_neural_networks.scenarios.world import (
 from evolutionary_neural_networks.scenarios.world.brain_io import decode_actions
 from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
-from evolutionary_neural_networks.viewer.runs import FOOD_DENSITY, FOOD_INTERVAL, PLANT_ENERGY_KEY, RECORDING, integer
+from evolutionary_neural_networks.viewer.runs import (
+    FOOD_DENSITY,
+    FOOD_INTERVAL,
+    FRUIT_DECAY,
+    PLANT_ENERGY_KEY,
+    RECORDING,
+    integer,
+)
 
 
 def _living_metrics(bodies):
@@ -272,6 +280,9 @@ class Replay(_Episode[WorldState]):
 
 
 def _recorded_food(archive):
+    decay = np.asarray(archive.get(FRUIT_DECAY, False))
+    if decay.ndim or decay.dtype.kind != "b":
+        raise ValueError("Expected a boolean fruit_decays_to_seed scalar")
     density = np.asarray(archive.get(FOOD_DENSITY, 0.0))
     if density.ndim or density.dtype.kind not in "iuf":
         raise ValueError("Expected a numeric extra_food_density scalar")
@@ -288,14 +299,14 @@ def _recorded_food(archive):
         if value.ndim or value.dtype.kind not in "iuf" or not np.isfinite(value):
             raise ValueError("Expected a finite numeric plant_energy scalar")
         plant = value.item()
-    return worlds, interval, plant
+    return worlds, interval, plant, decay.item()
 
 
 def _recorded_world(path, seed):
     if path.is_symlink():
         raise ValueError("Choose a local recording")
     with np.load(path, allow_pickle=False) as archive:
-        worlds, interval, plant = _recorded_food(archive)
+        worlds, interval, plant, decay = _recorded_food(archive)
         commands = archive[str(seed)]
     if not isinstance(commands, np.ndarray) or commands.ndim != 3:
         raise ValueError("Expected an array of actions for each world")
@@ -305,7 +316,7 @@ def _recorded_world(path, seed):
         raise ValueError(f"Expected {N_ACTIONS} int8 or float32 motor outputs per slot")
     if not np.isfinite(commands).all() or (commands < -1).any() or (commands > 1).any():
         raise ValueError("Expected finite motor outputs in [-1, 1]")
-    return worlds, interval, plant, torch.as_tensor(commands, dtype=torch.float32)
+    return worlds, interval, plant, decay, torch.as_tensor(commands, dtype=torch.float32)
 
 
 class RecordedForaging(_Episode[environment.Frame]):
@@ -314,12 +325,12 @@ class RecordedForaging(_Episode[environment.Frame]):
     def __init__(self, item, index):
         index = integer(index, "world", 0, item["seeds"] - 1)
         seed, key = holdout_pairs(item["seeds"])[index]
-        worlds, interval, plant, commands = _recorded_world(Path(item["id"]) / RECORDING, seed)
+        worlds, interval, plant, decay, commands = _recorded_world(Path(item["id"]) / RECORDING, seed)
         count = commands.shape[1]
         config = MatterSimConfig(
             *stage1_defaults.GRID, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS
         )
-        super().__init__(config)
+        super().__init__(config, chem=compile_catalog(fruit_decays_to_seed=decay))
         self.foraging = _Foraging(self._chem, count, seed, len(commands), interval, plant)
         self._chem = self.foraging.chem
         cells = worlds.build(self._world_cfg.grid, self._chem, seed)

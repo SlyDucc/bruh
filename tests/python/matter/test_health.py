@@ -19,7 +19,7 @@ from evolutionary_neural_networks.scenarios.health import (
     measure_recovery,
 )
 from evolutionary_neural_networks.sim_adapter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.sim_adapter.flow import enable_flow
 from evolutionary_neural_networks.tensors import tree_leaves, tree_stack
 
@@ -189,15 +189,22 @@ def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
     assert fire["ignitions"] == 1 and fire["burnouts"] == 1 and fire["post_fire_growth"] == 1
     assert bool(cycles_complete(counts)["fire"])
 
-    # One transition carrying a sprout, an emit into an empty cell, and a
-    # maturation each counts once. The emit into the empty cell would be
-    # growth, but no burnout was seen, so it adds nothing to that total.
+    # The old seed sprouts as a fruit leaves a new seed, so the net seed count hides both events.
     prev = _cells_with(chem, {(1, 1, 1): "seed", (3, 1, 1): "fruit"})
-    nxt = _cells_with(chem, {(1, 1, 1): "plant", (2, 1, 1): "seed", (3, 1, 1): "rot"})
+    nxt = _cells_with(chem, {(1, 1, 1): "plant", (3, 1, 1): "seed"})
     counts, seen = _detect(prev, nxt, chem, CycleCounts(), torch.tensor(False))
     expected = dict.fromkeys(_FIELDS, 0)
     expected.update(sprouts=1, seed_emits=1, maturations=1)
     assert _counts_dict(counts) == expected
+    assert bool(cycles_complete(counts)["plant"])
+
+
+def test_cycle_detector_still_counts_legacy_seed_drops():
+    chem = compile_catalog(fruit_decays_to_seed=False)
+    prev = _cells_with(chem, {(1, 1, 1): "seed", (3, 1, 1): "fruit"})
+    nxt = _cells_with(chem, {(1, 1, 1): "plant", (2, 1, 1): "seed", (3, 1, 1): "rot"})
+    counts, _ = _detect(prev, nxt, chem, CycleCounts(), torch.tensor(False))
+    assert counts.sprouts == counts.seed_emits == counts.maturations == 1
     assert bool(cycles_complete(counts)["plant"])
 
 

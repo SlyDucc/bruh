@@ -22,6 +22,7 @@ RECORDING = "foraging-replay.npz"
 FOOD_DENSITY = "extra_food_density"
 FOOD_INTERVAL = "food_interval"
 PLANT_ENERGY_KEY = "plant_energy"
+FRUIT_DECAY = "fruit_decays_to_seed"
 LAYER_STAGES = ("stage1", "stage2")
 
 
@@ -75,6 +76,7 @@ def _recording(directory):
             return None
         names.discard(FOOD_DENSITY)
         names.discard(PLANT_ENERGY_KEY)
+        names.discard(FRUIT_DECAY)
         stage = "stage2" if FOOD_INTERVAL in names else "stage1"
         names.discard(FOOD_INTERVAL)
         count = len(names)

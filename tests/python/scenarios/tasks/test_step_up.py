@@ -74,10 +74,14 @@ def test_build_step_up_cells_layout(chem: Chemistry) -> None:
             assert material[sx, 2, sz] == chem.names.index("soil")
 
 
-def test_fruit_on_the_ledge_drops_no_seeds(chem: Chemistry) -> None:
+@pytest.mark.parametrize("decay", [True, False])
+def test_fruit_on_the_ledge_drops_no_seeds(decay: bool) -> None:
+    chem = compile_catalog(fruit_decays_to_seed=decay)
     fruit = chem.names.index("fruit")
-    assert chem.emit_chance[fruit].any()
-    assert not step_up_chem(chem).emit_chance[fruit].any()
+    assert bool(chem.emit_chance[fruit].any()) == (not decay)
+    ledge = step_up_chem(chem)
+    assert not ledge.emit_chance[fruit].any()
+    assert ledge.max_age[fruit] == 0
 
 
 def test_nothing_on_the_near_floor_can_be_dug_or_pushed(chem: Chemistry) -> None:
