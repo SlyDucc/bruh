@@ -15,6 +15,7 @@ from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.foraging.evolve import settings
 from evolutionary_neural_networks.scenarios.foraging.mismatched import Mismatched, donor_pairs
+from evolutionary_neural_networks.scenarios.foraging.replies import ReplyCheck
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stages import STAGES
@@ -28,9 +29,11 @@ def options(argv=None):
     parser.add_argument("--start", type=Path, required=True, help="Checkpoint directory to evaluate as live")
     parser.add_argument("--baseline", type=Path, help="Optional second checkpoint directory, evaluated unchanged")
     parser.add_argument("--mismatched", action="store_true", help="Also listen to unrelated pairs at the same step")
+    parser.add_argument("--replies", action="store_true", help="Check both directions by blocking one returned call")
     parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--holdout-worlds", type=int, default=256)
+    parser.add_argument("--holdout-offset", type=int, default=0, help="Skip this many worlds in each fixed sequence")
     parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS)
     parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
     parser.add_argument("--explore", type=float, default=0.08)
@@ -42,6 +45,8 @@ def options(argv=None):
         parser.error("Checkpoints must be directories")
     if args.holdout_worlds < 2 or args.draws < 1 or args.bootstrap_seed < 0:
         parser.error("Use at least two worlds, a positive draw count and a nonnegative bootstrap seed")
+    if args.holdout_offset < 0:
+        parser.error("--holdout-offset must be nonnegative")
     if not 0 < args.interval < args.steps:
         parser.error("The food interval must be positive and shorter than the episode")
     if not 0 <= args.explore <= 1:
@@ -59,6 +64,10 @@ def policies(args):
             agents[mode] = replace(live, voice=replace(live.voice, mode=mode))
         if args.mismatched:
             agents["mismatched"] = live
+        if args.replies:
+            agents["miss_reply"] = live
+    elif args.replies:
+        raise ValueError("--replies requires --start to have voice weights")
     elif args.mismatched:
         raise ValueError("--mismatched requires --start to have voice weights")
     elif args.baseline is None:
@@ -69,8 +78,8 @@ def policies(args):
 
 
 def world_pairs(args):
-    pairs = holdout_pairs(args.holdout_worlds)
-    donors = donor_pairs(len(pairs)) if args.mismatched else []
+    pairs = holdout_pairs(args.holdout_worlds, offset=args.holdout_offset)
+    donors = donor_pairs(len(pairs), offset=args.holdout_offset) if args.mismatched else []
     arrays: dict[str, Any] = {}
     for prefix, group in (("", pairs), ("donor_", donors)):
         if group:
@@ -84,17 +93,25 @@ def world_pairs(args):
 def compare(args, agents, name, env, pairs, draws, donors):
     scores, samples = {}, {}
     seeds = [seed for seed, _ in pairs]
+    replies = ReplyCheck() if args.replies else None
     for mode, agent in agents.items():
         directory = args.out / name / mode
         scene = Mismatched(env.steps, env.interval, env.density, donors) if mode == "mismatched" else env
-        scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live")
+        if replies and mode == "miss_reply":
+            scene = replies.control(env)
+        observe = replies.observer(mode) if replies else None
+        scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live", observe=observe)
         with np.load(directory / "scores.npz") as data:
             samples[mode] = paired.estimates(data, env, seeds, draws)
-        scores[mode]["both_fed"] = float(samples[mode]["both_fed"][0])
+        for metric in ("both_fed", "shorter_life", "both_finished"):
+            scores[mode][metric] = float(samples[mode][metric][0])
         print(name, mode, scores[mode], flush=True)
     live = samples.pop("live")
     changes = {mode: paired.difference(live, values) for mode, values in samples.items()}
-    return dict(density=env.density, scores=scores, live_minus=changes)
+    result = dict(density=env.density, scores=scores, live_minus=changes)
+    if replies:
+        result["replies"] = replies.save(args.out / name / "replies.json", seeds)
+    return result
 
 
 @torch.no_grad()
