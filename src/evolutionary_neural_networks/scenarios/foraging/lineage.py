@@ -173,6 +173,7 @@ def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=
             climate._step,
             agent=current,
             weather=weather,
+            harvest=trial.harvest(env, state.cells, chem, ids),
             epsilon=trial.explore,
             detail=detail,
             record=record,

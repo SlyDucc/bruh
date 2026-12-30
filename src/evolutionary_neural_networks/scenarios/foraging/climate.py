@@ -8,6 +8,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.foraging import rollout, search
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.harvest import Harvest
 from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import MixedTerrain
 from evolutionary_neural_networks.scenarios.foraging.terraces import Terraces
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather
@@ -35,6 +36,22 @@ class Trial:
     allow_place: bool = True
     separate: bool = False
     map_mix: tuple[int, int, int, int] | None = None
+    harvest_every: int = 0
+    harvest_jitter: int = 0
+
+    def __post_init__(self):
+        every, jitter = self.harvest_every, self.harvest_jitter
+        if type(every) is not int or type(jitter) is not int or min(every, jitter) < 0:
+            raise ValueError("Harvest interval and jitter must be nonnegative integers")
+        if jitter and 2 * jitter >= every:
+            raise ValueError("Harvest jitter must be less than half a harvest interval")
+        if every and (self.map_mix is None or not any(self.map_mix[1:3])):
+            raise ValueError("Harvests require a map mix with cliffs or slopes")
+
+    def harvest(self, game, cells, chem, seeds):
+        if self.harvest_every:
+            return Harvest.prepare(game, cells, chem, seeds, self.harvest_every, self.harvest_jitter)
+        return None
 
     def nutrition(self, chem, seeds):
         """Let crop quality persist between spring and autumn, independently of the better crop last season."""
@@ -132,6 +149,13 @@ def _edits(events, before, after):
     return torch.stack((dig, place, pickup, before.inv_has.any(-1), material), -1)
 
 
+def expose(state, weather, harvest):
+    """Let sensors and physics see the same new crops and air temperatures."""
+    if harvest is not None:
+        state = harvest.apply(state)
+    return weather.apply(state)
+
+
 def _step(
     state,
     params,
@@ -141,6 +165,7 @@ def _step(
     *,
     agent,
     weather,
+    harvest,
     epsilon,
     detail,
     rate_tick,
@@ -149,7 +174,7 @@ def _step(
     interval=0,
     record=False,
 ):
-    exposed, shadow = weather.apply(state)
+    exposed, shadow = expose(state, weather, harvest)
     after, food, events, cmd, _, _ = rollout.advance(
         exposed,
         params,
@@ -208,6 +233,7 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
             _step,
             agent=current,
             weather=weather,
+            harvest=trial.harvest(env, state.cells, chem, ids),
             epsilon=trial.explore,
             detail=detail,
             record=record,

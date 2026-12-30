@@ -732,6 +732,16 @@ Look under `holdout.by_map` in `summary.json` for survival and energy on each ty
 Check the number of maps with a meal on the plateau alongside ordinary survival.
 A meal on the plateau alone does not show how the agent climbed.
 
+Add `--harvest-every 120` to give cliff and slope orchards four harvests per 480-step year.
+Harvests start after 60 steps and repeat every 120 steps. They leave regular maps and strict orchards unchanged.
+Each harvest adds two fruit to empty cells on the original high ground before the agents look around.
+It uses soil first, then the rock rim if necessary. If fewer than two sites are free, it fills only those sites.
+Bodies, crops and structures stay in place. Fruit ages and decays as usual.
+
+Use `--harvest-jitter 40` with that interval to shift each harvest by up to 40 steps in either direction.
+The seed sets the dates and the site order. Each candidate sees the same dates on the same map.
+The viewer uses the saved settings. Without `--harvest-every`, only the ecosystem supplies new crops.
+
 ### Compare habitats
 
 In [patchy habitats](../reference/matter-guide.md#world-generation), rock can hide a food patch from one agent.
