@@ -1,5 +1,6 @@
 """Test native hearing, individual histories and checkpoint transfer in ordinary foraging worlds."""
 
+import json
 from dataclasses import replace
 
 import numpy as np
@@ -12,7 +13,10 @@ from evolutionary_neural_networks.scenarios.foraging.benchmark import CONFIG, Ec
 from evolutionary_neural_networks.scenarios.foraging.checkpoint import initialize, save
 from evolutionary_neural_networks.scenarios.foraging.mismatched import RecordedVoice
 from evolutionary_neural_networks.scenarios.foraging.rollout import play
+from evolutionary_neural_networks.scenarios.stage_common import eval_keys
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.viewer.replay import RecordedForaging
+from evolutionary_neural_networks.viewer.runs import RECORDING, discover
 
 
 def _pair():
@@ -54,6 +58,38 @@ def test_zero_voice_is_silent_even_with_random_movement():
     assert result["actions"][..., :3].any()
     assert not result["actions"][..., 6].any()
     assert not result["heard"].any()
+
+
+def test_replay_preserves_evaluation_order_physics_and_listener_inputs(tmp_path):
+    agent = _pair()
+    env = Ecosystem(44, 16, 0.0)
+    # Take two worlds out of order. In world 10010 the agents walk into hearing range.
+    full = eval_keys(20261228, 16)
+    seeds = [10012, 10010]
+    keys = [full[12], full[10]]
+    pairs = list(zip(seeds, keys, strict=True))
+    start, _, _, _ = next(env.worlds(agent, pairs))
+    dest = tmp_path / "validation"
+    evaluate(agent, env, pairs, 1.0, dest, recording=True)
+    with np.load(dest / RECORDING) as archive:
+        np.testing.assert_array_equal(archive["world_seeds"], np.asarray(seeds, np.int64), strict=True)
+        np.testing.assert_array_equal(archive["world_keys"], torch.stack(keys).numpy(), strict=True)
+    item = discover([dest])[str(dest)]
+    assert item["seed"] == seeds[0] and item["world_seeds"] == seeds
+    with np.load(dest / "trace.npz") as trace:
+        frames, heard = trace["frames"][1], trace["heard"][1]
+    assert heard[..., 0].any()
+    sim = RecordedForaging(item, 1)
+    assert sim.info()["seed"] == seeds[1]
+    assert torch.equal(sim.initial.key, start.key[1])
+    assert torch.equal(sim.initial.cells.material, start.cells.material[1])
+    sim.reset_state()
+    for step in range(sim.limit):
+        calls = json.loads(sim.state()[1])["foraging"]["calls"]
+        sensed = np.stack([calls[k] for k in ("heard", "forward", "right")], axis=-1)
+        np.testing.assert_array_equal(sensed, heard[step])
+        sim.step_once()
+        np.testing.assert_array_equal(sim._state.bodies.pos, frames[step, :, 15:18])
 
 
 def test_voice_transfer_round_trip_and_legacy_recording(tmp_path):

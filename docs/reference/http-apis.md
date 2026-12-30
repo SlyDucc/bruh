@@ -221,13 +221,19 @@ New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/
 ### Foraging recordings
 
 Choose a run marked **(recording)** and a world. Click **Load replay**, then **Resume**.
-The viewer applies the saved actions to a fresh copy of the ecosystem holdout world.
+The viewer applies the saved actions to a fresh copy of the recorded ecosystem world.
 It runs the current physics code and needs no policy weights.
 Playback stops after the last action. **Resume** then starts the recording again.
 
 Store `foraging-replay.npz` in a separate folder under `runs/` or `experiments/results/`.
 The viewer gives a saved genome in the same folder priority.
-Use consecutive decimal world seeds as archive keys, starting with `31000`.
+Use each decimal world seed as the key for its action array.
+Older recordings use consecutive seeds from `31000` and the corresponding holdout physics keys.
+
+For other worlds, include both `world_seeds` and `world_keys` in the same archive.
+For `N` worlds, use an `int64` vector of `N` unique seeds from 0 to 4294967295 and an `int32` array of shape `(N, 2)`.
+Each row of `world_keys` holds the two signed integers passed to Sim at reset for the matching seed.
+The `runs` response includes `world_seeds` in the recorded order. The world selector uses the same order.
 
 Each world array has shape `(steps, agents, 13)`.
 Use `int8` for discrete actions or `float32` to keep fractional values.

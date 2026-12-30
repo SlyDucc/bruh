@@ -284,3 +284,55 @@ def test_discovery_skips_missing_seeds_and_links(tmp_path):
     saved = path.rename(tmp_path / "other.npz")
     path.symlink_to(saved)
     assert str(tmp_path) not in runs.discover([tmp_path])
+
+
+@pytest.mark.parametrize(
+    ("seeds", "keys"),
+    [
+        (None, np.zeros((2, 2), np.int32)),
+        (np.arange(2), None),
+        (np.arange(2, dtype=np.int32), np.zeros((2, 2), np.int32)),
+        (np.arange(2), np.zeros((2, 2), np.int64)),
+        (np.arange(2), np.zeros((2, 2), np.uint32)),
+        (np.arange(2)[:, None], np.zeros((2, 2), np.int32)),
+        (np.arange(1), np.zeros((1, 2), np.int32)),
+        (np.arange(2), np.zeros((1, 2), np.int32)),
+        (np.arange(2), np.zeros((2, 3), np.int32)),
+        (np.arange(2), np.zeros(4, np.int32)),
+        (np.array([1, 1]), np.zeros((2, 2), np.int32)),
+        (np.array([1, 2]), np.zeros((2, 2), np.int32)),
+    ],
+)
+def test_invalid_seed_or_key_index_is_rejected_on_discovery_and_on_load(tmp_path, seeds, keys):
+    actions = _seed_meal()
+    item = _write(tmp_path, actions, actions)
+    arrays = {"0": actions, "1": actions}
+    if seeds is not None:
+        arrays["world_seeds"] = seeds
+    if keys is not None:
+        arrays["world_keys"] = keys
+    np.savez(tmp_path / runs.RECORDING, **arrays)
+    assert str(tmp_path) not in runs.discover([tmp_path])
+    with pytest.raises(ValueError):
+        RecordedForaging(item, 0)
+
+
+@pytest.mark.parametrize("seed", [-1, 2**32])
+def test_seed_outside_viewer_range_is_rejected_even_with_a_matching_action_key(tmp_path, seed):
+    fields = {"world_seeds": np.array([seed], np.int64), "world_keys": np.zeros((1, 2), np.int32)}
+    np.savez(tmp_path / runs.RECORDING, **fields, **{str(seed): _seed_meal()})
+    assert str(tmp_path) not in runs.discover([tmp_path])
+
+
+def test_explicit_index_overrides_archive_entry_order_and_preserves_seed_limits(tmp_path):
+    seeds = [2**32 - 1, 0]
+    keys = np.array([[-(2**31), 2**31 - 1], [0, -9]], np.int32)
+    commands = _seed_meal()
+    actions = {"0": commands, str(seeds[0]): commands[:1]}
+    np.savez(tmp_path / runs.RECORDING, **actions, world_seeds=np.asarray(seeds, np.int64), world_keys=keys)
+    item = runs.discover([tmp_path])[str(tmp_path)]
+    assert item["world_seeds"] == seeds and "world_keys" not in item
+    for index, length in enumerate((1, 3)):
+        sim = RecordedForaging(item, index)
+        assert sim.info()["seed"] == seeds[index]
+        assert sim.limit == length

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
@@ -117,9 +118,36 @@ def summarize(stats, env):
     return result
 
 
-def _write_recording(directory, env, actions, voice):
+def validate_recording_pairs(names, seeds, keys):
+    """Check the recording index without decompressing any motor commands."""
+    count = len(names)
+    if not count or seeds.dtype != np.int64 or seeds.shape != (count,):
+        raise ValueError("Expected one int64 world_seeds entry per recorded world")
+    if keys.dtype != np.int32 or keys.shape != (count, 2):
+        raise ValueError("Expected one pair of int32 world_keys values per recorded world")
+    if (seeds < 0).any() or (seeds > np.iinfo(np.uint32).max).any():
+        raise ValueError("Expected world_seeds in the unsigned 32-bit seed range")
+    if set(names) != {str(seed) for seed in seeds}:
+        raise ValueError("Expected unique world_seeds matching the recorded action names")
+
+
+def write_recording(
+    directory: Path, env: Ecosystem, actions: dict[str, np.ndarray], voice, *, pairs: list[tuple[int, torch.Tensor]]
+):
+    """Save actions keyed by decimal seed, preserving the evaluation order and original Sim reset keys."""
+    if not pairs:
+        raise ValueError("Expected at least one recorded world")
+    seeds, keys = zip(*pairs, strict=True)
+    world_seeds = np.asarray(seeds)
+    world_keys = torch.stack(keys).cpu().numpy()
+    validate_recording_pairs(actions, world_seeds, world_keys)
     arrays: dict[str, Any] = dict(
-        actions, plant_energy=PLANT_ENERGY, extra_food_density=env.density, fruit_decays_to_seed=True
+        actions,
+        world_seeds=world_seeds,
+        world_keys=world_keys,
+        plant_energy=PLANT_ENERGY,
+        extra_food_density=env.density,
+        fruit_decays_to_seed=True,
     )
     if env.interval:
         arrays["food_interval"] = env.interval
@@ -156,5 +184,5 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
     stats: dict[str, Any] = {k: np.concatenate([v[k] for v in all_stats]) for k in all_stats[0]}
     np.savez(directory / "scores.npz", seeds=[seed for seed, _ in pairs], **stats)
     if recording:
-        _write_recording(directory, env, actions, agent.voice)
+        write_recording(directory, env, actions, agent.voice, pairs=pairs)
     return summarize(stats, env)
