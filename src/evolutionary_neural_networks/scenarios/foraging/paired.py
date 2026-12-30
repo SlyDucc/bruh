@@ -22,6 +22,8 @@ def estimates(scores, env: Ecosystem, seeds, draws):
     result = {name: means(rows(name).mean(axis=1)) for name in ("meals", "alive", "net", "reserve")}
     result["reserve"] /= (env.steps - env.interval) * CONFIG.body.max_energy
     result["both_fed"] = means(rows("fed").all(axis=1))
+    result["shorter_life"] = means(rows("alive").min(axis=1))
+    result["both_finished"] = means(rows("finished").all(axis=1))
     if "heard" in scores:
         result["mutual"] = means((rows("heard") > 0).all(axis=1))
     # Pool the event counts and exposure within each draw so a short life gets no extra weight.
