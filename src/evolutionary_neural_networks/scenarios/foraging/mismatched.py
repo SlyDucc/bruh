@@ -6,17 +6,15 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.voice import Voice
+from evolutionary_neural_networks.scenarios.stage_common import world_sequence
 
 
-def donor_pairs(count):
+def donor_pairs(count, *, offset=0):
     """Keep the donor stream separate even when the user increases the holdout count."""
-    first = HOLDOUT_SEED_BASE + 2**31
-    keys = rng.split(rng.key(first), count)
-    return list(zip(range(first, first + count), keys, strict=True))
+    return world_sequence(HOLDOUT_SEED_BASE + 2**31, count, offset=offset)
 
 
 def _check_pairs(recipients, donors):

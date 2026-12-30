@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     continuations,
     exploration,
     search,
+    templates,
     valuation,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
@@ -35,6 +36,9 @@ def options(argv=None):
     parser.add_argument("--generations", type=int, default=96)
     parser.add_argument("--context", action="store_true", help="Share private cue estimates with actions and speech")
     parser.add_argument("--blocks", nargs="+", choices=search.BLOCKS, default=["all"], help="Cycle mutation groups")
+    parser.add_argument(
+        "--camera-prior", action="store_true", help="Learn one initial camera color from the first training lives"
+    )
     parser.add_argument(
         "--selection",
         choices=("return", "live-reserve"),
@@ -98,6 +102,24 @@ def settings(args):
     yield "standard", 0.0
     if args.extra_food_density:
         yield "rich", args.extra_food_density
+
+
+def calibrate(args, base):
+    """Fit a camera query before selection without copying a body's memories into any later life."""
+    if not args.camera_prior or base.camera_prior is not None:
+        return base
+    if base.responses is None or len(base.responses) not in context.CAMERA:
+        raise ValueError("--camera-prior needs a camera checkpoint or the sight group")
+    agent = search.policy(base, search.parameters(base))
+    samples = []
+    for i, (_, density) in enumerate(settings(args)):
+        env = Ecosystem(args.duration, args.interval, density)
+        worlds = train_worlds(args.seed, i, args.worlds, 0, TRAIN_SEED_MOD)
+        for lives in continuations.starts(env, agent, worlds):
+            end, _ = lives.run(agent, args.duration, args.explore)
+            samples.append(templates.retrieve(end.state.brain_carry["experience"]))
+    prior = templates.pool(samples)
+    return replace(base, camera_prior=prior.to(base.weights)) if prior[3] != 0 else base
 
 
 def pools(args, agent, refresh):
@@ -195,6 +217,7 @@ def main(argv=None):
     with torch.device(args.device):
         env = capture_run_environment(argv)
         base = prepare(checkpoint.initialize(args.seed, args.start), args)
+        base = calibrate(args, base)
         manifest = complete_run_manifest(env, args, base.brain.config)
         args.out.mkdir(parents=True, exist_ok=False)
         (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

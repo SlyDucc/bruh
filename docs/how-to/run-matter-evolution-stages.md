@@ -378,6 +378,17 @@ The `send` and `listen` groups change how the same observations affect calls and
 The ordinary camera features stay available.
 A checkpoint keeps the new weights even when you omit `sight` in a later run.
 
+Use `--camera-prior` with `sight` or a checkpoint with camera weights to learn one initial color.
+The trainer first runs the current policy for `--duration` steps on the first training worlds.
+For each body, it reads the two colors and signed effects that the camera would use next.
+It limits the contribution of each body and gives zero weight to a missing observation.
+It keeps the color with the strongest average effect of either sign.
+
+The training estimate can replace the weaker camera query.
+The agent's own memory of the same color takes priority, even for a zero effect.
+Each agent starts with empty personal tables for interactions and movement.
+A checkpoint keeps the training estimate on later runs.
+
 Use `--blocks valuation listen` to let each agent adjust interaction scores for its own condition and recent calls.
 This option includes the local readings from `senses`.
 The agent estimates how much energy it could gain and how much of that gain its reserve could hold.
@@ -455,6 +466,12 @@ Replace `g0096` with that generation directory.
   --device cuda --start runs/pairs/g0096 --baseline runs/joint-stage2/b14 --out runs/pair-comparison
 ```
 
+The comparison starts at world seed 31000 by default.
+If you used the first 256 worlds during development, add `--holdout-offset 256 --holdout-worlds 512`.
+This compares the checkpoint on seeds 31256 through 31767.
+Each world keeps its original physics key, including in the viewer.
+Choose the checkpoint before you check those worlds.
+
 Each policy starts in the same worlds with the same random keys at each food density.
 `deaf` blocks hearing but permits calls and their costs.
 `mute` also stops calls.
@@ -479,14 +496,44 @@ Each listener hears what the corresponding donor heard at that step, then silenc
 The listeners still move, learn, and pay for their own calls.
 
 A listener can hear a donor call even when its actual partner is out of range.
+The same offset applies to the separate sequence of donor worlds.
 Check `donor_seeds` and `donor_keys` in `pairing.npz` to match each donor to its holdout row.
 
 Read `live_minus` in the comparison's `summary.json` for the live score minus each control score.
 For example, a positive `meals` difference against `deaf` means that agents ate more when they could hear.
 `both_fed` gives the fraction of worlds where both agents ate.
+
+`shorter_life` gives the average number of steps that both agents started alive.
+It includes the step when an agent dies.
+`both_finished` gives the fraction of worlds where both agents survived the last step.
+Both measures include agents that never ate.
+A `both_finished` difference of 0.05 means that the live pair's completion rate was 5 percentage points higher.
+
 Each `ci95` gives a 95% bootstrap interval for one difference.
 Each draw keeps both agents and all policies together for each world seed.
 Open `standard/live` or `rich/live` in the viewer to inspect the live pair.
+
+### Check for replies
+
+Add `--replies` to the comparison command for a checkpoint with voice weights.
+At the first call that either agent hears, compare the listener's command with its command in `deaf`.
+Count a triggered reply only if one agent hears the call, replies immediately, and stays silent in `deaf`.
+
+The extra `miss_reply` run blocks the first return that reaches a caller one step after the partner heard it.
+Only that caller misses the sound and its direction for that step.
+If both agents receive a return together, the world seed modulo two chooses the listener to block.
+The agents still issue their own commands and pay their costs.
+
+Check `replies` in `summary.json` for each food density.
+`two_way` counts worlds where the triggered reply reaches the caller and changes its next command.
+It excludes simultaneous opening calls and later exchanges.
+Both agents can hear on the return step because the control changes only one listener.
+`two_way_changes` separates motion, aim, interaction verb, voice, and actual displacement.
+
+Open `standard/replies.json` or `rich/replies.json` for each world seed, including silent worlds.
+Decision numbers start at one and agent slots start at zero.
+Use `live_minus.miss_reply` to check for a benefit across all worlds, including later returns.
+A change in a command alone cannot show that a reply helped.
 
 ### Separate learning rules by input
 
