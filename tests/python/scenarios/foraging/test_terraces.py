@@ -66,6 +66,11 @@ def test_seasonal_control_changes_placement_alone_and_fixed_orchard_keeps_fruit(
     assert cfg.body.allow_place and disabled == replace(cfg, body=replace(cfg.body, allow_place=False))
     _, _, fixed, _ = next(replace(trial, fixed=True).ecosystem().worlds(agent, pairs))
     assert chem.max_age[chem.names.index("fruit")] > 0 and fixed.max_age[chem.names.index("fruit")] == 0
+    assert not fixed.emit_chance[fixed.names.index("fruit")].any()
+    rock = fixed.names.index("rock")
+    for material in ("soil", "brick"):
+        i = fixed.names.index(material)
+        assert fixed.mass[i] == fixed.mass[rock] and fixed.hardness[i] == fixed.hardness[rock]
     assert chem.energy[chem.names.index("plant")] == fixed.energy[chem.names.index("plant")] == -1
 
 

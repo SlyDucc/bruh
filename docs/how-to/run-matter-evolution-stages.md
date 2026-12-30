@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-30T11:45:00Z"
+  at: "2026-12-30T12:03:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -679,10 +679,14 @@ The second uses the selected genome for both agents and starts with a bare cliff
 ```
 
 One agent can jump from the other agent's back.
-Use `--separate` to put a rock ridge between their starting areas. Both can reach the same orchard.
+Use `--separate` to put a rock ridge between their starting areas.
+Agents can still stack bricks to cross the ridge and use a step that the other agent built.
 
 Use `--lowland 2` to put two seeds on the lower floor.
-Fruit ages and crops can grow. For a control, `--fixed-orchard` keeps fruit from aging and hardens soil and bricks.
+When fruit decays, a seed can fall against the cliff and give an agent a step.
+
+To test access through building, add `--fixed-orchard` to the second command.
+It keeps fruit on the plateau, stops fruit from dropping seeds and makes soil and bricks as hard and heavy as rock.
 This control uses the [Stage 4 material settings](../adr/0013-matter-evolution-curriculum.md) and needs zero lowland seeds.
 
 Each step still gives the agent its change in energy.

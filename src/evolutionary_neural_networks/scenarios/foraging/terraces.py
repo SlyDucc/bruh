@@ -16,7 +16,7 @@ TOP = FLOOR + 2
 
 
 def _ridge(material, chem, base, upper, first):
-    # A partner can support a jump. The ridge keeps the lowlands apart until an agent climbs the shared plateau.
+    # A partner can support a jump. Separate the starts to make that shortcut harder.
     along = int(np.ptp(np.argwhere(base)[:, 1]) > 0)
     size = base.shape[along]
     coord = np.indices(base.shape)[along]
