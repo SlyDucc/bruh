@@ -158,7 +158,7 @@ def write_recording(
     temp.replace(directory / "foraging-replay.npz")
 
 
-def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
+def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False, observe=None):
     """Keep per-agent scores and the first three full traces even when observations change during a life."""
     directory.mkdir(parents=True, exist_ok=False)
     chem = compile_catalog(device="cpu")
@@ -167,13 +167,17 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False):
     for seeds, result in env.episodes(agent, pairs, epsilon, False):
         x = result["frames"].cpu().numpy()
         commands = result["actions"].cpu().numpy()
+        ears = result.get("heard")
+        if observe is not None:
+            ears = ears.cpu()
+            observe(seeds, x, commands, ears.numpy())
         if not all_stats:
-            extra = {"heard": result["heard"][:3].cpu().numpy()} if "heard" in result else {}
+            extra = {"heard": ears[:3].cpu().numpy()} if ears is not None else {}
             np.savez_compressed(
                 directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3], **extra
             )
         stats = measures(x, env.interval, best)
-        heard = result["heard"][..., 0].cpu().numpy() if "heard" in result else None
+        heard = ears[..., 0].cpu().numpy() if ears is not None else None
         new_material = result["after_material"].cpu().numpy()
         stats.update(activity(x, commands, new_material, chem.names.index("plant"), heard))
         all_stats.append(stats)
