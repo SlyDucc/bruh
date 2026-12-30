@@ -121,6 +121,7 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path)
     winner = out / "winner"
     assert checkpoint.initialize(0, winner).credit_rule is not None
     item = joint_catalog.describe(winner)
+    assert item["generation"] == result["best"]["generation"] and "batch" not in item
     assert item["world_seeds"] == [860000, 860001] and item["preview_type"] == "recorded"
     assert item["world_habitats"] == ["forest", "highlands"]
     replay = joint.load(item, 1)

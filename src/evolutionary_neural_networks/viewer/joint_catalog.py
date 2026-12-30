@@ -162,7 +162,7 @@ def _metadata(directory, number, fields, args):
     )
     if number is not None:
         numbered = directory.name.startswith("g") and directory.name[1:].isdecimal()
-        generation = "eval_steps" in args or ("stage" not in args and numbered)
+        generation = "eval_steps" in args or ("stage" not in args and (numbered or "generations" in args))
         item["generation" if generation else "batch"] = number
     return item
 
