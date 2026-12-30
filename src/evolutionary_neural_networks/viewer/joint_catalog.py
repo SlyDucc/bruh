@@ -10,11 +10,12 @@ import numpy as np
 
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, environment_for_seed
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE
-from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, refinement, voice
+from evolutionary_neural_networks.scenarios.foraging import climate, context, exploration, places, refinement, voice
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.stages import STAGES
+from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS, SCALAR_INPUTS
 from evolutionary_neural_networks.sim_adapter.cells import Config
 
 # foraging.train fixes the validation stream across training seeds. foraging.evolve uses each run's seed.
@@ -52,6 +53,7 @@ def readouts(path):
         exploration=(exploration.WIDTH,),
         camera_prior=(4,),
         place_weights=(places.WIDTH,),
+        local_rule=(SCALAR_INPUTS + 2,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
@@ -211,6 +213,46 @@ def details(item, index, steps):
     return dict(result, index=index, steps=steps, habitat=habitat)
 
 
+def seasonal_source(directory):
+    """A checkpoint can carry the actual seasonal assessment alongside its two weight files."""
+    folder = directory / "seasonal"
+    manifest, recording = folder / "manifest.json", folder / "live.npz"
+    if any(p.is_symlink() for p in (directory, folder, manifest, recording)):
+        raise ValueError("Choose a local seasonal recording")
+    return json.loads(manifest.read_text()), recording
+
+
+def _seasonal(item, directory):
+    meta, path = seasonal_source(directory)
+    if meta["fields"] != climate.FIELDS or not path.is_file():
+        raise ValueError("Missing or incompatible seasonal recording")
+    settings = dict(meta["settings"])
+    weather = climate.Climate(**settings.pop("climate"))
+    trial = climate.Trial(weather, **settings)
+    game = trial.ecosystem()
+    seed, count = meta["seed"], meta["count"]
+    if type(seed) is not int or type(count) is not int or seed < 0 or count <= 0 or seed + count > 2**32:
+        raise ValueError("Invalid seasonal world range")
+    if type(game.steps) is not int or game.steps <= 0:
+        raise ValueError("Expected a positive seasonal recording length")
+    with ZipFile(path) as saved:
+        shape = (count, game.steps, game.config.max_agents)
+        if _shape(saved, "track") != (*shape, len(climate.FIELDS)) or _shape(saved, "command") != (*shape, N_ACTIONS):
+            raise ValueError("Seasonal recording does not match its manifest")
+    item.update(
+        **game.layout,
+        seed=seed,
+        seeds=count,
+        world_seeds=list(range(seed, seed + count)),
+        steps=game.steps,
+        stage="stage2",
+        density=game.density,
+        recorded_trace=True,
+        preview_type="recorded",
+        options=dict(trial=trial, source=meta["source"], settings=meta["settings"]),
+    )
+
+
 def describe(directory: Path):
     """Describe a live joint checkpoint, keeping it out of the bare-genome warm-start menu."""
     body, values = directory / "body.npz", directory / "values.npz"
@@ -224,7 +266,12 @@ def describe(directory: Path):
     args, revision = _manifest(directory)
     item = _metadata(directory, number, fields, args)
     item["updated"] = max(body.stat().st_mtime, values.stat().st_mtime)
-    if reason:
+    if (directory / "seasonal").is_dir():
+        try:
+            _seasonal(item, directory)
+        except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
+            item.update(playback_error=f"Invalid seasonal recording. {error}", preview_type="unavailable")
+    elif reason:
         try:
             _recorded(item, fields)
         except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
