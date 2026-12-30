@@ -95,12 +95,17 @@ class Family:
         rule = None if self.rules is None else self.rules[index].clone()
         return replace(child, policy=policy, weights=align(child, policy), lifetime_rate=rate, local_rule=rule)
 
+    def compact(self):
+        """Use a separate rollout representation so selection always inherits the original dense genome."""
+        brain, genomes = rollout.compact(self.parent.brain, self.brains)
+        return replace(self, parent=replace(self.parent, brain=brain), brains=genomes)
+
     def broadcast(self, worlds, slots):
         """Assign both partners the same inherited parameters and independent private state."""
         count = len(self.action)
         index = torch.arange(count, device=self.action.device).repeat(worlds)
-        params = tree_map(lambda x: x[index].unsqueeze(1).expand(-1, slots, *x.shape[1:]).contiguous(), self.brains)
         bodies = index.repeat_interleave(slots)
+        params = tree_map(lambda x: x.index_select(0, bodies).unflatten(0, (-1, slots)), self.brains)
         agent = search.policy(self.parent, self.values[bodies])
         rule = None if self.rules is None else self.rules[bodies]
         agent = replace(
@@ -114,6 +119,8 @@ def simulate(family, trial, start, worlds, *, detail=False):
     env = trial.ecosystem()
     pairs = world_sequence(start, worlds)
     count = len(family.action)
+    if family.action.is_cuda:
+        family = family.compact()
     batches = []
     for initial, seeds, chem, cfg in env.worlds(family.parent, pairs):
         state, _ = rollout.begin(initial, seeds, family.parent, chem, env.steps, 0)
@@ -132,4 +139,6 @@ def simulate(family, trial, start, worlds, *, detail=False):
         _, data = run_steps(state, params, chem, current.brain, cfg, env.steps, transition=step)
         data = {k: t.unflatten(0, (len(seeds), count)).cpu().numpy() for k, t in data.items()}
         batches.append(dict(data, seeds=np.asarray(seeds)))
+    if len(batches) == 1:
+        return batches[0]
     return {k: np.concatenate([batch[k] for batch in batches]) for k in batches[0]}

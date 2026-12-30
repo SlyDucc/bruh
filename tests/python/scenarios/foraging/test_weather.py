@@ -8,8 +8,9 @@ import torch
 
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, context, search
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
-from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather, season, wind_shadows
+from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather, _temperature, season, wind_shadows
 from evolutionary_neural_networks.scenarios.stage_common import world_sequence
+from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 
 
 def test_wind_directions_are_finite_and_never_wrap():
@@ -62,6 +63,22 @@ def test_opposing_weather_preserves_the_actual_ridges_and_other_materials():
     assert after.cells.material.equal(state.cells.material)
     assert state.cells.temp.equal(baseline)
     assert state.bodies is after.bodies
+
+
+@pytest.mark.slow
+def test_fused_weather_rechecks_material_and_preserves_temperature_rounding():
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    material = (torch.arange(2 * 17 * 16 * 19, device="cuda") % 24).byte().view(2, 17, 16, 19)
+    temp = torch.full_like(material, 18.25, dtype=torch.bfloat16)
+    field = torch.linspace(-3.0, 20.0, 2 * 17 * 19, device="cuda").view(2, 17, 19)
+    kinds = (0, 12, 13, 14)
+    update = cuda_kernel(_temperature)
+    for cells in (material, material.roll(1, -1)):
+        expected = _temperature(cells, temp, field, kinds)
+        actual = update(cells, temp, field, kinds)
+        assert torch.equal(actual, expected)
+        assert actual.dtype == temp.dtype
 
 
 def test_candidate_batching_replays_native_full_lives_and_energy_changes():

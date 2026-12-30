@@ -1,6 +1,6 @@
 """Run continuous two-body lives under prescribed weather with native material and body effects."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
@@ -123,6 +123,9 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
     count = 1 if variants is None else len(variants)
     n_steps = env.steps if steps is None else steps
     pairs = world_sequence(start, worlds)
+    if agent.weights.is_cuda:
+        brain, genome = rollout.compact(agent.brain, agent.genome)
+        agent = replace(agent, brain=brain, genome=genome)
     for initial, seeds, chem, cfg in env.worlds(agent, pairs):
         state, _ = rollout.begin(initial, seeds, agent, chem, n_steps, 0)
         current = agent
@@ -145,6 +148,8 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
 def collect(agent, trial, start, worlds, **kwargs):
     """Return a contiguous, world-major set of trajectories even when the evaluator uses multiple batches."""
     pieces = list(simulate(agent, trial, start, worlds, **kwargs))
+    if len(pieces) == 1:
+        return pieces[0]
     return {key: np.concatenate([x[key] for x in pieces], 0) for key in pieces[0]}
 
 

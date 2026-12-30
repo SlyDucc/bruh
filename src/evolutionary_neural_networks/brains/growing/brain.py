@@ -304,13 +304,19 @@ class GrowingBrain:
         """The genome's active connections as a list of `slots` entries (see `synapses_list.synapse_list`)."""
         return _synapse_list(self, genome)
 
-    def prepare(self, genome: dict) -> dict:
+    def prepare(self, genome: dict, *, dense_drive: bool = False) -> dict:
         """Pack rollout wiring once and omit dense matrices from floating-point lists."""
         if not self.slots:
             return genome
         packed = {**genome, "syn": self.synapse_list(genome)}
         if not self.levels:
             del packed["w0"], packed["conn_mask"]
+            if dense_drive:
+                syn = packed["syn"]
+                index = syn["dst"].long() * self.n_nodes + syn["src"]
+                # Park unused slots beyond the matrix so padding cannot overwrite link (0, 0).
+                padding = self.m * self.n_nodes + torch.arange(self.slots, device=index.device)
+                packed["dense_index"] = torch.where(syn["on"], index, padding)
         return packed
 
     def apply(self, genome, carry, obs):

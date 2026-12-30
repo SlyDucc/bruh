@@ -6,6 +6,8 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
+
 
 @dataclass(frozen=True)
 class Climate:
@@ -50,6 +52,14 @@ def season(step: Tensor, climate: Climate):
     return year, chill
 
 
+def _temperature(material, temp, field, affected):
+    # Growth and consumption can change the affected cells even while the air temperature is constant.
+    mask = material == affected[0]
+    for kind in affected[1:]:
+        mask = mask | (material == kind)
+    return torch.where(mask, field[:, :, None, :].to(temp.dtype), temp)
+
+
 @dataclass(frozen=True)
 class Weather:
     climate: Climate
@@ -80,8 +90,6 @@ class Weather:
         """Expose the normal sensors and native growth and settlement passes to the same temperatures."""
         field, shadow = self.field(state.step)
         cells = state.cells
-        mask = cells.material == self.affected[0]
-        for material in self.affected[1:]:
-            mask = mask | (cells.material == material)
-        temp = torch.where(mask, field[:, :, None, :].to(cells.temp.dtype), cells.temp)
+        update = cuda_kernel(_temperature) if cells.material.is_cuda else _temperature
+        temp = update(cells.material, cells.temp, field, self.affected)
         return state.replace(cells=cells.replace(temp=temp)), shadow

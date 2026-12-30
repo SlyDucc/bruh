@@ -12,6 +12,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     context,
     lineage,
     plastic_readout,
+    rollout,
     search,
 )
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -49,6 +50,29 @@ def test_inherited_columns_follow_new_active_indices(tmp_path):
     torch.testing.assert_close(stored.weights, child.weights)
     assert torch.equal(stored.policy.active, child.policy.active)
     assert stored.lifetime_rate == child.lifetime_rate
+
+
+def test_compact_rollout_keeps_the_mutable_genomes_separate_and_aligned():
+    parent = _parent()
+    family = lineage.Family.sample(parent, 142, 3)
+    family.brains["conn_mask"][1].zero_()
+    family.brains["conn_mask"][2, -1, :37] = 1
+    compact = family.compact()
+    assert compact.parent.brain.slots >= 37
+    assert not family.parent.brain.slots and "syn" not in family.brains
+    assert "conn_mask" in family.member(1).genome and "w0" in family.member(1).genome
+    current, params = compact.broadcast(2, 2)
+    assert current.brain is compact.parent.brain
+    assert not params["syn"]["on"][1::3].any()
+    for i in range(3):
+        packed = compact.parent.brain.prepare({k: v[i] for k, v in family.brains.items()}, dense_drive=True)
+        for field in ("src", "dst", "w0", "on"):
+            tensor = params["syn"][field][i::3]
+            assert torch.equal(tensor, packed["syn"][field].expand_as(tensor))
+        assert torch.equal(params["input_w"][i::3], family.brains["input_w"][i].expand_as(params["input_w"][i::3]))
+    brain, one = rollout.compact(parent.brain, parent.genome)
+    assert brain.slots > 0 and "dense_index" in one
+    assert rollout.compact(brain, one)[1] is one
 
 
 @pytest.mark.parametrize("plastic", [True, False])
