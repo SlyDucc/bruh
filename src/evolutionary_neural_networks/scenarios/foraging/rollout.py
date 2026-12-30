@@ -8,7 +8,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
-from evolutionary_neural_networks.scenarios.foraging import memory
+from evolutionary_neural_networks.scenarios.foraging import context, memory, sight, templates
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.voice import Voice
 from evolutionary_neural_networks.scenarios.foraging.voice import start as start_hearing
@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 from evolutionary_neural_networks.scenarios.tasks import adaptation
 from evolutionary_neural_networks.scenarios.world import resolve_step, run_steps
 from evolutionary_neural_networks.scenarios.world.step import observe_world
+from evolutionary_neural_networks.sim_adapter.agents.camera import camera_query
 from evolutionary_neural_networks.tensors import tree_map
 
 FIELDS = (
@@ -37,6 +38,16 @@ class Agent:
     responses: Tensor | None = None
 
 
+def _observe(state, chem, cfg, agent, filters, experience):
+    if agent.responses is None or agent.responses.shape[-1] != context.VISUAL_WIDTH:
+        return observe_world(state, chem, cfg, filters), None
+    colors, effects = templates.retrieve(experience)
+    cues = colors.view(*state.bodies.alive.shape, *colors.shape[1:])
+    peaks, hits = camera_query(state.cells, state.bodies, chem, cfg.body, filters, cues)
+    obs = observe_world(state, chem, cfg).replace(camera=peaks)
+    return obs, sight.View(hits.flatten(0, -4), effects)
+
+
 def decide(state, params, chem, agent, cfg, policy, epsilon):
     """Let plastic activation and the executed command both affect the next decision."""
     alive = state.bodies.alive
@@ -44,7 +55,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     previous = carry.pop("association", None)
     experience = carry.pop("experience", None)
     history = carry.pop("hearing", None)
-    obs = observe_world(state, chem, cfg, camera_bank(params, carry))
+    obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
     if history is not None:
         # Keep transferred weights and scalar offsets intact. Only the added projection reads the three new inputs.
@@ -72,6 +83,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         hearing=hearing,
         feedback=agent.feedback,
         responses=agent.responses,
+        view=view,
     )
     if history is not None:
         updated["hearing"] = history

@@ -5,6 +5,7 @@ from typing import NamedTuple
 import torch
 from torch import Tensor
 
+from evolutionary_neural_networks.scenarios.foraging import sight
 from evolutionary_neural_networks.scenarios.foraging.actions import KINDS
 from evolutionary_neural_networks.scenarios.foraging.voice import VECTORS
 
@@ -17,6 +18,14 @@ WIDTH = TOOLS + SEND + LISTEN
 FIELDS = 12
 STATE = 5
 LOCAL_WIDTH = WIDTH + FIELDS * STATE
+VISUAL_WIDTH = LOCAL_WIDTH + sight.WIDTH
+
+
+class Geometry(NamedTuple):
+    cells: Tensor
+    targets: Tensor
+    routes: Tensor
+    motion: Tensor
 
 
 class Changes(NamedTuple):
@@ -65,15 +74,17 @@ def displacement(weights, spatial, scalar, nearby, routes, poses):
     return ordinary * poses[..., 1] + elevated * poses[..., 2]
 
 
-def scores(weights, obs, activity, prediction, cells, indices, routes, heard):
+def scores(weights, obs, activity, prediction, geometry, heard, view):
     """Use only sensors and earlier outcomes, without the material catalog or an agent identifier."""
     scalar = obs.scalar.flatten(0, -2)
+    cells, indices, routes, motion = geometry
     tools, send, listen = weights[..., :WIDTH].split((TOOLS, SEND, LISTEN), -1)
     potential = prediction.potential
     nearby, held = potential[:, :-1], potential[:, -1] * scalar[:, 8]
     movement = torch.zeros_like(prediction.poses[..., 0])
-    if weights.shape[-1] == LOCAL_WIDTH:
-        movement = displacement(weights[..., WIDTH:], obs.spatial, scalar, nearby, routes, prediction.poses)
+    if weights.shape[-1] >= LOCAL_WIDTH:
+        local = weights[..., WIDTH:LOCAL_WIDTH]
+        movement = displacement(local, obs.spatial, scalar, nearby, routes, prediction.poses)
     interaction = _interaction(tools, scalar, held, nearby, cells[..., 3], indices, prediction.poses)
     # Two time scales of observed gains distinguish a single change from repeated success.
     strongest = nearby.topk(2, -1).values
@@ -81,4 +92,7 @@ def scores(weights, obs, activity, prediction, cells, indices, routes, heard):
     calls = (send.reshape(-1, 2, FEATURES) * private[:, None]).sum(-1)
     listener = torch.cat((private, heard.abs().reshape(-1, 1)), -1)
     gains = (listen.reshape(-1, 2, VECTORS, FEATURES + 1) * listener[:, None, None]).sum(-1)
+    if view is not None:
+        extra = sight.project(weights[..., LOCAL_WIDTH:], view, scalar, activity, motion, prediction.poses)
+        return Changes(movement + extra[0], interaction, calls + extra[1], gains + extra[2])
     return Changes(movement, interaction, calls, gains)

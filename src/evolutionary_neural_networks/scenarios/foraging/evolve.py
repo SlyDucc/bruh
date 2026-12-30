@@ -149,21 +149,30 @@ def evolve(args, base):
     return best
 
 
+def prepare(base, args):
+    """Retain each inherited readout and initialize any new projection to zero."""
+    if base.lifetime_rate is None:
+        base = replace(base, lifetime_rate=0.8)
+    width = context.WIDTH if args.context else 0
+    if "senses" in args.blocks:
+        width = context.LOCAL_WIDTH
+    if "sight" in args.blocks:
+        width = context.VISUAL_WIDTH
+    existing = 0 if base.responses is None else len(base.responses)
+    if existing >= width:
+        return base
+    full = base.weights.new_zeros(width)
+    if base.responses is not None:
+        full[:existing] = base.responses
+    return replace(base, responses=full)
+
+
 @torch.no_grad()
 def main(argv=None):
     args = options(argv)
     with torch.device(args.device):
         env = capture_run_environment(argv)
-        base = checkpoint.initialize(args.seed, args.start)
-        if base.lifetime_rate is None:
-            base = replace(base, lifetime_rate=0.8)
-        if args.context and base.responses is None:
-            base = replace(base, responses=base.weights.new_zeros(context.WIDTH))
-        if "senses" in args.blocks:
-            full = base.weights.new_zeros(context.LOCAL_WIDTH)
-            if base.responses is not None:
-                full[: len(base.responses)] = base.responses
-            base = replace(base, responses=full)
+        base = prepare(checkpoint.initialize(args.seed, args.start), args)
         manifest = complete_run_manifest(env, args, base.brain.config)
         args.out.mkdir(parents=True, exist_ok=False)
         (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
