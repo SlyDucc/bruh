@@ -1,0 +1,85 @@
+"""Check weather, wind controls and feedback across native foraging lives."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+import torch
+
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, context, search
+from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
+from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather, season, wind_shadows
+from evolutionary_neural_networks.scenarios.stage_common import world_sequence
+
+
+def test_wind_directions_are_finite_and_never_wrap():
+    rock = torch.zeros((2, 8, 10), dtype=torch.bool)
+    rock[0, 2, 3] = True
+    rock[0, 7, 8] = True
+    shadow = wind_shadows(rock, 4)
+    assert shadow.shape == (2, 4, 8, 10)
+    assert not shadow[1].any()
+    assert not shadow[0, 0, 0, 8]
+    assert not shadow[0, 3, 2, -1]
+    assert shadow[0, 0, 2:, 3].tolist() == [0, 1, 0.75, 0.5, 0.25, 0]
+    assert shadow[0, 1, :3, 3].tolist() == [0.75, 1, 0]
+    assert shadow[0, 2, 2, 4] == shadow[0, 3, 2, 2] == 1
+
+
+def test_winter_uses_the_world_clock_and_changes_wind_in_a_new_year():
+    climate = Climate(80)
+    years, cold = season(torch.tensor([0, 20, 25, 30, 50, 55, 60, 105]), climate)
+    assert years.tolist() == [0] * 7 + [1]
+    assert cold.tolist() == [0, 0, 0.5, 1, 1, 0.5, 0, 0.5]
+    shelter = torch.tensor([[[[0.0, 1.0]], [[1.0, 0.0]]]])
+    weather = Weather(climate, shelter, ())
+    early, _ = weather.field(torch.tensor([40]))
+    late, _ = weather.field(torch.tensor([120]))
+    assert early.tolist() == [[[-3, 14.25]]]
+    assert early.equal(late.flip(2))
+    assert weather.field(torch.tensor([80]))[0].eq(20).all()
+
+
+@pytest.mark.parametrize("values", [dict(period=0), dict(period=1, low=float("nan")), dict(period=1, reach=0)])
+def test_invalid_weather_is_rejected(values):
+    with pytest.raises(ValueError):
+        Climate(**values)
+
+
+def test_opposing_weather_preserves_the_actual_ridges_and_other_materials():
+    trial = climate.Trial(Climate(80))
+    agent = checkpoint.initialize(71)
+    state, seeds, chem, _ = next(trial.ecosystem().worlds(agent, world_sequence(3300, 2)))
+    baseline = state.cells.temp.clone()
+    live = Weather.prepare(trial.climate, state.cells, chem, seeds)
+    other = Weather.prepare(replace(trial.climate, reverse=True), state.cells, chem, seeds)
+    assert torch.equal(live.protection, other.protection.flip(1))
+    assert not torch.equal(live.protection, other.protection)
+    winter = state.replace(step=state.step + 40)
+    after, _ = live.apply(winter)
+    expected = torch.isin(state.cells.material, torch.tensor(live.affected))
+    assert torch.equal(after.cells.temp != baseline, expected)
+    assert after.cells.material.equal(state.cells.material)
+    assert state.cells.temp.equal(baseline)
+    assert state.bodies is after.bodies
+
+
+def test_candidate_batching_replays_native_full_lives_and_energy_changes():
+    agent = replace(
+        checkpoint.initialize(27),
+        lifetime_rate=0.8,
+        voice=Voice(torch.zeros(WIDTH)),
+        feedback=torch.zeros(search.BASE - WIDTH),
+        responses=torch.zeros(context.LOCAL_WIDTH),
+    )
+    trial = climate.Trial(Climate(16), years=1)
+    ordinary = climate.collect(agent, trial, 42, 2)
+    weights = search.parameters(agent)
+    pair = np.stack((weights, weights))
+    repeated = climate.collect(agent, trial, 42, 2, variants=pair, detail=False)
+    np.testing.assert_array_equal(repeated["seeds"], [42, 42, 43, 43])
+    np.testing.assert_array_equal(repeated["track"], ordinary["track"].repeat(2, 0))
+    fields = dict(zip(climate.FIELDS, np.moveaxis(ordinary["track"], -1, 0), strict=True))
+    np.testing.assert_array_equal(fields["reward"], (fields["after_energy"] - fields["energy"]) * fields["alive"])
+    np.testing.assert_array_equal(fields["after_health"][:, :-1], fields["health"][:, 1:])
+    assert np.any(fields["temp"] < 15)

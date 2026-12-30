@@ -115,7 +115,8 @@ def _baseline(stats, cmd, moved, cost, learn, rate):
     value, count = stats.unbind(-1)
     previous = (value * matched).sum(-1)
     baseline = torch.where((count * matched).sum(-1) > 0, previous, value[:, 0])
-    estimate = torch.where(count > 0, torch.lerp(value, cost[:, None], rate), cost[:, None])
+    learning = rate[:, None] if isinstance(rate, Tensor) and rate.ndim else rate
+    estimate = torch.where(count > 0, torch.lerp(value, cost[:, None], learning), cost[:, None])
     return baseline, torch.stack((torch.where(update, estimate, value), count + update), -1)
 
 

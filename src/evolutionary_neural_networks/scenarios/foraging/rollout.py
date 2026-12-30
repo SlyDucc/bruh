@@ -8,7 +8,15 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
-from evolutionary_neural_networks.scenarios.foraging import context, memory, partners, places, sight, templates
+from evolutionary_neural_networks.scenarios.foraging import (
+    context,
+    memory,
+    partners,
+    places,
+    plastic_readout,
+    sight,
+    templates,
+)
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.voice import Voice
 from evolutionary_neural_networks.scenarios.foraging.voice import start as start_hearing
@@ -39,6 +47,7 @@ class Agent:
     exploration: Tensor | None = None
     camera_prior: Tensor | None = None
     place_weights: Tensor | None = None
+    local_rule: Tensor | None = None
 
 
 def _observe(state, chem, cfg, agent, filters, experience):
@@ -59,6 +68,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     experience = carry.pop("experience", None)
     past = carry.pop("places", None)
     history = carry.pop("hearing", None)
+    links = carry.pop("local_links", None)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
     if history is not None:
@@ -74,6 +84,11 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     if previous is not None:
         association = 0.98 * previous + sample * (obs.reward_delta[..., None] / 40)
         updated["association"] = torch.where(alive[..., None], association, previous)
+    responses = agent.responses
+    if links is not None:
+        learned = plastic_readout.sense(links, agent.local_rule, obs, alive)
+        updated["local_links"] = learned
+        responses = plastic_readout.combine(responses, plastic_readout.project(learned, agent.local_rule))
     cmd, inputs, decision = agent.policy.choose(
         obs,
         carry,
@@ -86,7 +101,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         cfg.body.max_energy,
         hearing=hearing,
         feedback=agent.feedback,
-        responses=agent.responses,
+        responses=responses,
         view=view,
         exploration_weights=agent.exploration,
         recall=None if past is None else (agent.place_weights, past),
@@ -200,6 +215,8 @@ def begin(state, seeds, agent, chem, steps, interval):
         initial = {"association": energy.new_zeros((*energy.shape, 3))}
     else:
         initial = {"experience": memory.start(energy, context=agent.responses is not None)}
+    if agent.local_rule is not None:
+        initial["local_links"] = plastic_readout.start(energy, agent.local_rule)
     if agent.place_weights is not None:
         initial["places"] = places.start(energy)
     if agent.voice is not None:
