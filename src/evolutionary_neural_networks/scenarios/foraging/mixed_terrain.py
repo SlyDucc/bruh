@@ -144,7 +144,11 @@ class MixedTerrain(Ecosystem):
 
     @property
     def layout(self):
-        return dict(super().layout, habitat=",".join(KINDS), spawn="random")
+        kinds = [name for name, n in zip(KINDS, self.weights, strict=True) if n]
+        spawn = "random"
+        if "strict" in kinds:
+            spawn = "mixed" if len(kinds) > 1 else "lowland"
+        return dict(super().layout, habitat=",".join(kinds), spawn=spawn)
 
     @property
     def config(self):

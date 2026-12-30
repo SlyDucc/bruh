@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-30T12:03:00Z"
+  at: "2026-12-30T20:13:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -699,6 +699,38 @@ The `reserve` field covers the whole life. The `selection_reserve` field covers 
 In `validation.json`, compare `reached_plateau` and `ate_on_plateau` for counts of individual agents.
 The `worlds_fed_on_plateau` field counts each map once.
 Inspect a recording to see whether the agent stood on a block it placed before it climbed.
+
+### Mix regular maps with raised orchards
+
+Use `--map-mix` with four integer weights. To keep the same proportions in every set, use complete cycles.
+Each generation in this example gives every candidate two cycles of 20 fresh maps.
+
+| Maps per cycle | Type | Food and terrain |
+|---:|---|---|
+| 10 | `ecosystem` | The usual seasonal ecosystem |
+| 5 | `cliff` | A raised orchard at one edge, loose bricks and the rest of the ecosystem |
+| 3 | `slope` | The same layout as a cliff for that seed, with two adjacent stone steps |
+| 2 | `strict` | The fixed orchard with a ridge, no starting step and no food on the lower floor |
+
+The seed chooses the map type. Both agents start outside the raised orchard.
+They can forage elsewhere on a cliff or slope map.
+The map type appears in the viewer. The brain gets the usual observations.
+Each candidate sees the same starting positions, weather and crop values as the other candidates for that seed.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --start runs/build/winner --out runs/mixed \
+  --map-mix 10 5 3 2 --side 32 --period 480 --years 2 --score-from 400 \
+  --generations 96 --worlds 40 --children 5 --archive-worlds 20 --every 12 \
+  --seed 74106 --validation 200 --holdout 640 --margin 1.5 --sigma 0.004 --readout 0.016 \
+  --train-start 2100000 --archive-start 2130000 --validation-start 2131000 --holdout-start 2132000
+```
+
+Selection uses mean energy reserve across all fresh maps in the scoring interval.
+The archive uses a separate set of maps. The trainer chooses a checkpoint on validation maps.
+Look under `holdout.by_map` in `summary.json` for survival and energy on each type.
+Check the number of maps with a meal on the plateau alongside ordinary survival.
+A meal on the plateau alone does not show how the agent climbed.
 
 ### Compare habitats
 

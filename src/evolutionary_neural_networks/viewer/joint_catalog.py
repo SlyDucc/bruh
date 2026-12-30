@@ -219,6 +219,8 @@ def details(item, index, steps):
     keys = ("id", "joint", "spawn", "preview_type", "density", "recorded_trace", "grid", "season_steps")
     result = {key: item[key] for key in keys if key in item}
     habitat = item["world_habitats"][index] if "world_habitats" in item else item["habitat"]
+    if item.get("spawn") == "mixed":
+        result["spawn"] = "lowland" if habitat == "strict" else "random"
     return dict(result, index=index, steps=steps, habitat=habitat)
 
 

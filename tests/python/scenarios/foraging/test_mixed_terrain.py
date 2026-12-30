@@ -31,6 +31,9 @@ def test_reduced_weights_assign_every_seed_independently_of_batch_size():
     args = seasonal.parse_args("--start p --out r --map-mix 50 25 15 10".split())
     game = seasonal._trial(args).ecosystem()
     assert game.weights == (10, 5, 3, 2)
+    assert game.layout["spawn"] == "mixed"
+    assert replace(game, weights=(0, 2, 0, 0)).layout["habitat"] == "cliff"
+    assert replace(game, weights=(0, 0, 0, 1)).layout["spawn"] == "lowland"
     for start in (0, 15, 1149):
         assert Counter(game.kind(i) for i in range(start, start + 20)) == dict(ecosystem=10, cliff=5, slope=3, strict=2)
 
@@ -117,6 +120,7 @@ def test_recorded_worlds_keep_their_own_map_labels_physics_and_selection_scores(
         assert z["plateau_y"][0] == 5
     for i in range(5):
         replay = joint.load(info, i)
+        assert replay.details["spawn"] == ("lowland" if i == 0 else "random")
         replay.reset_state()
         for _ in range(replay.limit):
             replay.step_once()
