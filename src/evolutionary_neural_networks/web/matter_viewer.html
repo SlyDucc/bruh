@@ -128,6 +128,12 @@
       <section class="card">
         <h2>World summary</h2>
         <div id="world" class="stats"></div>
+        <div id="season" hidden>
+          <strong></strong>
+          <div>Sky light along x · dim to bright</div>
+          <div class="sky-strip" aria-hidden="true"></div>
+          <small></small>
+        </div>
       </section>
       <section class="card" id="world-metrics">
         <h2>Agents over time</h2>
@@ -194,7 +200,11 @@
             <label id="warm-label" hidden><input id="warm" type="checkbox"> Start from selected checkpoint</label>
             <button id="train">Start training</button>
           </form></details>
+        <label>Find a run <span id="run-count" class="muted" aria-live="polite"></span>
+          <input id="run-query" type="search" placeholder="Name, habitat, stage or replay" autocomplete="off">
+        </label>
         <label>Run<select id="runs"></select></label>
+        <div class="muted" id="run-path"></div>
         <div id="run-progress"></div>
         <progress id="generation-progress" hidden></progress>
         <button id="cancel-training" hidden>Stop training</button>

@@ -3,6 +3,7 @@
 import threading
 from zipfile import BadZipFile
 
+from evolutionary_neural_networks.viewer import joint
 from evolutionary_neural_networks.viewer.metrics import read_rows
 from evolutionary_neural_networks.viewer.replay import RecordedForaging, Replay
 from evolutionary_neural_networks.viewer.runs import Runs, choices, integer
@@ -12,6 +13,8 @@ def _load_world(item, cmd, follow):
     index = cmd.get("index", 0)
     if item and item.get("recording"):
         return RecordedForaging(item, index)
+    if item and item.get("joint"):
+        return joint.load(item, index)
     if not item or item.get("checkpoint") is None:
         raise ValueError("No checkpoint available for that run")
     # The run can save a better genome after the last poll, so follow the generation in the file.
@@ -123,7 +126,7 @@ class TrainingViewer:
                 self.sim.stop(timeout=5)
             before = self.sim.status() if follow else None
             with self.switch:
-                if not isinstance(sim, RecordedForaging):
+                if item and not item.get("joint") and not item.get("recording"):
                     sim.unlimited = self.unlimited
                 if before is not None:  # The page follows a run, so the new world plays on like the old one.
                     sim.control(

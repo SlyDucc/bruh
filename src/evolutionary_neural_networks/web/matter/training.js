@@ -1,5 +1,6 @@
 // Manage local evolution jobs separately from the world playback controls.
 import { createMonitor } from "./monitor.js";
+import { createRunList, fixedWorlds } from "./run_list.js";
 
 const $ = id => document.getElementById(id);
 
@@ -13,9 +14,7 @@ async function request(action, fields = {}) {
   return data;
 }
 
-function loadLabel() {
-  return $("generation").disabled ? "Load replay" : "Load training world";
-}
+let loadLabel = "Load training world";
 
 function warmStart() {
   return $("warm").checked && !$("warm-label").hidden && !$("warm").disabled;
@@ -33,15 +32,19 @@ function worldLabel(seed, habitat) {
 }
 
 function spawnLabel(run) {
-  return run.spawn ? ` · ${run.spawn} spawn` : "";
+  const grid = run.grid ? " · " + run.grid.join(" × ") : "";
+  const year = run.season_steps ? ` · ${run.season_steps} steps per year` : "";
+  return (run.spawn ? ` · ${run.spawn} spawn` : "") + grid + year;
 }
 
 function renderRun(run, reset) {
-  const ready = run?.checkpoint != null, recorded = Boolean(run?.recording);
-  $("replay").hidden = !ready && !recorded;
-  $("generation").disabled = recorded;
-  $("generation").parentElement.hidden = recorded;
-  if (!$("load-world").disabled) $("load-world").textContent = loadLabel();
+  const ready = run?.checkpoint != null, fixed = fixedWorlds(run);
+  $("replay").hidden = Boolean(run?.playback_error) || (!ready && !fixed);
+  $("generation").disabled = fixed;
+  $("generation").parentElement.hidden = fixed;
+  loadLabel = run?.recording || run?.recorded_trace ? "Load replay" :
+    run?.joint ? "Run checkpoint" : "Load training world";
+  if (!$("load-world").disabled) $("load-world").textContent = loadLabel;
   $("warm").disabled = !ready;
   if (reset) $("warm").checked = false;
   updateHiddenLayers();
@@ -51,10 +54,15 @@ function renderRun(run, reset) {
     $("run-progress").textContent = "Start a run to see its progress here.";
     return;
   }
-  if (recorded) {
-    const kind = run.world_seeds ? "" : "holdout ";
+  if (run.playback_error) {
+    $("run-progress").textContent = run.playback_error;
+    return;
+  }
+  if (fixed) {
+    const kind = run.joint ? run.preview_type + " " : run.world_seeds ? "" : "holdout ";
     const count = `${run.seeds} ${kind}${run.seeds === 1 ? "world" : "worlds"}`;
-    $("run-progress").textContent = `Recorded actions · ${count}${spawnLabel(run)}`;
+    const label = run.recorded_trace ? "Saved trace" : run.joint ? "Joint policy" : "Recorded actions";
+    $("run-progress").textContent = `${label} · ${count}${spawnLabel(run)}`;
     if (reset) {
       const seeds = run.world_seeds ?? Array.from({ length: run.seeds }, (_, i) => run.seed + i);
       const options = seeds.map((seed, i) => {
@@ -93,10 +101,10 @@ function drawProgress(run) {
 
 function showRun(run, reset, runs) {
   renderRun(run, reset);
-  $("monitor").hidden = Boolean(run?.recording);
-  if (run?.recording) return;
+  $("monitor").hidden = fixedWorlds(run);
+  if (fixedWorlds(run)) return;
   // Only runs of one stage log the same values.
-  const others = run ? runs.filter(r => !r.recording && r.stage === run.stage && r.id !== run.id).map(r => r.id) : [];
+  const others = run ? runs.filter(r => !fixedWorlds(r) && r.stage === run.stage && r.id !== run.id).map(r => r.id) : [];
   const select = $("compare"), chosen = others.includes(select.value) ? select.value : "";
   if (others.join() !== [...select.options].slice(1).map(o => o.value).join()) {
     select.replaceChildren(new Option("No other run", ""), ...others.map(id => new Option(id, id)));
@@ -111,10 +119,12 @@ function renderReconstruction(info) {
   const current = info.replay;
   $("seed").disabled = Boolean(current);
   $("leave-replay").hidden = !current;
-  $("checkpoint-controls").hidden = Boolean(current?.recording);
-  if (current?.recording) {
+  $("checkpoint-controls").hidden = fixedWorlds(current);
+  if (fixedWorlds(current)) {
     const label = worldLabel(info.seed, current.habitat) + spawnLabel(current);
-    $("reconstruction").textContent = `Replaying ${current.id} · ${label} · ${current.steps} recorded steps.`;
+    $("reconstruction").textContent = current.joint && !current.recorded_trace
+      ? `Running ${current.id} · ${current.preview_type} world · ${label} · ${current.steps} steps.`
+      : `Replaying ${current.id} · ${label} · ${current.steps} recorded steps.`;
     return;
   }
   $("reconstruction").textContent = current
@@ -210,13 +220,13 @@ function bindTraining(stages, refresh, switchWorld, loader) {
       $("training-error").textContent = error.message;
     } finally {
       $("load-world").disabled = false;
-      $("load-world").textContent = loadLabel();
+      $("load-world").textContent = loadLabel;
     }
   };
 }
 
 export function initTraining(info, hooks = {}) {
-  const select = $("runs"), loader = createLoader(request);
+  const list = createRunList(showRun), loader = createLoader(request);
   let activeInfo = info;
   let current = activeInfo.replay;
   renderReconstruction(activeInfo);
@@ -231,15 +241,15 @@ export function initTraining(info, hooks = {}) {
   // Replace the shown world when its run saves a better genome. A paused world stays, so a person can study it.
   async function follow() {
     const run = runs.find(r => r.id === current?.id);
-    if (loader.busy() || current?.recording) return;
+    if (loader.busy() || fixedWorlds(current)) return;
     if (!$("follow").checked || !run || !(run.checkpoint > current.checkpoint) || !hooks.isPlaying?.()) return;
     const status = await loader.load({ id: run.id, index: current.index, follow: true });
     if (!status.paused) await switchWorld(); // A pause during the load keeps the old world.
   }
-  let runs = [], sequence = 0, limitVersion = 0, changingLimit = false, switching = false;
-  select.onchange = () => showRun(runs[select.selectedIndex], true, runs);
+  let runs = [], sequence = 0, limitVersion = 0, changingLimit = false, switching = false, pending = false;
   async function refresh(preferred) {
     const seq = ++sequence, version = limitVersion;
+    pending = true;
     try {
       const data = await request("runs");
       if (seq !== sequence) return;
@@ -254,25 +264,21 @@ export function initTraining(info, hooks = {}) {
         unlimited.checked = data.unlimited;
         unlimited.disabled = false;
       }
-      const old = runs[select.selectedIndex];
+      const initial = !runs.length;
       runs = data.runs.sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
-      const id = preferred ?? old?.id ?? current?.id;
-      const options = runs.map(r => (r.state === "running" ? "● " : "") + r.id +
-        (r.recording ? " (recording)" : r.legacy ? " (estimated)" : ""));
-      if (runs.some((r, i) => select.options[i]?.text !== options[i]) || select.length !== runs.length) {
-        select.replaceChildren(...runs.map((r, i) => new Option(options[i], r.id)));
-      }
-      if (runs.some(r => r.id === id)) select.value = id;
+      if (preferred) $("run-query").value = "";
+      const selected = list(runs, preferred ?? (initial ? current?.id : undefined));
       $("train").disabled = runs.some(r => r.owned && ["running", "stopping"].includes(r.state));
-      const selected = runs[select.selectedIndex];
-      const changed = old?.habitat !== selected?.habitat || old?.world_seeds?.join() !== selected?.world_seeds?.join();
-      showRun(selected, changed || old?.id !== selected?.id || (old?.checkpoint == null && !old?.recording), runs);
-      if (!old && current && current.id === selected?.id) {
-        if (!current.recording) $("generation").value = current.generation;
+      if (initial && current && current.id === selected?.id) {
+        if (!fixedWorlds(current)) $("generation").value = current.generation;
         $("world-index").value = current.index;
       }
       await follow();
-    } catch (error) { $("training-error").textContent = error.message; }
+    } catch (error) {
+      if (seq === sequence) $("training-error").textContent = error.message;
+    } finally {
+      if (seq === sequence) pending = false;
+    }
   }
   const unlimited = $("unlimited");
   unlimited.onchange = async () => {
@@ -292,5 +298,5 @@ export function initTraining(info, hooks = {}) {
   };
   bindTraining(info.stages, refresh, switchWorld, loader);
   void refresh();
-  setInterval(() => refresh(), 5000);
+  setInterval(() => pending ? undefined : refresh(), 5000);
 }

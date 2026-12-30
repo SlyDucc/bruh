@@ -143,6 +143,32 @@ info.replay = { ...info.replay, id: run.id, index: 1, habitat: "groves", spawn: 
 await get("replay").onsubmit({ preventDefault() {} });
 assert.deepEqual(loaded, { action: "replay", id: "validation", index: 1 });
 assert.match(get("reconstruction").textContent, /seed 10019 · Groves · cluster spawn/);
+run = { ...run, id: "evolved/g0010", recording: false, joint: true, preview_type: "validation",
+  stage: "stage2", grid: [64, 16, 64], season_steps: 960 };
+await refresh();
+assert.equal(get("load-world").textContent, "Run checkpoint");
+assert.equal(get("monitor").hidden, true);
+assert.equal(get("warm").disabled, true);
+assert.match(get("run-progress").textContent, /2 validation worlds.*64 × 16 × 64.*960 steps per year/);
+get("world-index").value = "1";
+get("run-query").value = "stage2 Groves 64x16x64 seasonal joint";
+get("run-query").oninput();
+await refresh();
+assert.equal(get("run-count").textContent, "1 of 1");
+assert.equal(get("world-index").value, "1");
+info.replay = { ...run, index: 1, habitat: "groves", steps: 1920 };
+await get("replay").onsubmit({ preventDefault() {} });
+assert.deepEqual(loaded, { action: "replay", id: "evolved/g0010", index: 1 });
+assert.match(get("reconstruction").textContent, /Running .*validation world.*960 steps per year/);
+assert.equal(get("checkpoint-controls").hidden, true);
+get("run-query").value = "no matching runs";
+get("run-query").oninput();
+assert.equal(get("run-count").textContent, "0 of 1");
+assert.equal(get("replay").hidden, true);
+assert.match(get("run-progress").textContent, /No matches/);
+get("run-query").value = "";
+get("run-query").oninput();
+assert.equal(get("replay").hidden, false);
 """
 
 

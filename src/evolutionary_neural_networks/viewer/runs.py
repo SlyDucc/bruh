@@ -23,6 +23,7 @@ from evolutionary_neural_networks.scenarios.foraging.benchmark import (
 )
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
+from evolutionary_neural_networks.viewer import joint_catalog
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
 RECORDING = "foraging-replay.npz"
@@ -176,6 +177,8 @@ def _describe(directory):
         return None
     if not checkpoint.is_file() and (directory / RECORDING).is_file():
         return _recording(directory)
+    if not checkpoint.is_file() and (directory / "body.npz").is_file() and (directory / "values.npz").is_file():
+        return joint_catalog.describe(directory)
     record = run_record.read(directory)
     data = json.loads(summary.read_text()) if summary.is_file() else {}
     meta, brain = {}, {}
@@ -216,8 +219,13 @@ def _folders(roots):
     for root in roots:
         if root.is_symlink():
             continue
-        for folder, _dirs, files in os.walk(root):
-            if {run_record.RECORD, "best_genome.npz", "summary.json", RECORDING}.intersection(files):
+        for folder, dirs, files in os.walk(root):
+            # A scratch copy can contain an entire second runs tree, including test fixtures.
+            if ".viewer-ignore" in files:
+                dirs.clear()
+                continue
+            regular = {run_record.RECORD, "best_genome.npz", "summary.json", RECORDING}.intersection(files)
+            if regular or {"body.npz", "values.npz"}.issubset(files):
                 yield Path(folder)
     yield from run_record.registered()
 
