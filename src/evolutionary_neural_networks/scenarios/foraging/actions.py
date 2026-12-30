@@ -41,11 +41,29 @@ def _targets(grounded, motion, aim):
     i, j, k = _aim(turn, *aim)
     cells = []
     for x, y, z in _poses(grounded, jump, turn, forward, side):
-        f, up, s = x + i, y + j, z + k
-        idx = 9 * f + 3 * (up + 1) + s + 1
-        visible = f in (0, 1) and abs(up) <= 1 and abs(s) <= 1
-        cells.append(idx if visible and idx not in cells else NEAR)
+        idx = _cell(x + i, y + j, z + k)
+        cells.append(idx if idx not in cells else NEAR)
     return cells
+
+
+def _cell(f, up, s):
+    if f in (0, 1) and abs(up) <= 1 and abs(s) <= 1:
+        return 9 * f + 3 * (up + 1) + s + 1
+    return NEAR
+
+
+def _route(grounded, motion):
+    """Group moves that pass through the same sensed obstacles, independent of the intended interaction."""
+    turn, forward, side, jump = motion
+    poses = _poses(grounded, jump, turn, forward, side)
+    if not grounded:
+        return 0, _cell(*poses[1]), NEAR, NEAR
+    if not jump:
+        return (1, NEAR, NEAR, NEAR) if poses[0] == poses[1] else (2, _cell(*poses[1]), NEAR, NEAR)
+    if poses[1] == poses[2]:
+        return 3, _cell(*poses[1]), NEAR, NEAR
+    x, _, z = poses[2]
+    return 4, _cell(*poses[1]), _cell(x, 0, z), _cell(*poses[2])
 
 
 @dataclass(frozen=True)
@@ -55,6 +73,7 @@ class Actions:
     signal: Tensor
     verb: Tensor
     targets: Tensor
+    routes: Tensor
 
     @classmethod
     def create(cls, device):
@@ -66,6 +85,7 @@ class Actions:
             torch.tensor(SIGNALS, dtype=torch.float32, device=device),
             torch.eye(KINDS, device=device),
             torch.tensor(targets, device=device),
+            torch.tensor([[_route(g, m) for m in motions] for g in (False, True)], device=device),
         )
 
     def commands(self, choice):

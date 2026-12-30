@@ -32,6 +32,7 @@ def initialize(seed, source: Path | None = None):
         genome = tree_map(lambda x: x.to(device), genome)
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
+    lifetime_rate = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
             values = z["weights"]
@@ -39,11 +40,18 @@ def initialize(seed, source: Path | None = None):
                 raise ValueError("Action values do not match the growing brain")
             if not np.isfinite(values).all():
                 raise ValueError("Non-finite action values")
+            if "lifetime_rate" in z:
+                lifetime_rate = float(z["lifetime_rate"].item())
+                if not 0 < lifetime_rate <= 1:
+                    raise ValueError("Invalid lifetime learning rate")
             weights.copy_(torch.from_numpy(values))
-    return Agent(brain, genome, policy, weights)
+    return Agent(brain, genome, policy, weights, lifetime_rate)
 
 
 def save(path: Path, agent: Agent, batch: int):
     path.mkdir(parents=True, exist_ok=False)
     save_genome(path / "body.npz", agent.genome, agent.brain.config, {"batch": batch})
-    np.savez(path / "values.npz", weights=agent.weights.cpu().numpy(), active=agent.policy.active.cpu().numpy())
+    values = dict(weights=agent.weights.cpu().numpy(), active=agent.policy.active.cpu().numpy())
+    if agent.lifetime_rate is not None:
+        values["lifetime_rate"] = np.array(agent.lifetime_rate)
+    np.savez(path / "values.npz", **values)

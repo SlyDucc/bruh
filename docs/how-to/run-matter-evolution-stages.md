@@ -253,7 +253,6 @@ Starting from a checkpoint keeps its wiring. A resumed run keeps both saved sett
 Use the joint trainer to fit one policy for both agents in each ecosystem.
 The growing brain keeps its inherited genome and learns during life.
 Its recurrent state receives the previous motor command.
-Each agent also remembers recent colors and the energy changes that followed them.
 It scores moves together with the actions it could take at nearby cells.
 
 The trainer updates turning, movement, jumping, aim, interaction, and sound together after each batch.
@@ -274,6 +273,22 @@ Omit `--device cuda` to use the CPU.
 Stage 1 starts with a new brain unless you pass a projected growing genome with `--start`.
 A genome file starts new action values.
 A checkpoint directory transfers both `body.npz` and `values.npz`.
+
+The joint Stage 1 trainer keeps the original color memory by default.
+In Stage 2, each agent learns an energy estimate for each action and sensory cue during its life.
+It compares outcomes with similar movements without an interaction.
+The agent remembers the color, physical state, and density of what it consumed.
+It learns separate estimates for missed bites and uses movement outcomes to predict which cell it can reach.
+
+The agent uses these estimates when it chooses both movement and interaction.
+The batch fit accounts for the estimate at the current and next decisions to count each energy change once.
+Each new life starts with empty tables.
+The checkpoint saves the learning rate and the action weights.
+
+Use `--lifetime-rate` to set how much of each prediction error the agent learns from an observation.
+Choose a value greater than zero and at most one.
+The joint trainer uses the saved rate unless you supply this option.
+Without a saved rate, Stage 2 uses `0.8`. You can also set a rate in Stage 1.
 
 When you transfer a policy, the fit keeps the starting weights for choices it has no data for.
 Use `--transfer-ridge` to change how strongly the fit favors the starting weights.

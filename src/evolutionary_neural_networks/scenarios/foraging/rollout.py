@@ -8,6 +8,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
+from evolutionary_neural_networks.scenarios.foraging import memory
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import CHUNK_STEPS
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
@@ -28,37 +29,71 @@ class Agent:
     genome: dict
     policy: Policy
     weights: Tensor
+    lifetime_rate: float | None = None
 
 
 def decide(state, params, chem, agent, cfg, policy, epsilon):
     """Let plastic activation and the executed command both affect the next decision."""
     alive = state.bodies.alive
     carry = state.brain_carry.copy()
-    previous = carry.pop("association")
+    previous = carry.pop("association", None)
+    experience = carry.pop("experience", None)
     obs = observe_world(state, chem, cfg, camera_bank(params, carry))
     _, updated = policy(agent.brain, cfg.body, params, carry, obs, alive)
-    # Use the same sensory sample as the plastic retina, without a food ID or a schedule input.
+    # Older readouts learned coefficients for a single decaying color vector.
     sample = carry["ret_input"][..., :3]
-    memory = 0.98 * previous + sample * (obs.reward_delta[..., None] / 40)
-    cmd, inputs = agent.policy.choose(obs, carry, updated, memory, agent.weights, epsilon)
+    association = torch.zeros_like(sample)
+    if previous is not None:
+        association = 0.98 * previous + sample * (obs.reward_delta[..., None] / 40)
+        updated["association"] = torch.where(alive[..., None], association, previous)
+    cmd, inputs, decision = agent.policy.choose(
+        obs, carry, updated, association, agent.weights, epsilon, experience, state.bodies.energy, cfg.body.max_energy
+    )
     issued = torch.where(alive[..., None], cmd, 0.0)
     last = torch.where(alive[..., None], cmd, carry["state"][..., -N_ACTIONS:])
     updated["state"] = torch.cat((updated["state"][..., :-N_ACTIONS], last), -1)
-    updated["association"] = torch.where(alive[..., None], memory, previous)
-    return issued, inputs, updated
+    return issued, inputs, updated, decision
+
+
+def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate):
+    # Sim overwrites this buffer only on consumption. Keep an unambiguous miss even for a bite straight ahead.
+    forward = carry["ret_input"]
+    if decision is not None:
+        carry = {**carry, "ret_input": torch.full_like(forward, -1)}
+    after, food, events = resolve_step(
+        state, cmd, carry, chem, config, rate_tick, record_events=not training, snapshot=not training
+    )
+    before, body = state.bodies, after.bodies
+    after = adaptation.energy_feedback(before, after)
+    if decision is not None:
+        bite = after.brain_carry["ret_input"]
+        experience = memory.learn(
+            state.brain_carry["experience"],
+            decision,
+            cmd,
+            body.pos - before.pos,
+            bite,
+            after.last_reward_delta,
+            body.energy,
+            config.body.max_energy,
+            before.alive,
+            rate,
+        )
+        retinal = torch.where(bite[..., :1] >= 0, bite, forward)
+        after = after.replace(brain_carry={**after.brain_carry, "ret_input": retinal, "experience": experience})
+    return after, food, events
 
 
 def transition(state, params, chem, brain, config, *, agent, plan, interval, epsilon, training, rate_tick, policy):
     if plan is not None:
         chem = adaptation.active_chemistry(chem, plan, state.step, interval)
-    cmd, inputs, carry = decide(state, params, chem, agent, config, policy, epsilon)
-    after, food, events = resolve_step(
-        state, cmd, carry, chem, config, rate_tick, record_events=not training, snapshot=not training
-    )
+    cmd, inputs, carry, decision = decide(state, params, chem, agent, config, policy, epsilon)
+    after, food, events = _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate)
     b, a = state.bodies, after.bodies
-    after = adaptation.energy_feedback(b, after)
     reward = after.last_reward_delta
     if training:
+        if decision is not None:
+            inputs = torch.cat((decision.prediction.view(*reward.shape, 1), inputs), -1)
         labels = torch.stack((reward, b.alive, a.alive), -1)
         return after, {"samples": torch.cat((inputs, labels), -1)}
     # The positive food marker omits negative consumption. Inspect reserve before settlement and add back action cost.
@@ -89,8 +124,12 @@ def play(state, seeds, agent, chem, cfg, *, steps, interval, epsilon, training):
     plan = None
     if interval:
         plan = torch.stack([adaptation.schedule(chem, seed, steps, interval) for seed in seeds])
-    association = state.bodies.energy.new_zeros((*state.bodies.energy.shape, 3))
-    state = state.replace(brain_carry={**state.brain_carry, "association": association})
+    energy = state.bodies.energy
+    if agent.lifetime_rate is None:
+        initial = {"association": energy.new_zeros((*energy.shape, 3))}
+    else:
+        initial = {"experience": memory.start(energy)}
+    state = state.replace(brain_carry={**state.brain_carry, **initial})
     params = tree_map(torch.Tensor.contiguous, single_grouped(agent.genome, cfg.max_agents, len(seeds)))
     advance = partial(transition, agent=agent, plan=plan, interval=interval, epsilon=epsilon, training=training)
     parts = []

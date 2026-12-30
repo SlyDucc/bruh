@@ -39,6 +39,9 @@ def options(argv=None):
     parser.add_argument("--extra-food-density", type=float, default=0.05)
     parser.add_argument("--discount", type=float, default=0.99)
     parser.add_argument(
+        "--lifetime-rate", type=float, help="Update cue and action estimates during life (Stage 2 default: 0.8)"
+    )
+    parser.add_argument(
         "--transfer-ridge", type=float, default=0.05, help="Regularization toward transferred values (0 to disable)"
     )
     parser.add_argument("--explore", type=float, default=0.25)
@@ -57,7 +60,18 @@ def options(argv=None):
         parser.error("Food density and transfer regularization must be finite and nonnegative")
     if not 0 <= args.explore <= 1 or not 0 <= args.eval_explore <= 1 or not 0 <= args.discount < 1:
         parser.error("Invalid exploration rate or discount")
+    if args.lifetime_rate is not None and not 0 < args.lifetime_rate <= 1:
+        parser.error("Lifetime rate must be in (0, 1]")
     return args
+
+
+def training_agent(args):
+    """Use a transferred learning rate when available and retain Stage 1's original readout by default."""
+    agent = initialize(args.seed, args.start)
+    rate = args.lifetime_rate if args.lifetime_rate is not None else agent.lifetime_rate
+    if rate is None and args.stage == 2:
+        rate = 0.8
+    return replace(agent, lifetime_rate=rate)
 
 
 def changes(layout, diff):
@@ -81,7 +95,10 @@ def advance(agent, fit, env, pairs, epsilon, prior, transfer_ridge):
         positive += int((reward > 0).sum())
         negative += int((reward < 0).sum())
         total += float(reward.double().sum())
-        fit.add(rows)
+        if agent.lifetime_rate is None:
+            fit.add(rows)
+        else:
+            fit.add(rows[:, 1:], prediction=rows[:, 0])
     updated = fit.solve(transfer_ridge, prior) if prior is not None else fit.solve()
     stats = dict(
         live_steps=fit.count - before,
@@ -128,7 +145,8 @@ def main(argv=None):
     args = options(argv)
     with torch.device(args.device):
         env = capture_run_environment(argv)
-        agent = initialize(args.seed, args.start)
+        agent = training_agent(args)
+        args.lifetime_rate = agent.lifetime_rate
         manifest = complete_run_manifest(env, args, agent.brain.config)
         interval = args.interval if args.stage == 2 else 0
         output = args.out

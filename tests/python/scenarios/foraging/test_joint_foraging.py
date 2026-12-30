@@ -6,15 +6,67 @@ import numpy as np
 import pytest
 import torch
 
+from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
+from evolutionary_neural_networks.scenarios.foraging import memory
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.foraging.checkpoint import initialize, save
 from evolutionary_neural_networks.scenarios.foraging.policy import LOCAL
-from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS
+from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS, transition
 from evolutionary_neural_networks.scenarios.foraging.train import options
+from evolutionary_neural_networks.scenarios.stage_common import single_grouped
+from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.world.brain_io import brain_actions
+from evolutionary_neural_networks.sim_adapter.cells import Config
+from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.viewer.replay import RecordedForaging
 from evolutionary_neural_networks.viewer.runs import discover
+
+
+def test_same_visible_cue_changes_the_next_choice_according_to_the_experienced_outcome():
+    agent = replace(initialize(813), lifetime_rate=0.8)
+    layout = agent.policy.layout
+    _, motor, tool = layout.split(agent.weights)
+    motor[0, -1] = 5
+    tool[0, layout.shared] = 0.25
+    cfg = WorldConfig(Config(10, 6, 10), max_agents=2, physics_ticks=1)
+    chem = compile_catalog()
+    item = chem.names.index("seed")
+    prices = chem.energy.repeat(2, 1)
+    prices[:, item] = torch.tensor([-1.0, 5.0])
+    pos = torch.tensor([[3, 1, 3], [3, 1, 6]], dtype=torch.int32).expand(2, 2, 3)
+    state = init_world(cfg, chem, agent.brain, randomness.split(randomness.key(7)), pos)
+    state.bodies.facing.zero_()
+    state.cells.material[:, 4, 1, [3, 6]] = item
+    state = state.replace(brain_carry={**state.brain_carry, "experience": memory.start(state.bodies.energy)})
+    params = single_grouped(agent.genome, 2, 2)
+
+    def next_step(start):
+        return transition(
+            start,
+            params,
+            chem.replace(energy=prices),
+            agent.brain,
+            cfg,
+            agent=agent,
+            plan=None,
+            interval=0,
+            epsilon=0,
+            training=False,
+            rate_tick=None,
+            policy=brain_actions,
+        )
+
+    after, first = next_step(state)
+    assert (first["actions"][..., 8] == 1).all()
+    assert (after.last_reward_delta[0] < 0).all() and (after.last_reward_delta[1] > 0).all()
+    # Present exactly the same visual scene to isolate the association from a change in the target.
+    again, second = next_step(after.replace(cells=state.cells))
+    assert (second["actions"][0, :, 7] == 1).all()
+    assert (second["actions"][1, :, 8] == 1).all()
+    assert torch.equal(state.bodies.pos, again.bodies.pos)
+    torch.testing.assert_close(again.brain_carry["ret_input"][0], after.brain_carry["ret_input"][0])
 
 
 def test_signed_feedback_and_executed_actions_reach_the_next_step():
