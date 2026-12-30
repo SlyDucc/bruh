@@ -1,0 +1,176 @@
+"""Run continuous two-body lives under prescribed weather with native material and body effects."""
+
+from dataclasses import dataclass, replace
+from functools import partial
+
+import numpy as np
+import torch
+
+from evolutionary_neural_networks.scenarios.foraging import rollout, search
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather
+from evolutionary_neural_networks.scenarios.stage_common import single_grouped, world_sequence
+from evolutionary_neural_networks.scenarios.world import run_steps
+from evolutionary_neural_networks.tensors import tree_map
+
+TRACK = "x y z energy health alive end_x end_y end_z after_energy after_health survived temp food reward lee end_lee"
+FIELDS = TRACK.split()
+
+
+@dataclass(frozen=True)
+class Trial:
+    climate: Climate
+    years: int = 2
+    side: int = 32
+    habitat: str = "valleys"
+    explore: float = 0.08
+    density: float = 0
+    crop_range: tuple[float, float] | None = None
+
+    def nutrition(self, chem, seeds):
+        """Let crop quality persist between spring and autumn, independently of the better crop last season."""
+        if self.crop_range is None:
+            return {}
+        low, high = self.crop_range
+        if not 0 < low < high < float("inf") or self.climate.period % 4:
+            raise ValueError("Expected two positive crop values and a whole number of steps per quarter")
+        flips = [np.random.default_rng([int(seed), 9035]).integers(2, size=2 * self.years + 1) for seed in seeds]
+        quality = torch.as_tensor(np.stack(flips), device=chem.energy.device)
+        table = chem.energy.expand(*quality.shape, -1).clone()
+        values = chem.energy.new_tensor([low, high])
+        table[..., chem.names.index("fruit")] = values[quality]
+        table[..., chem.names.index("seed")] = values[1 - quality]
+        quarters = (torch.arange(4 * self.years, device=quality.device) + 1) // 2
+        return dict(plan=table[:, quarters], interval=self.climate.period // 4)
+
+    def ecosystem(self):
+        period = self.climate.period
+        grid = (self.side, 16, self.side)
+        return Ecosystem(
+            self.years * period, 0, self.density, habitat=self.habitat, spawn="random", grid=grid, season_steps=period
+        )
+
+
+def _at(shadow, pos):
+    idx = pos[..., 0].long() * shadow.shape[-1] + pos[..., 2].long()
+    return shadow.flatten(1).gather(1, idx)
+
+
+def _record(before, after, food, shadow):
+    b, a = before.bodies, after.bodies
+    return torch.stack(
+        (
+            *b.pos.unbind(-1),
+            b.energy,
+            b.health,
+            b.alive,
+            *a.pos.unbind(-1),
+            a.energy,
+            a.health,
+            a.alive,
+            a.body_temp,
+            food,
+            after.last_reward_delta,
+            _at(shadow, b.pos),
+            _at(shadow, a.pos),
+        ),
+        -1,
+    )
+
+
+def _stock(material, seed, fruit):
+    # Use separate bits so an overhanging fruit cannot hide a seed below it in the path analysis.
+    return (material == seed).any(2).byte() + 2 * (material == fruit).any(2).byte()
+
+
+def _step(
+    state, params, chem, brain, config, *, agent, weather, epsilon, detail, rate_tick, policy, plan=None, interval=0
+):
+    exposed, shadow = weather.apply(state)
+    after, food, events, cmd, _, _ = rollout.advance(
+        exposed,
+        params,
+        chem,
+        agent,
+        config,
+        plan=plan,
+        interval=interval,
+        epsilon=epsilon,
+        training=not detail,
+        rate_tick=rate_tick,
+        policy=policy,
+    )
+    data = {"track": _record(exposed, after, food, shadow)}
+    if detail:
+        seed, fruit = (chem.names.index(k) for k in ("seed", "fruit"))
+        material = exposed.cells.material
+        data["stock"] = _stock(material, seed, fruit)
+        data["counts"] = torch.stack([(material == i).flatten(1).sum(1) for i in (seed, fruit)], -1)
+        data["actions"] = cmd
+        data["target"] = torch.stack(events[-1][2:6], -1)
+    return after, data
+
+
+def _replicate(state, count):
+    """Keep both agents' independent memories aligned with each repeated terrain."""
+    worlds = len(state.step)
+    return tree_map(lambda x: x.unflatten(0, (worlds, -1)).repeat_interleave(count, 0).flatten(0, 1), state)
+
+
+def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=None):
+    """Give each candidate the same initial cells, wind, keys and two starting positions in every world."""
+    env = trial.ecosystem()
+    count = 1 if variants is None else len(variants)
+    n_steps = env.steps if steps is None else steps
+    pairs = world_sequence(start, worlds)
+    if agent.weights.is_cuda:
+        brain, genome = rollout.compact(agent.brain, agent.genome)
+        agent = replace(agent, brain=brain, genome=genome)
+    for initial, seeds, chem, cfg in env.worlds(agent, pairs):
+        state, _ = rollout.begin(initial, seeds, agent, chem, n_steps, 0)
+        current = agent
+        if variants is not None:
+            vector = np.tile(variants, (len(seeds), 1)).repeat(cfg.max_agents, axis=0)
+            current = search.policy(agent, vector)
+            state = _replicate(state, count)
+        ids = np.repeat(seeds, count)
+        weather = Weather.prepare(trial.climate, state.cells, chem, ids)
+        transition = partial(
+            _step, agent=current, weather=weather, epsilon=trial.explore, detail=detail, **trial.nutrition(chem, ids)
+        )
+        params = single_grouped(current.genome, cfg.max_agents, len(ids))
+        _, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
+        if detail:
+            data.update(terrain=state.cells.material, shadow=weather.protection)
+        yield {"seeds": ids, **{k: t.cpu().numpy() for k, t in data.items()}}
+
+
+def collect(agent, trial, start, worlds, **kwargs):
+    """Return a contiguous, world-major set of trajectories even when the evaluator uses multiple batches."""
+    pieces = list(simulate(agent, trial, start, worlds, **kwargs))
+    if len(pieces) == 1:
+        return pieces[0]
+    return {key: np.concatenate([x[key] for x in pieces], 0) for key in pieces[0]}
+
+
+def scores(track):
+    fields = dict(zip(FIELDS, np.moveaxis(track, -1, 0), strict=True))
+    return (fields["after_energy"] * fields["survived"]).mean(axis=(1, 2), dtype=np.float64)
+
+
+def crop_bites(gain, aimed, values, names):
+    """Identify seed and fruit meals, including carried bites aimed at air or the world boundary."""
+    if gain.shape != aimed.shape or len(gain) != len(values) or gain.shape[1] % values.shape[1]:
+        raise ValueError("The crop calendar must match each map and evenly divide the recorded interval")
+    if values.shape[-1] != 2 or (values[..., 0] == values[..., 1]).any():
+        raise ValueError("The two crop values must be distinct")
+    carried_targets = [i for i, name in enumerate(names) if name in ("air", "bedrock")]
+    inventory = (gain > 0) & np.isin(aimed, carried_targets)
+    result = np.where(gain > 0, aimed.astype(np.int32, copy=False), -1)
+    for i, name in enumerate(("seed", "fruit")):
+        expected = values[:, :, i].repeat(gain.shape[1] // values.shape[1], 1)[..., None]
+        material = names.index(name)
+        if ((result == material) & (gain != expected)).any():
+            raise ValueError("The recorded crop and its energy do not match the calendar")
+        result[inventory & (gain == expected)] = material
+    return result

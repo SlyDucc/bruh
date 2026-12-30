@@ -44,6 +44,34 @@ def test_sparse_learning_matches_dense(hormones):
         GrowingBrain(config, float_slots=17).prepare(genome)
 
 
+def test_padded_list_keeps_first_link_and_dense_rounding_through_learning():
+    config = matter_brain_config(hidden_max=4, hormones=4, stdp=True, init_conns=45)
+    dense = GrowingBrain(config)
+    sparse = GrowingBrain(config, float_slots=64)
+    key = randomness.key(73)
+    obs = _dummy_obs(config)
+    obs = obs.replace(spatial=torch.ones_like(obs.spatial), scalar=torch.ones_like(obs.scalar))
+    a, b = dense.initialize_carry(key, None), sparse.initialize_carry(key, None)
+    genome = dense.init(key, a, obs)
+    genome["node_mask"][0] = 1
+    genome["conn_mask"][0, 0] = 1
+    genome["w0"][0, 0] = 0.3
+    packed = sparse.prepare(genome, dense_drive=True)
+    syn = packed["syn"]
+    assert packed["dense_index"][0] == 0
+    assert packed["dense_index"].unique().numel() == sparse.slots
+    assert (packed["dense_index"][~syn["on"]] >= dense.m * dense.n_nodes).all()
+    ix = syn["dst"], syn["src"]
+    for reward in [0.0, -0.85, 60.0, -25.0] * 4:
+        obs = obs.replace(reward_delta=torch.as_tensor(reward))
+        action, a = dense.apply(genome, a, obs)
+        other, b = sparse.apply(packed, b, obs)
+        assert torch.equal(action.logits, other.logits)
+        assert torch.equal(a["state"], b["state"])
+        assert torch.equal(a["w"][ix] * syn["on"], b["w"])
+        assert torch.equal(a["e"][ix] * syn["on"], b["syn_e"])
+
+
 @pytest.mark.parametrize(("active", "added"), [(64, 1), (128, 2)])
 def test_scaled_edits_follow_active_neurons(active, added):
     config = matter_brain_config(

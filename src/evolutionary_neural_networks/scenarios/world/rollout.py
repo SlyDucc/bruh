@@ -40,19 +40,29 @@ def _projected_layout(config: BrainConfig) -> BrainConfig:
     return replace(config, residual_layers=0)
 
 
-@cache
-def _cuda_policy(config: BrainConfig, slots: int, masked: bool, split: bool):
-    """Keep batch-size recompilations local to each growing brain layout and action mask mode."""
+def _compile(function, **kwargs):
     options = {
         "emulate_precision_casts": True,
         "eager_numerics.division_rounding": True,
         "eager_numerics.disable_ftz": True,
     }
-    if not split:
-        return torch.compiler.compile(brain_actions, options=options, isolate_recompiles=True)
+    return torch.compiler.compile(function, options=options, isolate_recompiles=True, **kwargs)
 
-    project = torch.compiler.compile(project_inputs, options=options, isolate_recompiles=True)
-    readout = torch.compiler.compile(readout_actions, options=options, isolate_recompiles=True)
+
+@cache
+def cuda_kernel(function):
+    """Fuse a tensor-only operation during the warm steps before CUDA graph capture."""
+    return _compile(function, fullgraph=True) if _can_compile_cuda() else function
+
+
+@cache
+def _cuda_policy(config: BrainConfig, slots: int, masked: bool, split: bool):
+    """Keep batch-size recompilations local to each growing brain layout and action mask mode."""
+    if not split:
+        return _compile(brain_actions)
+
+    project = _compile(project_inputs)
+    readout = _compile(readout_actions)
 
     def projected(brain, body, genomes, carry, obs, alive, can_act=None):
         fixed = genomes_without_layer_fields(genomes, alive)

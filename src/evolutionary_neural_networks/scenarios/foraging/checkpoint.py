@@ -9,7 +9,7 @@ import torch
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, refinement
+from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, plastic_readout, refinement
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.rollout import Agent
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -88,7 +88,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     lifetime_rate = None
-    voice = feedback = responses = rates = prior = place_weights = None
+    voice = feedback = responses = rates = prior = place_weights = rule = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
             values = z["weights"]
@@ -102,10 +102,16 @@ def initialize(seed, source: Path | None = None):
                     raise ValueError("Invalid lifetime learning rate")
             voice, feedback, responses, rates = _readouts(z, weights, lifetime_rate)
             prior = _camera_prior(z, weights, responses)
+            if "local_rule" in z:
+                if responses is None or responses.numel() < context.LOCAL_WIDTH:
+                    raise ValueError("Local learning requires the spatial action readout")
+                rule = _matrix(z, "local_rule", plastic_readout.width(brain), weights)
             if "place_weights" in z:
                 place_weights = _matrix(z, "place_weights", places.WIDTH, weights)
             weights.copy_(torch.from_numpy(values))
-    return Agent(brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates, prior, place_weights)
+    return Agent(
+        brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates, prior, place_weights, rule
+    )
 
 
 def save(path: Path, agent: Agent, batch: int):
@@ -126,4 +132,6 @@ def save(path: Path, agent: Agent, batch: int):
         values["camera_prior"] = agent.camera_prior.cpu().numpy()
     if agent.place_weights is not None:
         values["place_weights"] = agent.place_weights.cpu().numpy()
+    if agent.local_rule is not None:
+        values["local_rule"] = agent.local_rule.cpu().numpy()
     np.savez(path / "values.npz", **values)

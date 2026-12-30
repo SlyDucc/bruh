@@ -3,18 +3,22 @@
 from functools import partial
 from pathlib import Path
 
+import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, partners, rollout
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, partners, rollout
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
-from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, eval_keys, single_grouped
-from evolutionary_neural_networks.scenarios.world import WorldState
+from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, eval_keys, single_grouped, world_sequence
+from evolutionary_neural_networks.scenarios.tasks import adaptation
+from evolutionary_neural_networks.scenarios.world import WorldState, resolve_step
 from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
 from evolutionary_neural_networks.sim_adapter import environment
+from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
 from evolutionary_neural_networks.tensors import tree_map
 from evolutionary_neural_networks.viewer import joint_catalog
-from evolutionary_neural_networks.viewer.joint_trace import RecordedTrace
+from evolutionary_neural_networks.viewer.joint_trace import RecordedTrace, _array
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig
 from evolutionary_neural_networks.viewer.replay import _Episode, _Foraging, _living_metrics
 from evolutionary_neural_networks.viewer.runs import integer
@@ -56,12 +60,21 @@ def load(item, index):
     """Honor the catalog's advertised playback mode even when the files change between requests."""
     if item.get("playback_error"):
         raise UnsupportedCheckpoint(item["playback_error"])
+    if "trial" in item.get("options", {}):
+        return SeasonalTrace(item, index)
     if item.get("recorded_trace"):
         return RecordedTrace(item, index, _ecosystem(item))
     return JointForaging(item, index)
 
 
-class JointForaging(_Episode[WorldState]):
+class _BatchedEpisode(_Episode[WorldState]):
+    def _encode_snapshot(self, state):
+        # Private experience is indexed by body. Only the physical frame has one removable world axis.
+        frame = environment.Frame(state.cells, state.bodies, state.key, state.tick, state.step)
+        return super()._encode_snapshot(_single(frame))
+
+
+class JointForaging(_BatchedEpisode):
     """Preserve both bodies' private memories throughout a live validation or example episode."""
 
     @torch.no_grad()
@@ -99,15 +112,76 @@ class JointForaging(_Episode[WorldState]):
         self.details = joint_catalog.details(item, index, self.limit)
         self.control({"action": "pause"})
 
-    def _encode_snapshot(self, state):
-        # Private experience is indexed by body. Only the physical frame has one removable world axis.
-        frame = environment.Frame(state.cells, state.bodies, state.key, state.tick, state.step)
-        return super()._encode_snapshot(_single(frame))
-
     @torch.no_grad()
     def _advance(self, state, genomes):
         assert self.foraging is not None
         after, food, *_ = self._decision(state, genomes)
+        bodies = _single(after.bodies)
+        self.foraging.update(_single(state.bodies), bodies, food[0])
+        return after, _living_metrics(bodies)
+
+
+class SeasonalTrace(_BatchedEpisode):
+    """Replay archived decisions with the original weather, food calendar and physics keys."""
+
+    @torch.no_grad()
+    def __init__(self, item, index):
+        index = integer(index, "world", 0, item["seeds"] - 1)
+        directory = Path(item["id"])
+        meta, path = joint_catalog.seasonal_source(directory)
+        if meta["settings"] != item["options"]["settings"] or (meta["seed"], meta["count"]) != (
+            item["seed"],
+            item["seeds"],
+        ):
+            raise ValueError("Seasonal recording changed during loading")
+        if meta["source"] != item["options"]["source"]:
+            raise ValueError("Seasonal recording belongs to another checkpoint")
+        trial = item["options"]["trial"]
+        game = trial.ecosystem()
+        self.limit = game.steps
+        self.details = joint_catalog.details(item, index, self.limit)
+        with torch.device("cpu"), np.load(path, allow_pickle=False) as archive:
+            self._frames = _array(archive, "track", index, item["seeds"], len(climate.FIELDS))
+            self._commands = _array(archive, "command", index, item["seeds"], N_ACTIONS)
+            if len(self._commands) != self.limit or len(self._frames) != self.limit or self._commands.abs().gt(1).any():
+                raise ValueError("Invalid seasonal commands or duration")
+            pairs = world_sequence(item["seed"], 1, offset=index)
+            seed = pairs[0][0]
+            agent = _agent(directory, seed)
+            if meta["source"] != checkpoint.fingerprints(directory):
+                raise ValueError("Seasonal recording belongs to another checkpoint")
+            state, seeds, chem, cfg = next(game.worlds(agent, pairs))
+            config = MatterSimConfig(
+                *cfg.grid.shape, num_agents=cfg.max_agents, seed=seed, physics_ticks=cfg.physics_ticks
+            )
+            super().__init__(config, chem=chem, brain=agent.brain)
+            self._world_cfg = cfg
+            self.initial = state
+            self.weather = Weather.prepare(trial.climate, state.cells, chem, seeds)
+            self.foraging = _Foraging(chem, cfg.max_agents, seed, game.steps, None, PLANT_ENERGY)
+            if schedule := trial.nutrition(chem, seeds):
+                self.foraging.plan = schedule["plan"][0]
+                self.foraging.interval = schedule["interval"]
+            self._checked_step(state, 0)
+        self.control({"action": "pause"})
+
+    def _checked_step(self, state, index):
+        assert self.foraging is not None
+        exposed, shadow = self.weather.apply(state)
+        chem = self.foraging.active(state.step[0])
+        cmd = self._commands[index].unsqueeze(0)
+        after, food, _ = resolve_step(exposed, cmd, None, chem, self._world_cfg, snapshot=False)
+        after = adaptation.energy_feedback(state.bodies, after)
+        actual = climate._record(exposed, after, food, shadow)[0]
+        if not torch.equal(actual, self._frames[index]):
+            field = int((actual != self._frames[index]).nonzero()[0, 1])
+            raise ValueError(f"Seasonal {climate.FIELDS[field]} differs at step {index + 1}")
+        return after, food
+
+    @torch.no_grad()
+    def _advance(self, state, genomes):
+        assert self.foraging is not None
+        after, food = self._checked_step(state, self._step)
         bodies = _single(after.bodies)
         self.foraging.update(_single(state.bodies), bodies, food[0])
         return after, _living_metrics(bodies)

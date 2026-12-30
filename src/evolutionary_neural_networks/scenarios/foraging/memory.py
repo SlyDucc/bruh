@@ -7,6 +7,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.foraging import reach
 from evolutionary_neural_networks.scenarios.foraging.actions import KINDS, POSES
+from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 
 SLOTS = 24
 VERBS = KINDS - 1
@@ -55,8 +56,16 @@ def _cue(sample):
     return torch.cat((rgb / rgb.amax(-1, keepdim=True).clamp_min(1e-6), sample[..., 3:CUE]), -1)
 
 
+def _nearest(cues, saved):
+    # Keep each short infinity-norm comparison local to its slot instead of launching a block per pair.
+    return (cues[:, :, None] - saved[:, None]).abs().amax(-1).min(-1)
+
+
 def _lookup(memory, cues):
-    distance, slot = torch.cdist(cues, memory.cues, p=float("inf")).min(-1)
+    if cues.is_cuda:
+        distance, slot = cuda_kernel(_nearest)(cues, memory.cues)
+    else:
+        distance, slot = torch.cdist(cues, memory.cues, p=float("inf")).min(-1)
     known = (distance < 0.04) & (memory.last.gather(1, slot) > 0)
     return slot, known
 
@@ -115,7 +124,8 @@ def _baseline(stats, cmd, moved, cost, learn, rate):
     value, count = stats.unbind(-1)
     previous = (value * matched).sum(-1)
     baseline = torch.where((count * matched).sum(-1) > 0, previous, value[:, 0])
-    estimate = torch.where(count > 0, torch.lerp(value, cost[:, None], rate), cost[:, None])
+    learning = rate[:, None] if isinstance(rate, Tensor) and rate.ndim else rate
+    estimate = torch.where(count > 0, torch.lerp(value, cost[:, None], learning), cost[:, None])
     return baseline, torch.stack((torch.where(update, estimate, value), count + update), -1)
 
 

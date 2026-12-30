@@ -96,6 +96,18 @@ def scores(shared, cells, indices, weights):
     return Scores(motion, interaction, signal)
 
 
+def _individual_scores(shared, cells, indices, weights, layout):
+    """Apply one inherited readout per living body in a mixed population."""
+    if weights.ndim == 1:
+        return scores(shared, cells, indices, layout.split(weights))
+
+    def one(row, seen, index, values):
+        result = scores(row[None], seen[None], index[None], layout.split(values))
+        return Scores(*(field[0] for field in result))
+
+    return torch.vmap(one)(shared, cells, indices, weights)
+
+
 def selected_cells(cells, indices, choice):
     move, tool, _ = choice.unbind(-1)
     direction = (tool - 1).clamp_min(0) % len(AIMS)
@@ -178,7 +190,7 @@ class Policy:
         cells = tiles(obs.spatial, obs.scalar[..., 0], memory).flatten(0, -3)
         grounded = (obs.scalar[..., 3] > 0.5).long().flatten()
         indices = self.actions.targets[grounded]
-        values = scores(inputs.flatten(0, -2), cells, indices, self.layout.split(weights))
+        values = _individual_scores(inputs.flatten(0, -2), cells, indices, weights, self.layout)
         keys = old["rng"].reshape(-1, 2)
         prediction = changes = rates = None
         if experience is not None:

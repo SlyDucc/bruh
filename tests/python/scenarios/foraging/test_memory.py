@@ -22,6 +22,26 @@ def _scene():
     return memory.start(torch.zeros(1, 2)), cells
 
 
+@pytest.mark.parametrize("size", [1, NEAR + 2])
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_cue_distance_and_first_tie_match_cdist(device, size):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    saved = memory.start(torch.zeros(3, 2, device=device))
+    saved.cues.uniform_()
+    saved.cues[:, 1] = saved.cues[:, 0]
+    saved.last[:, 0] = 1
+    cues = torch.rand(6, size, memory.CUE, device=device)
+    cues[:, 0] = saved.cues[:, 1]
+    expected, first = torch.cdist(cues, saved.cues, p=float("inf")).min(-1)
+    distance, indices = memory._nearest(cues, saved.cues)
+    assert torch.equal(distance, expected) and torch.equal(indices, first)
+    slots, known = memory._lookup(saved, cues)
+    assert torch.equal(slots, first)
+    assert torch.equal(known, (expected < 0.04) & (first == 0))
+    assert known[:, 0].all()
+
+
 def _predict(state, cells, energy=50):
     actions = Actions.create("cpu")
     targets = actions.targets[1:].expand(2, -1, -1, -1)

@@ -222,6 +222,11 @@ def _recurrent_step(brain, genome: dict, pre, groups, state_prev, w, horm: dict,
             # Keep the original reduction order for quantized brains.
             hits = syn["dst"][None, :] == torch.arange(brain.m, device=w.device)[:, None]
             drive = torch.sum(torch.where(hits, (w * pre_s)[None, :], 0.0), dim=1)
+        elif "dense_index" in genome:
+            # Keep the dense dot product's reduction order while storing only active weights and traces.
+            size = brain.m * brain.n_nodes
+            dense = w.new_zeros(size + brain.slots).scatter(0, genome["dense_index"], w)
+            drive = dense[:size].view(brain.m, brain.n_nodes) @ pre
         else:
             drive = _sparse_drive(w * pre_s, syn)
     else:

@@ -1,0 +1,144 @@
+"""Batch ordinary growing-brain mutations and the corresponding inherited foraging action matrices."""
+
+from dataclasses import dataclass, replace
+from functools import partial
+
+import numpy as np
+import torch
+from torch import Tensor
+
+from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
+from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.scenarios.foraging import climate, rollout, search
+from evolutionary_neural_networks.scenarios.foraging.policy import Policy
+from evolutionary_neural_networks.scenarios.foraging.weather import Weather
+from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome, world_sequence
+from evolutionary_neural_networks.scenarios.world import run_steps
+from evolutionary_neural_networks.tensors import tree_map
+
+
+def _columns(matrix, before, after, offset, size):
+    """Keep a neuron's motor and interaction columns attached to its inherited index after structural edits."""
+    prefix, state, tail = matrix.split((offset, len(before), matrix.shape[-1] - offset - len(before)), -1)
+    full = matrix.new_zeros(len(matrix), size)
+    full[:, before] = state
+    return torch.cat((prefix, full[:, after], tail), -1)
+
+
+def align(agent, policy):
+    source = agent.policy
+    parts = source.layout.split(agent.weights)
+    offset = agent.brain.config.scalar_inputs + CAMERA_INPUTS
+    matrices = [
+        _columns(matrix, source.active, policy.active, offset, agent.brain.m).flatten()
+        for matrix in (parts.motor, parts.tool)
+    ]
+    return torch.cat((parts.value, *matrices))
+
+
+def _dense(agent):
+    policy = agent.policy
+    size = agent.brain.m
+    all_nodes = torch.arange(size, device=agent.weights.device)
+    layout = replace(policy.layout, shared=policy.layout.shared + size - len(policy.active))
+    return replace(policy, active=all_nodes, layout=layout)
+
+
+def _newborns(center, scale, count, rng):
+    noise = rng.normal(size=(count, len(center)))
+    noise[0] = 0
+    return center + scale[:, None] * noise
+
+
+@dataclass(frozen=True)
+class Family:
+    parent: rollout.Agent
+    brains: dict[str, Tensor]
+    policy: Policy
+    action: Tensor
+    values: Tensor
+    rates: Tensor
+    rules: Tensor | None
+
+    @classmethod
+    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08):
+        """Use the stock mutator and an isotropic perturbation of inherited action and memory parameters."""
+        if agent.lifetime_rate is None or agent.voice is None:
+            raise ValueError("Expected a foraging policy with personal learning")
+        rng = np.random.default_rng(seed)
+        device = agent.weights.device
+        mutate = growing_mutator(agent.brain.config)
+        key = randomness.key(seed, device=device)
+        brains = init_population_from_genome(agent.genome, count, key, mutate, sigma)
+        policy = _dense(agent)
+        scale = readout * np.exp(rng.uniform(-1, 1, count))
+
+        def draw(x):
+            return torch.as_tensor(_newborns(x, scale, count, rng), dtype=agent.weights.dtype, device=device)
+
+        action = draw(align(agent, policy).cpu().numpy())
+        values = draw(search.parameters(agent))
+        rate = float(agent.lifetime_rate)
+        logit = np.log(rate / max(1 - rate, 1e-8))
+        rates = draw(np.asarray([logit])).flatten().sigmoid()
+        rates[0] = rate
+        rules = None if agent.local_rule is None else draw(agent.local_rule.cpu().numpy())
+        return cls(agent, brains, policy, action, values, rates, rules)
+
+    def member(self, index):
+        genome = tree_map(lambda x: x[index].clone(), self.brains)
+        child = search.policy(self.parent, self.values[index].clone())
+        child = replace(child, genome=genome, policy=self.policy, weights=self.action[index])
+        policy = Policy.create(child.brain.config, genome)
+        rate = self.parent.lifetime_rate if index == 0 else float(self.rates[index])
+        rule = None if self.rules is None else self.rules[index].clone()
+        return replace(child, policy=policy, weights=align(child, policy), lifetime_rate=rate, local_rule=rule)
+
+    def compact(self):
+        """Use a separate rollout representation so selection always inherits the original dense genome."""
+        brain, genomes = rollout.compact(self.parent.brain, self.brains)
+        return replace(self, parent=replace(self.parent, brain=brain), brains=genomes)
+
+    def broadcast(self, worlds, slots):
+        """Assign both partners the same inherited parameters and independent private state."""
+        count = len(self.action)
+        index = torch.arange(count, device=self.action.device).repeat(worlds)
+        bodies = index.repeat_interleave(slots)
+        params = tree_map(lambda x: x.index_select(0, bodies).unflatten(0, (-1, slots)), self.brains)
+        agent = search.policy(self.parent, self.values[bodies])
+        rule = None if self.rules is None else self.rules[bodies]
+        agent = replace(
+            agent, policy=self.policy, weights=self.action[bodies], lifetime_rate=self.rates[bodies], local_rule=rule
+        )
+        return agent, params
+
+
+def simulate(family, trial, start, worlds, *, detail=False):
+    """Evaluate all siblings on each map before moving to the next seed."""
+    env = trial.ecosystem()
+    pairs = world_sequence(start, worlds)
+    count = len(family.action)
+    if family.action.is_cuda:
+        family = family.compact()
+    batches = []
+    for initial, seeds, chem, cfg in env.worlds(family.parent, pairs):
+        state, _ = rollout.begin(initial, seeds, family.parent, chem, env.steps, 0)
+        state = climate._replicate(state, count)
+        current, params = family.broadcast(len(seeds), cfg.max_agents)
+        ids = np.repeat(seeds, count)
+        weather = Weather.prepare(trial.climate, state.cells, chem, ids)
+        step = partial(
+            climate._step,
+            agent=current,
+            weather=weather,
+            epsilon=trial.explore,
+            detail=detail,
+            **trial.nutrition(chem, ids),
+        )
+        _, data = run_steps(state, params, chem, current.brain, cfg, env.steps, transition=step)
+        data = {k: t.unflatten(0, (len(seeds), count)).cpu().numpy() for k, t in data.items()}
+        batches.append(dict(data, seeds=np.asarray(seeds)))
+    if len(batches) == 1:
+        return batches[0]
+    return {k: np.concatenate([batch[k] for batch in batches]) for k in batches[0]}
