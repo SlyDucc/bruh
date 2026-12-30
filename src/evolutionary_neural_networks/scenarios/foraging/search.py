@@ -9,7 +9,7 @@ from evolutionary_neural_networks.scenarios.foraging import context, refinement,
 from evolutionary_neural_networks.scenarios.foraging.continuations import Lives
 
 BASE = voice.WIDTH + refinement.WIDTH
-BLOCKS = ("send", "listen", "speech", "tools", "motion", "all")
+BLOCKS = ("send", "listen", "speech", "tools", "motion", "senses", "all")
 
 
 def parameters(agent):
@@ -41,6 +41,9 @@ def scales(width=BASE):
         tools = [1.1, 1.4, 1.7, 1.2, 0.8, 0.8, 1.1, 1.1, 0.3, 0.6, 0.7, 0.8] * context.VERBS
         private = [0.7, 0.7, 0.2, 0.5, 0.3, 0.3, 2.0, 4.0]
         extra = tools + private * 2 + (private + [1.0]) * (2 * voice.VECTORS)
+    if width == BASE + context.LOCAL_WIDTH:
+        senses = [0.2, 0.2, 0.2, 0.3, 0.3, 1.2, 0.25, 0.4, 0.4, 0.45, 1.2, 0.6]
+        extra += [scale for scale in senses for _ in range(context.STATE)]
     return np.array(calls + response + body + extra)
 
 
@@ -51,6 +54,8 @@ def mask(width, block):
     labels += ["motion"] * movement + ["tools"] * (refinement.WIDTH - movement)
     if width > BASE:
         labels += ["tools"] * context.TOOLS + ["send"] * context.SEND + ["listen"] * context.LISTEN
+    if width == BASE + context.LOCAL_WIDTH:
+        labels += ["senses"] * (context.LOCAL_WIDTH - context.WIDTH)
     if block == "all":
         return np.ones(width, dtype=bool)
     if block == "speech":

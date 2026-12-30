@@ -14,9 +14,13 @@ TOOLS = VERBS * 12
 SEND = 2 * FEATURES
 LISTEN = 2 * VECTORS * (FEATURES + 1)
 WIDTH = TOOLS + SEND + LISTEN
+FIELDS = 12
+STATE = 5
+LOCAL_WIDTH = WIDTH + FIELDS * STATE
 
 
 class Changes(NamedTuple):
+    movement: Tensor
     interaction: Tensor
     calls: Tensor
     gains: Tensor
@@ -44,12 +48,32 @@ def _interaction(weights, scalar, held, nearby, material_state, indices, poses):
     return torch.cat((torch.zeros_like(expected[..., :1]), scores.flatten(-2)), -1)
 
 
-def scores(weights, scalar, activity, prediction, cells, indices, heard):
+def displacement(weights, spatial, scalar, nearby, routes, poses):
+    """Compare each predicted landing with the current cell using only the agent's local sensory patch."""
+    near = spatial[..., 9:27, :].flatten(0, -3)
+    fields = torch.cat((near, near[..., 5:6].abs(), nearby[:, :-1, None]), -1)
+    energy, health, temp, air = scalar[:, 0], scalar[:, 1], scalar[:, 2], scalar[:, 15]
+    state = torch.stack((torch.ones_like(energy), 2 * energy - 1, 1 - health, temp, 1 - air), -1)
+    gains = (weights.reshape(-1, FIELDS, STATE) * state[:, None]).sum(-1)
+    values = (fields * gains[:, None]).sum(-1)
+    # Hidden and out-of-view cells have no reading to compare. Index four is the center of the body's 3x3 plane.
+    visible = near[..., :5].abs().sum(-1) > 0
+    difference = torch.where(visible, values - values[:, 4:5], 0.0)
+    cells = torch.cat((difference, torch.zeros_like(difference[:, :1])), -1)
+    ordinary = cells.gather(1, routes[..., 1])
+    elevated = cells.gather(1, routes[..., 3])
+    return ordinary * poses[..., 1] + elevated * poses[..., 2]
+
+
+def scores(weights, obs, activity, prediction, cells, indices, routes, heard):
     """Use only sensors and earlier outcomes, without the material catalog or an agent identifier."""
-    scalar = scalar.flatten(0, -2)
-    tools, send, listen = weights.split((TOOLS, SEND, LISTEN), -1)
+    scalar = obs.scalar.flatten(0, -2)
+    tools, send, listen = weights[..., :WIDTH].split((TOOLS, SEND, LISTEN), -1)
     potential = prediction.potential
     nearby, held = potential[:, :-1], potential[:, -1] * scalar[:, 8]
+    movement = torch.zeros_like(prediction.poses[..., 0])
+    if weights.shape[-1] == LOCAL_WIDTH:
+        movement = displacement(weights[..., WIDTH:], obs.spatial, scalar, nearby, routes, prediction.poses)
     interaction = _interaction(tools, scalar, held, nearby, cells[..., 3], indices, prediction.poses)
     # Two time scales of observed gains distinguish a single change from repeated success.
     strongest = nearby.topk(2, -1).values
@@ -57,4 +81,4 @@ def scores(weights, scalar, activity, prediction, cells, indices, heard):
     calls = (send.reshape(-1, 2, FEATURES) * private[:, None]).sum(-1)
     listener = torch.cat((private, heard.abs().reshape(-1, 1)), -1)
     gains = (listen.reshape(-1, 2, VECTORS, FEATURES + 1) * listener[:, None, None]).sum(-1)
-    return Changes(interaction, calls, gains)
+    return Changes(movement, interaction, calls, gains)
