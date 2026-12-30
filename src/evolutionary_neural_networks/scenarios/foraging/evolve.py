@@ -11,7 +11,14 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, TRAIN_SEED_MOD, holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, context, continuations, search, valuation
+from evolutionary_neural_networks.scenarios.foraging import (
+    checkpoint,
+    context,
+    continuations,
+    exploration,
+    search,
+    valuation,
+)
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
@@ -161,6 +168,8 @@ def prepare(base, args):
     """Retain each inherited readout and initialize any new projection to zero."""
     if base.lifetime_rate is None:
         base = replace(base, lifetime_rate=0.8)
+    if base.exploration is None and "explore" in args.blocks:
+        base = replace(base, exploration=base.weights.new_zeros(exploration.WIDTH))
     existing = 0 if base.responses is None else len(base.responses)
     previous = existing - valuation.WIDTH if existing in context.VALUED else existing
     valued = existing in context.VALUED or "valuation" in args.blocks

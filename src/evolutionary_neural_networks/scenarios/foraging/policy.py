@@ -7,7 +7,7 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
-from evolutionary_neural_networks.scenarios.foraging import context, refinement, sight
+from evolutionary_neural_networks.scenarios.foraging import context, exploration, refinement, sight
 from evolutionary_neural_networks.scenarios.foraging import memory as associations
 from evolutionary_neural_networks.scenarios.foraging.actions import (
     AIMS,
@@ -166,6 +166,7 @@ class Policy:
         feedback=None,
         responses=None,
         view=None,
+        exploration_weights=None,
     ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
@@ -178,7 +179,7 @@ class Policy:
         indices = self.actions.targets[grounded]
         values = scores(inputs.flatten(0, -2), cells, indices, self.layout.split(weights))
         keys = old["rng"].reshape(-1, 2)
-        prediction = changes = None
+        prediction = changes = rates = None
         if experience is not None:
             geometry = context.Geometry(cells, indices, self.actions.routes[grounded], self.actions.motion)
             readouts = Readouts(feedback, responses, hearing, view)
@@ -191,8 +192,10 @@ class Policy:
                 obs, previous, history, vectors, self.actions.motion, values.signal, changes=changes
             )
             values = Scores(values.motion + correction, values.interaction, signal)
+            if exploration_weights is not None:
+                rates = exploration.project(exploration_weights, obs.scalar, experience.activity, history[..., -3])
         # A population explores calls through weight changes. Random calls would also give away the sender's location.
-        chosen = select(*values, keys, epsilon, explore_signal=hearing is None)
+        chosen = select(*values, keys, epsilon, explore_signal=hearing is None, rates=rates)
         local = selected_cells(cells, indices, chosen)
         decision = associations.selected(prediction, local, chosen) if prediction is not None else None
         batch = inputs.shape[:-1]

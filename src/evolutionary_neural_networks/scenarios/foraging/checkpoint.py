@@ -8,7 +8,7 @@ import torch
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.scenarios.foraging import context, refinement
+from evolutionary_neural_networks.scenarios.foraging import context, exploration, refinement
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.rollout import Agent
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -40,7 +40,12 @@ def _readouts(saved, weights, lifetime_rate):
         if width not in context.WIDTHS:
             raise ValueError("Invalid responses weights")
         responses = _matrix(saved, "responses", width, weights)
-    return voice, feedback, responses
+    rates = None
+    if "exploration" in saved:
+        if voice is None or feedback is None:
+            raise ValueError("Adaptive exploration requires voice and feedback weights")
+        rates = _matrix(saved, "exploration", exploration.WIDTH, weights)
+    return voice, feedback, responses, rates
 
 
 def initialize(seed, source: Path | None = None):
@@ -60,7 +65,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     lifetime_rate = None
-    voice = feedback = responses = None
+    voice = feedback = responses = rates = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
             values = z["weights"]
@@ -72,9 +77,9 @@ def initialize(seed, source: Path | None = None):
                 lifetime_rate = float(z["lifetime_rate"].item())
                 if not 0 < lifetime_rate <= 1:
                     raise ValueError("Invalid lifetime learning rate")
-            voice, feedback, responses = _readouts(z, weights, lifetime_rate)
+            voice, feedback, responses, rates = _readouts(z, weights, lifetime_rate)
             weights.copy_(torch.from_numpy(values))
-    return Agent(brain, genome, policy, weights, lifetime_rate, voice, feedback, responses)
+    return Agent(brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates)
 
 
 def save(path: Path, agent: Agent, batch: int):
@@ -89,4 +94,6 @@ def save(path: Path, agent: Agent, batch: int):
         values["feedback"] = agent.feedback.cpu().numpy()
     if agent.responses is not None:
         values["responses"] = agent.responses.cpu().numpy()
+    if agent.exploration is not None:
+        values["exploration"] = agent.exploration.cpu().numpy()
     np.savez(path / "values.npz", **values)

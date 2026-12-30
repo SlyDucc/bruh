@@ -7,7 +7,14 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, context, continuations, memory, search
+from evolutionary_neural_networks.scenarios.foraging import (
+    checkpoint,
+    context,
+    continuations,
+    exploration,
+    memory,
+    search,
+)
 from evolutionary_neural_networks.scenarios.foraging.actions import NEAR, Actions
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.policy import TILE
@@ -58,10 +65,10 @@ def test_available_gain_and_object_estimates_remain_separate_and_private():
 
 @pytest.mark.parametrize("block", search.BLOCKS)
 def test_each_block_changes_only_the_selected_parameters_and_their_spread(block):
-    initial = search.Population.create(_agent())
+    initial = search.Population.create(replace(_agent(), exploration=torch.zeros(exploration.WIDTH)))
     members = initial.sample(np.random.default_rng(73), 4, block)
     selected = initial.update(members, np.array([0.0, 2.0, 1.0, -1.0]), block)
-    active = search.mask(len(initial.center), block)
+    active = initial.active(block)
     assert active.any() and (selected.center[active] != initial.center[active]).all()
     np.testing.assert_array_equal(initial.center[~active], selected.center[~active])
     np.testing.assert_array_equal(initial.variance[~active], selected.variance[~active])

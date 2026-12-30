@@ -324,7 +324,7 @@ The policy can use recent movement and the predicted outcome of each move to adj
 
 It can send either sign or stay silent.
 The other agent can hear the call and its direction at the next decision if both agents live and stay in range.
-Movement and interaction still use random exploration.
+The `--explore` value sets the base probability of a random choice for movement and for interaction.
 Mutations explore the choice of calls.
 
 Add `--context` to let each agent use its own estimates for nearby objects and the object it carries.
@@ -352,6 +352,7 @@ Only the active group changes its weights and mutation variances.
 | `senses` | Movement scores from local readings at possible landing cells |
 | `sight` | Movement scores from locations that match remembered colors |
 | `valuation` | How the body's condition affects the value of each predicted interaction |
+| `explore` | Separate probabilities for random movement and random interaction |
 | `all` | All groups together (default) |
 
 Use `--blocks senses` to add 60 movement weights. You can omit `--context`.
@@ -385,6 +386,18 @@ The `valuation` group uses the agent's energy, health, and recent gains to weigh
 The `listen` group uses the sign and strength of current and recent calls.
 It can change the score of each interaction and use past results for objects that the agent recognizes.
 The costs of actions and the reward calculation stay the same.
+
+Use `--blocks explore motion tools` to evolve when an agent tries a random action.
+Each agent uses its energy, health, load, recent movement, recent energy changes, and any call it hears.
+It also compares its two highest scores for movement and then for interaction at the chosen move.
+The two sets of weights adjust the odds of a random choice separately.
+The call choice still uses the highest score.
+
+The new weights start at zero and preserve the base probability.
+A checkpoint keeps the weights when you omit the group.
+With `--explore 0` the agent always chooses the highest scores.
+With `--explore 1` it always samples both movement and interaction.
+Both settings keep lifetime learning active.
 
 The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
 Each snapshot includes the world, both memories, random streams, and the clock for food values.
