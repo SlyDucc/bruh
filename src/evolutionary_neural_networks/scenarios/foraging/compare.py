@@ -141,7 +141,8 @@ def compare(args, agents, name, env, pairs, draws, donors):
         elif replies and mode == "miss_reply":
             scene = replies.control(env)
         observe = replies.observer(mode) if replies else None
-        scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live", observe=observe)
+        record = mode == "live" or getattr(args, "policies_only", False)
+        scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=record, observe=observe)
         hashes[mode] = hashlib.sha256((directory / "scores.npz").read_bytes()).hexdigest()
         with np.load(directory / "scores.npz") as data:
             samples[mode] = paired.estimates(data, env, seeds, draws)

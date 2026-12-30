@@ -38,6 +38,11 @@ def test_policies_only_preserves_live_replay_and_optional_paired_scores(tmp_path
     assert set(summary["live_minus"]) == expected - {"live"}
     if baseline:
         assert summary["live_minus"]["baseline"]["reserve"] == {"delta": 0, "ci95": [0, 0]}
+        with np.load(out / "standard/baseline/foraging-replay.npz") as parent:
+            with np.load(out / "standard/live/foraging-replay.npz") as live:
+                assert parent.files == live.files
+                for name in live:
+                    np.testing.assert_array_equal(parent[name], live[name])
 
 
 @pytest.mark.parametrize("flag", ["--mismatched", "--replies"])

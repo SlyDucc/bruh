@@ -17,7 +17,20 @@ from evolutionary_neural_networks.scenarios.foraging import (
 from evolutionary_neural_networks.scenarios.foraging.continuations import Lives, combine
 
 BASE = voice.WIDTH + refinement.WIDTH
-BLOCKS = ("send", "listen", "speech", "tools", "motion", "senses", "sight", "valuation", "explore", "places", "all")
+BLOCKS = (
+    "send",
+    "listen",
+    "speech",
+    "tools",
+    "motion",
+    "senses",
+    "sight",
+    "valuation",
+    "explore",
+    "places",
+    "health",
+    "all",
+)
 
 
 def parameters(agent):
@@ -81,11 +94,29 @@ def scales(width=BASE, *, adaptive=False, with_places=False):
     return np.array(calls + response + body + extra)
 
 
+def _health_mask(width, adaptive):
+    """Select the health deficit column of each available projection without adding new readouts."""
+    active = np.zeros(width, dtype=bool)
+    active[voice.WIDTH : BASE].reshape(-1, refinement.INPUTS)[:, 3] = True
+    if adaptive:
+        width -= exploration.WIDTH
+        active[width:].reshape(-1, exploration.INPUTS)[:, 3] = True
+    if width >= BASE + context.LOCAL_WIDTH:
+        local = active[BASE + context.WIDTH : BASE + context.LOCAL_WIDTH]
+        local.reshape(-1, context.STATE)[:, 2] = True
+    if width - BASE in context.VALUED:
+        start = width - valuation.WIDTH
+        active[start : start + valuation.PERSONAL].reshape(-1, valuation.PRIVATE)[:, 4] = True
+    return active
+
+
 def mask(width, block, *, adaptive=False, with_places=False):
     """Group the old and new inputs to the same output so other readouts stay constant during a round."""
     if with_places:
         inherited = mask(width - places.WIDTH, block, adaptive=adaptive)
         return np.concatenate((inherited, np.full(places.WIDTH, block in ("places", "all"))))
+    if block == "health":
+        return _health_mask(width, adaptive)
     if adaptive:
         inherited = mask(width - exploration.WIDTH, block)
         return np.concatenate((inherited, np.full(exploration.WIDTH, block in ("explore", "all"))))
@@ -171,6 +202,19 @@ class Pool:
         count = sum(len(item.state.step) for item in receipts)
         probabilities = np.concatenate((self.probabilities, np.full(count, 1 / count)))
         return Pool(combine([self.lives, *receipts]), probabilities * 0.5)
+
+    def injured(self):
+        """Identify starts where a living body has less than its configured maximum health."""
+        bodies = self.lives.state.bodies
+        hurt = bodies.alive & (bodies.health < self.lives.cfg.body.max_health)
+        return hurt.any(-1).cpu().numpy()
+
+    def with_injuries(self):
+        """Give recent damage a chance to influence selection while preserving ordinary starts."""
+        injured = self.injured()
+        if not injured.any():
+            return self
+        return replace(self, probabilities=0.5 * (self.probabilities + injured / injured.sum()))
 
     def draws(self, rng, sizes):
         """Draw round assignments together to avoid reusing starts whenever the pool has enough rows."""
