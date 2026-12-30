@@ -6,6 +6,7 @@ from dataclasses import asdict
 import numpy as np
 
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate
+from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
 from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
@@ -16,6 +17,13 @@ def terrain_edits(data):
     dug, placed, _, _, material = np.moveaxis(data["edits"], -1, 0)
     original = data["target"][..., 3]
     return dug.astype(bool) & obstacles[original], placed.astype(bool) & obstacles[material]
+
+
+def reserve(track, capacity, start):
+    """Rank each world and policy on the same interval while retaining dead agents in the denominator."""
+    window = track[..., start:, :, :]
+    energy = window[..., 9] * window[..., 11]
+    return energy.mean((-2, -1), dtype=np.float64) * 100 / capacity
 
 
 def summary(data, cfg):
@@ -41,6 +49,20 @@ def summary(data, cfg):
     )
 
 
+def orchard_access(track, plateau):
+    """Count plateau visits and meals separately from midair jumps over the lowland."""
+    x = dict(zip(climate.FIELDS, np.moveaxis(track, -1, 0), strict=True))
+    world = np.arange(len(track))[:, None, None]
+    high = plateau[world, x["end_x"].astype(int), x["end_z"].astype(int)]
+    arrived = high & (x["end_y"] >= TOP) & (x["alive"] > 0)
+    ate = arrived & (x["food"] > 0)
+    return dict(
+        reached_plateau=int(arrived.any(1).sum()),
+        ate_on_plateau=int(ate.any(1).sum()),
+        worlds_fed_on_plateau=int(ate.any((1, 2)).sum()),
+    )
+
+
 def trace(data, world=0, slot=0):
     """Use one-based steps and retain the agent's route, meals and physical edits for inspection."""
     track = data["track"][world, :, slot]
@@ -63,18 +85,25 @@ def trace(data, world=0, slot=0):
     )
 
 
-def record(directory, agent, generation, trial, first, count):
+def record(directory, agent, generation, trial, first, count, *, score_from=0):
     """Evaluate the serialized policy on separate maps and save a recording for the standard viewer."""
     checkpoint.save(directory, agent, generation)
     loaded = checkpoint.initialize(0, directory)
     data = climate.collect(loaded, trial, first, count, detail=False, record=True)
-    outcome = summary(data, trial.ecosystem().config.body)
+    cfg = trial.ecosystem().config.body
+    outcome = summary(data, cfg)
+    outcome["selection_reserve"] = outcome["reserve"]
+    if score_from:
+        outcome["selection_reserve"] = float(reserve(data["track"], cfg.max_energy, score_from).mean())
+    if "plateau" in data:
+        outcome.update(orchard_access(data["track"], data["plateau"]))
     route = trace(data)
     folder = directory / "seasonal"
     folder.mkdir()
     np.savez_compressed(folder / "live.npz", command=data.pop("actions"), **data)
     manifest = dict(
         settings=asdict(trial),
+        score_from=score_from,
         seed=first,
         count=count,
         fields=climate.FIELDS,

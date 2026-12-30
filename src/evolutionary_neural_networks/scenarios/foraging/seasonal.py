@@ -21,6 +21,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_world
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
+from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
 
 
 def parse_args(argv=None):
@@ -35,10 +36,15 @@ def parse_args(argv=None):
     parser.add_argument("--sigma", type=float, default=0.02)
     parser.add_argument("--readout", type=float, default=0.08)
     parser.add_argument("--margin", type=float, default=1.5)
+    parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
     parser.add_argument("--period", type=int, default=800)
     parser.add_argument("--years", type=int, default=2)
     parser.add_argument("--side", type=int, default=32)
-    parser.add_argument("--habitat", type=validate_habitat, default="valleys")
+    parser.add_argument("--habitat", type=validate_habitat)
+    parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
+    parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
+    parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
+    parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
     parser.add_argument("--low", type=float, default=-3)
     parser.add_argument("--reach", type=int, default=7)
     parser.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
@@ -51,6 +57,8 @@ def parse_args(argv=None):
     parser.add_argument("--validation-start", type=int, default=850000)
     parser.add_argument("--holdout-start", type=int, default=860000)
     args = parser.parse_args(argv)
+    if args.habitat is None:
+        args.habitat = "valleys" if args.footholds is None else "ecosystem"
     try:
         _check(args)
     except ValueError as exc:
@@ -82,6 +90,10 @@ def _check(args):
     validate_world((args.side, 16, args.side), args.period)
     if not 0 < args.reach < args.side:
         raise ValueError("Wind reach must fit inside the map")
+    if args.footholds is None and (args.lowland or args.fixed_orchard or args.separate):
+        raise ValueError("Use --footholds to select an orchard")
+    if not 0 <= args.score_from < _trial(args).ecosystem().steps:
+        raise ValueError("Reserve scoring must include at least one step and start at or after birth")
     _ranges(args)
 
 
@@ -107,7 +119,7 @@ def _generation(incumbent, archive, trial, generation, rng, args):
     track = data["track"]
     np.testing.assert_array_equal(track[..., 14], (track[..., 9] - track[..., 3]) * track[..., 5])
     capacity = trial.ecosystem().config.body.max_energy
-    reserve = (track[..., 9] * track[..., 11]).mean((2, 3), dtype=np.float64) * 100 / capacity
+    reserve = seasonal_evaluation.reserve(track, capacity, args.score_from)
     fresh = reserve[: args.worlds]
     winner, margins = diversity.paired_winner(fresh, args.margin)
     if panel:
@@ -127,6 +139,7 @@ def _generation(incumbent, archive, trial, generation, rng, args):
         margins=margins.tolist(),
         archive=archive.describe(),
         trace=route,
+        capacity=capacity_metrics(family.brains, incumbent.brain.config.hidden_max),
         seconds=time.monotonic() - start,
     )
     with (args.out / "history.jsonl").open("a") as output:
@@ -142,15 +155,31 @@ def _generation(incumbent, archive, trial, generation, rng, args):
 
 def _validate(agent, trial, generation, scores, args):
     path = args.out / f"g{generation:04d}"
-    stats = seasonal_evaluation.record(path, agent, generation, trial, args.validation_start, args.validation)
+    stats = seasonal_evaluation.record(
+        path, agent, generation, trial, args.validation_start, args.validation, score_from=args.score_from
+    )
     scores.append(stats)
     (args.out / "validation.json").write_text(json.dumps(scores, indent=2) + "\n")
     print("validation", json.dumps(stats), flush=True)
 
 
-def fit(args, argv=None):
+def _trial(args):
     weather = Climate(args.period, low=args.low, reach=args.reach)
-    trial = climate.Trial(weather, args.years, side=args.side, habitat=args.habitat, crop_range=tuple(args.crops))
+    return climate.Trial(
+        weather,
+        args.years,
+        side=args.side,
+        habitat=args.habitat,
+        crop_range=tuple(args.crops),
+        footholds=args.footholds,
+        lowland=args.lowland,
+        fixed=args.fixed_orchard,
+        separate=args.separate,
+    )
+
+
+def fit(args, argv=None):
+    trial = _trial(args)
     agent = checkpoint.initialize(0, args.start)
     if agent.voice is None or agent.lifetime_rate is None:
         raise ValueError("Expected a joint forager with personal memory and voice")
@@ -168,11 +197,11 @@ def fit(args, argv=None):
         agent = _generation(agent, archive, trial, generation, rng, args)
         if generation % args.every == 0 or generation == args.generations:
             _validate(agent, trial, generation, scores, args)
-    best = max(scores, key=lambda row: row["reserve"])
+    best = max(scores, key=lambda row: row["selection_reserve"])
     generation = best["generation"]
     selected = checkpoint.initialize(0, args.out / f"g{generation:04d}")
     held = seasonal_evaluation.record(
-        args.out / "winner", selected, generation, trial, args.holdout_start, args.holdout
+        args.out / "winner", selected, generation, trial, args.holdout_start, args.holdout, score_from=args.score_from
     )
     result = dict(best=best, holdout=held, archive=archive.describe())
     (args.out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")

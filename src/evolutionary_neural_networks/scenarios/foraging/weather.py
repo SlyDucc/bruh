@@ -20,6 +20,7 @@ class Climate:
     reverse: bool = False
     offset: int = 0
     dynamic_shelter: bool = True
+    reciprocal_phase: bool = True
 
     def __post_init__(self):
         if self.period < 1 or self.reach < 1 or not np.isfinite(self.low) or self.low > 20:
@@ -51,7 +52,9 @@ def season(step: Tensor, climate: Climate):
     """Spend a quarter year at the low, with ramps on either side and a warm start and end."""
     time = step.to(torch.long) + climate.offset
     year = time // climate.period
-    phase = (time % climate.period).float() / climate.period
+    # CUDA scalar division rounds the reciprocal before multiplying. One ulp can change bfloat16 air temperature.
+    tick = (time % climate.period).float()
+    phase = tick * (1.0 / climate.period) if climate.reciprocal_phase else tick / climate.period
     chill = (2 - 8 * (phase - 0.5).abs()).clamp(0, 1)
     return year, chill
 

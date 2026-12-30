@@ -119,13 +119,16 @@ class Ecosystem:
     def config(self):
         return replace(CONFIG, grid=Config(*self.grid), season_ticks=self.season_steps * CONFIG.physics_ticks)
 
-    def worlds(self, agent: Agent, pairs, *, layouts=None):
+    def _environment(self, cfg):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)
         mix = EnvironmentMix.from_options(self.habitat, extra_food_density=self.density)
+        return chem, ForagingEvaluator(chem, cfg, self.steps, mix, self.spawn)
+
+    def worlds(self, agent: Agent, pairs, *, layouts=None):
         cfg = self.config
         if agent.voice is not None:
             cfg = replace(cfg, body=replace(cfg.body, signal_channels=1))
-        env = ForagingEvaluator(chem, cfg, self.steps, mix, self.spawn)
+        chem, env = self._environment(cfg)
         for state, seeds, _ in env.world_batches(agent.brain, 1, pairs):
             if layouts is not None:
                 materials, positions = state.cells.material.cpu(), state.bodies.pos.cpu()

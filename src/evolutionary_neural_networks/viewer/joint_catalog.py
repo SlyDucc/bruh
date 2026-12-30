@@ -231,13 +231,14 @@ def seasonal_source(directory):
     return json.loads(manifest.read_text()), recording
 
 
-def _seasonal(item, directory):
+def _seasonal(item, directory, device):
     meta, path = seasonal_source(directory)
     if meta["fields"] != climate.FIELDS or not path.is_file():
         raise ValueError("Missing or incompatible seasonal recording")
     settings = dict(meta["settings"])
     # Before terrain edits affected wind, recordings stored only the initial cliff geometry.
-    weather = climate.Climate(**{"dynamic_shelter": False, **settings.pop("climate")})
+    legacy = {"dynamic_shelter": False, "reciprocal_phase": device == "cuda"}
+    weather = climate.Climate(**{**legacy, **settings.pop("climate")})
     trial = climate.Trial(weather, **settings)
     game = trial.ecosystem()
     seed, count = meta["seed"], meta["count"]
@@ -278,7 +279,7 @@ def describe(directory: Path):
     item["updated"] = max(body.stat().st_mtime, values.stat().st_mtime)
     if (directory / "seasonal").is_dir():
         try:
-            _seasonal(item, directory)
+            _seasonal(item, directory, args.get("device"))
         except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
             item.update(playback_error=f"Invalid seasonal recording. {error}", preview_type="unavailable")
     elif reason:
