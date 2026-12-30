@@ -31,10 +31,10 @@ class _MissingReply(Voice):
 class _Control(Ecosystem):
     times: dict[int, list[int]]
 
-    def episodes(self, agent, pairs, epsilon, training):
+    def episodes(self, agent, pairs, epsilon, training, *, layouts=None):
         if training or agent.voice is None or agent.voice.mode != "live":
             raise ValueError("The reply control needs a live voice policy in evaluation")
-        for state, seeds, chem, cfg in self.worlds(agent, pairs):
+        for state, seeds, chem, cfg in self.worlds(agent, pairs, layouts=layouts):
             times = torch.tensor([self.times[seed] for seed in seeds], device=state.step.device)
             policy = replace(agent, voice=_MissingReply(agent.voice.weights, times=times))
             yield (
@@ -141,13 +141,16 @@ def _changes(events):
 
 def _counts(rows):
     initial = [r["first"] for r in rows if r["first"]]
+    one_way = [e for e in initial if not e["both_heard"]]
     returned = [r["return"] for r in rows if r["return"]]
     exchanges = [r["return"] for r in rows if r["two_way"]]
+    single_listener = [e for e in exchanges if not e["both_heard"]]
     return dict(
         worlds=len(rows),
         unheard=len(rows) - len(initial),
-        first_one_way=sum(not e["both_heard"] for e in initial),
-        first_simultaneous=sum(e["both_heard"] for e in initial),
+        first_one_way=len(one_way),
+        first_simultaneous=len(initial) - len(one_way),
+        first_sign_changes=sum(e["live"]["call"] * e["control"]["call"] < 0 for e in one_way),
         triggered_replies=sum(r["triggered_reply"] for r in rows),
         returns=sum(r["returns"] for r in rows),
         return_worlds=len(returned),
@@ -156,8 +159,10 @@ def _counts(rows):
         simultaneous_returns=sum(e["both_heard"] for e in returned),
         return_changes=_changes(returned),
         two_way=len(exchanges),
-        two_way_simultaneous_returns=sum(e["both_heard"] for e in exchanges),
+        two_way_simultaneous_returns=len(exchanges) - len(single_listener),
         two_way_changes=_changes(exchanges),
+        single_listener_two_way=len(single_listener),
+        single_listener_two_way_changes=_changes(single_listener),
     )
 
 
@@ -208,7 +213,7 @@ class ReplyCheck:
             times[seed] = [-1, -1]
             if event.step is not None:
                 times[seed][event.slot] = event.step
-        return _Control(env.steps, env.interval, env.density, times)
+        return _Control(env.steps, env.interval, env.density, times, habitat=env.habitat, spawn=env.spawn)
 
     def _compare_return(self, seed, life):
         row = self.rows[seed]

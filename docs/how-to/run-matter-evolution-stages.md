@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T16:47:19Z"
+  at: "2026-12-29T20:44:21Z"
 stale_after: "2027-06-29"
 ---
 
@@ -156,7 +156,7 @@ Run `--help` on the stage file for the full list.
 | `--environment` | `ecosystem` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md)) |
 | `--region-side` | `16` | Width in cells of each `patchwork` region; 8 or more |
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
-| `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
+| `--spawn` | `spread` | Space starts along the safe site list, group them (`cluster`), or sample them (`random`) |
 | `--selection` | `generation` | `generation` sorts by the fitness of each generation; `memory` uses rank scores, a fitness memory for elites, and random placement ([ADR 0026](../adr/0026-selection-under-noisy-fitness.md)) |
 | `--lcb-weight` | `0.15` | Uncertainty penalty `mean - w/sqrt(count)` for `--selection memory` elites (`0` disables) |
 | `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds evaluated once on the winning checkpoint after selection ends. No selection step reads this score. Stage 2 has it too, with default `0` |
@@ -303,10 +303,40 @@ The first six batches use standard food density.
 The next eight add `0.05` to food density.
 Use `--extra-food-density 0` to keep the usual food supply.
 
+Both `foraging.train` and `foraging.evolve` use `--habitat ecosystem` by default.
+The separate [Stage 1 script](#stage-1-flags) calls this option `--environment`.
+Pass `--habitat groves` for one habitat or `--habitat groves,valleys` for a mix.
+The world seed modulo the list length chooses the entry, starting at zero.
+In this mix, even seeds use `groves` and odd seeds use `valleys`.
+
+Repeat a name to give it more weight.
+Keep the same list when you continue training on that mix.
+See [Compare habitats](#compare-habitats) for a test of one checkpoint across layouts.
+
+Choose starting positions with `--spawn` in either trainer or the comparison.
+
+| Layout | How Sim places a pair |
+| :--- | :--- |
+| `spread` (default) | Use the first and last safe sites. The agents can start beyond hearing range. |
+| `cluster` | Choose a site from the world seed and place the other agent nearby. |
+| `random` | Draw two distinct safe sites uniformly from the world seed. Distance varies across worlds. |
+
 Read `history.jsonl` for changes in action weights and validation scores.
 The final checkpoint plays 256 separate holdout worlds per food density.
 Open the `standard` or `rich` recording in the training viewer.
-Use `trace.npz` in that directory to inspect the first three worlds.
+
+To inspect the first three worlds, open `trace.npz` in that directory.
+Use `fields` to find `alive` in `frames`. Keep steps where the agent started alive.
+This includes its last step and skips any padding.
+
+When either trainer evaluates a mix, it adds the first world from each habitat missing from those traces.
+Match the `habitats` and `seeds` arrays by row in `trace.npz`.
+For a single habitat the trace has no `habitats` array.
+
+For a mix, look for `by-habitat.json` next to `scores.npz` in each validation or holdout directory.
+For example, `groves.worlds` counts the worlds in `groves` and `groves.scores` gives their results.
+A habitat with zero worlds has `null` scores.
+Validation still gives each world equal weight within a food density.
 
 ### Evolve a pair of foragers
 
@@ -491,7 +521,8 @@ The command rejects unknown arrays in `values.npz` during a mixed comparison.
 
 Add `--mismatched` to test whether hearing the current partner helps more than hearing an unrelated pair.
 This option needs a checkpoint with voice weights.
-Each holdout world gets a different donor world with the same policy in each slot, food density, and interval.
+Each donor uses the same habitat, starting layout, policies, food density, and interval as its holdout world.
+The donor's seed gives it a separate map and initial positions.
 Each listener hears what the corresponding donor heard at that step, then silence after the donor dies.
 The listeners still move, learn, and pay for their own calls.
 
@@ -513,6 +544,46 @@ Each `ci95` gives a 95% bootstrap interval for one difference.
 Each draw keeps both agents and all policies together for each world seed.
 Open `standard/live` or `rich/live` in the viewer to inspect the live pair.
 
+### Compare habitats
+
+In [patchy habitats](../reference/matter-guide.md#world-generation), rock can hide a food patch from one agent.
+An agent can hear a partner up to 24 cells away, even through rock.
+The call gives the caller's direction. The listener still has to find a route.
+Both agents can forage and call. Each call costs energy.
+
+Use one habitat per comparison. Choose a checkpoint with voice weights before you open the holdout worlds.
+Replace `g0096` with the [winning generation](#compare-calls-on-holdout-worlds).
+This example uses random starts and the standard food supply on seeds 32024 through 32151.
+Increase `--holdout-offset` if you used those seeds during development.
+
+```bash
+for habitat in ecosystem groves valleys washes
+do
+  .venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.compare \
+    --device cuda --start runs/pairs/g0096 --out "runs/check-$habitat" \
+    --habitat "$habitat" --spawn random --holdout-offset 1024 --holdout-worlds 128 \
+    --extra-food-density 0 --mismatched --replies
+done
+```
+
+Keep the same spawn option across habitats.
+Each habitat uses the same seeds and reset keys. Terrain and starting positions can differ.
+To check transfer, keep one habitat such as `washes` out of training and checkpoint selection.
+Call counts alone [can mislead](https://arxiv.org/abs/1903.05168).
+
+In each `summary.json`, check `standard.live_minus.deaf.shorter_life`.
+A positive `delta` means both agents stayed alive together longer on average with hearing.
+If `ci95` includes zero, the direction of that effect remains uncertain.
+Check the same measure against `mismatched` to see whether calls from the actual partner helped.
+Each interval covers one habitat. To compare habitats, pair results by seed.
+
+Check `both_finished` under `standard.scores.live` and `standard.scores.deaf`.
+If both equal 1, every pair reached the time limit. That comparison cannot show a survival gain.
+
+[Load a recording](../reference/http-apis.md#foraging-recordings) from `runs/check-groves/standard/live`.
+In **Training**, pause when **Heard** shows a call. **Source** points toward the caller.
+Press **Step** to see what the listener does next. Follow its route and check **Meals** and **ΔE**.
+
 ### Check for replies
 
 Add `--replies` to the comparison command for a checkpoint with voice weights.
@@ -524,11 +595,19 @@ Only that caller misses the sound and its direction for that step.
 If both agents receive a return together, the world seed modulo two chooses the listener to block.
 The agents still issue their own commands and pay their costs.
 
-Check `replies` in `summary.json` for each food density.
+Read `standard.replies` in `summary.json` and `rich.replies` if you used extra food.
+For a first call with one listener, compare that listener's output in both runs.
+`first_sign_changes` counts worlds where the listener calls with opposite signs in `live` and `deaf`.
+These worlds never count toward `triggered_replies` because the listener also called in `deaf`.
+
 `two_way` counts worlds where the triggered reply reaches the caller and changes its next command.
 It excludes simultaneous opening calls and later exchanges.
 Both agents can hear on the return step because the control changes only one listener.
 `two_way_changes` separates motion, aim, interaction verb, voice, and actual displacement.
+
+`single_listener_two_way` counts the subset with one listener on each of the two steps.
+Check `single_listener_two_way_changes.displacement` to see how often the reply changed the caller's actual movement.
+A different motion command can still leave the caller in the same cell.
 
 Open `standard/replies.json` or `rich/replies.json` for each world seed, including silent worlds.
 Decision numbers start at one and agent slots start at zero.
@@ -1032,12 +1111,36 @@ Both scripts exit with 1 when a gate fails.
 
 Pass `--full-adr` to `experiments/gates/ecosystem_gates.py` for 32 seeds and 10000 ticks.
 
+To inspect a habitat without agents, use `--environment` and match the joint trainer's pass schedule.
+
+```bash
+.venv/bin/python experiments/gates/ecosystem_gates.py --environment groves --physics-ticks 1 \
+  --ticks 4000 --out experiments/results/groves-health.json
+```
+
+`--physics-ticks` sets the pass rates for Gates 2 to 4. The default is 4.
+`--ticks` sets the duration in physics updates.
+Read `evolution.ticks` for the start and end of each window.
+Each row of `evolution.materials.fruit` counts fruit cells in one intact world at those times.
+Use `evolution.materials.plant` and `evolution.materials.seed` to track the sources of future fruit.
+
+Check `all_pass` and each entry under `gates`.
+Gate 1 runs only movement for up to 200 ticks. Each world must keep the same count of each material.
+
+Gate 2 measures the fraction of interior cells whose material differs between the start and end of a window.
+In this example it skips the first two intervals of 100 ticks each.
+The median and at least half of the remaining measurements must fall between 0.005 and 0.35.
+
 Gate 3 deletes every edible cell before it measures recovery.
 With the [default catalog](../reference/matter-materials.md),
 this deletes all seed, plant, fruit, and rot cells.
 Only seeds produce plants, only plants produce fruit, and only fruit produces seeds.
 With this catalog, no food source remains after deletion.
 The gate can fail even when food grows in an intact world.
+
+Gate 4 checks three cycles under `gates.gate4_cycles.cycles`.
+Water, fire, and plant growth must each complete a cycle in at least half the worlds.
+A habitat without ignition can sustain plants and still fail the fire check.
 
 ## Troubleshooting
 

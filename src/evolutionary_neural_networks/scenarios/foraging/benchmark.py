@@ -1,13 +1,21 @@
 """Measure complete lives on paired ecosystem worlds and save the sampled motor commands for the viewer."""
 
-from dataclasses import dataclass, replace
+import hashlib
+import json
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
+from evolutionary_neural_networks.scenarios.environments import (
+    DEFAULT_ENVIRONMENT,
+    SPAWN_LAYOUTS,
+    EnvironmentMix,
+    environment_for_seed,
+    parse_mix,
+)
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS, Agent, play
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -19,22 +27,46 @@ from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 CONFIG = WorldConfig(Config(*stage1_defaults.GRID), max_agents=2, physics_ticks=stage1_defaults.PHYSICS_TICKS)
 
 
+def validate_habitat(text: str) -> str:
+    """Keep the seed-to-habitat mapping stable when reading a saved mix or a command line."""
+    if not isinstance(text, str) or not all(name.strip() for name in text.split(",")):
+        raise ValueError("Expected a habitat name or a comma-separated list of habitat names")
+    return ",".join(parse_mix(text))
+
+
+def layout_digest(material: torch.Tensor, positions: torch.Tensor) -> np.ndarray:
+    """Identify one reset by its material grid and starting coordinates in body order."""
+    digest = hashlib.sha256(material.numpy().astype(np.uint8, copy=False).tobytes())
+    digest.update(positions.numpy().astype("<i4", copy=False).tobytes())
+    return np.frombuffer(digest.digest(), dtype=np.uint8)
+
+
 @dataclass(frozen=True)
 class Ecosystem:
     steps: int
     interval: int
     density: float
+    habitat: str = field(default=DEFAULT_ENVIRONMENT, kw_only=True)
+    spawn: str = field(default="spread", kw_only=True)
 
-    def worlds(self, agent: Agent, pairs):
+    def __post_init__(self):
+        object.__setattr__(self, "habitat", validate_habitat(self.habitat))
+        if self.spawn not in SPAWN_LAYOUTS:
+            raise ValueError(f"Unknown spawn layout {self.spawn!r}")
+
+    def worlds(self, agent: Agent, pairs, *, layouts=None):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)
-        mix = EnvironmentMix.from_options("ecosystem", extra_food_density=self.density)
+        mix = EnvironmentMix.from_options(self.habitat, extra_food_density=self.density)
         cfg = CONFIG if agent.voice is None else replace(CONFIG, body=replace(CONFIG.body, signal_channels=1))
-        env = ForagingEvaluator(chem, cfg, self.steps, mix, "spread")
+        env = ForagingEvaluator(chem, cfg, self.steps, mix, self.spawn)
         for state, seeds, _ in env.world_batches(agent.brain, 1, pairs):
+            if layouts is not None:
+                materials, positions = state.cells.material.cpu(), state.bodies.pos.cpu()
+                layouts.extend(layout_digest(m, p) for m, p in zip(materials, positions, strict=True))
             yield state, seeds, chem, cfg
 
-    def episodes(self, agent: Agent, pairs, epsilon, training):
-        for state, seeds, chem, cfg in self.worlds(agent, pairs):
+    def episodes(self, agent: Agent, pairs, epsilon, training, *, layouts=None):
+        for state, seeds, chem, cfg in self.worlds(agent, pairs, layouts=layouts):
             yield (
                 seeds,
                 play(
@@ -132,7 +164,13 @@ def validate_recording_pairs(names, seeds, keys):
 
 
 def write_recording(
-    directory: Path, env: Ecosystem, actions: dict[str, np.ndarray], voice, *, pairs: list[tuple[int, torch.Tensor]]
+    directory: Path,
+    env: Ecosystem,
+    actions: dict[str, np.ndarray],
+    voice,
+    *,
+    pairs: list[tuple[int, torch.Tensor]],
+    layouts: list[np.ndarray] | None = None,
 ):
     """Save actions keyed by decimal seed, preserving the evaluation order and original Sim reset keys."""
     if not pairs:
@@ -149,6 +187,12 @@ def write_recording(
         extra_food_density=env.density,
         fruit_decays_to_seed=True,
     )
+    if env.habitat != DEFAULT_ENVIRONMENT:
+        arrays["habitat"] = env.habitat
+    if env.spawn != "spread":
+        arrays["spawn"] = env.spawn
+    if layouts is not None:
+        arrays["layout_sha256"] = np.stack(layouts)
     if env.interval:
         arrays["food_interval"] = env.interval
     if voice is not None:
@@ -158,24 +202,71 @@ def write_recording(
     temp.replace(directory / "foraging-replay.npz")
 
 
+def _examples(habitats):
+    """Keep the original three worlds plus the first appearance of each remaining habitat."""
+    keep = np.zeros(len(habitats), dtype=bool)
+    keep[:3] = True
+    keep[np.unique(habitats, return_index=True)[1]] = True
+    return keep
+
+
+def _join_examples(rows):
+    """Batches with no surviving bodies can end early, leaving fewer steps for their dead agents."""
+    if len(rows) == 1:
+        return rows[0]
+    steps = max(row.shape[1] for row in rows)
+    joined = np.zeros((sum(len(row) for row in rows), steps, *rows[0].shape[2:]), dtype=rows[0].dtype)
+    start = 0
+    for row in rows:
+        joined[start : start + len(row), : row.shape[1]] = row
+        start += len(row)
+    return joined
+
+
+def _save_results(directory, env, seeds, habitats, examples, traces, stats):
+    """Report each habitat separately so an aggregate selection score cannot hide regressions on one terrain."""
+    trace: dict[str, Any] = {key: _join_examples([row[key] for row in traces]) for key in traces[0]}
+    if "," in env.habitat:
+        trace["habitats"] = habitats[examples]
+        grouped = {}
+        for name in dict.fromkeys(env.habitat.split(",")):
+            mask = habitats == name
+            data = {key: values[mask] for key, values in stats.items()}
+            scores = summarize(data, env) if mask.any() else None
+            grouped[name] = dict(worlds=int(mask.sum()), scores=scores)
+        content = json.dumps(grouped, indent=2, allow_nan=False)
+        (directory / "by-habitat.json").write_text(content + "\n")
+    np.savez_compressed(directory / "trace.npz", fields=FIELDS, seeds=seeds[examples], **trace)
+    np.savez(directory / "scores.npz", seeds=seeds, **stats)
+
+
 def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False, observe=None):
-    """Keep per-agent scores and the first three full traces even when observations change during a life."""
+    """Keep per-agent scores and example trajectories for every habitat observed during evaluation."""
     directory.mkdir(parents=True, exist_ok=False)
     chem = compile_catalog(device="cpu")
     best = max(float(chem.energy[chem.names.index(name)]) for name in ("seed", "fruit"))
-    all_stats, actions = [], {}
-    for seeds, result in env.episodes(agent, pairs, epsilon, False):
+    mix = parse_mix(env.habitat)
+    world_seeds = np.asarray([seed for seed, _ in pairs], dtype=np.int64)
+    habitats = np.asarray([environment_for_seed(mix, int(seed)) for seed in world_seeds])
+    examples = _examples(habitats)
+    all_stats, actions, traces = [], {}, []
+    start = 0
+    custom_layout = env.habitat != DEFAULT_ENVIRONMENT or env.spawn != "spread"
+    layouts = [] if recording and custom_layout else None
+    for seeds, result in env.episodes(agent, pairs, epsilon, False, layouts=layouts):
         x = result["frames"].cpu().numpy()
         commands = result["actions"].cpu().numpy()
         ears = result.get("heard")
         if observe is not None:
             ears = ears.cpu()
             observe(seeds, x, commands, ears.numpy())
-        if not all_stats:
-            extra = {"heard": ears[:3].cpu().numpy()} if ears is not None else {}
-            np.savez_compressed(
-                directory / "trace.npz", fields=FIELDS, frames=x[:3], seeds=seeds[:3], actions=commands[:3], **extra
-            )
+        take = examples[start : start + len(seeds)]
+        start += len(seeds)
+        if take.any():
+            row = dict(frames=x[take], actions=commands[take])
+            if ears is not None:
+                row["heard"] = ears.cpu().numpy()[take]
+            traces.append(row)
         stats = measures(x, env.interval, best)
         heard = ears[..., 0].cpu().numpy() if ears is not None else None
         new_material = result["after_material"].cpu().numpy()
@@ -186,7 +277,7 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False, ob
             for seed, cmd, n in zip(seeds, commands, lengths, strict=True):
                 actions[str(seed)] = cmd[:n].copy()
     stats: dict[str, Any] = {k: np.concatenate([v[k] for v in all_stats]) for k in all_stats[0]}
-    np.savez(directory / "scores.npz", seeds=[seed for seed, _ in pairs], **stats)
+    _save_results(directory, env, world_seeds, habitats, examples, traces, stats)
     if recording:
-        write_recording(directory, env, actions, agent.voice, pairs=pairs)
+        write_recording(directory, env, actions, agent.voice, pairs=pairs, layouts=layouts)
     return summarize(stats, env)

@@ -13,6 +13,7 @@ from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import tree_leaves
 
 GRID = Config(8, 6, 10)
+HABITATS = ("groves", "valleys", "washes")
 
 
 @pytest.fixture
@@ -38,9 +39,30 @@ def test_default_world_replays_the_seeded_ecosystem(chem):
     assert not torch.equal(world.cells.material, generation.generate_world(grid, chem, seed=18).cells.material)
 
 
-def test_default_terrain_supplies_safe_positions_for_observations(chem):
+@pytest.mark.parametrize("preset", HABITATS)
+def test_habitats_preserve_full_seeds_and_optional_food_scatter(chem, preset):
+    grid = Config(32, 16, 32)
+    seed = 2**63 + 17
+    assert preset in generation.environment_names()
+    assert preset in generation.world_presets()
+    world = generation.generate_world(grid, chem, seed, preset=preset)
+    assert world.spawn.shape == (0, 3) and world.metadata == {}
+    replay = generation.generate_world(grid, chem, seed, preset=preset)
+    for actual, expected in zip(tree_leaves(world.cells), tree_leaves(replay.cells), strict=True):
+        assert torch.equal(actual, expected)
+    low_bits = generation.generate_world(grid, chem, 17, preset=preset)
+    assert not torch.equal(world.cells.material, low_bits.cells.material)
+
+    extra = generation.generate_world(grid, chem, seed, preset=preset, extra_food_density=0.05)
+    scattered = generation.scatter_food(world.cells.material, chem, seed, density=0.05, foods=())
+    np.testing.assert_array_equal(extra.cells.material.numpy(), scattered)
+    assert not torch.equal(extra.cells.material, world.cells.material)
+
+
+@pytest.mark.parametrize("preset", (None, *HABITATS))
+def test_terrain_supplies_safe_positions_for_observations(chem, preset):
     config = WorldConfig(Config(16, 10, 16), max_agents=3)
-    world = generation.generate_world(config.grid, chem)
+    world = generation.generate_world(config.grid, chem, preset=preset)
     sites = generation.safe_spawn_spots(world.cells, chem)
     spawn = generation.choose_spawns(sites, config.max_agents)
     frame = environment.reset(config, chem, randomness.key(0), spawn_pos=spawn, cells=world.cells)
@@ -49,6 +71,54 @@ def test_default_terrain_supplies_safe_positions_for_observations(chem):
     readings = environment.observe(frame, chem, config.body)
     assert readings.spatial.shape == (3, 54, 10)
     assert readings.scalar.shape == (3, 16)
+
+
+@pytest.mark.parametrize("preset", ("ecosystem", *HABITATS))
+def test_sample_spawns_replays_distinct_safe_positions_in_body_order(chem, preset):
+    config = WorldConfig(Config(32, 16, 32), max_agents=2)
+    world = generation.generate_world(config.grid, chem, 17, preset=preset)
+    spots = generation.safe_spawn_spots(world.cells, chem)
+    seed = 2**63 + 17
+    spawn = generation.sample_spawns(spots, 2, seed)
+    assert spawn.shape == (2, 3) and spawn.dtype == np.int32
+    assert len(set(map(tuple, spawn))) == 2
+    assert set(map(tuple, spawn)) <= set(map(tuple, spots))
+    repeated = np.concatenate((spots, spots[::2])).astype(np.int64)[::-1]
+    before = repeated.copy()
+    np.testing.assert_array_equal(generation.sample_spawns(repeated, 2, seed=seed), spawn)
+    np.testing.assert_array_equal(repeated, before)
+    low_bits = generation.sample_spawns(spots, 2, 17)
+    for slot in range(config.max_agents):
+        assert not np.array_equal(low_bits[slot], spawn[slot])
+
+    frame = environment.reset(config, chem, randomness.key(17), spawn_pos=spawn, cells=world.cells)
+    np.testing.assert_array_equal(frame.bodies.pos.numpy(), spawn)
+    assert frame.bodies.alive.all()
+
+
+def test_sample_spawns_keeps_body_columns_when_vegetation_changes_the_surface_height(chem):
+    grid = Config(32, 16, 32)
+    starts = []
+    for preset in ("valleys", "washes"):
+        cells = generation.generate_world(grid, chem, 17, preset=preset).cells
+        spots = generation.safe_spawn_spots(cells, chem)
+        starts.append(generation.sample_spawns(spots, len(spots), 17))
+    valleys, washes = starts
+    np.testing.assert_array_equal(valleys[:, (0, 2)], washes[:, (0, 2)])
+    assert np.any(valleys[:, 1] != washes[:, 1])
+
+
+def test_sample_spawns_validates_positions_unique_count_and_seed():
+    repeated = np.array([[1, 2, 3], [1, 2, 3]], dtype=np.int32)
+    for invalid in (repeated[:, :2], repeated.astype(float), repeated.astype(np.int64) + 2**31):
+        with pytest.raises(ValueError, match="spawn"):
+            generation.sample_spawns(invalid, 1, 0)
+    for count in (0, 2):
+        with pytest.raises(ValueError):
+            generation.sample_spawns(repeated, count, 0)
+    for seed in (-1, 2**64):
+        with pytest.raises(ValueError, match="seed"):
+            generation.sample_spawns(repeated, 1, seed)
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"] if native.cuda_available() else ["cpu"])

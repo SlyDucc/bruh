@@ -13,13 +13,7 @@ import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain, network_size
-from evolutionary_neural_networks.scenarios.environments import (
-    SPAWN_LAYOUTS,
-    EnvironmentMix,
-    cluster_spawns,
-    safe_spawn_cells,
-    spread_spawns,
-)
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix, spawn_pos
 from evolutionary_neural_networks.scenarios.evaluation.competitive import (
     evaluate_shared_population,
     find_candidate_index,
@@ -81,16 +75,6 @@ def _seed_slices(seeds: int, worlds_per_seed: int, capacity: int):
 def checkpoint_key(eval_food_plastic: float) -> tuple[float]:
     """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
     return (float(eval_food_plastic),)
-
-
-def spawn_pos(cells, chem, count: int, layout: str = "spread", seed: int = 0) -> np.ndarray:
-    """Return `count` safe spawn cells: spread evenly, or clustered around an anchor drawn from `seed`."""
-    if layout not in SPAWN_LAYOUTS:
-        raise ValueError(f"unknown spawn layout {layout!r}; choices: {', '.join(SPAWN_LAYOUTS)}")
-    spots = safe_spawn_cells(cells, chem, count)
-    if layout == "cluster":
-        return cluster_spawns(spots, count, seed)
-    return spread_spawns(spots, count)
 
 
 def _prefetch_enabled() -> bool:

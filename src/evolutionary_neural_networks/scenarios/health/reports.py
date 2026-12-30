@@ -17,8 +17,10 @@ class HealthReport(TensorRecord):
     """Windowed health measurements from one rollout.
 
     `activity_per_window` and `edible_per_window` hold one entry per
-    window. `cycles` holds the accumulated event totals, and
-    `final_counts` and `final_cells` describe the last tick.
+    window. `material_history` counts the whole grid at tick zero
+    and at each window end, with materials on the last axis.
+    `cycles` holds the accumulated event totals, and `final_counts`
+    and `final_cells` describe the last tick.
     """
 
     activity_per_window: Tensor
@@ -26,6 +28,7 @@ class HealthReport(TensorRecord):
     cycles: CycleCounts
     final_counts: Tensor
     final_cells: Cells
+    material_history: Tensor
 
 
 def measure_health(
@@ -49,6 +52,8 @@ def measure_health(
     shape = (*cells.material.shape[:-3], n_windows)
     activity = cells.material.new_empty(shape, dtype=torch.float32)
     edible = cells.material.new_empty(shape, dtype=torch.int32)
+    history = cells.material.new_empty((*shape[:-1], n_windows + 1, len(chem.names)), dtype=torch.int32)
+    history[..., 0, :] = material_counts(cells.material, len(chem.names))
     seen = cells.material.new_zeros(shape[:-1], dtype=torch.bool)
     counts = _zero_counts(cells.material)
     tick = 0
@@ -61,12 +66,14 @@ def measure_health(
             tick += 1
         activity[..., window] = activity_fraction(start_material, cells.material)
         edible[..., window] = edible_count(cells.material, masks)
+        history[..., window + 1, :] = material_counts(cells.material, len(chem.names))
     return HealthReport(
         activity_per_window=activity,
         edible_per_window=edible,
         cycles=counts,
-        final_counts=material_counts(cells.material, len(chem.names)),
+        final_counts=history[..., -1, :],
         final_cells=cells,
+        material_history=history,
     )
 
 

@@ -223,7 +223,7 @@ def safe_spawn_spots(cells: Cells, chem: Chemistry) -> np.ndarray:
     return _positions(_collect("safe_spawn_spots", *_fields(buf))[0][2])
 
 
-def choose_spawns(spots: np.ndarray, count: int, *, cluster: bool = False, seed: int = 0) -> np.ndarray:
+def _select_spawns(name: str, spots: np.ndarray, count: int, seed: int, *options) -> np.ndarray:
     spots = np.asarray(spots)
     if spots.ndim != 2 or spots.shape[1] != 3 or spots.dtype.kind not in "iu":
         raise ValueError("expected integer spawn spots of shape (n, 3)")
@@ -233,7 +233,17 @@ def choose_spawns(spots: np.ndarray, count: int, *, cluster: bool = False, seed:
         raise ValueError("spawn coordinates must fit int32")
     data = np.ascontiguousarray(spots, dtype=np.int32)
     args = data.ctypes.data_as(ct.c_void_p), ct.c_size_t(len(data)), ct.c_int(_integer(count, "count"))
-    return _positions(_collect("choose_spawns", *args, ct.c_bool(cluster), _seed(seed))[0][2])
+    return _positions(_collect(name, *args, *options, _seed(seed))[0][2])
+
+
+def choose_spawns(spots: np.ndarray, count: int, *, cluster: bool = False, seed: int = 0) -> np.ndarray:
+    """Spread bodies across the ordered positions or cluster them around a seeded anchor."""
+    return _select_spawns("choose_spawns", spots, count, seed, ct.c_bool(cluster))
+
+
+def sample_spawns(spots: np.ndarray, count: int, seed: int) -> np.ndarray:
+    """Sample distinct positions without replacement and return an int32 (count, 3) array in body order."""
+    return _select_spawns("sample_spawns", spots, count, seed)
 
 
 def scatter_food(
