@@ -734,6 +734,7 @@ A meal on the plateau alone does not show how the agent climbed.
 
 Add `--harvest-every 120` to give cliff and slope orchards four harvests per 480-step year.
 Harvests start after 60 steps and repeat every 120 steps. They leave regular maps and strict orchards unchanged.
+
 Each harvest adds two fruit to empty cells on the original high ground before the agents look around.
 It uses soil first, then the rock rim if necessary. If fewer than two sites are free, it fills only those sites.
 Bodies, crops and structures stay in place. Fruit ages and decays as usual.
