@@ -1,4 +1,4 @@
-"""Check the fate of fruit on the ground and on the last possible bite."""
+"""Check the Sim catalog, health counters and agent feedback across fruit decay."""
 
 import pytest
 import torch
@@ -9,7 +9,7 @@ from evolutionary_neural_networks.scenarios.health import CycleCounts, build_hea
 from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.sim_adapter import environment, native
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
-from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import catalog_tables, compile_catalog
 from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks, run_ticks
 
 
@@ -19,26 +19,19 @@ def catalog(request):
         yield compile_catalog()
 
 
-def test_uneaten_fruit_leaves_one_fresh_seed_at_its_age_limit(catalog):
-    chem = catalog
-    fruit, seed, plant, rot = (chem.names.index(k) for k in ("fruit", "seed", "plant", "rot"))
-    assert chem.max_age[fruit] == 80
-    assert torch.all(chem.emit_product[fruit] < 0)
-    assert not chem.emit_chance[fruit].any()
-    cells = initial_cells(Config(10, 10, 10), chem)
-    site = (5, 1, 5)
-    cells.material[site] = fruit
-    cells.material[2, 1, 2] = plant
-    cells.age[2, 1, 2] = int(chem.max_age[plant]) - 80
-    key = rng.key(42)
-    # Dry bedrock keeps the new seed from germinating during the same life pass.
-    before = run_ticks(cells, chem, key, 0, 79, passes=("life",))
-    assert before.material[site] == fruit and before.age[site] == 79
-    assert not (before.material == seed).any()
-    after = run_ticks(before, chem, key, 79, 1, passes=("life",))
-    assert after.material[site] == seed and after.age[site] == 0
-    assert (after.material == seed).sum() == 1
-    assert after.material[2, 1, 2] == rot
+def test_legacy_recording_preserves_native_defaults(catalog):
+    fruit, seed, rot = (catalog.names.index(k) for k in ("fruit", "seed", "rot"))
+    legacy = compile_catalog(fruit_decays_to_seed=False)
+    assert legacy.age_into[fruit] == rot
+    assert legacy.emit_product[fruit].tolist() == [seed, -1, -1]
+    assert torch.equal(legacy.emit_chance[fruit], torch.tensor([0.024690088, 0.0, 0.0]))
+
+    fresh = compile_catalog()
+    assert fresh.age_into[fruit] == seed
+    for name, table in catalog_tables().items():
+        expected = torch.from_numpy(table)
+        assert torch.equal(getattr(catalog, name).cpu(), expected), name
+        assert torch.equal(getattr(fresh, name).cpu(), expected), name
 
 
 def test_decay_and_germination_in_one_life_pass_count_both_events(catalog):

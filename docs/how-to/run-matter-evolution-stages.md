@@ -345,12 +345,13 @@ Only the active group changes its weights and mutation variances.
 | Group | Weights that can change |
 | --- | --- |
 | `send` | Choice of call or silence |
-| `listen` | Steering in response to calls |
+| `listen` | Responses to calls in steering and, with `valuation`, interactions |
 | `speech` | Both `send` and `listen` |
 | `tools` | Interactions with objects |
 | `motion` | Movement, turning, and jumps |
 | `senses` | Movement scores from local readings at possible landing cells |
 | `sight` | Movement scores from locations that match remembered colors |
+| `valuation` | How the body's condition affects the value of each predicted interaction |
 | `all` | All groups together (default) |
 
 Use `--blocks senses` to add 60 movement weights. You can omit `--context`.
@@ -376,12 +377,32 @@ The `send` and `listen` groups change how the same observations affect calls and
 The ordinary camera features stay available.
 A checkpoint keeps the new weights even when you omit `sight` in a later run.
 
+Use `--blocks valuation listen` to let each agent adjust interaction scores for its own condition and recent calls.
+This option includes the local readings from `senses`.
+The agent estimates how much energy it could gain and how much of that gain its reserve could hold.
+The `valuation` group uses the agent's energy, health, and recent gains to weigh these estimates.
+
+The `listen` group uses the sign and strength of current and recent calls.
+It can change the score of each interaction and use past results for objects that the agent recognizes.
+The costs of actions and the reward calculation stay the same.
+
 The trainer collects snapshots from ordinary lives in standard and rich ecosystems.
 Each snapshot includes the world, both memories, random streams, and the clock for food values.
 The trainer samples across reserve levels and keeps lives with one survivor.
 Candidates start from the same snapshots.
 Each round compares candidates with the current policy.
 Later rounds compare fewer candidates on more starts.
+
+Use `--listen-at-receipt` to include extra snapshots in the `listen` rounds.
+In each `--stride` interval, the trainer saves the first step when either agent hears a call.
+It saves the state before either agent acts on that step.
+It omits a duplicate if the call arrives at the start of the interval.
+
+The trainer gives the extra snapshots half the sampling weight and the regular snapshots the other half.
+It draws without replacement when enough snapshots exist for all rounds.
+If no extra snapshots exist, the trainer uses only regular snapshots.
+Each `receipts` entry in `history.jsonl` gives the number of extra snapshots available in each food density.
+Validation and holdout still start at birth.
 
 Use `--selection` to choose how the trainer ranks the population in each round.
 Both modes give each agent the same signed reward on each step, including the step when it dies.

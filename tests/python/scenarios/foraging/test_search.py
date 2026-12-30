@@ -82,13 +82,18 @@ def test_rounds_pool_uneven_batches_before_balancing_and_use_distinct_starts():
     assert last.state.brain_carry["experience"].visits.sum() == 6
 
 
-def test_one_generation_uses_both_densities_and_replays_the_selected_policy(tmp_path):
+@pytest.mark.parametrize("options", ["", "--listen-at-receipt --blocks listen valuation"])
+def test_one_generation_uses_both_densities_and_replays_the_selected_policy(tmp_path, options):
     source = tmp_path / "joint"
     checkpoint.save(source, checkpoint.initialize(41), 1)
     result = tmp_path / "result"
     sizes = "--generations 1 --population 4 --rounds 2 --duration 4 --stride 2 --horizon 3 --samples 1"
     budgets = "--worlds 2 --eval-worlds 2 --holdout-worlds 2 --eval-steps 6 --steps 8 --interval 2"
-    evolve.main(["--start", str(source), "--out", str(result), *sizes.split(), *budgets.split()])
+    evolve.main(["--start", str(source), "--out", str(result), *sizes.split(), *budgets.split(), *options.split()])
+    if options:
+        # A transferred silent policy can use the ordinary states until speech emerges.
+        history = json.loads((result / "history.jsonl").read_text())
+        assert history["receipts"] == [0, 0]
     report = json.loads((result / "summary.json").read_text())
     assert report["validation"]["generation"] in (0, 1)
     assert set(report["holdout"]) == {"standard", "rich"}

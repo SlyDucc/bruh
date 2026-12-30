@@ -5,11 +5,11 @@ from dataclasses import dataclass, replace
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import context, refinement, sight, voice
-from evolutionary_neural_networks.scenarios.foraging.continuations import Lives
+from evolutionary_neural_networks.scenarios.foraging import context, refinement, sight, valuation, voice
+from evolutionary_neural_networks.scenarios.foraging.continuations import Lives, combine
 
 BASE = voice.WIDTH + refinement.WIDTH
-BLOCKS = ("send", "listen", "speech", "tools", "motion", "senses", "sight", "all")
+BLOCKS = ("send", "listen", "speech", "tools", "motion", "senses", "sight", "valuation", "all")
 
 
 def parameters(agent):
@@ -44,9 +44,13 @@ def scales(width=BASE):
     if width >= BASE + context.LOCAL_WIDTH:
         senses = [0.2, 0.2, 0.2, 0.3, 0.3, 1.2, 0.25, 0.4, 0.4, 0.45, 1.2, 0.6]
         extra += [scale for scale in senses for _ in range(context.STATE)]
-    if width == BASE + context.VISUAL_WIDTH:
+    if width - BASE in context.CAMERA:
         visual = [0.4, 0.3, 0.45, 0.45, 0.5, 0.5, 0.5, 1.5]
         extra += visual * (sight.WIDTH // sight.FEATURES)
+    if width - BASE in context.VALUED:
+        personal = [0.08, 0.1, 0.15, 0.2, 0.08, 0.15, 0.3, 0.6]
+        heard = [0.35, 0.35, 1.0, 1.0] * 2 + [1.0, 1.0, 3.0, 3.0] * (2 * valuation.VERBS)
+        extra += personal * 2 + heard
     return np.array(calls + response + body + extra)
 
 
@@ -59,8 +63,10 @@ def mask(width, block):
         labels += ["tools"] * context.TOOLS + ["send"] * context.SEND + ["listen"] * context.LISTEN
     if width >= BASE + context.LOCAL_WIDTH:
         labels += ["senses"] * (context.LOCAL_WIDTH - context.WIDTH)
-    if width == BASE + context.VISUAL_WIDTH:
+    if width - BASE in context.CAMERA:
         labels += ["sight"] * sight.MOTION + ["send"] * sight.SEND + ["listen"] * sight.LISTEN
+    if width - BASE in context.VALUED:
+        labels += ["valuation"] * valuation.PERSONAL + ["listen"] * valuation.SOCIAL
     if block == "all":
         return np.ones(width, dtype=bool)
     if block == "speech":
@@ -114,6 +120,14 @@ class Pool:
         counts = np.bincount(bins)
         balanced = 1.0 / (np.count_nonzero(counts) * counts[bins])
         return cls(lives, 0.5 * (balanced + 1 / len(level)))
+
+    def with_receipts(self, receipts):
+        """Give equal probability mass to ordinary starts and extra starts with an audible observation."""
+        if not receipts:
+            return self
+        count = sum(len(item.state.step) for item in receipts)
+        probabilities = np.concatenate((self.probabilities, np.full(count, 1 / count)))
+        return Pool(combine([self.lives, *receipts]), probabilities * 0.5)
 
     def draws(self, rng, sizes):
         """Draw round assignments together to avoid reusing starts whenever the pool has enough rows."""
