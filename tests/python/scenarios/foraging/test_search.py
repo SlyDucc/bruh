@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,6 +11,22 @@ import torch
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, continuations, evolve, search, train
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+
+
+@pytest.mark.parametrize("discount", [0.0, 0.5, 0.999])
+def test_live_reserve_changes_only_the_score_for_unused_energy_after_death(discount):
+    bodies = SimpleNamespace(alive=torch.tensor([[True, True]]), energy=torch.tensor([[80.0, 20.0]]))
+    changes = torch.tensor([[[[1.0, -1.0], [-3.0, -2.0], [0.0, 2.0]]]])
+    rewards = changes.expand(1, 2, 3, 2)
+    reserve = bodies.energy[:, None, None] + rewards.cumsum(2)
+    reserve[:, 1, 1:, 0] = 0.0
+    scores = {"reward": rewards, "reserve": reserve}
+    race = search.Race(3, discount, 0.08, 2, 1)
+    original = race.score(scores, bodies)
+    live = replace(race, selection="live-reserve").score(scores, bodies)
+    np.testing.assert_allclose(live[:, 0], original[:, 0])
+    np.testing.assert_allclose(live[:, 1], original[:, 1] - 78 * discount)
+    torch.testing.assert_close(rewards, changes.expand_as(rewards))
 
 
 def test_losing_or_tied_finalists_cannot_move_the_center():

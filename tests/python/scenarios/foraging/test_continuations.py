@@ -35,5 +35,7 @@ def test_continuations_keep_both_memories_and_the_food_clock():
     for entry, (i, start) in enumerate(((1, 4), (0, 0), (2, 4))):
         f = data["frames"][i, start : start + 7]
         torch.testing.assert_close(out["reward"][entry, 0], f[..., FIELDS.index("reward")], rtol=0, atol=0)
+        expected = f[..., FIELDS.index("after_energy")] * f[..., FIELDS.index("survived")]
+        torch.testing.assert_close(out["reserve"][entry, 0], expected, rtol=0, atol=0)
         torch.testing.assert_close(out["call"][entry, 0], data["actions"][i, start : start + 7, :, 6])
     assert not torch.equal(out["call"][:, 0], out["call"][:, 1])

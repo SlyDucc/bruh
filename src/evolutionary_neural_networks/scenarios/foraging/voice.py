@@ -59,7 +59,7 @@ class Voice:
         vectors = torch.cat((now, recent), -2).flatten(0, -3)
         return torch.where(alive[..., None], updated, 0.0), vectors
 
-    def scores(self, obs, previous, history, vectors, motion, signal):
+    def scores(self, obs, previous, history, vectors, motion, signal, *, changes=None):
         """A shared matrix can emit either sign or silence and steer relative to a call of either sign."""
         change = obs.reward_delta.flatten() / 40
         reserve = 2 * obs.scalar[..., 0].flatten() - 1
@@ -69,6 +69,9 @@ class Voice:
         send, response = self.weights.split((2 * INPUTS, 2 * CONTEXT * VECTORS), -1)
         calls = (send.reshape(-1, 2, INPUTS) * features[:, None, :]).sum(-1)
         gains = (response.reshape(-1, 2, VECTORS, CONTEXT) * inputs[:, None, None, :]).sum(-1)
+        if changes is not None:
+            calls = calls + changes.calls
+            gains = gains + changes.gains
         direction = (gains[..., None] * vectors[:, None]).sum(-2)
         correction = direction.flatten(1) @ _axes(motion)
         return correction, torch.cat((torch.zeros_like(calls[:, :1]), calls), -1)

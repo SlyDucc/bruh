@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, TRAIN_SEED_MOD, holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, continuations, search
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, context, continuations, search
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
@@ -26,6 +26,14 @@ def options(argv=None):
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--seed", type=int, default=20264150)
     parser.add_argument("--generations", type=int, default=96)
+    parser.add_argument("--context", action="store_true", help="Share private cue estimates with actions and speech")
+    parser.add_argument("--blocks", nargs="+", choices=search.BLOCKS, default=["all"], help="Cycle mutation groups")
+    parser.add_argument(
+        "--selection",
+        choices=("return", "live-reserve"),
+        default="return",
+        help="Rank on discounted signed changes or count only reserves retained by living agents",
+    )
     parser.add_argument("--population", type=int, default=16)
     parser.add_argument("--worlds", type=int, default=64, help="Fresh episodes per density at each refresh")
     parser.add_argument("--duration", type=int, default=800)
@@ -111,7 +119,7 @@ def validate(args, agent, generation):
 def evolve(args, base):
     rng = np.random.default_rng(args.seed)
     search_space = search.Population.create(base)
-    race = search.Race(args.horizon, args.discount, args.explore, args.samples, args.rounds)
+    race = search.Race(args.horizon, args.discount, args.explore, args.samples, args.rounds, args.selection)
     current = search.policy(base, search_space.center)
     best = validate(args, current, 0)
     print("Initial validation", json.dumps(best), flush=True)
@@ -120,13 +128,14 @@ def evolve(args, base):
         start = time.perf_counter()
         if (g - 1) % args.refresh == 0:
             training = list(pools(args, current, (g - 1) // args.refresh))
-        candidates = search_space.sample(rng, args.population)
+        block = args.blocks[(g - 1) % len(args.blocks)]
+        candidates = search_space.sample(rng, args.population, block)
         stages = race.compete(rng, training, current, candidates)
         ids, advantage = stages[-1]
         scores = advantage.mean(0)
-        search_space = search_space.update(candidates[ids], scores)
+        search_space = search_space.update(candidates[ids], scores, block)
         current = search.policy(base, search_space.center)
-        stats = dict(generation=g, finalists=ids.tolist(), differences=scores.tolist())
+        stats = dict(generation=g, block=block, finalists=ids.tolist(), differences=scores.tolist())
         if g % args.validate_every == 0 or g == args.generations:
             validation = validate(args, current, g)
             stats["validation"] = validation
@@ -148,6 +157,8 @@ def main(argv=None):
         base = checkpoint.initialize(args.seed, args.start)
         if base.lifetime_rate is None:
             base = replace(base, lifetime_rate=0.8)
+        if args.context and base.responses is None:
+            base = replace(base, responses=base.weights.new_zeros(context.WIDTH))
         manifest = complete_run_manifest(env, args, base.brain.config)
         args.out.mkdir(parents=True, exist_ok=False)
         (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

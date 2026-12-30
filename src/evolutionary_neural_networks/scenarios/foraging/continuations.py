@@ -29,6 +29,7 @@ def _step(state, genomes, chem, brain, cfg, *, agent, plan, interval, epsilon, r
     )
     return after, dict(
         reward=after.last_reward_delta,
+        reserve=torch.where(after.bodies.alive, after.bodies.energy, 0.0),
         alive=state.bodies.alive,
         meal=food > 0,
         call=cmd[..., 6],
@@ -60,7 +61,7 @@ class Lives:
         end, stats = run_steps(self.state, params, self.chem, agent.brain, self.cfg, steps, transition=transition)
         return replace(self, state=end), stats
 
-    def compare(self, agent, population, steps, epsilon, *, feedback=None):
+    def compare(self, agent, population, steps, epsilon, *, feedback=None, responses=None):
         """Run every candidate on every selected world. Both bodies share weights, never history."""
         count = len(self.state.step)
         n = len(population)
@@ -72,7 +73,9 @@ class Lives:
 
         speaking = replace(agent.voice, weights=expand(population))
         motor = agent.feedback if feedback is None else expand(feedback)
-        _, results = branches.run(replace(agent, voice=speaking, feedback=motor), steps, epsilon)
+        extra = agent.responses if responses is None else expand(responses)
+        selected = replace(agent, voice=speaking, feedback=motor, responses=extra)
+        _, results = branches.run(selected, steps, epsilon)
         return {k: value.unflatten(0, (count, n)) for k, value in results.items()}
 
 
