@@ -8,6 +8,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.foraging import rollout, search
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.terraces import Terraces
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped, world_sequence
 from evolutionary_neural_networks.scenarios.world import run_steps
@@ -27,6 +28,11 @@ class Trial:
     explore: float = 0.08
     density: float = 0
     crop_range: tuple[float, float] | None = None
+    footholds: int | None = None
+    lowland: int = 0
+    fixed: bool = False
+    allow_place: bool = True
+    separate: bool = False
 
     def nutrition(self, chem, seeds):
         """Let crop quality persist between spring and autumn, independently of the better crop last season."""
@@ -47,6 +53,23 @@ class Trial:
     def ecosystem(self):
         period = self.climate.period
         grid = (self.side, 16, self.side)
+        if self.footholds is not None:
+            return Terraces(
+                self.years * period,
+                0,
+                self.density,
+                habitat=self.habitat,
+                spawn="random",
+                grid=grid,
+                season_steps=period,
+                footholds=self.footholds,
+                lowland=self.lowland,
+                fixed=self.fixed,
+                allow_place=self.allow_place,
+                separate=self.separate,
+            )
+        if self.lowland or self.fixed or self.separate or not self.allow_place:
+            raise ValueError("Orchard settings require a foothold count")
         return Ecosystem(
             self.years * period, 0, self.density, habitat=self.habitat, spawn="random", grid=grid, season_steps=period
         )
@@ -174,6 +197,8 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
         )
         params = single_grouped(current.genome, cfg.max_agents, len(ids))
         _, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
+        if record and isinstance(env, Terraces):
+            data["plateau"] = env.plateau(state.cells, chem)
         if detail:
             data.update(terrain=state.cells.material, shadow=weather.protection)
         yield {"seeds": ids, **{k: t.cpu().numpy() for k, t in data.items()}}

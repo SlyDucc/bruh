@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T23:24:04Z"
+  at: "2026-12-30T12:03:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -659,6 +659,46 @@ The checkpoint with the highest validation score plays the holdout maps once.
 Open `runs/winter/winner` in **Training** to replay those lives.
 Use `trace.json` to check the first agent's path, meals, and edits.
 The `placements` count excludes empty attempts and crops. A placement alone does not show that an agent learned to build.
+
+### Train a pair to reach an orchard
+
+Use the seasonal trainer to put fruit on a rock plateau two cells high.
+The first command gives the agents one step against the cliff.
+The second uses the selected genome for both agents and starts with a bare cliff.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --start runs/winter/winner --out runs/climb \
+  --side 16 --period 320 --years 1 --footholds 1 --generations 48 \
+  --train-start 1100000 --archive-start 1130000 --validation-start 1131000 --holdout-start 1132000
+
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --start runs/climb/winner --out runs/build \
+  --side 16 --period 480 --years 1 --footholds 0 --separate --score-from 400 --generations 96 \
+  --train-start 1200000 --archive-start 1230000 --validation-start 1231000 --holdout-start 1232000
+```
+
+One agent can jump from the other agent's back.
+Use `--separate` to put a rock ridge between their starting areas.
+Agents can still stack bricks to cross the ridge and use a step that the other agent built.
+
+Use `--lowland 2` to put two seeds on the lower floor.
+When fruit decays, a seed can fall against the cliff and give an agent a step.
+
+To test access through building, add `--fixed-orchard` to the second command.
+It keeps fruit on the plateau, stops fruit from dropping seeds and makes soil and bricks as hard and heavy as rock.
+This control uses the [Stage 4 material settings](../adr/0013-matter-evolution-curriculum.md) and needs zero lowland seeds.
+
+Each step still gives the agent its change in energy.
+The second run ranks genomes by mean energy reserve from steps 401 through 480.
+Even a stationary agent spends its starting energy in 400 steps.
+Dead agents count as zero.
+
+The `reserve` field covers the whole life. The `selection_reserve` field covers the scoring interval.
+
+In `validation.json`, compare `reached_plateau` and `ate_on_plateau` for counts of individual agents.
+The `worlds_fed_on_plateau` field counts each map once.
+Inspect a recording to see whether the agent stood on a block it placed before it climbed.
 
 ### Compare habitats
 

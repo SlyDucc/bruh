@@ -100,3 +100,26 @@ def test_candidate_batching_replays_native_full_lives_and_energy_changes():
     np.testing.assert_array_equal(fields["reward"], (fields["after_energy"] - fields["energy"]) * fields["alive"])
     np.testing.assert_array_equal(fields["after_health"][:, :-1], fields["health"][:, 1:])
     assert np.any(fields["temp"] < 15)
+
+
+@pytest.mark.parametrize(("period", "step", "lee"), [(320, 233, 6 / 7), (480, 345, 1)])
+def test_air_temperature_matches_cuda_clock_at_rounding_boundary(period, step, lee):
+    shadow = torch.full((1, 2, 1, 1), lee, dtype=torch.float32)
+    tick = torch.tensor([step])
+    current = Climate(period, dynamic_shelter=False)
+    legacy = replace(current, reciprocal_phase=False)
+    assert Weather(current, shadow, ()).field(tick)[0].bfloat16().item() == 18.625
+    assert Weather(legacy, shadow, ()).field(tick)[0].bfloat16().item() == 18.5
+
+
+@pytest.mark.slow
+def test_all_phases_match_between_training_and_cpu_playback():
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    for period in (320, 480, 800):
+        clock = Climate(period, dynamic_shelter=False)
+        ticks = torch.arange(2 * period)
+        protection = torch.linspace(0, 1, 8).expand(2 * period, 2, 1, 8)
+        cpu = Weather(clock, protection, ()).field(ticks)[0]
+        gpu = Weather(clock, protection.cuda(), ()).field(ticks.cuda())[0]
+        assert torch.equal(cpu, gpu.cpu())
