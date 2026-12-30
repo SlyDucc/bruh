@@ -23,6 +23,7 @@ FOOD_DENSITY = "extra_food_density"
 FOOD_INTERVAL = "food_interval"
 PLANT_ENERGY_KEY = "plant_energy"
 FRUIT_DECAY = "fruit_decays_to_seed"
+SIGNAL_CHANNELS = "signal_channels"
 LAYER_STAGES = ("stage1", "stage2")
 
 
@@ -74,11 +75,8 @@ def _recording(directory):
         names = set(archive.files)
         if len(names) != len(archive.files):
             return None
-        names.discard(FOOD_DENSITY)
-        names.discard(PLANT_ENERGY_KEY)
-        names.discard(FRUIT_DECAY)
         stage = "stage2" if FOOD_INTERVAL in names else "stage1"
-        names.discard(FOOD_INTERVAL)
+        names.difference_update((FOOD_DENSITY, PLANT_ENERGY_KEY, FRUIT_DECAY, FOOD_INTERVAL, SIGNAL_CHANNELS))
         count = len(names)
         if not count or names != {str(HOLDOUT_SEED_BASE + i) for i in range(count)}:
             return None
