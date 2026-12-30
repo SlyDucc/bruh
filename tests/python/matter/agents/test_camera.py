@@ -12,7 +12,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.world import WorldConfig, advance_world, init_world
 from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
-from evolutionary_neural_networks.sim_adapter.agents.camera import camera_features
+from evolutionary_neural_networks.sim_adapter.agents.camera import camera_features, camera_query
 from evolutionary_neural_networks.sim_adapter.cells import Config, initial_cells
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.native import cuda_available
@@ -75,8 +75,13 @@ def test_camera_uses_body_coordinates_and_signed_elevation(chem, side, sector):
     strength, yaw, pitch, depth = view[sector].tolist()
     assert strength == pytest.approx(math.tanh(1)) and yaw * side > 0 and pitch > 0
     assert depth / strength == pytest.approx(1 / math.sqrt(145))
+    cues = torch.tensor([[[1.0, 0, 0], [0, 0, 0]]])
+    _, matches = camera_query(cells, bodies, chem, BodyConfig(), _bank(1), cues)
+    assert matches[0, sector, 0].tolist() == [1, 6, 3, 10 * side]
+    assert matches[..., 0].count_nonzero() == 1
     bodies.facing[0] = 3
     assert not _view(cells, bodies, chem).any()
+    assert not camera_query(cells, bodies, chem, BodyConfig(), _bank(1), cues)[1].any()
 
 
 def test_agents_occlude_material_and_each_agent_has_its_own_filters(chem):
@@ -109,6 +114,71 @@ def test_camera_respects_world_colors_moisture_and_filter_shapes(chem):
         camera_features(cells, bodies, chem, BodyConfig(), filters[:, 0])
 
 
+def test_camera_query_preserves_features_and_uses_each_bodys_cues(chem):
+    cells, chem = _scene(chem)
+    bodies = _bodies([EYE, (43, 5, 16), EYE], facing=[0, 2, 0], alive=[True, True, False])
+    cells, bodies = tree_stack([(cells, bodies)] * 2)
+    cells.moisture[(1, *FRUIT)] = 255
+    colors = chem.color.repeat(2, 1, 1)
+    colors[1, chem.names.index("fruit")] = torch.tensor([4, 32, 64])
+    chem = chem.replace(color=colors)
+    pair = torch.tensor([[1.0, 0, 0], [0.0625, 0.5, 1]])
+    cues = torch.stack([pair, pair.flip(0), pair]).expand(2, -1, -1, -1)
+    filters = rng.normal(rng.key(98), (2, 3, 8, 5))
+    filters[1].zero_()
+    features, matches = camera_query(cells, bodies, chem, BodyConfig(), filters, cues)
+    assert torch.equal(features, camera_features(cells, bodies, chem, BodyConfig(), filters))
+    assert not features[1].any()
+    assert matches.shape == (2, 3, 3, 2, 4) and matches.dtype == torch.float32
+    assert not matches[:, 2].any()
+    expected = torch.zeros(2, 2, 2, 4)
+    expected[0, 0, 0] = expected[1, 0, 1] = torch.tensor([1, 38, 0, 0])
+    expected[0, 1, 1] = expected[1, 1, 0] = torch.tensor([1, 1, 0, 0])
+    assert torch.equal(matches[:, :2, 1], expected)
+
+
+def test_camera_query_stops_at_occupied_and_nonempty_cells(chem):
+    cells, chem = _scene(chem)
+    cells.material[14, 5, 16] = chem.names.index("rock")
+    bodies = _bodies([EYE, (14, 5, 16)])
+    cues = torch.tensor([[[1.0, 0, 0], [0, 0, 1]], [[0, 0, 0], [0, 0, 0]]])
+    args = cells, bodies, chem, BodyConfig(), _bank(2), cues
+    assert not camera_query(*args)[1].any()
+    cues[0, 1, 0] = 1
+    assert camera_query(*args)[1][0, 1, 1].tolist() == [1, 10, 0, 0]
+    cues[0, 1, 0] = 0
+    bodies.alive[1] = False
+    _, matches = camera_query(*args)
+    assert not matches[..., 0, :].any()
+    assert matches[0, 1, 1].tolist() == [1, 10, 0, 0]
+
+
+def test_camera_query_uses_nearest_cell_then_center_then_row_order(chem):
+    cells, chem = _scene(chem)
+    bodies = _bodies([EYE])
+    cues = torch.tensor([[[1.0, 0, 0], [0, 0, 0]]])
+    args = cells, bodies, chem, BodyConfig(), _bank(1), cues
+    for pos in ((10, 5, 14), (10, 5, 18), (7, 7, 10), (7, 3, 22)):
+        cells.material[pos] = cells.material[FRUIT]
+    _, matches = camera_query(*args)
+    assert matches[0, :, 0].tolist() == [[1, 3, 2, -6], [1, 6, 0, -2], [1, 3, -2, 6]]
+    cells.material[9, 5, 16] = cells.material[8, 8, 16] = cells.material[FRUIT]
+    assert camera_query(*args)[1][0, 1, 0].tolist() == [1, 5, 0, 0]
+
+
+def test_camera_query_uses_strict_channel_tolerance_and_checks_inputs(chem):
+    cells, chem = _scene(chem)
+    args = cells, _bodies([EYE]), chem, BodyConfig(), _bank(1)
+    cues = torch.tensor([[[1.0, 0.039, 0.039], [1.0, 0.04, 0]]])
+    _, matches = camera_query(*args, cues)
+    assert matches[0, 1].tolist() == [[1, 38, 0, 0], [0, 0, 0, 0]]
+    chem.color[chem.names.index("fruit")].zero_()
+    assert not camera_query(*args, cues.zero_())[1].any()
+    for invalid in (cues[0], cues.double()):
+        with pytest.raises(ValueError, match="camera cues"):
+            camera_query(*args, invalid)
+
+
 @pytest.mark.slow
 def test_camera_cuda_matches_cpu_for_batched_views(chem):
     if not cuda_available():
@@ -120,9 +190,17 @@ def test_camera_cuda_matches_cpu_for_batched_views(chem):
     cells, bodies = tree_stack([(cells, bodies)] * 3)
     filters = rng.normal(rng.key(98), (3, 3, 8, 5))
     expected = camera_features(cells, bodies, chem, BodyConfig(), filters)
+    colors = chem.color[[chem.names.index("fruit"), chem.names.index("rock")]].float()
+    cues = (colors / colors.amax(-1, keepdim=True)).expand(3, 3, -1, -1)
+    _, expected_matches = camera_query(cells, bodies, chem, BodyConfig(), filters, cues)
+    assert expected_matches.any()
     cells, bodies = tree_map(lambda x: x.cuda(), (cells, bodies))
-    actual = camera_features(cells, bodies, compile_catalog(device="cuda"), BodyConfig(), filters.cuda())
+    args = cells, bodies, compile_catalog(device="cuda"), BodyConfig(), filters.cuda()
+    actual = camera_features(*args)
     torch.testing.assert_close(actual.cpu(), expected, rtol=1e-5, atol=1e-6)
+    features, matches = camera_query(*args, cues.cuda())
+    assert torch.equal(features, actual)
+    assert torch.equal(matches.cpu(), expected_matches)
 
 
 def test_distant_food_can_drive_an_action_through_the_last_hidden_neuron(chem):

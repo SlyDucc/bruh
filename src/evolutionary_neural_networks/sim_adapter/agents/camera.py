@@ -1,4 +1,4 @@
-"""Read the forward RGB-D camera through one bank of shared filters per agent."""
+"""Read the forward RGB-D camera through filters and optional color cues per agent."""
 
 from functools import cache
 
@@ -11,6 +11,7 @@ from ..fields import FluidCells
 SIDE = 129
 SECTORS = 3
 FILTERS = 8
+CUES = 2
 
 
 @cache
@@ -23,8 +24,7 @@ def _directions(device):
     return torch.tensor(sectors.copy(), dtype=torch.float32, device=device)
 
 
-def camera_features(cells, bodies, chem, body, filters: torch.Tensor) -> torch.Tensor:
-    """Return strength, weighted yaw, pitch and inverse depth for each sector and filter."""
+def _camera_buffers(cells, bodies, chem, body, filters: torch.Tensor) -> tuple[Buffers, torch.Tensor]:
     buf = Buffers(cells.material.shape, chem, isinstance(cells, FluidCells), bodies.pos.shape[-2], body)
     buf.cells(cells)
     buf.bodies(bodies)
@@ -32,5 +32,26 @@ def camera_features(cells, bodies, chem, body, filters: torch.Tensor) -> torch.T
     buf.add("camera rays", _directions(buf.device), (SECTORS, SIDE, SIDE // SECTORS, 3), torch.float32)
     buf.add("camera filters", filters, (*buf.rows, FILTERS, 5), torch.float32)
     result = buf.output("camera features", (*buf.rows, SECTORS * FILTERS * 4), torch.float32)
+    return buf, result
+
+
+def camera_features(cells, bodies, chem, body, filters: torch.Tensor) -> torch.Tensor:
+    """Return strength, weighted yaw, pitch and inverse depth for each sector and filter."""
+    buf, result = _camera_buffers(cells, bodies, chem, body, filters)
     buf.call("camera")
     return result
+
+
+def camera_query(
+    cells, bodies, chem, body, filters: torch.Tensor, cues: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return camera features and the nearest visible hit for each sector and color cue.
+
+    Supply two RGB triples per body, each divided by its largest channel. A zero triple disables a cue.
+    Each match gives [valid, forward, up, right] in cell offsets, with four zeros for a miss.
+    """
+    buf, features = _camera_buffers(cells, bodies, chem, body, filters)
+    buf.add("camera cues", cues, (*buf.rows, CUES, 3), torch.float32)
+    matches = buf.output("camera matches", (*buf.rows, SECTORS, CUES, 4), torch.float32)
+    buf.call("camera_query")
+    return features, matches
