@@ -1,5 +1,6 @@
 """Keep a growing genome and its fitted joint action values together for transfer and playback."""
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,15 @@ from evolutionary_neural_networks.scenarios.stage_common import random_populatio
 from evolutionary_neural_networks.scenarios.world.brain_io import check_brain_config
 from evolutionary_neural_networks.sim_adapter.agents import BodyConfig
 from evolutionary_neural_networks.tensors import tree_map
+
+
+def fingerprints(path: Path) -> dict[str, str]:
+    """Identify the saved brain and action values when the same checkpoint moves between runs."""
+    hashes = {}
+    for name in ("body.npz", "values.npz"):
+        with (path / name).open("rb") as stream:
+            hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
 
 
 def _matrix(saved, name, width, weights):

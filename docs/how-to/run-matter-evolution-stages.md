@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T20:44:21Z"
+  at: "2026-12-29T21:47:12Z"
 stale_after: "2027-06-29"
 ---
 
@@ -583,6 +583,31 @@ If both equal 1, every pair reached the time limit. That comparison cannot show 
 [Load a recording](../reference/http-apis.md#foraging-recordings) from `runs/check-groves/standard/live`.
 In **Training**, pause when **Heard** shows a call. **Source** points toward the caller.
 Press **Step** to see what the listener does next. Follow its route and check **Meals** and **ΔE**.
+
+### Compare habitats on the same seeds
+
+Use the saved comparisons to measure changes across habitats. Choose the habitats before you read the scores.
+The first directory sets the reference. This example keeps `washes` separate for a transfer check.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.habitats \
+  runs/check-ecosystem runs/check-groves runs/check-valleys --out runs/habitats.json
+```
+
+The command checks the recorded settings, source versions, checkpoint hashes, seeds, and reset keys.
+For older comparisons without checkpoint hashes, `checkpoint_identity` shows `paths`.
+In that case, check that each checkpoint kept the same contents.
+The command reads saved scores. It does not run the simulation.
+
+- `standard.mean.live_minus.deaf.reserve` shows the effect of hearing on mean energy reserve.
+  Each habitat gets the same weight. Multiply `delta` by 100 for percentage points.
+- `standard.vs_reference.valleys.live.shorter_life` measures the change in time alive together from ecosystem to valleys.
+- `standard.vs_reference.valleys.live_minus.deaf.shorter_life` measures how the effect of hearing changed.
+  A positive value means hearing helped more or hurt less in valleys.
+
+Each bootstrap draw uses the same seed list in every habitat and control. Both agents stay together.
+Each `ci95` applies to one comparison. If you added food, read `rich` separately from `standard`.
+Omit `--out` to print the report. Use a new filename to save it.
 
 ### Check for replies
 

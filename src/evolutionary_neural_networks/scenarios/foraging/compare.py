@@ -1,6 +1,7 @@
 """Compare a foraging checkpoint and its communication controls on the same two-agent holdout worlds."""
 
 import argparse
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -90,7 +91,8 @@ def policies(args):
     return agents
 
 
-def world_pairs(args):
+def pairing(args):
+    """Build the ordered world pairs and the index used to check saved comparisons."""
     pairs = holdout_pairs(args.holdout_worlds, offset=args.holdout_offset)
     donors = donor_pairs(len(pairs), offset=args.holdout_offset) if args.mismatched else []
     arrays: dict[str, Any] = {}
@@ -99,12 +101,22 @@ def world_pairs(args):
             seeds, keys = zip(*group, strict=True)
             arrays[prefix + "seeds"] = np.asarray(seeds)
             arrays[prefix + "keys"] = torch.stack(keys).cpu().numpy()
+    return pairs, donors, arrays
+
+
+def world_pairs(args):
+    pairs, donors, arrays = pairing(args)
     np.savez(args.out / "pairing.npz", **arrays)
     return pairs, donors
 
 
+def policy_hashes(args):
+    paths = {"start": args.start, "partner": args.partner, "baseline": args.baseline}
+    return {role: checkpoint.fingerprints(path) for role, path in paths.items() if path is not None}
+
+
 def compare(args, agents, name, env, pairs, draws, donors):
-    scores, samples = {}, {}
+    scores, samples, hashes = {}, {}, {}
     seeds = [seed for seed, _ in pairs]
     replies = ReplyCheck() if args.replies else None
     for mode, agent in agents.items():
@@ -116,6 +128,7 @@ def compare(args, agents, name, env, pairs, draws, donors):
             scene = replies.control(env)
         observe = replies.observer(mode) if replies else None
         scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live", observe=observe)
+        hashes[mode] = hashlib.sha256((directory / "scores.npz").read_bytes()).hexdigest()
         with np.load(directory / "scores.npz") as data:
             samples[mode] = paired.estimates(data, env, seeds, draws)
         for metric in ("both_fed", "shorter_life", "both_finished"):
@@ -124,6 +137,7 @@ def compare(args, agents, name, env, pairs, draws, donors):
     live = samples.pop("live")
     changes = {mode: paired.difference(live, values) for mode, values in samples.items()}
     result = dict(habitat=env.habitat, spawn=env.spawn, density=env.density, scores=scores, live_minus=changes)
+    result["scores_sha256"] = hashes
     if replies:
         result["replies"] = replies.save(args.out / name / "replies.json", seeds)
     return result
@@ -133,8 +147,12 @@ def compare(args, agents, name, env, pairs, draws, donors):
 def main(argv=None):
     args = options(argv)
     with torch.device(args.device):
+        hashes = policy_hashes(args)
         agents = policies(args)
+        if policy_hashes(args) != hashes:
+            raise ValueError("Checkpoint changed while loading the comparison")
         manifest = complete_run_manifest(capture_run_environment(argv), args, agents["live"].brain.config)
+        manifest["policy_sha256"] = hashes
         args.out.mkdir(parents=True, exist_ok=False)
         (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         pairs, donors = world_pairs(args)
