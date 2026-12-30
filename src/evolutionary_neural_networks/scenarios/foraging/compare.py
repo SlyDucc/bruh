@@ -5,6 +5,7 @@ import json
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -13,6 +14,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_p
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.foraging.evolve import settings
+from evolutionary_neural_networks.scenarios.foraging.mismatched import Mismatched, donor_pairs
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stages import STAGES
@@ -25,6 +27,7 @@ def options(argv=None):
     )
     parser.add_argument("--start", type=Path, required=True, help="Checkpoint directory to evaluate as live")
     parser.add_argument("--baseline", type=Path, help="Optional second checkpoint directory, evaluated unchanged")
+    parser.add_argument("--mismatched", action="store_true", help="Also listen to unrelated pairs at the same step")
     parser.add_argument("--out", type=Path, required=True, help="New directory for scores and live replays")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--holdout-worlds", type=int, default=256)
@@ -54,6 +57,10 @@ def policies(args):
     if live.voice is not None:
         for mode in ("deaf", "mute", "reverse", "invert"):
             agents[mode] = replace(live, voice=replace(live.voice, mode=mode))
+        if args.mismatched:
+            agents["mismatched"] = live
+    elif args.mismatched:
+        raise ValueError("--mismatched requires --start to have voice weights")
     elif args.baseline is None:
         raise ValueError("Provide --baseline when --start has no voice weights")
     if args.baseline is not None:
@@ -61,12 +68,26 @@ def policies(args):
     return agents
 
 
-def compare(args, agents, name, env, pairs, draws):
+def world_pairs(args):
+    pairs = holdout_pairs(args.holdout_worlds)
+    donors = donor_pairs(len(pairs)) if args.mismatched else []
+    arrays: dict[str, Any] = {}
+    for prefix, group in (("", pairs), ("donor_", donors)):
+        if group:
+            seeds, keys = zip(*group, strict=True)
+            arrays[prefix + "seeds"] = np.asarray(seeds)
+            arrays[prefix + "keys"] = torch.stack(keys).cpu().numpy()
+    np.savez(args.out / "pairing.npz", **arrays)
+    return pairs, donors
+
+
+def compare(args, agents, name, env, pairs, draws, donors):
     scores, samples = {}, {}
     seeds = [seed for seed, _ in pairs]
     for mode, agent in agents.items():
         directory = args.out / name / mode
-        scores[mode] = evaluate(agent, env, pairs, args.explore, directory, recording=mode == "live")
+        scene = Mismatched(env.steps, env.interval, env.density, donors) if mode == "mismatched" else env
+        scores[mode] = evaluate(agent, scene, pairs, args.explore, directory, recording=mode == "live")
         with np.load(directory / "scores.npz") as data:
             samples[mode] = paired.estimates(data, env, seeds, draws)
         scores[mode]["both_fed"] = float(samples[mode]["both_fed"][0])
@@ -84,15 +105,13 @@ def main(argv=None):
         manifest = complete_run_manifest(capture_run_environment(argv), args, agents["live"].brain.config)
         args.out.mkdir(parents=True, exist_ok=False)
         (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        pairs = holdout_pairs(args.holdout_worlds)
-        seeds, keys = zip(*pairs, strict=True)
-        np.savez(args.out / "pairing.npz", seeds=seeds, keys=torch.stack(keys).cpu().numpy())
+        pairs, donors = world_pairs(args)
         rng = np.random.default_rng(args.bootstrap_seed)
         draws = rng.integers(len(pairs), size=(args.draws, len(pairs)))
         summary = {}
         for name, density in settings(args):
             env = Ecosystem(args.steps, args.interval, density)
-            summary[name] = compare(args, agents, name, env, pairs, draws)
+            summary[name] = compare(args, agents, name, env, pairs, draws, donors)
         (args.out / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
 
 

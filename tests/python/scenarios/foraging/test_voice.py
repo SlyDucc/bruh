@@ -10,6 +10,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingE
 from evolutionary_neural_networks.scenarios.foraging import voice
 from evolutionary_neural_networks.scenarios.foraging.benchmark import CONFIG, Ecosystem, evaluate
 from evolutionary_neural_networks.scenarios.foraging.checkpoint import initialize, save
+from evolutionary_neural_networks.scenarios.foraging.mismatched import RecordedVoice
 from evolutionary_neural_networks.scenarios.foraging.rollout import play
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
@@ -40,6 +41,11 @@ def test_active_calls_do_not_change_the_first_motion_and_use_native_delay():
     assert heard.count_nonzero()
     sent = active["actions"][:, :-1, :, 6].flip(-1)
     assert (heard[heard != 0].sign() == sent[heard != 0]).all()
+    replay = RecordedVoice.from_live(live.voice, active["heard"], 10)
+    for step, expected in enumerate(active["heard"].unbind(1)):
+        actual = replay.hear(None, torch.full((len(seeds),), step))
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    assert not replay.recording[:, 8:].any()
 
 
 def test_zero_voice_is_silent_even_with_random_movement():
