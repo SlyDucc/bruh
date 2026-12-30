@@ -23,6 +23,7 @@ def comparisons(tmp_path_factory):
     checkpoint.save(root / "base", agent, 0)
     args = ["--holdout-worlds", "3", "--holdout-offset", "7", "--steps", "4", "--interval", "2", "--draws", "50"]
     args += ["--baseline", str(root / "base"), "--mismatched", "--replies", "--spawn", "random"]
+    args += "--grid 48 16 48 --season-steps 120".split()
     for name, start in (("groves", "a"), ("valleys", "b")):
         checkpoints = ["--start", str(root / start), "--partner", str(root / "a")]
         compare.main([*args, *checkpoints, "--habitat", name, "--out", str(root / name)])
@@ -34,6 +35,39 @@ def runs(comparisons, tmp_path):
     return [shutil.copytree(comparisons / name, tmp_path / name) for name in ("groves", "valleys")]
 
 
+def test_compare_one_world_setting_at_a_time_and_check_the_actual_resets(comparisons, tmp_path):
+    source = str(comparisons / "base")
+    common = ["--start", source, "--baseline", source, "--habitat", "valleys", "--spawn", "random"]
+    common.extend("--holdout-worlds 2 --steps 4 --interval 2 --draws 20 --extra-food-density 0".split())
+    flat, moving, small = [tmp_path / name for name in ("flat", "moving", "small")]
+    for path, side, season in ((flat, "64", "0"), (moving, "64", "960"), (small, "32", "960")):
+        compare.main([*common, "--out", str(path), "--grid", side, "16", side, "--season-steps", season])
+    output = tmp_path / "paired.json"
+    habitats.main(["--vary", "season-steps", str(flat), str(moving), "--out", str(output)])
+    seasons = json.loads(output.read_text())
+    assert seasons["settings"] == ["0", "960"] and seasons["reference"] == "0"
+    assert seasons["standard"]["layouts_verified"]
+    assert "reserve" in seasons["standard"]["vs_reference"]["960"]["live"]
+    sizes = habitats.report([small, moving], vary="grid")
+    assert sizes["arguments"]["season_steps"] == 960
+    assert sizes["settings"] == ["32x16x32", "64x16x64"]
+    assert sizes["standard"]["by_setting"]["64x16x64"] == seasons["standard"]["by_setting"]["960"]
+    with pytest.raises(ValueError, match="settings"):
+        habitats.report([small, flat], vary="grid")
+    with pytest.raises(ValueError, match="settings"):
+        habitats.report([small, flat], vary="season-steps")
+    replay = moving / "standard/live/foraging-replay.npz"
+    with np.load(replay) as saved:
+        arrays = dict(saved)
+    arrays["layout_sha256"][1, 2] ^= 1
+    np.savez(replay, **arrays)
+    with pytest.raises(ValueError, match="different starting layouts"):
+        habitats.report([flat, moving], vary="season-steps")
+    del arrays["layout_sha256"]
+    np.savez(replay, **arrays)
+    assert not habitats.report([flat, moving], vary="season-steps")["standard"]["layouts_verified"]
+
+
 def test_save_paired_report_for_each_density_without_original_files(runs, comparisons, tmp_path):
     output = tmp_path / "report.json"
     args = [*map(str, runs), "--out", str(output)]
@@ -42,6 +76,8 @@ def test_save_paired_report_for_each_density_without_original_files(runs, compar
     result = json.loads(output.read_text())
     assert result["habitats"] == ["groves", "valleys"] and result["reference"] == "groves"
     assert result["checkpoint_identity"] == "sha256"
+    assert result["arguments"]["grid"] == [48, 16, 48]
+    assert result["arguments"]["season_steps"] == 120
     assert set(result["policies"]) == {"start", "partner", "baseline"}
     assert result["policies"]["start"] == result["policies"]["partner"]
     for file in ("body.npz", "values.npz"):

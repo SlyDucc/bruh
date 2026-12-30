@@ -43,7 +43,16 @@ class Readings(NamedTuple):
 def reset(config, chem, key, spawn_pos=None, cells=None, tick=None) -> Frame:
     return Frame(
         *native.reset(
-            config.grid.shape, chem, config.body, config.max_agents, key, spawn_pos, cells, tick, config.fluid_flow
+            config.grid.shape,
+            chem,
+            config.body,
+            config.max_agents,
+            key,
+            spawn_pos,
+            cells,
+            tick,
+            config.fluid_flow,
+            season_ticks=config.season_ticks,
         )
     )
 
@@ -52,11 +61,17 @@ def observe(state, chem, body) -> Readings:
     return Readings(*sense_all(state.cells, state.bodies, chem, body))
 
 
-def _request(state, actions, chem, body, rates=True):
+def _request(state, actions, chem, body, rates=True, *, season_ticks=0):
     if not isinstance(actions, Actions):
         raise TypeError("expected Actions(motion, interaction, signal)")
     buf = Buffers(
-        state.cells.material.shape, chem, isinstance(state.cells, FluidCells), state.bodies.pos.shape[-2], body, rates
+        state.cells.material.shape,
+        chem,
+        isinstance(state.cells, FluidCells),
+        state.bodies.pos.shape[-2],
+        body,
+        rates,
+        season_ticks=season_ticks,
     )
     buf.cells(state.cells)
     buf.bodies(state.bodies)
@@ -76,7 +91,7 @@ def step(state, actions: Actions, chem, config, rate_tick=None) -> Frame:
         return step_with_metrics(state, actions, chem, config, rate_tick, snapshot=False)[0]
     if not 0 <= config.physics_ticks < 2**31:
         raise ValueError(f"invalid tick count {config.physics_ticks}")
-    buf, after = _request(state, actions, chem, config.body, config.use_pass_rates)
+    buf, after = _request(state, actions, chem, config.body, config.use_pass_rates, season_ticks=config.season_ticks)
     _clock(buf, state.tick if rate_tick is None else rate_tick)
     buf.call("step", config.physics_ticks)
     return after
@@ -115,7 +130,7 @@ def step_with_metrics(
     state, actions, chem, config, rate_tick=None, *, record_events=False, snapshot=True, bite_samples=None
 ):
     """Capture costs and meals, replacing rows of bite_samples in place only for agents that consumed an item."""
-    buf, after = _request(state, actions, chem, config.body, config.use_pass_rates)
+    buf, after = _request(state, actions, chem, config.body, config.use_pass_rates, season_ticks=config.season_ticks)
     _clock(buf, state.tick if rate_tick is None else rate_tick)
     food, cost, resolved, _ = _feedback(
         buf, chem, config.physics_ticks, snapshot=snapshot, record_events=record_events, bite_samples=bite_samples

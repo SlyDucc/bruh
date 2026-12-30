@@ -43,13 +43,13 @@ def fresh_cells(shape, chem: Chemistry) -> Cells:
     return reset(shape, chem, BodyConfig(), 1, key)[0]
 
 
-def reset(shape, chem, body, count, key, spawn=None, cells=None, tick=None, flow=False):
+def reset(shape, chem, body, count, key, spawn=None, cells=None, tick=None, flow=False, *, season_ticks=0):
     """Use the native fresh-grid, existing-grid or persistent-world reset mode."""
     if tick is not None and cells is None:
         raise ValueError("a persistent reset requires cells")
     if cells is not None:
         flow = isinstance(cells, FluidCells)
-    buf = Buffers((*key.shape[:-1], *shape), chem, flow, count, body)
+    buf = Buffers((*key.shape[:-1], *shape), chem, flow, count, body, season_ticks=season_ticks)
     grid, bodies = buf.cells(cells), buf.bodies()
     clocks = buf.clocks() if tick is None else buf.clocks(tick=buf.clock(tick))
     buf.add("seeds", key, (*buf.batch, 2), torch.int32)

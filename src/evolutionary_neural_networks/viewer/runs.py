@@ -15,7 +15,12 @@ import numpy as np
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, environment_for_seed
 from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
-from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_recording_pairs
+from evolutionary_neural_networks.scenarios.foraging.benchmark import (
+    CONFIG,
+    validate_habitat,
+    validate_recording_pairs,
+    validate_world,
+)
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 
@@ -95,11 +100,25 @@ def recording_layout(archive, world_count):
     return habitat, spawn, digests
 
 
+def recording_region(archive):
+    """Default only absent fields so invalid worlds cannot silently play at the old size or in constant light."""
+    grid = np.asarray(archive.get("grid", CONFIG.grid.shape))
+    steps = np.asarray(archive.get("season_steps", 0))
+    if grid.shape != (3,) or grid.dtype.kind not in "iu":
+        raise ValueError("Expected three integer grid dimensions")
+    if steps.ndim or steps.dtype.kind not in "iu":
+        raise ValueError("Expected an integer season_steps scalar")
+    shape = tuple(grid.tolist())
+    validate_world(shape, steps.item())
+    return shape, steps.item()
+
+
 def recording_worlds(archive):
     """Keep explicit pairs in evaluation order and reserve implicit keys for legacy holdouts."""
     names = set(archive.files)
     if len(names) != len(archive.files):
         raise ValueError("Duplicate recording entries")
+    names.difference_update(("grid", "season_steps"))
     names.difference_update(
         (FOOD_DENSITY, PLANT_ENERGY_KEY, FRUIT_DECAY, FOOD_INTERVAL, SIGNAL_CHANNELS, HABITAT, SPAWN, LAYOUT_SHA256)
     )
@@ -122,6 +141,7 @@ def _recording(directory):
     with np.load(path, allow_pickle=False) as archive:
         seeds, keys = recording_worlds(archive)
         habitat, spawn, _ = recording_layout(archive, len(seeds))
+        grid, season_steps = recording_region(archive)
         stage = "stage2" if FOOD_INTERVAL in archive.files else "stage1"
     item = dict(
         id=str(directory),
@@ -135,6 +155,8 @@ def _recording(directory):
     )
     if keys is not None:
         item["world_seeds"] = seeds
+    if grid != CONFIG.grid.shape or season_steps:
+        item.update(grid=grid, season_steps=season_steps)
     if spawn != "spread":
         item["spawn"] = spawn
     if habitat != DEFAULT_ENVIRONMENT:

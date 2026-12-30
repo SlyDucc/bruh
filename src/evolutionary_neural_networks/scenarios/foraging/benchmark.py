@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.environments import (
     DEFAULT_ENVIRONMENT,
+    ENVIRONMENTS,
     SPAWN_LAYOUTS,
     EnvironmentMix,
     environment_for_seed,
@@ -25,6 +27,44 @@ from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 
 CONFIG = WorldConfig(Config(*stage1_defaults.GRID), max_agents=2, physics_ticks=stage1_defaults.PHYSICS_TICKS)
+
+
+def add_world_options(parser, *, mixed=True):
+    """Use the same world geometry, placement and clock for fitting, evolution and comparison."""
+    if mixed:
+        parser.add_argument(
+            "--habitat", type=validate_habitat, default=DEFAULT_ENVIRONMENT, help="One habitat or a comma-separated mix"
+        )
+    else:
+        parser.add_argument("--habitat", choices=tuple(ENVIRONMENTS), default=DEFAULT_ENVIRONMENT)
+    parser.add_argument("--spawn", choices=SPAWN_LAYOUTS, default="spread", help="Initial agent placement")
+    parser.add_argument("--grid", type=int, nargs=3, metavar=("X", "Y", "Z"), default=CONFIG.grid.shape)
+    parser.add_argument(
+        "--season-steps",
+        type=int,
+        default=0,
+        help="Decisions per full cycle of regional daylight (0 keeps constant light)",
+    )
+
+
+def validate_world(grid, season_steps):
+    """Check the geometry and clock before allocating a native batch or creating an output directory."""
+    if len(grid) != 3 or any(type(size) is not int for size in grid):
+        raise ValueError("Expected three integer grid dimensions")
+    Config(*grid)
+    if math.prod(grid) > np.iinfo(np.int32).max:
+        raise ValueError("Grid cell count exceeds the native index range")
+    if type(season_steps) is not int or not 0 <= season_steps * CONFIG.physics_ticks <= np.iinfo(np.int32).max:
+        raise ValueError("Expected a nonnegative season length that fits the native physics clock")
+
+
+def world_args(parser, argv):
+    args = parser.parse_args(argv)
+    try:
+        validate_world(args.grid, args.season_steps)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args
 
 
 def validate_habitat(text: str) -> str:
@@ -48,16 +88,42 @@ class Ecosystem:
     density: float
     habitat: str = field(default=DEFAULT_ENVIRONMENT, kw_only=True)
     spawn: str = field(default="spread", kw_only=True)
+    grid: tuple[int, int, int] = field(default=CONFIG.grid.shape, kw_only=True)
+    season_steps: int = field(default=0, kw_only=True)
 
     def __post_init__(self):
+        validate_world(self.grid, self.season_steps)
+        object.__setattr__(self, "grid", tuple(self.grid))
         object.__setattr__(self, "habitat", validate_habitat(self.habitat))
         if self.spawn not in SPAWN_LAYOUTS:
             raise ValueError(f"Unknown spawn layout {self.spawn!r}")
 
+    @classmethod
+    def from_options(cls, args, steps, interval, density):
+        return cls(
+            steps,
+            interval,
+            density,
+            habitat=args.habitat,
+            spawn=args.spawn,
+            grid=args.grid,
+            season_steps=args.season_steps,
+        )
+
+    @property
+    def layout(self) -> dict[str, Any]:
+        return dict(habitat=self.habitat, spawn=self.spawn, grid=self.grid, season_steps=self.season_steps)
+
+    @property
+    def config(self):
+        return replace(CONFIG, grid=Config(*self.grid), season_ticks=self.season_steps * CONFIG.physics_ticks)
+
     def worlds(self, agent: Agent, pairs, *, layouts=None):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)
         mix = EnvironmentMix.from_options(self.habitat, extra_food_density=self.density)
-        cfg = CONFIG if agent.voice is None else replace(CONFIG, body=replace(CONFIG.body, signal_channels=1))
+        cfg = self.config
+        if agent.voice is not None:
+            cfg = replace(cfg, body=replace(cfg.body, signal_channels=1))
         env = ForagingEvaluator(chem, cfg, self.steps, mix, self.spawn)
         for state, seeds, _ in env.world_batches(agent.brain, 1, pairs):
             if layouts is not None:
@@ -191,6 +257,10 @@ def write_recording(
         arrays["habitat"] = env.habitat
     if env.spawn != "spread":
         arrays["spawn"] = env.spawn
+    if env.grid != CONFIG.grid.shape:
+        arrays["grid"] = np.asarray(env.grid, dtype=np.int32)
+    if env.season_steps:
+        arrays["season_steps"] = env.season_steps
     if layouts is not None:
         arrays["layout_sha256"] = np.stack(layouts)
     if env.interval:
@@ -251,7 +321,8 @@ def evaluate(agent, env, pairs, epsilon, directory: Path, *, recording=False, ob
     examples = _examples(habitats)
     all_stats, actions, traces = [], {}, []
     start = 0
-    custom_layout = env.habitat != DEFAULT_ENVIRONMENT or env.spawn != "spread"
+    custom_layout = env.habitat != DEFAULT_ENVIRONMENT or env.spawn != "spread" or env.grid != CONFIG.grid.shape
+    custom_layout = custom_layout or bool(env.season_steps)
     layouts = [] if recording and custom_layout else None
     for seeds, result in env.episodes(agent, pairs, epsilon, False, layouts=layouts):
         x = result["frames"].cpu().numpy()

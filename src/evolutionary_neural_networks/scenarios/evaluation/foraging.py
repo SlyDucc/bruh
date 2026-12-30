@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ from evolutionary_neural_networks.scenarios.evolution.paired_race import PairedR
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import ChunkedRollout
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
@@ -150,11 +152,13 @@ class ForagingEvaluator:
         return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, keys, groups)
 
     def _batch_capacity(self, brain):
-        """Keep the feature count near that of the 128-wide, four-agent rollout (issue 278)."""
+        """Bound both projection features (issue 278) and simultaneous cells (ADR 0025)."""
         width = getattr(getattr(brain, "config", None), "projection_width", 0)
         features = self._cfg.max_agents * width
         baseline = 4 * 128
-        return max(1, MAX_WORLDS * baseline // max(baseline, features))
+        by_features = MAX_WORLDS * baseline // max(baseline, features)
+        by_cells = MAX_WORLDS * math.prod(stage1_defaults.GRID) // math.prod(self._cfg.grid.shape)
+        return max(1, min(by_features, by_cells))
 
     def world_batches(self, brain, groups, seed_keys):
         """Share Stage 1 terrain, spawn keys and batch sizes with tasks that change the rules during a life."""

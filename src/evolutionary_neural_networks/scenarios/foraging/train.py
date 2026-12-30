@@ -9,14 +9,13 @@ from pathlib import Path
 
 import torch
 
-from evolutionary_neural_networks.scenarios.environments import SPAWN_LAYOUTS
 from evolutionary_neural_networks.scenarios.evaluation.foraging import (
     EVAL_SEED_BASE,
     TRAIN_SEED_MOD,
     holdout_pairs,
 )
 from evolutionary_neural_networks.scenarios.foraging.actions import MOVES
-from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate, validate_habitat
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, add_world_options, evaluate, world_args
 from evolutionary_neural_networks.scenarios.foraging.checkpoint import initialize, save
 from evolutionary_neural_networks.scenarios.foraging.fit import Fit, lives
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -25,7 +24,7 @@ from evolutionary_neural_networks.scenarios.stage_common import eval_keys, train
 from evolutionary_neural_networks.scenarios.stages import STAGES
 
 
-def options(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="New directory for checkpoints and scores")
     parser.add_argument("--start", type=Path, help="Joint checkpoint directory or a growing genome for a fresh readout")
@@ -37,10 +36,7 @@ def options(argv=None):
     parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS)
     parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
     parser.add_argument("--standard-batches", type=int, default=6, help="Batches before adding extra food")
-    parser.add_argument(
-        "--habitat", type=validate_habitat, default="ecosystem", help="One habitat or a comma-separated mix by seed"
-    )
-    parser.add_argument("--spawn", choices=SPAWN_LAYOUTS, default="spread", help="Initial agent placement")
+    add_world_options(parser)
     parser.add_argument("--extra-food-density", type=float, default=0.05)
     parser.add_argument("--discount", type=float, default=0.99)
     parser.add_argument(
@@ -53,7 +49,7 @@ def options(argv=None):
     parser.add_argument("--eval-explore", type=float, default=0.08)
     parser.add_argument("--eval-worlds", type=int, default=64)
     parser.add_argument("--holdout-worlds", type=int, default=256)
-    args = parser.parse_args(argv)
+    args = world_args(parser, argv)
     if (
         min(args.steps, args.batches, args.worlds, args.eval_worlds) < 1
         or min(args.holdout_worlds, args.standard_batches) < 0
@@ -68,6 +64,9 @@ def options(argv=None):
     if args.lifetime_rate is not None and not 0 < args.lifetime_rate <= 1:
         parser.error("Lifetime rate must be in (0, 1]")
     return args
+
+
+options = parse_args
 
 
 def training_agent(args):
@@ -130,7 +129,7 @@ def train(args, agent, interval, output):
     for n in range(1, args.batches + 1):
         start = time.perf_counter()
         density = 0.0 if n <= args.standard_batches else args.extra_food_density
-        env = Ecosystem(args.steps, interval, density, habitat=args.habitat, spawn=args.spawn)
+        env = Ecosystem.from_options(args, args.steps, interval, density)
         pairs = train_worlds(args.seed, n - 1, args.worlds, 0, TRAIN_SEED_MOD)
         epsilon = 1.0 if cold and n == 1 else args.explore
         agent, stats = advance(agent, fit, env, pairs, epsilon, prior, args.transfer_ridge)
@@ -149,7 +148,7 @@ def train(args, agent, interval, output):
 
 @torch.no_grad()
 def main(argv=None):
-    args = options(argv)
+    args = parse_args(argv)
     with torch.device(args.device):
         env = capture_run_environment(argv)
         agent = training_agent(args)
@@ -168,7 +167,7 @@ def main(argv=None):
             if args.extra_food_density:
                 densities["rich"] = args.extra_food_density
             for name, density in densities.items():
-                game = Ecosystem(args.steps, interval, density, habitat=args.habitat, spawn=args.spawn)
+                game = Ecosystem.from_options(args, args.steps, interval, density)
                 scores[name] = evaluate(agent, game, pairs, args.eval_explore, output / name, recording=True)
                 print("Holdout", name, scores[name], flush=True)
         (output / "summary.json").write_text(json.dumps(scores, indent=2, allow_nan=False) + "\n")

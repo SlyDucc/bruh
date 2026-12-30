@@ -15,11 +15,13 @@ struct Settings {
   int colors, energy, toxicity;
   const double* options;
   const void* const* tables;
+  int season_ticks;
 
   sim::Environment environment() const {
     sim::Environment env{sim::make_grid(nx, ny, nz, worlds), agents};
     env.flow = flow;
     env.use_pass_rates = rates;
+    env.season_ticks = season_ticks;
     if (options) {
       auto* item = options;
 #define SIM_BODY_OPTION(type, name, value) env.body.name = static_cast<type>(*item++);

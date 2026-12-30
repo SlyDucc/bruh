@@ -8,7 +8,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, evolve, train
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, compare, evolve, train
 from evolutionary_neural_networks.scenarios.foraging.benchmark import (
     Ecosystem,
     _join_examples,
@@ -76,6 +76,7 @@ def test_habitat_reaches_every_phase_and_the_recording(tmp_path, monkeypatch, ru
     build = EnvironmentMix.build
 
     def record(mix, grid, chem, seed):
+        assert grid.shape == (64, 16, 64)
         builds.append((seed, mix.names))
         return build(mix, grid, chem, seed)
 
@@ -83,6 +84,7 @@ def test_habitat_reaches_every_phase_and_the_recording(tmp_path, monkeypatch, ru
     dest = tmp_path / "result"
     flags = "--worlds 2 --eval-worlds 2 --holdout-worlds 2 --steps 5 --interval 2 --extra-food-density 0"
     args = ["--out", str(dest), "--habitat", "groves, valleys", "--spawn", "random", *flags.split()]
+    args.extend("--grid 64 16 64 --season-steps 960".split())
     if runner is train:
         args.extend(["--stage", "2", "--batches", "1"])
     else:
@@ -96,8 +98,28 @@ def test_habitat_reaches_every_phase_and_the_recording(tmp_path, monkeypatch, ru
     assert {10_000, 10_001, 31_000, 31_001} <= {seed for seed, _ in builds}
     config = json.loads((dest / "manifest.json").read_text())["config"]
     with np.load(dest / "standard" / "foraging-replay.npz") as archive:
+        assert archive["grid"].tolist() == config["arguments"]["grid"] == [64, 16, 64]
+        assert archive["season_steps"].item() == config["arguments"]["season_steps"] == 960
         assert archive["habitat"].item() == config["arguments"]["habitat"] == "groves,valleys"
         assert archive["spawn"].item() == config["arguments"]["spawn"] == "random"
         assert archive["layout_sha256"].shape == (2, 32)
         assert archive["layout_sha256"].dtype == np.uint8
         assert not np.array_equal(*archive["layout_sha256"])
+
+
+@pytest.mark.parametrize("side, capacity", [(32, 64), (64, 16), (96, 7), (128, 4)])
+def test_larger_foraging_grids_use_fewer_worlds_per_batch(side, capacity):
+    env = Ecosystem(10, 2, 0, grid=(side, 16, side), season_steps=960)
+    assert env.config.season_ticks == 960 * env.config.physics_ticks
+    assert ForagingEvaluator(None, env.config, env.steps)._batch_capacity(None) == capacity
+
+
+@pytest.mark.parametrize("runner", [train, evolve, compare])
+@pytest.mark.parametrize(
+    "flags", ["--season-steps -1", "--season-steps 2147483648", "--grid 8 3 8", "--grid 65536 16 65536"]
+)
+def test_reject_bad_dimensions_and_calendar_before_starting(tmp_path, flags, runner):
+    output = tmp_path / "new"
+    with pytest.raises(SystemExit):
+        runner.options(["--out", str(output), "--start", str(tmp_path), *flags.split()])
+    assert not output.exists()

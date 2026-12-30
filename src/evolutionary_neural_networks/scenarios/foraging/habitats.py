@@ -1,16 +1,19 @@
-"""Compare foraging across habitats by resampling the same whole worlds in every habitat and control."""
+"""Compare grid sizes, seasonal cycles or habitats by resampling the same seeds across all controls."""
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
 from evolutionary_neural_networks.scenarios.foraging import compare, paired
-from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.benchmark import CONFIG, Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.evolve import settings
+
+AXES = ("habitat", "grid", "season-steps")
 
 
 def _policies(manifest, arguments):
@@ -26,7 +29,7 @@ def _policies(manifest, arguments):
     return "sha256", hashes
 
 
-def _read_run(path):
+def _read_run(path, vary):
     manifest = json.loads((path / "manifest.json").read_text())
     config = manifest["config"]
     encoded = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -37,14 +40,17 @@ def _read_run(path):
     if habitat not in ENVIRONMENTS:
         raise ValueError(f"{path}: expected one known habitat")
     identity, policies = _policies(manifest, arguments)
-    excluded = {"habitat", "out", "start", "partner", "baseline"}
+    field = vary.replace("-", "_")
+    excluded = {field, "out", "start", "partner", "baseline"}
     common = {key: value for key, value in arguments.items() if key not in excluded}
     keys = ("commit", "dirty", "replay", "python_version", "numpy_version", "torch_version")
     source = {key: manifest[key] for key in keys}
     shared = dict(
         arguments=common, source=source, brain=config["brain"], checkpoint_identity=identity, policies=policies
     )
-    return habitat, shared, json.loads((path / "summary.json").read_text())
+    value = arguments[field]
+    name = "x".join(map(str, value)) if vary == "grid" else str(value)
+    return name, value, shared, json.loads((path / "summary.json").read_text())
 
 
 def _check_index(path, expected):
@@ -85,7 +91,13 @@ def _check_contrasts(path, samples, saved):
 
 
 def _samples(path, summary, env, modes, seeds, draws):
-    if (summary["habitat"], summary["spawn"], summary["density"]) != (env.habitat, env.spawn, env.density):
+    layout = dict(
+        habitat=summary["habitat"],
+        spawn=summary["spawn"],
+        grid=tuple(summary.get("grid", CONFIG.grid.shape)),
+        season_steps=summary.get("season_steps", 0),
+    )
+    if layout != env.layout or summary["density"] != env.density:
         raise ValueError(f"{path}: summary disagrees with comparison settings")
     if len(modes) < 2 or set(summary["scores"]) != set(modes) or set(summary["live_minus"]) != set(modes) - {"live"}:
         raise ValueError(f"{path}: missing or unexpected control in summary")
@@ -135,55 +147,94 @@ def _changes(group, reference):
     return dict(live=paired.difference(group["live"], reference["live"]), live_minus=effects)
 
 
-def _summarize(groups):
+def _summarize(groups, vary="habitat"):
     mean = _average(groups)
     reference = next(iter(groups))
     changes = {name: _changes(group, groups[reference]) for name, group in groups.items() if name != reference}
-    return dict(
-        mean=_scores(mean),
-        by_habitat={name: _scores(group) for name, group in groups.items()},
-        vs_reference=changes,
+    by = "by_habitat" if vary == "habitat" else "by_setting"
+    return {
+        "mean": _scores(mean),
+        by: {name: _scores(group) for name, group in groups.items()},
+        "vs_reference": changes,
+    }
+
+
+def _same_layout(runs, level, index):
+    """Changing daylight must leave both starting positions and all materials in place."""
+    reference = None
+    checked = True
+    for path, _, _ in runs.values():
+        with np.load(path / level / "live" / "foraging-replay.npz") as saved:
+            if not np.array_equal(saved["world_seeds"], index["seeds"]) or not np.array_equal(
+                saved["world_keys"], index["keys"]
+            ):
+                raise ValueError(f"{path}: recording order or reset keys differ")
+            if "layout_sha256" not in saved.files:
+                checked = False
+                continue
+            digest = saved["layout_sha256"]
+            if digest.shape != (len(index["seeds"]), 32) or digest.dtype != np.uint8:
+                raise ValueError(f"{path}: invalid layout digest")
+            if reference is not None and not np.array_equal(digest, reference):
+                raise ValueError(f"{path}: seasonal comparison has different starting layouts")
+            reference = digest
+    return checked
+
+
+def _scenario(args, density, vary, value):
+    layout: dict[str, Any] = dict(
+        grid=getattr(args, "grid", CONFIG.grid.shape),
+        habitat=getattr(args, "habitat", None),
+        season_steps=getattr(args, "season_steps", 0),
     )
+    layout[vary.replace("-", "_")] = value
+    return Ecosystem(args.steps, args.interval, density, spawn=args.spawn, **layout)
 
 
-def report(paths):
-    """Combine matched comparisons. The first habitat is the reference for paired changes."""
+def report(paths, *, vary="habitat"):
+    """Combine matched comparisons. The first directory is the reference for paired changes."""
+    if vary not in AXES:
+        raise ValueError(f"Unknown comparison setting {vary!r}")
     if len(paths) < 2:
         raise ValueError("Supply at least two comparison directories")
     runs = {}
-    records = [_read_run(path) for path in paths]
-    reference, shared, first = records[0]
+    records = [_read_run(path, vary) for path in paths]
+    reference, _, shared, first = records[0]
     args = argparse.Namespace(**shared["arguments"])
     levels = dict(settings(args))
-    for path, (name, recorded, summary) in zip(paths, records, strict=True):
-        if name in runs:
-            raise ValueError(f"Duplicate habitat {name}")
+    for path, (name, value, recorded, summary) in zip(paths, records, strict=True):
         if recorded != shared or summary.keys() != levels.keys():
             raise ValueError(f"{path}: checkpoints, settings, or source differ from the reference")
-        runs[name] = path, summary
+        if name in runs:
+            raise ValueError(f"Duplicate {vary} {name}")
+        runs[name] = path, value, summary
     modes = _modes(first["standard"], args, shared["policies"])
     _, _, index = compare.pairing(args)
-    for path, _ in runs.values():
+    for path, _, _ in runs.values():
         _check_index(path, index)
     count = len(index["seeds"])
     draws = np.random.default_rng(args.bootstrap_seed).integers(count, size=(args.draws, count))
-    result = dict(habitats=list(runs), reference=reference, **shared)
+    labels = {"habitats": list(runs)} if vary == "habitat" else {"vary": vary, "settings": list(runs)}
+    result: dict[str, Any] = dict(**labels, reference=reference, **shared)
     for level, density in levels.items():
         groups = {}
-        for habitat, (path, summary) in runs.items():
-            env = Ecosystem(args.steps, args.interval, density, habitat=habitat, spawn=args.spawn)
-            groups[habitat] = _samples(path / level, summary[level], env, modes, index["seeds"], draws)
-        result[level] = _summarize(groups)
+        for name, (path, value, summary) in runs.items():
+            env = _scenario(args, density, vary, value)
+            groups[name] = _samples(path / level, summary[level], env, modes, index["seeds"], draws)
+        result[level] = _summarize(groups, vary)
+        if vary == "season-steps":
+            result[level]["layouts_verified"] = _same_layout(runs, level, index)
     return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directories", nargs="+", type=Path, help="One compare directory per habitat, reference first")
+    parser.add_argument("directories", nargs="+", type=Path, help="One compare directory per setting, reference first")
+    parser.add_argument("--vary", choices=AXES, default="habitat", help="Only this world setting may differ")
     parser.add_argument("--out", type=Path, help="New JSON file. Defaults to standard output.")
     args = parser.parse_args(argv)
     try:
-        text = json.dumps(report(args.directories), indent=2, allow_nan=False) + "\n"
+        text = json.dumps(report(args.directories, vary=args.vary), indent=2, allow_nan=False) + "\n"
         if args.out:
             with args.out.open("x") as output:
                 output.write(text)

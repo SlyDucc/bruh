@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-29T20:37:31Z"
+  at: "2026-12-29T22:20:22Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -220,6 +220,7 @@ The [material tables](matter-materials.md) list the properties, reaction slots, 
 | `use_pass_rates` | `True` | Use the default pass rate schedule |
 | `persist_world` | `False` | Keep cells across body resets when true |
 | `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
+| `season_ticks` | 0 | Physics ticks in one cycle of regional daylight. Zero keeps sunlight constant |
 
 <!-- generated:end world-config -->
 

@@ -109,6 +109,7 @@ struct Request {
 
   void ticks() {
     auto schedule = sim::Schedule{};
+    schedule.season_ticks = env.season_ticks;
     schedule.ticks = options[0];
     schedule.direct = options[1];
     schedule.iterations = options[2];
@@ -138,6 +139,8 @@ struct Request {
 };
 
 }  // namespace
+
+extern "C" size_t bruh_settings_size() { return sizeof(bruh::Settings); }
 
 extern "C" const char* workspace_size(const bruh::Settings* spec, int work, size_t* bytes) {
   return bruh::checked([&] { *bytes = size(spec->environment(), static_cast<Work>(work)); });

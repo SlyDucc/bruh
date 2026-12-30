@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.environments import SPAWN_LAYOUTS
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE, TRAIN_SEED_MOD, holdout_pairs
 from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
@@ -21,14 +20,14 @@ from evolutionary_neural_networks.scenarios.foraging import (
     templates,
     valuation,
 )
-from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate, validate_habitat
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, add_world_options, evaluate, world_args
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import eval_keys, train_worlds
 from evolutionary_neural_networks.scenarios.stages import STAGES
 
 
-def options(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start", type=Path, required=True, help="Directory with a fitted foraging checkpoint")
     parser.add_argument("--out", type=Path, required=True, help="New output directory")
@@ -60,19 +59,19 @@ def options(argv=None):
     parser.add_argument("--explore", type=float, default=0.08)
     parser.add_argument("--discount", type=float, default=0.99)
     parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
-    parser.add_argument(
-        "--habitat", type=validate_habitat, default="ecosystem", help="One habitat or a comma-separated mix by seed"
-    )
-    parser.add_argument("--spawn", choices=SPAWN_LAYOUTS, default="spread", help="Initial agent placement")
+    add_world_options(parser)
     parser.add_argument("--extra-food-density", type=float, default=0.05)
     parser.add_argument("--validate-every", type=int, default=16)
     parser.add_argument("--eval-worlds", type=int, default=64)
     parser.add_argument("--eval-steps", type=int, default=1600)
     parser.add_argument("--holdout-worlds", type=int, default=256)
     parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS, help="Holdout episode length")
-    args = parser.parse_args(argv)
+    args = world_args(parser, argv)
     _check(args, parser)
     return args
+
+
+options = parse_args
 
 
 def _check(args, parser):
@@ -118,7 +117,7 @@ def calibrate(args, base):
     agent = search.policy(base, search.parameters(base))
     samples = []
     for i, (_, density) in enumerate(settings(args)):
-        env = Ecosystem(args.duration, args.interval, density, habitat=args.habitat, spawn=args.spawn)
+        env = Ecosystem.from_options(args, args.duration, args.interval, density)
         worlds = train_worlds(args.seed, i, args.worlds, 0, TRAIN_SEED_MOD)
         for lives in continuations.starts(env, agent, worlds):
             end, _ = lives.run(agent, args.duration, args.explore)
@@ -130,7 +129,7 @@ def calibrate(args, base):
 def pools(args, agent, refresh):
     conditions = list(settings(args))
     for i, (_, density) in enumerate(conditions):
-        game = Ecosystem(args.duration + args.horizon, args.interval, density, habitat=args.habitat, spawn=args.spawn)
+        game = Ecosystem.from_options(args, args.duration + args.horizon, args.interval, density)
         number = refresh * len(conditions) + i
         worlds = train_worlds(args.seed, number, args.worlds, 0, TRAIN_SEED_MOD)
         receipts = [] if args.listen_at_receipt and "listen" in args.blocks else None
@@ -149,7 +148,7 @@ def validate(args, agent, generation):
     pairs = list(zip(seeds, eval_keys(args.seed, args.eval_worlds), strict=True))
     summary = {}
     for name, density in settings(args):
-        env = Ecosystem(args.eval_steps, args.interval, density, habitat=args.habitat, spawn=args.spawn)
+        env = Ecosystem.from_options(args, args.eval_steps, args.interval, density)
         summary[name] = evaluate(agent, env, pairs, args.explore, directory / name)
     score = sum(row["reserve"] for row in summary.values()) / len(summary)
     return dict(generation=generation, score=score, worlds=summary)
@@ -218,7 +217,7 @@ def prepare(base, args):
 
 @torch.no_grad()
 def main(argv=None):
-    args = options(argv)
+    args = parse_args(argv)
     with torch.device(args.device):
         env = capture_run_environment(argv)
         base = prepare(checkpoint.initialize(args.seed, args.start), args)
@@ -232,7 +231,7 @@ def main(argv=None):
         if args.holdout_worlds:
             pairs = holdout_pairs(args.holdout_worlds)
             for name, density in settings(args):
-                world = Ecosystem(args.steps, args.interval, density, habitat=args.habitat, spawn=args.spawn)
+                world = Ecosystem.from_options(args, args.steps, args.interval, density)
                 holdout[name] = evaluate(winner, world, pairs, args.explore, args.out / name, recording=True)
         summary = json.dumps(dict(validation=best, holdout=holdout), indent=2, allow_nan=False)
         (args.out / "summary.json").write_text(summary + "\n")

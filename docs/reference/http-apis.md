@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T20:51:54Z"
+  at: "2026-12-29T22:20:22Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -259,7 +259,14 @@ Both modes use the same 13 outputs.
 
 The optional archive key `extra_food_density` holds one finite, nonnegative number for all worlds.
 The viewer adds this food before it chooses spawn points. Recordings without this key use zero extra food.
-The viewer uses the block solver and one physics tick per step on a 32 × 16 × 32 grid.
+The viewer uses the block solver and one physics tick per step.
+
+The optional `grid` key holds three even integers in x, y, z order. The default is 32 × 16 × 32.
+The optional `season_steps` key holds the number of agent steps in one [year][seasons].
+A missing key or a value of zero gives constant sunlight.
+With a different grid or a seasonal cycle, both the run list and `replay` include `grid` and `season_steps`.
+
+[seasons]: ../how-to/run-matter-evolution-stages.md#change-the-grid-and-the-seasons
 
 The optional `spawn` key holds a scalar Unicode string with the starting layout.
 Use `spread` (default), `cluster`, or `random`.
@@ -268,7 +275,7 @@ For `cluster` and `random`, the run list includes `spawn` and `GET /api/info` in
 The viewer labels the starting layout in the recording details.
 
 The optional `layout_sha256` key holds a `uint8` array of shape `(N, 32)` in world order.
-The recorder adds it when the habitat differs from `ecosystem` or the layout differs from `spread`.
+The recorder adds it when the run changes the default habitat, starting layout, grid, or daylight cycle.
 Each row holds the 32 bytes of a SHA-256 digest. At reset, hash these two arrays in sequence.
 
 1. The `uint8` material IDs in C order over `(X, Y, Z)`.

@@ -21,6 +21,7 @@ class _Settings(ct.Structure):
         ),
         ("options", ct.POINTER(ct.c_double)),
         ("tables", ct.POINTER(ct.c_void_p)),
+        ("season_ticks", ct.c_int),
     ]
 
 
@@ -30,6 +31,23 @@ class _Field(ct.Structure):
 
 class _Buffers(ct.Structure):
     _fields_ = [("data", ct.POINTER(_Field)), ("count", ct.c_size_t)]
+
+
+@cache
+def _require_seasons():
+    try:
+        size = function("bruh_settings_size", ct.c_size_t)()
+    except AttributeError:
+        size = 0
+    if size != ct.sizeof(_Settings):
+        raise RuntimeError("season_ticks requires a matching Sim adapter. Rebuild bruh or check BRUH_LIBRARY.")
+
+
+def check_season_ticks(ticks):
+    if type(ticks) is not int or not 0 <= ticks < 2**31:
+        raise ValueError(f"invalid season_ticks {ticks}")
+    if ticks:
+        _require_seasons()
 
 
 @cache
@@ -127,7 +145,7 @@ _OUTPUT = object()
 class Buffers:
     """One dispatch on a batch of equally shaped worlds."""
 
-    def __init__(self, shape, chem: Chemistry, flow=False, agents=1, body=_DEFAULT_BODY, rates=True):
+    def __init__(self, shape, chem: Chemistry, flow=False, agents=1, body=_DEFAULT_BODY, rates=True, *, season_ticks=0):
         self.shape = tuple(shape)
         self.batch = self.shape[:-3]
         self.rows = (*self.batch, agents)
@@ -138,9 +156,10 @@ class Buffers:
         dims = (math.prod(self.batch), *self.shape[-3:], agents)
         if len(dims) != 5 or not all(0 < n < 2**31 for n in dims):
             raise ValueError(f"invalid world shape {self.shape} with {agents} agents")
+        check_season_ticks(season_ticks)
         self.catalog = _tables(chem, self.batch, self.device)
         pointers, _, flags = self.catalog
-        self.settings = _Settings(*dims, flow, rates, *flags, _options(body), pointers)
+        self.settings = _Settings(*dims, flow, rates, *flags, _options(body), pointers, season_ticks)
 
     def add(self, name, value, shape, dtype):
         """Use the same field layout for allocating results and checking caller-owned inputs."""

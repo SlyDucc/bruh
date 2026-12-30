@@ -11,10 +11,9 @@ from typing import Any
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS, SPAWN_LAYOUTS
 from evolutionary_neural_networks.scenarios.evaluation.foraging import holdout_pairs
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, paired, partners
-from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, evaluate
+from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem, add_world_options, evaluate, world_args
 from evolutionary_neural_networks.scenarios.foraging.evolve import settings
 from evolutionary_neural_networks.scenarios.foraging.mismatched import Mismatched, donor_pairs
 from evolutionary_neural_networks.scenarios.foraging.replies import ReplyCheck
@@ -23,7 +22,7 @@ from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_r
 from evolutionary_neural_networks.scenarios.stages import STAGES
 
 
-def options(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog="summary.json gives live minus control with paired 95% intervals. Rates are per 1,000 live steps.",
@@ -40,14 +39,11 @@ def options(argv=None):
     parser.add_argument("--steps", type=int, default=stage1_defaults.STEPS)
     parser.add_argument("--interval", type=int, default=STAGES["stage2"].defaults["food_interval"])
     parser.add_argument("--explore", type=float, default=0.08)
-    parser.add_argument(
-        "--habitat", choices=tuple(ENVIRONMENTS), default="ecosystem", help="One habitat for all policies and donors"
-    )
-    parser.add_argument("--spawn", choices=SPAWN_LAYOUTS, default="spread", help="Starting layout for both bodies")
+    add_world_options(parser, mixed=False)
     parser.add_argument("--extra-food-density", type=float, default=0.05, help="Set to zero for standard worlds only")
     parser.add_argument("--draws", type=int, default=4000, help="Number of bootstrap resamples of whole worlds")
     parser.add_argument("--bootstrap-seed", type=int, default=89231)
-    args = parser.parse_args(argv)
+    args = world_args(parser, argv)
     if any(path is not None and not path.is_dir() for path in (args.start, args.partner, args.baseline)):
         parser.error("Checkpoints must be directories")
     if args.holdout_worlds < 2 or args.draws < 1 or args.bootstrap_seed < 0:
@@ -61,6 +57,9 @@ def options(argv=None):
     if not math.isfinite(args.extra_food_density) or args.extra_food_density < 0:
         parser.error("Extra food density must be finite and nonnegative")
     return args
+
+
+options = parse_args
 
 
 def policies(args):
@@ -123,7 +122,7 @@ def compare(args, agents, name, env, pairs, draws, donors):
         directory = args.out / name / mode
         scene = env
         if mode == "mismatched":
-            scene = Mismatched(env.steps, env.interval, env.density, donors, habitat=env.habitat, spawn=env.spawn)
+            scene = Mismatched(env.steps, env.interval, env.density, donors, **env.layout)
         elif replies and mode == "miss_reply":
             scene = replies.control(env)
         observe = replies.observer(mode) if replies else None
@@ -136,7 +135,7 @@ def compare(args, agents, name, env, pairs, draws, donors):
         print(name, mode, scores[mode], flush=True)
     live = samples.pop("live")
     changes = {mode: paired.difference(live, values) for mode, values in samples.items()}
-    result = dict(habitat=env.habitat, spawn=env.spawn, density=env.density, scores=scores, live_minus=changes)
+    result = dict(**env.layout, density=env.density, scores=scores, live_minus=changes)
     result["scores_sha256"] = hashes
     if replies:
         result["replies"] = replies.save(args.out / name / "replies.json", seeds)
@@ -145,7 +144,7 @@ def compare(args, agents, name, env, pairs, draws, donors):
 
 @torch.no_grad()
 def main(argv=None):
-    args = options(argv)
+    args = parse_args(argv)
     with torch.device(args.device):
         hashes = policy_hashes(args)
         agents = policies(args)
@@ -160,7 +159,7 @@ def main(argv=None):
         draws = rng.integers(len(pairs), size=(args.draws, len(pairs)))
         summary = {}
         for name, density in settings(args):
-            env = Ecosystem(args.steps, args.interval, density, habitat=args.habitat, spawn=args.spawn)
+            env = Ecosystem.from_options(args, args.steps, args.interval, density)
             summary[name] = compare(args, agents, name, env, pairs, draws, donors)
         (args.out / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
 
