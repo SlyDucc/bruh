@@ -1,6 +1,7 @@
 """Contract tests for headless sandbox ray picking, inspection, and agent vision."""
 
 import math
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
@@ -8,16 +9,14 @@ import pytest
 import torch
 from _sandbox_core_helpers import (
     SIZE,
-    _assert_cells_bit_equal,
-    _assert_cells_unchanged,
     _assert_hit,
     _bf16,
     _empty_id,
     _id,
     _modified,
     _ray_grid,
-    _snap,
 )
+from _scene_assertions import assert_record_equal
 
 from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
@@ -419,13 +418,13 @@ def test_box_from_plane_corners_and_height_volume(chem: Chemistry) -> None:
         }
 
     cells = initial_cells(Config(SIZE, SIZE, SIZE), chem)
-    snap = _snap(cells)
+    snap = deepcopy(cells)
     out = apply_edit(cells, box_edit(corner_a, far_b), chem)
-    _assert_cells_unchanged(cells, snap)
-    expected = np.array(snap["material"])
+    assert_record_equal(cells, snap)
+    expected = np.array(as_numpy(snap.material))
     expected[3:6, 2:5, 3:5] = rock
     np.testing.assert_array_equal(as_numpy(out.material), expected)
     for outside in ((2, 2, 3), (6, 2, 3), (3, 1, 3), (3, 5, 3), (3, 2, 2), (3, 2, 5)):
         assert int(out.material[outside]) == empty_id
     swapped = apply_edit(initial_cells(Config(SIZE, SIZE, SIZE), chem), box_edit(far_b, corner_a), chem)
-    _assert_cells_bit_equal(out, swapped)
+    assert_record_equal(out, swapped)

@@ -27,7 +27,7 @@ def _measured(gates, activity, ratios, left, done):
     cycles = SimpleNamespace(**dict.fromkeys(gates.CYCLE_EVENT_FIELDS, np.zeros(2)))
     report = SimpleNamespace(activity_per_window=np.array(activity), cycles=cycles)
     recovery = SimpleNamespace(recovery_ratio=ratios, edible_after_delete=left, edible_start=[1], edible_final=[1])
-    blocks = (gates._gate2_block(report, BAND, 4)[0], gates._gate3_block(recovery), gates._gate4_block(report))
+    blocks = (gates._gate2_block(report, BAND), gates._gate3_block(recovery), gates._gate4_block(report))
     return [block["pass"] for block in blocks]
 
 
@@ -38,6 +38,7 @@ GOOD = {"activity": [[9, 9, 0.2, 0.2], [0, 0, 0.3, 0.9]], "ratios": [0.2, 0.8], 
     ("change", "verdicts"),
     [
         ({}, [True, True, True]),
+        ({"activity": [[9, 9, 0.1, 0.3], [9, 9, 0.0, 0.4]]}, [True, True, True]),
         ({"activity": [[0.2, 0.2, 0.9, 0.9], [0.2, 0.2, 0.9, 0.9]]}, [False, True, True]),
         ({"ratios": [0.2, 0.7]}, [True, False, True]),
         ({"left": [0, 1]}, [True, False, True]),
@@ -62,10 +63,38 @@ def test_ecosystem_gates_exit_with_the_verdict(monkeypatch, passes):
         monkeypatch.setattr(gates, name, lambda *args: None)
     monkeypatch.setattr(gates, "_run_gate1", lambda *args: (np.array([True, passes]), 0.0))
     monkeypatch.setattr(gates, "_run_health_recovery", lambda *args: (None, None, {}))
-    monkeypatch.setattr(gates, "_gate2_block", lambda *args: ({"pass": True}, 0))
+    monkeypatch.setattr(gates, "_gate2_block", lambda *args: {"pass": True})
     monkeypatch.setattr(gates, "_gate3_block", lambda *args: {"pass": True})
     monkeypatch.setattr(gates, "_gate4_block", lambda *args: {"pass": True})
     assert gates.main(["--smoke", "--no-write"]) == (0 if passes else 1)
+
+
+@pytest.mark.parametrize("script", ["gates/ecosystem_gates.py", "analysis/catalog_sweep.py"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--activity-lo", "0.4", "--activity-hi", "0.2"],
+        ["--activity-lo", "-0.1"],
+        ["--settle-windows", "-1"],
+        ["--activity-hi", "inf"],
+    ],
+)
+def test_health_commands_reject_invalid_thresholds(monkeypatch, script, options):
+    command = _script(monkeypatch, script)
+    with pytest.raises(SystemExit) as exc:
+        command.parse_args(options)
+    assert exc.value.code == 2
+
+
+def test_health_commands_record_the_effective_thresholds(monkeypatch):
+    options = ["--smoke", "--activity-lo", "0.1", "--activity-hi", "0.2", "--settle-windows", "9"]
+    sweep = _script(monkeypatch, "analysis/catalog_sweep.py")
+    gates = _script(monkeypatch, "gates/ecosystem_gates.py")
+    args = sweep.parse_args(options)
+    for config in (sweep._sweep_config(args, 1, 0), gates._config_block(gates.parse_args(options), 100)):
+        assert (config["activity_lo"], config["activity_hi"], config["settle_windows"]) == (0.1, 0.2, 1)
+    report = SimpleNamespace(activity_per_window=[[0, 0.2]])
+    assert gates._gate2_block(report, args)["pass"]
 
 
 def test_ecosystem_gate_schedule_and_environment(monkeypatch):

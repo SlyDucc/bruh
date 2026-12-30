@@ -14,17 +14,11 @@ from evolutionary_neural_networks.scenarios.tasks.building import build_building
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
 from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_map
 
 STAGE3_GENOME = Path(__file__).resolve().parents[4] / "tests/fixtures/runs/stage3-run1/best_genome.npz"
 GRID = Config(14, 8, 14)
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
 
 
 def _one_world(chem, cfg, brain, seed=0, side=0):

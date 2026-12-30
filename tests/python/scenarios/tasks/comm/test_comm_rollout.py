@@ -12,8 +12,6 @@ from _comm_helpers import (
     _CounterListener,
     _fresh_genome,
     _fruit_rgb,
-    _make_chem,
-    _make_chem_c,
     _matter_obs,
     _mid,
 )
@@ -37,16 +35,6 @@ from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
 from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import tree_leaves, tree_stack, updated
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    return _make_chem()
-
-
-@pytest.fixture(scope="module")
-def chem_c(chem: Chemistry) -> Chemistry:
-    return _make_chem_c(chem)
 
 
 def test_signal_mutual_info_bits_bounds() -> None:

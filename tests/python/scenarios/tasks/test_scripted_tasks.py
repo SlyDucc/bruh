@@ -18,13 +18,7 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 
 
 def _count(cells, chem: Chemistry, name: str) -> int:

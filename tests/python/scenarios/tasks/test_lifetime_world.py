@@ -13,7 +13,6 @@ from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world
 from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents.senses import sense_all
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import tree_stack, updated
 
 
@@ -22,11 +21,6 @@ class _Record(SimpleNamespace):
 
     def replace(self, **changes):
         return _Record(**{**vars(self), **changes})
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog()
 
 
 def test_cues_never_age_or_emit(chem):

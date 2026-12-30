@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from evolutionary_neural_networks.scenarios.stage_common import grouped
+from evolutionary_neural_networks.tensors import tree_leaves, tree_map
+
 # Stream tags keep the two draws independent of each other and of other uses of the run seed.
 _POPULATION_STREAM = 26_001
 _SLOT_STREAM = 26_002
 
-__all__ = ["population_order", "restore_order", "slot_order"]
+__all__ = ["placed_episode", "population_order", "restore_order", "slot_order"]
 
 
 def _entropy(*values: int) -> list[int]:
@@ -32,3 +35,14 @@ def restore_order(placed: np.ndarray, order: np.ndarray) -> np.ndarray:
     restored = np.empty_like(placed)
     restored[..., order] = placed
     return restored
+
+
+def placed_episode(evaluator, brain, genomes, pairs, *, run_seed: int, gen: int, agents: int, indices=None, **options):
+    """Shuffle genomes and slots, then return each result in population or supplied subset order."""
+    count = len(indices) if indices is not None else tree_leaves(genomes)[0].shape[0]
+    order = population_order(run_seed, gen, count)
+    assigned = order if indices is None else indices[order]
+    placed = tree_map(lambda x: x[assigned], genomes)
+    slots = [slot_order(run_seed, gen, seed, agents) for seed, _key in pairs]
+    results = evaluator.episode(brain, grouped(placed, count // agents, agents), pairs, slot_orders=slots, **options)
+    return tuple(restore_order(x.reshape(len(pairs), count), order).reshape(x.shape) for x in results)

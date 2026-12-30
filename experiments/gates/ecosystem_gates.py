@@ -25,8 +25,8 @@ import argparse
 import json
 import pathlib
 import time
+from dataclasses import fields
 
-import numpy as np
 import torch
 
 from evolutionary_neural_networks import randomness as rng
@@ -36,12 +36,14 @@ from evolutionary_neural_networks.scenarios.environments import (
     build_environment_cells,
 )
 from evolutionary_neural_networks.scenarios.health import (
+    CycleCounts,
     check_move_conservation,
     cycles_complete,
     measure_health,
     measure_recovery,
+    verdicts,
 )
-from evolutionary_neural_networks.scenarios.runner.stage_cli import parse_device
+from evolutionary_neural_networks.scenarios.runner import health_cli
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.flow import enable_flow
@@ -49,16 +51,7 @@ from evolutionary_neural_networks.sim_adapter.step import pass_rates_for_ticks
 from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gates.json"
-CYCLE_EVENT_FIELDS = (
-    "evap",
-    "condense",
-    "ignitions",
-    "burnouts",
-    "post_fire_growth",
-    "sprouts",
-    "seed_emits",
-    "maturations",
-)
+CYCLE_EVENT_FIELDS = tuple(field.name for field in fields(CycleCounts))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -71,48 +64,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=4,
         help="select the pass rates for this many ticks per agent step (default 4). --ticks sets the total duration",
     )
-    parser.add_argument("--seeds", type=int, default=8, help="number of seeded worlds (default 8)")
-    parser.add_argument(
-        "--ticks", type=int, default=2000, help="ticks per world, a multiple of the window (default 2000)"
-    )
-    parser.add_argument("--window-ticks", type=int, default=100, help="ticks per health window (default 100)")
-    parser.add_argument("--grid", nargs=3, type=int, default=[32, 16, 32], help="grid size X Y Z (default 32 16 32)")
+    health_cli.add_health_options(parser, DEFAULT_OUT)
     parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
     parser.add_argument("--full-adr", action="store_true", help="override to 32 seeds, 10000 ticks, 32 16 32 grid")
-    parser.add_argument("--activity-lo", type=float, default=0.005, help="activity band low edge (default 0.005)")
-    parser.add_argument("--activity-hi", type=float, default=0.35, help="activity band high edge (default 0.35)")
-    parser.add_argument("--settle-windows", type=int, default=2, help="initial windows skipped for Gate 2 (default 2)")
-    parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="JSON output path")
-    parser.add_argument("--no-write", action="store_true", help="print the table but do not write JSON")
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, 100 ticks, window 50, grid 8 8 8")
-    parser.add_argument("--device", type=parse_device, default=str(torch.get_default_device()))
-    args = parser.parse_args(argv)
-    if args.smoke:
-        args.seeds, args.ticks, args.window_ticks, args.grid = 2, 100, 50, [8, 8, 8]
-    if args.full_adr:
-        args.seeds, args.ticks, args.grid = 32, 10000, [32, 16, 32]
-    if args.seeds < 1:
-        parser.error("--seeds must be at least 1")
+    args = health_cli.parse_health_options(parser, argv)
     if not 1 <= args.physics_ticks < 2**31:
         parser.error("--physics-ticks must be a positive signed 32-bit integer")
-    if args.window_ticks < 1 or args.ticks < 1 or args.ticks % args.window_ticks != 0:
-        parser.error("--ticks must be a positive multiple of --window-ticks")
-    if any(size < 4 or size % 2 for size in args.grid):
-        parser.error("--grid sizes must be even and at least 4")
-    if not 0.0 <= args.activity_lo < args.activity_hi:
-        parser.error("--activity-lo must be below --activity-hi and at least 0")
-    if args.settle_windows < 0:
-        parser.error("--settle-windows must be at least 0")
     return args
 
 
 def _stack_cells(grid: Config, chem, seeds: int, environment: str):
     cells = [build_environment_cells(environment, grid, chem, seed) for seed in range(seeds)]
     return tree_stack(cells)
-
-
-def _floats(values) -> list[float]:
-    return [float(v) for v in as_numpy(values).reshape(-1)]
 
 
 def _run_gate1(stacked, chem, keys, gate1_ticks):
@@ -147,79 +111,33 @@ def _gate1_block(conserved, seeds: int, gate1_ticks: int) -> dict:
     }
 
 
-def _gate2_block(report, args: argparse.Namespace, n_windows: int):
-    """Build the Gate 2 activity result block and return it with the settle count."""
-    activity = as_numpy(report.activity_per_window, dtype=np.float64)
-    settle = min(args.settle_windows, max(0, n_windows - 1)) if n_windows > 1 else 0
-    post = activity[:, settle:] if settle else activity
-    median_activity = float(np.median(post)) if post.size else 0.0
-    in_band = (post >= args.activity_lo) & (post <= args.activity_hi)
-    in_band_fraction = float(in_band.mean()) if post.size else 0.0
-    gate2_pass = bool(
-        median_activity > 0.0 and args.activity_lo <= median_activity <= args.activity_hi and in_band_fraction >= 0.5
+def _gate2_block(report, args: argparse.Namespace) -> dict:
+    block = verdicts.activity_verdict(
+        report.activity_per_window, args.activity_lo, args.activity_hi, args.settle_windows
     )
-    block = {
-        "pass": gate2_pass,
-        "median": median_activity,
-        "min": float(post.min()) if post.size else 0.0,
-        "max": float(post.max()) if post.size else 0.0,
-        "in_band_fraction": in_band_fraction,
-        "per_seed_median": [float(np.median(row)) for row in post],
-        "per_seed_min": [float(v) for v in post.min(axis=1)] if post.size else [],
-        "per_seed_max": [float(v) for v in post.max(axis=1)] if post.size else [],
-        "rule": "median in band and positive, and at least half of post-settle windows in band",
-    }
-    return block, settle
+    block["rule"] = "median in band and positive, and at least half of post-settle windows in band"
+    return block
 
 
 def _gate3_block(rec) -> dict:
-    ratios = _floats(rec.recovery_ratio)
-    mean_ratio = float(np.mean(ratios)) if ratios else 0.0
-    after_delete = [int(v) for v in as_numpy(rec.edible_after_delete).reshape(-1)]
     return {
-        "pass": bool(mean_ratio >= 0.5 and all(v == 0 for v in after_delete)),
-        "mean_recovery_ratio": mean_ratio,
-        "fraction_seeds_ratio_ge_0_5": float(np.mean([r >= 0.5 for r in ratios])) if ratios else 0.0,
-        "per_seed_ratio": ratios,
+        **verdicts.recovery_verdict(rec.recovery_ratio, rec.edible_after_delete),
         "edible_start": [int(v) for v in as_numpy(rec.edible_start).reshape(-1)],
-        "edible_after_delete": after_delete,
         "edible_final": [int(v) for v in as_numpy(rec.edible_final).reshape(-1)],
     }
 
 
 def _gate4_block(report) -> dict:
-    complete = cycles_complete(report.cycles)
-    cycle_results = {}
-    gate4_pass = True
-    for name in ("water", "fire", "plant"):
-        done = [bool(v) for v in as_numpy(complete[name]).reshape(-1)]
-        count = int(sum(done))
-        passed_cycle = bool(done) and count * 2 >= len(done)
-        gate4_pass = gate4_pass and passed_cycle
-        cycle_results[name] = {
-            "complete": count,
-            "seeds": len(done),
-            "fraction": count / len(done) if done else 0.0,
-            "pass": passed_cycle,
-        }
     event_totals = {name: int(as_numpy(getattr(report.cycles, name)).sum()) for name in CYCLE_EVENT_FIELDS}
-    return {"pass": bool(gate4_pass), "cycles": cycle_results, "event_totals": event_totals}
+    return {**verdicts.cycle_verdict(cycles_complete(report.cycles)), "event_totals": event_totals}
 
 
-def _config_block(args: argparse.Namespace, n_windows: int, gate1_ticks: int, settle: int) -> dict:
+def _config_block(args: argparse.Namespace, gate1_ticks: int) -> dict:
     return {
+        **health_cli.health_config(args),
         "environment": args.environment,
         "physics_ticks": args.physics_ticks,
-        "seeds": int(args.seeds),
-        "ticks": int(args.ticks),
-        "window_ticks": int(args.window_ticks),
-        "n_windows": int(n_windows),
-        "grid": [int(v) for v in args.grid],
-        "activity_lo": float(args.activity_lo),
-        "activity_hi": float(args.activity_hi),
-        "settle_windows": int(settle),
-        "gate1_ticks": int(gate1_ticks),
-        "smoke": bool(args.smoke),
+        "gate1_ticks": gate1_ticks,
         "full_adr": bool(args.full_adr),
         "fluid_flow": args.fluid_flow,
     }
@@ -249,15 +167,15 @@ def run_gates(args: argparse.Namespace) -> dict:
     rates = pass_rates_for_ticks(args.physics_ticks)
     report, rec, timings = _run_health_recovery(stacked, chem, keys, n_windows, args.window_ticks, rates)
     timings = {"gate1_s": gate1_s, **timings, "total_s": time.perf_counter() - started}
-    gate2, settle = _gate2_block(report, args, n_windows)
+    config = _config_block(args, gate1_ticks)
     gates = {
         "gate1_conservation": _gate1_block(conserved, args.seeds, gate1_ticks),
-        "gate2_activity": gate2,
+        "gate2_activity": _gate2_block(report, args),
         "gate3_recovery": _gate3_block(rec),
         "gate4_cycles": _gate4_block(report),
     }
     return {
-        "config": _config_block(args, n_windows, gate1_ticks, settle),
+        "config": config,
         "timings_s": {k: float(v) for k, v in timings.items()},
         "gates": gates,
         "evolution": _evolution_block(report, chem, args.window_ticks),

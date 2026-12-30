@@ -21,20 +21,21 @@ from evolutionary_neural_networks.scenarios.foraging.benchmark import (
     validate_recording_pairs,
     validate_world,
 )
+from evolutionary_neural_networks.scenarios.foraging.recording import (
+    FOOD_INTERVAL,
+    GRID,
+    HABITAT,
+    LAYOUT_SHA256,
+    METADATA_KEYS,
+    RECORDING,
+    SEASON_STEPS,
+    SPAWN,
+)
 from evolutionary_neural_networks.scenarios.runner import run_record
 from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 from evolutionary_neural_networks.viewer import joint_catalog
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
-RECORDING = "foraging-replay.npz"
-FOOD_DENSITY = "extra_food_density"
-FOOD_INTERVAL = "food_interval"
-PLANT_ENERGY_KEY = "plant_energy"
-FRUIT_DECAY = "fruit_decays_to_seed"
-SIGNAL_CHANNELS = "signal_channels"
-HABITAT = "habitat"
-SPAWN = "spawn"
-LAYOUT_SHA256 = "layout_sha256"
 LAYER_STAGES = ("stage1", "stage2")
 
 
@@ -103,8 +104,8 @@ def recording_layout(archive, world_count):
 
 def recording_region(archive):
     """Default only absent fields so invalid worlds cannot silently play at the old size or in constant light."""
-    grid = np.asarray(archive.get("grid", CONFIG.grid.shape))
-    steps = np.asarray(archive.get("season_steps", 0))
+    grid = np.asarray(archive.get(GRID, CONFIG.grid.shape))
+    steps = np.asarray(archive.get(SEASON_STEPS, 0))
     if grid.shape != (3,) or grid.dtype.kind not in "iu":
         raise ValueError("Expected three integer grid dimensions")
     if steps.ndim or steps.dtype.kind not in "iu":
@@ -119,10 +120,7 @@ def recording_worlds(archive):
     names = set(archive.files)
     if len(names) != len(archive.files):
         raise ValueError("Duplicate recording entries")
-    names.difference_update(("grid", "season_steps"))
-    names.difference_update(
-        (FOOD_DENSITY, PLANT_ENERGY_KEY, FRUIT_DECAY, FOOD_INTERVAL, SIGNAL_CHANNELS, HABITAT, SPAWN, LAYOUT_SHA256)
-    )
+    names.difference_update(METADATA_KEYS)
     if "world_seeds" in names or "world_keys" in names:
         names.difference_update(("world_seeds", "world_keys"))
         seeds = np.asarray(archive.get("world_seeds"))

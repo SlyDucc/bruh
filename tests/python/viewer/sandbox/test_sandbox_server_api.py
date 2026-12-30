@@ -4,47 +4,20 @@ import urllib.request
 
 import numpy as np
 import pytest
-import torch
-from test_sandbox_server import (
-    CELL_KEYS,
-    SENSES_KEYS,
+from _sandbox_server_helpers import (
     _cell,
     _get,
     _get_json,
-    _make_sim,
     _post_control,
     _post_scene,
-    _start_server,
-    _stop_server,
     _wait_material,
     _wait_status,
     _wait_until,
+    running_sandbox,
 )
+from _scene_assertions import assert_record_equal
 
-
-def _sim_cells(sim):
-    """Read the current cells from the shared state owner."""
-    return sim._state._cells
-
-
-def _bits(arr) -> np.ndarray:
-    """Raw bits of a field array so bfloat16 values compare bit-for-bit."""
-    return arr.contiguous().view(torch.uint8).cpu().numpy()
-
-
-def _assert_same_cells(first_sim, second_sim, first_base: str, second_base: str) -> None:
-    first_cells, second_cells = _sim_cells(first_sim), _sim_cells(second_sim)
-    if first_cells is not None and second_cells is not None:
-        for field in ("material", "temp", "charge", "burn", "age", "light", "odor", "sound"):
-            np.testing.assert_array_equal(
-                _bits(getattr(first_cells, field)), _bits(getattr(second_cells, field)), err_msg=field
-            )
-        return
-    # Fall back to the public inspector over shell, floor, painted, and air cells.
-    for x, y, z in ((0, 0, 0), (2, 2, 2), (3, 2, 2), (1, 1, 1), (4, 4, 4)):
-        before, after = _cell(first_base, x, y, z), _cell(second_base, x, y, z)
-        for key in CELL_KEYS - {"reactions"}:
-            assert after[key] == before[key], f"cell ({x},{y},{z}) field {key}"
+SENSES_KEYS = {"slot", "alive", "pos", "facing", "aim_pos", "visible_cells", "touch_cells", "scalar"}
 
 
 def _state(base: str, version: int) -> tuple[int, str | None]:
@@ -69,23 +42,9 @@ def _published_version(base: str, since: int) -> int:
     return found["v"]
 
 
-@pytest.fixture
-def sandbox_server(chem):
-    sim = _make_sim(chem=chem)
-    srv, base = _start_server(sim)
-    started = False
-    try:
-        if hasattr(sim, "start"):
-            sim.start()
-            started = True
-        yield sim, base
-    finally:
-        _stop_server(srv, sim, started)
-
-
 @pytest.mark.slow
 def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
-    """Physics HTTP scenario; slow tier, fast sibling above."""
+    """Physics HTTP scenario; slow tier."""
     sim, base = sandbox_server
 
     status, _ = _post_control(base, {"action": "pause"})
@@ -116,18 +75,10 @@ def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
     status, content_type, scene_bytes = _get(base + "/api/scene")
     assert status == 200 and content_type == "application/octet-stream" and scene_bytes
 
-    fresh_sim = _make_sim(chem=chem)
-    fresh_srv, fresh_base = _start_server(fresh_sim)
-    fresh_started = False
-    try:
-        if hasattr(fresh_sim, "start"):
-            fresh_sim.start()
-            fresh_started = True
+    with running_sandbox(chem) as (fresh_sim, fresh_base):
         assert _post_control(fresh_base, {"action": "pause"})[0] == 200
         assert _post_scene(fresh_base, scene_bytes) == 200
-        _assert_same_cells(sim, fresh_sim, base, fresh_base)
-    finally:
-        _stop_server(fresh_srv, fresh_sim, fresh_started)
+        assert_record_equal(sim._state._cells, fresh_sim._state._cells)
 
 
 def test_paused_undo_publishes_new_state_version(sandbox_server) -> None:

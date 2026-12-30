@@ -12,16 +12,11 @@ from evolutionary_neural_networks.scenarios.environments.ecosystem import build_
 from evolutionary_neural_networks.scenarios.environments.sweep_params import SweepParams, apply_sweep_params
 from evolutionary_neural_networks.scenarios.health import measure_health
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import LIQUID, compile_catalog, rate_to_chance
+from evolutionary_neural_networks.sim_adapter.chemistry import LIQUID, rate_to_chance
 from evolutionary_neural_networks.sim_adapter.step import run_ticks
 from evolutionary_neural_networks.tensors import as_numpy
 
 TINY_GRID = Config(12, 10, 12)
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog()
 
 
 def _counts(material, chem) -> dict[str, int]:

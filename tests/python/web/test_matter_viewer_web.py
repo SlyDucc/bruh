@@ -68,6 +68,18 @@ def test_state_fetch_orders_by_request_not_server_version() -> None:
     assert "nextVersion < version" not in main
 
 
+def test_system_and_explicit_dark_themes_use_the_same_palette():
+    css = _read("css/tokens.css")
+
+    def declarations(selector):
+        block = css.split(selector, 1)[1].split("{", 1)[1].split("}", 1)[0]
+        return dict(re.findall(r"([\w-]+)\s*:\s*([^;]+);", block))
+
+    automatic = declarations(':root:not([data-theme="light"])')
+    assert automatic["color-scheme"] == "dark"
+    assert declarations(':root[data-theme="dark"]') == automatic
+
+
 def test_html_links_tokens_and_module_without_inline_script() -> None:
     html = _read("matter_viewer.html")
     assert 'href="css/tokens.css"' in html

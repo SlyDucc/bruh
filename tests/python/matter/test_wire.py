@@ -11,16 +11,10 @@ import torch
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.sim_adapter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
 
 _FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound", "moisture")
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
 
 
 def _initial(chem: Chemistry) -> Cells:

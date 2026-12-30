@@ -13,7 +13,6 @@ from evolutionary_neural_networks.scenarios.runner.chunked_rollout import (
 )
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import TensorRecord, as_numpy, tensor_record, tree_map, tree_stack
 
 pytestmark = pytest.mark.xdist_group("world")
@@ -31,11 +30,6 @@ class _RandomBrain:
         del params, obs
         key, draw = rng.split(carry["key"])
         return BrainAction(logits=3.0 * rng.normal(draw, (13,), torch.float32)), {"key": key}
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog()
 
 
 @pytest.fixture(scope="module")

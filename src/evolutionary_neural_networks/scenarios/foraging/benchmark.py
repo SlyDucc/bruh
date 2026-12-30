@@ -19,6 +19,7 @@ from evolutionary_neural_networks.scenarios.environments import (
     parse_mix,
 )
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
+from evolutionary_neural_networks.scenarios.foraging import recording
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS, Agent, play
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, with_plant_energy
@@ -245,31 +246,20 @@ def write_recording(
     world_seeds = np.asarray(seeds)
     world_keys = torch.stack(keys).cpu().numpy()
     validate_recording_pairs(actions, world_seeds, world_keys)
-    arrays: dict[str, Any] = dict(
-        actions,
-        world_seeds=world_seeds,
-        world_keys=world_keys,
-        plant_energy=PLANT_ENERGY,
-        extra_food_density=env.density,
-        fruit_decays_to_seed=True,
-    )
+    arrays: dict[str, Any] = dict(actions, world_seeds=world_seeds, world_keys=world_keys)
     if env.habitat != DEFAULT_ENVIRONMENT:
-        arrays["habitat"] = env.habitat
+        arrays[recording.HABITAT] = env.habitat
     if env.spawn != "spread":
-        arrays["spawn"] = env.spawn
+        arrays[recording.SPAWN] = env.spawn
     if env.grid != CONFIG.grid.shape:
-        arrays["grid"] = np.asarray(env.grid, dtype=np.int32)
+        arrays[recording.GRID] = np.asarray(env.grid, dtype=np.int32)
     if env.season_steps:
-        arrays["season_steps"] = env.season_steps
+        arrays[recording.SEASON_STEPS] = env.season_steps
     if layouts is not None:
-        arrays["layout_sha256"] = np.stack(layouts)
-    if env.interval:
-        arrays["food_interval"] = env.interval
+        arrays[recording.LAYOUT_SHA256] = np.stack(layouts)
     if voice is not None:
-        arrays["signal_channels"] = 1
-    temp = directory / "recording.tmp.npz"
-    np.savez_compressed(temp, **arrays)
-    temp.replace(directory / "foraging-replay.npz")
+        arrays[recording.SIGNAL_CHANNELS] = 1
+    recording.write_recording(directory, arrays, density=env.density, interval=env.interval)
 
 
 def _examples(habitats):

@@ -20,19 +20,20 @@ Pinned shapes:
   (implies ``--sandbox``); ``--sandbox`` alone resolves the preset to ``"empty"``.
 """
 
-import json
-import threading
-import time
-import urllib.error
-import urllib.request
-
 import numpy as np
-import pytest
+from _sandbox_server_helpers import (
+    GRID,
+    _cell,
+    _get,
+    _get_json,
+    _post_control,
+    _post_scene,
+    _wait_material,
+    _wait_status,
+)
 
 from evolutionary_neural_networks.viewer import matter as matter_cli
-from evolutionary_neural_networks.viewer.server import ViewerServer
 
-GRID = (6, 6, 6)  # smallest with soil floor (y<=2) + interior spawn; shape pinned, started sims unshared
 PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields", "moisture")
 CELL_KEYS = {
     "x",
@@ -64,150 +65,10 @@ REACTION_KEYS = {
     "temp_hi",
     "eligible_now",
 }
-SENSES_KEYS = {"slot", "alive", "pos", "facing", "aim_pos", "visible_cells", "touch_cells", "scalar"}
-
-
-def _make_sim(grid=GRID, seed: int = 42, preset: str = "empty", chem=None):
-    """Build a SandboxSimulation on a small grid.
-
-    The pinned primary form mirrors ``MatterSimulation``: a
-    ``SandboxSimConfig`` dataclass passed positionally. Later attempts are
-    fallbacks for equivalent spellings; a ``TypeError`` from an unmatched
-    signature moves to the next attempt, any other error propagates.
-    """
-    from evolutionary_neural_networks.sim_adapter.cells import Config
-    from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimulation
-
-    try:
-        from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig
-    except ImportError:
-        SandboxSimConfig = None
-    cfg = Config(*grid)
-
-    def attempts():
-        if SandboxSimConfig is not None:
-            sim_cfg = SandboxSimConfig(
-                size_x=grid[0], size_y=grid[1], size_z=grid[2], num_agents=0, seed=seed, preset=preset
-            )
-            yield lambda: SandboxSimulation(sim_cfg, chem=chem)
-            yield lambda: SandboxSimulation(
-                SandboxSimConfig(size_x=grid[0], size_y=grid[1], size_z=grid[2], seed=seed, preset=preset)
-            )
-            yield lambda: SandboxSimulation(SandboxSimConfig(grid=cfg, seed=seed, preset=preset))
-        yield lambda: SandboxSimulation(grid=cfg, seed=seed, preset=preset)
-        yield lambda: SandboxSimulation(cfg, seed=seed, preset=preset)
-
-    last_error: TypeError | None = None
-    for attempt in attempts():
-        try:
-            return attempt()
-        except TypeError as e:
-            last_error = e
-    raise AssertionError(f"no SandboxSimulation constructor form matched: {last_error}") from last_error
-
-
-def _start_server(sim):
-    srv = ViewerServer(("127.0.0.1", 0), sim, page="matter_viewer.html")
-    thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
-    thread.start()
-    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
-
-
-def _stop_server(srv, sim, started: bool) -> None:
-    srv.shutdown()
-    srv.server_close()
-    if started and hasattr(sim, "stop"):
-        sim.stop(timeout=5)
-
-
-def _get(url: str):
-    with urllib.request.urlopen(url) as r:
-        return r.status, r.headers.get_content_type(), r.read()
-
-
-def _get_json(base: str, path: str) -> dict:
-    status, _, body = _get(base + path)
-    assert status == 200
-    return json.loads(body)
-
-
-def _post_control(base: str, cmd: dict) -> tuple[int, dict]:
-    req = urllib.request.Request(
-        base + "/api/control",
-        data=json.dumps(cmd).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req) as r:
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read() or b"{}")
-
-
-def _post_scene(base: str, raw: bytes) -> int:
-    req = urllib.request.Request(base + "/api/scene", data=raw, headers={"Content-Type": "application/octet-stream"})
-    try:
-        with urllib.request.urlopen(req) as r:
-            r.read()
-            return r.status
-    except urllib.error.HTTPError as e:
-        e.read()
-        return e.code
-
-
-def _wait_until(predicate, timeout: float = 30.0, what: str = "condition") -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return
-        time.sleep(0.05)
-    raise AssertionError(f"timed out waiting for {what}")
-
-
-def _cell(base: str, x: int, y: int, z: int) -> dict:
-    return _get_json(base, f"/api/cell?x={x}&y={y}&z={z}")
-
-
-def _wait_material(base: str, x: int, y: int, z: int, material: int) -> dict:
-    found = {}
-
-    def check() -> bool:
-        found.clear()
-        found.update(_cell(base, x, y, z))
-        return found.get("material") == material
-
-    _wait_until(check, timeout=10.0, what=f"cell ({x},{y},{z}) material={material}")
-    return found
-
-
-def _wait_status(base: str, key: str, expected, timeout: float = 10.0) -> dict:
-    found = {}
-
-    def check() -> bool:
-        found.clear()
-        found.update(_get_json(base, "/api/status"))
-        return found.get(key) == expected
-
-    _wait_until(check, timeout=timeout, what=f"status[{key!r}]=={expected!r}")
-    return found
-
-
-@pytest.fixture
-def sandbox_server(chem):
-    sim = _make_sim(chem=chem)
-    srv, base = _start_server(sim)
-    started = False
-    try:
-        if hasattr(sim, "start"):
-            sim.start()
-            started = True
-        yield sim, base
-    finally:
-        _stop_server(srv, sim, started)
 
 
 def test_sandbox_http_roundtrip_fast(sandbox_server) -> None:
-    """Fast non-physics HTTP checks; physics stays slow below."""
+    """Fast non-physics HTTP checks; the slow HTTP test also runs physics."""
     _, base = sandbox_server
     assert _post_control(base, {"action": "pause"})[0] == 200
     info = _get_json(base, "/api/info")

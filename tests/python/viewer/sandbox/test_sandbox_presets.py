@@ -21,7 +21,6 @@ import pytest
 import torch
 from _sandbox_presets_helpers import (
     _as_int,
-    assert_scene_roundtrip,
     assert_shell_intact,
     check_fire_cycle,
     check_plant_cycle,
@@ -30,6 +29,7 @@ from _sandbox_presets_helpers import (
     check_water_cycle,
     run_plant_guard,
 )
+from _scene_assertions import assert_scene_equal
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.io import BrainObs
@@ -148,7 +148,7 @@ def test_all_presets_build_cleanly_and_pass_scene_roundtrip(chem: Chemistry, tmp
         assert_shell_intact(loaded.cells.material, grid, chem, f"{name}: shell after load")
         if name == "empty":
             assert int(as_numpy(loaded.bodies.alive).sum()) == 0, "empty: living agents after load"
-        assert_scene_roundtrip(scene, loaded, name)
+        assert_scene_equal(scene, loaded, name)
 
 
 def test_sandbox_only_offers_and_loads_its_supported_presets(sandbox_sim, monkeypatch):

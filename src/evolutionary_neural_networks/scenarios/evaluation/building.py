@@ -12,7 +12,7 @@ import torch
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
-from evolutionary_neural_networks.scenarios.evolution.layer_cost import layer_cost
+from evolutionary_neural_networks.scenarios.evaluation.rotated import evaluation_schedule, train_rotated
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
@@ -23,14 +23,10 @@ from evolutionary_neural_networks.scenarios.scripted import DamBuilder, RandomAg
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     causal_ratio,
-    eval_keys,
-    grouped,
     repeat_seeds,
     run_chunked,
     run_paired,
     single_grouped,
-    train_keys,
-    train_world_seeds,
 )
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
@@ -40,7 +36,7 @@ from evolutionary_neural_networks.sim_adapter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.tensors import as_numpy, tree_leaves, tree_map, tree_stack
 
-EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
+EVAL_SEED_BASE = 40_000
 MAX_WORLDS = 256
 
 
@@ -233,8 +229,7 @@ def setup(args: RunOptions, chem, task: BuildingTask):
     brain = make_brain(brain_cfg)
     evaluator = BuildingEvaluator(task, chem, args)
     groups, agents = args.pop // args.agents_per_world, args.agents_per_world
-    keys = eval_keys(args.seed, args.eval_seeds)
-    eval_schedules = [(EVAL_SEED_BASE + i, i % 4, keys[i]) for i in range(args.eval_seeds)]
+    eval_schedules = evaluation_schedule(args, EVAL_SEED_BASE)
     baselines = _baselines(args, evaluator, agents, eval_schedules)
     return stage_context(
         args,
@@ -252,22 +247,7 @@ def setup(args: RunOptions, chem, task: BuildingTask):
 
 def train_step(ctx, gen: int, genomes):
     """Run one Stage 4 generation; return `(fitness, history row metrics)`."""
-    args = ctx.args
-    keys = train_keys(args.seed, gen, args.seeds)
-    seeds = train_world_seeds(args.seed, gen, args.seeds, SEED_MOD)
-    schedules = [(seed_val, s % 4, keys[s]) for s, seed_val in enumerate(seeds)]
-    food, alive, flags = ctx.evaluator.episode_grouped(ctx.brain, grouped(genomes, ctx.groups, ctx.agents), schedules)
-    food_per = food.mean(axis=0, dtype=np.float64).reshape(-1)
-    alive_per = alive.mean(axis=0, dtype=np.float64).reshape(-1)
-    fitness = food_per + args.survival_weight * alive_per
-    fitness = (fitness - layer_cost(args, genomes)).astype(np.float32)
-    flag_means = flags.mean(axis=(0, 1))
-    row = {
-        "food_mean": float(food_per.mean()),
-        "food_best": float(food_per.max()),
-        "fitness_mean": float(fitness.mean()),
-        "alive_frac": float((alive_per / args.steps).mean()),
-    }
+    fitness, row, flag_means = train_rotated(ctx, gen, genomes)
     for idx, (suffix, _key) in enumerate(ctx.evaluator.task.flags):
         row[f"train_{suffix}"] = float(flag_means[idx])
     return fitness, row

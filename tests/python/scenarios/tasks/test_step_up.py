@@ -16,12 +16,6 @@ from evolutionary_neural_networks.tensors import as_numpy, tree_stack
 GRID = Config(14, 10, 14)
 
 
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog()
-
-
 class _ClimbBrain:
     """Stub brain: climb forward, optionally dig, then eat ahead."""
 

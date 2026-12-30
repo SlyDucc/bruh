@@ -14,17 +14,11 @@ import torch
 
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.tensors import as_numpy
 
 GOLDEN = Path(__file__).resolve().parent / "golden_ecosystem.npz"
 TINY_GRID = Config(12, 10, 12)
 FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog()
 
 
 def _bits(arr: torch.Tensor) -> np.ndarray:

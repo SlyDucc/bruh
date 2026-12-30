@@ -8,7 +8,6 @@ from _sandbox_perf_helpers import (
     MIXED_KINDS,
     SMALL,
     _assert_bodies_equal,
-    _assert_cells_equal,
     _assert_status_contract,
     _expected_device,
     _make_sim,
@@ -16,6 +15,7 @@ from _sandbox_perf_helpers import (
     _soil_id,
     _spawn,
 )
+from _scene_assertions import assert_record_equal
 
 from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.tensors import as_numpy
@@ -77,7 +77,7 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit(sandbox_sim) -> None
     bodies_before = sim._state._bodies
     expected_cells, expected_key, expected_tick = _manual_reference(sim, steps=1)
     sim.step_once()
-    _assert_cells_equal(expected_cells, sim._state._cells)
+    assert_record_equal(expected_cells, sim._state._cells)
     _assert_bodies_equal(bodies_before, sim._state._bodies)
     np.testing.assert_array_equal(as_numpy(expected_key), as_numpy(sim._state._rng_key))
     assert sim.status()["tick"] == expected_tick
@@ -92,7 +92,7 @@ def test_single_tick_loop_matches_run_ticks_bit_for_bit(sandbox_sim) -> None:
     bodies_before = sim8._state._bodies
     expected_cells, expected_key, expected_tick = _manual_reference(sim8, steps=1)
     sim8.step_once()
-    _assert_cells_equal(expected_cells, sim8._state._cells)
+    assert_record_equal(expected_cells, sim8._state._cells)
     _assert_bodies_equal(bodies_before, sim8._state._bodies)
     np.testing.assert_array_equal(as_numpy(expected_key), as_numpy(sim8._state._rng_key))
     status = sim8.status()

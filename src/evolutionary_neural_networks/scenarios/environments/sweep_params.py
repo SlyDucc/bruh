@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry, rate_to_chance
 from evolutionary_neural_networks.tensors import updated
@@ -11,15 +11,6 @@ from evolutionary_neural_networks.tensors import updated
 from .ecosystem import material_id
 
 __all__ = ["SweepParams", "apply_sweep_params"]
-
-_SWEEP_FIELDS = (
-    "heat_speedup",
-    "evap_rate",
-    "plant_emit_rate",
-    "plant_max_age",
-    "flammability_scale",
-    "burn_heat_scale",
-)
 
 
 @dataclass(frozen=True)
@@ -37,7 +28,7 @@ class SweepParams:
 def _as_params(params: SweepParams | Mapping) -> SweepParams:
     if isinstance(params, SweepParams):
         return params
-    return SweepParams(**{name: params[name] for name in _SWEEP_FIELDS})
+    return SweepParams(**{field.name: params[field.name] for field in fields(SweepParams)})
 
 
 def apply_sweep_params(base_chem: Chemistry, params: SweepParams | Mapping) -> Chemistry:

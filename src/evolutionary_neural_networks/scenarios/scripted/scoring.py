@@ -24,6 +24,12 @@ _PLANT = (0.275, 0.686, 0.314, 0.0, 0.669)
 
 
 @cache
+def _prototype(values: tuple, device: torch.device, dtype: torch.dtype) -> Tensor:
+    """Upload constants during warmup so CUDA graph capture needs no host copies."""
+    return torch.tensor(values, device=device, dtype=dtype)
+
+
+@cache
 def _share_weights(target: tuple[float, ...], room: tuple[tuple[float, ...], ...], device: torch.device) -> Tensor:
     """Fit two scores relative to air, one for the target and one for all visible matter."""
     air, *background = room
@@ -80,7 +86,7 @@ def _berm_candidates(cells: Tensor) -> tuple[Tensor, Tensor]:
     side = (indices == 22) | (indices == 14) | (indices == 12)
     cand = _powder_mask(cells) & (cells[:, 5] <= 0.4) & (_seed_scores(cells) <= 0.15)
     # Compare color directions because moisture darkens all three channels together.
-    colors = cells.new_tensor((_BERM[:3], _ROOM[1][:3]))
+    colors = _prototype((_BERM[:3], _ROOM[1][:3]), cells.device, cells.dtype)
     clay, soil = torch.nn.functional.normalize(colors, dim=1).unbind()
     looks_like_clay = (cells[:, :3] @ (clay - soil)) > 0
     step = cand[22] & ~looks_like_clay[22] & (cells[25, 3] > 0.9)
@@ -93,7 +99,7 @@ def _far_share(cells: Tensor, weights: Tensor) -> Tensor:
     Only RGB excludes air. If matter fills a fraction f of the band, its score satisfies
     f = f * color_score + state_and_density_score. Use that fraction for the target score too.
     """
-    relative = cells[:, :5] - cells.new_tensor(_ROOM[0])
+    relative = cells[:, :5] - _prototype(_ROOM[0], cells.device, cells.dtype)
     color = relative[:, :3] @ weights[:3]
     bulk = relative[:, 3:] @ weights[3:]
     fraction = (bulk[:, 1] / (1 - color[:, 1]).clamp_min(1e-6)).clamp(0, 1)

@@ -8,17 +8,13 @@ import numpy as np
 import pytest
 import torch
 from _sandbox_core_helpers import (
-    BODIES_FIELDS,
-    CELLS_FIELDS,
-    _assert_bodies_bit_equal,
-    _assert_cells_bit_equal,
-    _assert_scene_equal,
     _id,
     _meta_of,
     _mixed_scene,
     _npz_dict,
     _step_scene_canonical,
 )
+from _scene_assertions import assert_record_equal, assert_scene_equal
 
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import updated
@@ -26,6 +22,59 @@ from evolutionary_neural_networks.viewer.sandbox import scene_io as sandbox
 from evolutionary_neural_networks.viewer.sandbox.scene_io import load_scene, save_scene, step_scene_ticks
 
 pytestmark = pytest.mark.xdist_group("passes")
+
+
+MIXED_SCENE_KEYS = {
+    "format_version",
+    "seed",
+    "tick",
+    "step",
+    "physics_ticks",
+    "rng_key",
+    "pass_enabled",
+    "pass_rates",
+    "meta_json",
+    "material",
+    "temp",
+    "charge",
+    "burn",
+    "age",
+    "light",
+    "odor",
+    "sound",
+    "dig_progress",
+    "moisture",
+    "pos",
+    "facing",
+    "energy",
+    "health",
+    "body_temp",
+    "grounded",
+    "oxygen",
+    "alive",
+    "inv_mat",
+    "inv_temp",
+    "inv_age",
+    "inv_burn",
+    "inv_moisture",
+    "inv_has",
+}
+
+
+def test_scene_comparison_detects_each_changed_tensor(chem):
+    scene = _mixed_scene(chem)
+    for group in ("cells", "bodies"):
+        record = getattr(scene, group)
+        for field in dataclasses.fields(record):
+            original = getattr(record, field.name)
+            if original is None:
+                changed = torch.zeros(1)
+            else:
+                changed = original.clone()
+                changed.view(torch.uint8).flatten()[0] ^= 1
+            other = dataclasses.replace(scene, **{group: record.replace(**{field.name: changed})})
+            with pytest.raises(AssertionError, match=field.name):
+                assert_scene_equal(scene, other)
 
 
 def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp_path) -> None:
@@ -38,42 +87,29 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp
     save_scene(buf, scene, chem)
     payload = buf.getvalue()
     stored = _npz_dict(payload)
-    expected_keys = {
-        "format_version",
-        "seed",
-        "tick",
-        "step",
-        "physics_ticks",
-        "rng_key",
-        "pass_enabled",
-        "pass_rates",
-        "meta_json",
-        *CELLS_FIELDS,
-        *BODIES_FIELDS,
-    }
-    assert expected_keys <= set(stored.keys())
+    assert MIXED_SCENE_KEYS <= stored.keys()
     assert int(np.asarray(stored["format_version"]).item()) == 2
     meta = _meta_of(stored)
     assert tuple(meta["material_names"]) == chem.names
     assert tuple(meta["agent_kinds"]) == scene.agent_kinds
     assert meta["preset"] == scene.preset
     loaded = load_scene(io.BytesIO(payload), chem)
-    _assert_scene_equal(scene, loaded)
+    assert_scene_equal(scene, loaded)
     save_scene(tmp_path / "scene.npz", scene, chem)
-    _assert_scene_equal(scene, load_scene(tmp_path / "scene.npz", chem))
+    assert_scene_equal(scene, load_scene(tmp_path / "scene.npz", chem))
 
     bare = dataclasses.replace(scene, rng_key=None, preset=None)
     buf = io.BytesIO()
     save_scene(buf, bare, chem)
     loaded_bare = load_scene(io.BytesIO(buf.getvalue()), chem)
     assert loaded_bare.rng_key is None and loaded_bare.preset is None
-    _assert_scene_equal(bare, loaded_bare)
+    assert_scene_equal(bare, loaded_bare)
 
     stepped = _step_scene_canonical(scene, chem, 2)
     replayed = _step_scene_canonical(loaded, chem, 2)
-    _assert_scene_equal(stepped, replayed)
+    assert_scene_equal(stepped, replayed)
     prod = step_scene_ticks(scene, chem, 0)
-    _assert_scene_equal(scene, prod)  # tick, step, bodies, and cells unchanged at 0 ticks
+    assert_scene_equal(scene, prod)  # tick, step, bodies, and cells unchanged at 0 ticks
     before_temp = scene.cells.temp.view(torch.uint16)
     after_temp = stepped.cells.temp.view(torch.uint16)
     assert not torch.equal(before_temp, after_temp)
@@ -82,7 +118,7 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp
 def test_step_scene_ticks_matches_canonical_two_ticks(chem: Chemistry) -> None:
     """Production 2-tick `step_scene_ticks` matches `_step_scene_canonical` bit for bit."""
     scene = _mixed_scene(chem)
-    _assert_scene_equal(step_scene_ticks(scene, chem, 2), _step_scene_canonical(scene, chem, 2))
+    assert_scene_equal(step_scene_ticks(scene, chem, 2), _step_scene_canonical(scene, chem, 2))
 
 
 def test_scene_load_remaps_reordered_catalog_and_rejects_missing(chem: Chemistry) -> None:
@@ -117,8 +153,8 @@ def test_scene_load_remaps_reordered_catalog_and_rejects_missing(chem: Chemistry
     np.savez(tampered, **stored)
     tampered.seek(0)
     loaded = load_scene(tampered, chem)
-    _assert_cells_bit_equal(scene.cells, loaded.cells)
-    _assert_bodies_bit_equal(scene.bodies, loaded.bodies)
+    assert_record_equal(scene.cells, loaded.cells)
+    assert_record_equal(scene.bodies, loaded.bodies)
 
     buf = io.BytesIO()
     save_scene(buf, scene, chem)
@@ -174,4 +210,4 @@ def test_scene_preserves_unsigned_key_words_and_bfloat16_payload(chem):
     assert stored["temp"].dtype == np.uint16 and stored["temp"][2, 2, 2] == 0x7FC1
     restored = load_scene(io.BytesIO(output.getvalue()), chem)
     assert restored.rng_key.dtype == torch.int32
-    _assert_scene_equal(scene, restored)
+    assert_scene_equal(scene, restored)

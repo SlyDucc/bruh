@@ -31,7 +31,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging_summary import b
 from evolutionary_neural_networks.scenarios.evolution.layer_cost import layer_cost
 from evolutionary_neural_networks.scenarios.evolution.mutation_probe import record_probe
 from evolutionary_neural_networks.scenarios.evolution.paired_race import PairedRace
-from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
+from evolutionary_neural_networks.scenarios.evolution.placement import placed_episode
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -50,7 +50,6 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     repeat_seeds,
     run_chunked,
     single_grouped,
-    train_keys,
     train_world_seeds,
     train_worlds,
     with_plant_energy,
@@ -365,34 +364,32 @@ def _placed_episode(ctx, gen: int, genomes, train_pairs, **options):
     The population order of the generation decides the world groups, and each world seed
     draws its own spawn slot order, so no genome keeps a spawn cell or a set of neighbors.
     """
-    args = ctx.args
-    order = population_order(args.seed, gen, args.pop)
-    slots = [slot_order(args.seed, gen, seed, args.agents_per_world) for seed, _key in train_pairs]
-    placed = tree_map(lambda x: x[order], genomes)
-    food, alive = ctx.evaluator.episode(
-        ctx.brain, grouped(placed, ctx.groups, args.agents_per_world), train_pairs, slot_orders=slots, **options
+    return placed_episode(
+        ctx.evaluator,
+        ctx.brain,
+        genomes,
+        train_pairs,
+        run_seed=ctx.args.seed,
+        gen=gen,
+        agents=ctx.args.agents_per_world,
+        **options,
     )
-    shape = food.shape
-    return tuple(restore_order(x.reshape(shape[0], -1), order).reshape(shape) for x in (food, alive))
+
+
+def _train_pairs(args, gen: int, finalist_seeds: int = 0):
+    pairs = train_worlds(args.seed, gen, args.seeds, finalist_seeds, TRAIN_SEED_MOD)
+    options = {}
+    if not finalist_seeds and _prefetch_enabled() and gen + 1 < args.gens:
+        options["next_seeds"] = train_world_seeds(args.seed, gen + 1, args.seeds, TRAIN_SEED_MOD)
+    return pairs, options
 
 
 def _train_step_race(ctx, gen: int, genomes):
     """Run paired-SE gated Stage 1: single rollout (`--paired-gate`) or two-stage finalist racing."""
     args = ctx.args
     two_stage = getattr(args, "finalist_seeds", 0) > 0 and not getattr(args, "paired_gate", False)
-    if two_stage:
-        pairs = train_worlds(args.seed, gen, args.seeds, args.finalist_seeds, TRAIN_SEED_MOD)
-        screen_pairs, fin_pairs = pairs[: args.seeds], pairs[args.seeds :]
-        options = {}
-    else:
-        seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
-        screen_pairs = list(zip(seeds, train_keys(args.seed, gen, args.seeds), strict=True))
-        fin_pairs = []
-        options = (
-            {"next_seeds": train_world_seeds(args.seed, gen + 1, args.seeds, TRAIN_SEED_MOD)}
-            if _prefetch_enabled() and gen + 1 < args.gens
-            else {}
-        )
+    pairs, options = _train_pairs(args, gen, args.finalist_seeds if two_stage else 0)
+    screen_pairs, fin_pairs = pairs[: args.seeds], pairs[args.seeds :]
 
     def run_step():
         food, alive = _placed_episode(ctx, gen, genomes, screen_pairs, **options)
@@ -444,11 +441,7 @@ def train_step(ctx, gen: int, genomes):
     if getattr(ctx, "paired_race", None) is not None:
         return _train_step_race(ctx, gen, genomes)
     memory_mode = args.selection == "memory"
-    train_seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
-    train_pairs = list(zip(train_seeds, train_keys(args.seed, gen, args.seeds), strict=True))
-    options = {}
-    if _prefetch_enabled() and gen + 1 < args.gens:
-        options["next_seeds"] = train_world_seeds(args.seed, gen + 1, args.seeds, TRAIN_SEED_MOD)
+    train_pairs, options = _train_pairs(args, gen)
     if memory_mode:
         (food, alive), timings = _timed(
             ctx.evaluator, "train", lambda: _placed_episode(ctx, gen, genomes, train_pairs, **options)

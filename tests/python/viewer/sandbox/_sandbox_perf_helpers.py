@@ -1,23 +1,19 @@
 """Shared helpers for the sandbox performance test files (no tests live here)."""
 
-import dataclasses
 import json
 import math
 import random
-import threading
 import time
 import urllib.error
 import urllib.request
 
-import numpy as np
 import torch
+from _scene_assertions import assert_record_equal
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
-from evolutionary_neural_networks.sim_adapter.cells import Cells
 from evolutionary_neural_networks.sim_adapter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
-from evolutionary_neural_networks.viewer.server import ViewerServer
 
 SMALL = (8, 8, 8)
 MEDIUM = (12, 12, 12)
@@ -113,29 +109,11 @@ def _reset(sim, seed: int = SEED) -> None:
     sim.reset_state(seed)
 
 
-def _bits(arr) -> np.ndarray:
-    """Raw bits of a field array so bfloat16 values compare bit-for-bit."""
-    return arr.contiguous().view(torch.uint8).cpu().numpy()
-
-
-def _assert_cells_equal(first: Cells, second: Cells) -> None:
-    for field in dataclasses.fields(Cells):
-        np.testing.assert_array_equal(
-            _bits(getattr(first, field.name)), _bits(getattr(second, field.name)), err_msg=field.name
-        )
-
-
 def _assert_bodies_equal(first: Bodies, second: Bodies) -> None:
     # `grounded` is recomputed by the full agent path's body effects; the
     # zero-agent fast path deliberately never calls those effects, so the
     # parity contract covers every other body field.
-    for field in dataclasses.fields(Bodies):
-        if field.name == "grounded":
-            continue
-        first_value, second_value = getattr(first, field.name), getattr(second, field.name)
-        if first_value is None:
-            continue
-        np.testing.assert_array_equal(_bits(first_value), _bits(second_value), err_msg=field.name)
+    assert_record_equal(first, second, skip=("grounded",))
 
 
 def _manual_reference(sim, steps: int):
@@ -160,20 +138,6 @@ def _manual_reference(sim, steps: int):
             cells = run_tick(cells, sim._state.chem, phys_key, tick + offset, rates=DEFAULT_PASS_RATES)
         tick += n_ticks
     return cells, key, tick
-
-
-def _start_server(sim):
-    srv = ViewerServer(("127.0.0.1", 0), sim, page="matter_viewer.html")
-    thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
-    thread.start()
-    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
-
-
-def _stop_server(srv, sim, started: bool) -> None:
-    srv.shutdown()
-    srv.server_close()
-    if started and hasattr(sim, "stop"):
-        sim.stop(timeout=5)
 
 
 # Loopback test servers must never go through an ambient http_proxy.
