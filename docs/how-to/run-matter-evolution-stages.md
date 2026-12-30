@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T13:32:08Z"
+  at: "2026-12-29T16:47:19Z"
 stale_after: "2027-06-29"
 ---
 
@@ -479,9 +479,19 @@ Each policy starts in the same worlds with the same random keys at each food den
 The optional `--baseline` runs a second checkpoint unchanged.
 If `--start` has no voice weights, supply `--baseline` to compare only those two checkpoints.
 
+Add `--partner runs/other-pairs/g0096` to put `--start` in slot 0 and the other checkpoint in slot 1.
+Swap the two paths and use a new output directory to check both starting positions.
+Both agents act, learn from their own outcomes, and use the same call controls.
+The baseline still uses two copies of its own checkpoint.
+
+Both partners need voice weights, the same inherited genome, fitted action weights, and lifetime learning rate.
+Their optional feedback, response, and exploration arrays must match in shape and presence.
+The evolved weights can differ between partners.
+The command rejects unknown arrays in `values.npz` during a mixed comparison.
+
 Add `--mismatched` to test whether hearing the current partner helps more than hearing an unrelated pair.
 This option needs a checkpoint with voice weights.
-Each holdout world gets a different donor world with the same policy, food density, and interval.
+Each holdout world gets a different donor world with the same policy in each slot, food density, and interval.
 Each listener hears what the corresponding donor heard at that step, then silence after the donor dies.
 The listeners still move, learn, and pay for their own calls.
 
