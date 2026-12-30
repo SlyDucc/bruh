@@ -262,6 +262,8 @@ def _seasonal(item, directory, device):
         preview_type="recorded",
         options=dict(trial=trial, source=meta["source"], settings=meta["settings"]),
     )
+    if isinstance(game, climate.MixedTerrain):
+        item["world_habitats"] = [game.kind(seed) for seed in item["world_seeds"]]
 
 
 def describe(directory: Path):
@@ -288,7 +290,7 @@ def describe(directory: Path):
         except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
             original = f" (original revision {revision})" if revision else ""
             item.update(playback_error=f"{reason}{original}. {error}.", preview_type="unavailable")
-    if "," in item["habitat"]:
+    if "," in item["habitat"] and "world_habitats" not in item:
         mix = tuple(item["habitat"].split(","))
         item["world_habitats"] = [environment_for_seed(mix, seed) for seed in item["world_seeds"]]
     return item

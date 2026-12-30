@@ -41,6 +41,13 @@ def parse_args(argv=None):
     parser.add_argument("--years", type=int, default=2)
     parser.add_argument("--side", type=int, default=32)
     parser.add_argument("--habitat", type=validate_habitat)
+    parser.add_argument(
+        "--map-mix",
+        nargs=4,
+        type=int,
+        metavar=("REGULAR", "CLIFF", "SLOPE", "STRICT"),
+        help="Relative shares of ecosystems, raised orchards, orchards with steps and fixed bare cliffs",
+    )
     parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
     parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
@@ -58,7 +65,7 @@ def parse_args(argv=None):
     parser.add_argument("--holdout-start", type=int, default=860000)
     args = parser.parse_args(argv)
     if args.habitat is None:
-        args.habitat = "valleys" if args.footholds is None else "ecosystem"
+        args.habitat = "valleys" if args.footholds is None and args.map_mix is None else "ecosystem"
     try:
         _check(args)
     except ValueError as exc:
@@ -172,6 +179,7 @@ def _trial(args):
         habitat=args.habitat,
         crop_range=tuple(args.crops),
         footholds=args.footholds,
+        map_mix=tuple(args.map_mix) if args.map_mix is not None else None,
         lowland=args.lowland,
         fixed=args.fixed_orchard,
         separate=args.separate,

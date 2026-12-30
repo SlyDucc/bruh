@@ -155,6 +155,10 @@ def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=
     pairs = world_sequence(start, worlds)
     if panel is not None:
         pairs.extend(world_sequence(*panel))
+    order = None
+    if isinstance(env, climate.MixedTerrain):
+        order = [seed for seed, _ in pairs]
+        pairs = env.grouped(pairs)
     count = len(family.action)
     if family.action.is_cuda:
         family = family.compact()
@@ -177,6 +181,4 @@ def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=
         _, data = run_steps(state, params, chem, current.brain, cfg, env.steps, transition=step)
         data = {k: t.unflatten(0, (len(seeds), count)).cpu().numpy() for k, t in data.items()}
         batches.append(dict(data, seeds=np.asarray(seeds)))
-    if len(batches) == 1:
-        return batches[0]
-    return {k: np.concatenate([batch[k] for batch in batches]) for k in batches[0]}
+    return climate.merge_batches(batches, order)

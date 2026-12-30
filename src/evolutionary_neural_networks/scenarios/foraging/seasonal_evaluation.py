@@ -49,12 +49,12 @@ def summary(data, cfg):
     )
 
 
-def orchard_access(track, plateau):
+def orchard_access(track, plateau, top=TOP):
     """Count plateau visits and meals separately from midair jumps over the lowland."""
     x = dict(zip(climate.FIELDS, np.moveaxis(track, -1, 0), strict=True))
     world = np.arange(len(track))[:, None, None]
     high = plateau[world, x["end_x"].astype(int), x["end_z"].astype(int)]
-    arrived = high & (x["end_y"] >= TOP) & (x["alive"] > 0)
+    arrived = high & (x["end_y"] >= np.asarray(top).reshape(-1, 1, 1)) & (x["alive"] > 0)
     ate = arrived & (x["food"] > 0)
     return dict(
         reached_plateau=int(arrived.any(1).sum()),
@@ -85,18 +85,38 @@ def trace(data, world=0, slot=0):
     )
 
 
-def record(directory, agent, generation, trial, first, count, *, score_from=0):
-    """Evaluate the serialized policy on separate maps and save a recording for the standard viewer."""
-    checkpoint.save(directory, agent, generation)
-    loaded = checkpoint.initialize(0, directory)
-    data = climate.collect(loaded, trial, first, count, detail=False, record=True)
-    cfg = trial.ecosystem().config.body
+def _metrics(data, cfg, score_from):
     outcome = summary(data, cfg)
     outcome["selection_reserve"] = outcome["reserve"]
     if score_from:
         outcome["selection_reserve"] = float(reserve(data["track"], cfg.max_energy, score_from).mean())
     if "plateau" in data:
-        outcome.update(orchard_access(data["track"], data["plateau"]))
+        outcome.update(orchard_access(data["track"], data["plateau"], data.get("plateau_y", TOP)))
+    return outcome
+
+
+def results(data, trial, score_from=0):
+    """Keep the selection score pooled and report each kind of terrain separately."""
+    game = trial.ecosystem()
+    cfg = game.config.body
+    outcome = _metrics(data, cfg, score_from)
+    if isinstance(game, climate.MixedTerrain):
+        kinds = np.array([game.kind(seed) for seed in data["seeds"]])
+        outcome["by_map"] = {}
+        for kind in np.unique(kinds):
+            subset = {key: values[kinds == kind] for key, values in data.items()}
+            count = len(subset["seeds"])
+            stats = _metrics(subset, cfg, score_from)
+            outcome["by_map"][str(kind)] = dict(worlds=count, agents=count * game.config.max_agents, **stats)
+    return outcome
+
+
+def record(directory, agent, generation, trial, first, count, *, score_from=0):
+    """Evaluate the serialized policy on separate maps and save a recording for the standard viewer."""
+    checkpoint.save(directory, agent, generation)
+    loaded = checkpoint.initialize(0, directory)
+    data = climate.collect(loaded, trial, first, count, detail=False, record=True)
+    outcome = results(data, trial, score_from)
     route = trace(data)
     folder = directory / "seasonal"
     folder.mkdir()

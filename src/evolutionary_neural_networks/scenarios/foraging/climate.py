@@ -8,6 +8,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.foraging import rollout, search
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import MixedTerrain
 from evolutionary_neural_networks.scenarios.foraging.terraces import Terraces
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped, world_sequence
@@ -33,6 +34,7 @@ class Trial:
     fixed: bool = False
     allow_place: bool = True
     separate: bool = False
+    map_mix: tuple[int, int, int, int] | None = None
 
     def nutrition(self, chem, seeds):
         """Let crop quality persist between spring and autumn, independently of the better crop last season."""
@@ -53,6 +55,20 @@ class Trial:
     def ecosystem(self):
         period = self.climate.period
         grid = (self.side, 16, self.side)
+        if self.map_mix is not None:
+            if self.footholds is not None or self.lowland or self.fixed or self.separate:
+                raise ValueError("Choose a map mix or a single orchard configuration")
+            return MixedTerrain(
+                self.years * period,
+                0,
+                self.density,
+                habitat=self.habitat,
+                spawn="random",
+                grid=grid,
+                season_steps=period,
+                weights=self.map_mix,
+                allow_place=self.allow_place,
+            )
         if self.footholds is not None:
             return Terraces(
                 self.years * period,
@@ -168,12 +184,14 @@ def _replicate(state, count):
     return tree_map(lambda x: x.unflatten(0, (worlds, -1)).repeat_interleave(count, 0).flatten(0, 1), state)
 
 
-def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=None, record=False):
+def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=None, record=False, grouped=False):
     """Give each candidate the same initial cells, wind, keys and two starting positions in every world."""
     env = trial.ecosystem()
     count = 1 if variants is None else len(variants)
     n_steps = env.steps if steps is None else steps
     pairs = world_sequence(start, worlds)
+    if grouped and isinstance(env, MixedTerrain):
+        pairs = env.grouped(pairs)
     if agent.weights.is_cuda:
         brain, genome = rollout.compact(agent.brain, agent.genome)
         agent = replace(agent, brain=brain, genome=genome)
@@ -199,6 +217,8 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
         _, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
         if record and isinstance(env, Terraces):
             data["plateau"] = env.plateau(state.cells, chem)
+        if record and isinstance(env, MixedTerrain):
+            data["plateau"], data["plateau_y"] = env.plateau(state.cells, chem, ids)
         if detail:
             data.update(terrain=state.cells.material, shadow=weather.protection)
         yield {"seeds": ids, **{k: t.cpu().numpy() for k, t in data.items()}}
@@ -206,10 +226,21 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
 
 def collect(agent, trial, start, worlds, **kwargs):
     """Return a contiguous, world-major set of trajectories even when the evaluator uses multiple batches."""
-    pieces = list(simulate(agent, trial, start, worlds, **kwargs))
+    pieces = list(simulate(agent, trial, start, worlds, grouped=True, **kwargs))
+    order = range(start, start + worlds) if trial.map_mix is not None else None
+    return merge_batches(pieces, order)
+
+
+def merge_batches(pieces, order=None):
+    """Restore the caller's seed order after batching by chemistry, preserving siblings and repeated policies."""
     if len(pieces) == 1:
         return pieces[0]
-    return {key: np.concatenate([x[key] for x in pieces], 0) for key in pieces[0]}
+    data = {key: np.concatenate([x[key] for x in pieces], 0) for key in pieces[0]}
+    if order is None:
+        return data
+    positions = {int(seed): i for i, seed in enumerate(order)}
+    index = np.argsort([positions[int(seed)] for seed in data["seeds"]], kind="stable")
+    return {key: values[index] for key, values in data.items()}
 
 
 def scores(track):
