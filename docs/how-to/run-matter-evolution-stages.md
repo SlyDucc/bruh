@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T09:11:00Z"
+  at: "2026-12-29T09:54:00Z"
 stale_after: "2027-06-29"
 ---
 
@@ -245,6 +245,51 @@ The world still scores food with the same metric.
 
 Use `--no-td-value` or `--no-plastic-layers` to disable an option when you start from a saved brain.
 Starting from a checkpoint keeps its wiring. A resumed run keeps both saved settings.
+
+### Train movement and interaction together
+
+Use the joint trainer to fit one policy for both agents in each ecosystem.
+The growing brain keeps its inherited genome and learns during life.
+Its recurrent state receives the previous motor command.
+Each agent also remembers recent colors and the energy changes that followed them.
+It scores moves together with the actions it could take at nearby cells.
+
+The trainer updates turning, movement, jumping, aim, interaction, and sound together after each batch.
+The reward on each step is the change in energy, including costs and the step that kills an agent.
+The default discount factor is `0.99`.
+
+Run the following commands from the repository root.
+Use a new output directory for each stage.
+Omit `--device cuda` to use the CPU.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.train \
+  --device cuda --stage 1 --seed 20263100 --out runs/joint-stage1
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.train \
+  --device cuda --stage 2 --seed 20263996 --start runs/joint-stage1/b14 --out runs/joint-stage2
+```
+
+Stage 1 starts with a new brain unless you pass a projected growing genome with `--start`.
+A genome file starts new action values.
+A checkpoint directory transfers both `body.npz` and `values.npz`.
+
+When you transfer a policy, the fit keeps the starting weights for choices it has no data for.
+Use `--transfer-ridge` to change how strongly the fit favors the starting weights.
+The default is `0.05`. A value of `0` uses the same fit as a new policy.
+
+Each stage collects its own experience.
+Each plant costs one energy unit in both stages.
+Stage 2 swaps seed and fruit values every 100 steps.
+
+Each command runs 14 batches of 64 worlds, with two agents per world.
+The first six batches use standard food density.
+The next eight add `0.05` to food density.
+Use `--extra-food-density 0` to keep the usual food supply.
+
+Read `history.jsonl` for changes in action weights and validation scores.
+The final checkpoint plays 256 separate holdout worlds per food density.
+Open the `standard` or `rich` recording in the training viewer.
+Use `trace.npz` in that directory to inspect the first three worlds.
 
 ### Separate learning rules by input
 
