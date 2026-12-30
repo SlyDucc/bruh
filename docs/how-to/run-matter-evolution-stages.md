@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-29T12:15:25Z"
+  at: "2026-12-29T12:24:18Z"
 stale_after: "2027-06-29"
 ---
 
@@ -350,6 +350,31 @@ In `scores.npz`, `plant_losses` counts plants that agents ate or destroyed by di
 The summary gives rates per 1,000 live steps.
 The fraction `mutual` counts worlds in which each agent heard at least one call.
 That fraction alone cannot show whether a call helped either agent.
+
+### Compare calls on holdout worlds
+
+Use `--holdout-worlds 0` during evolution to save the holdout worlds for this comparison.
+Choose the checkpoint from `validation.generation` in `runs/pairs/summary.json`.
+Replace `g0096` with that generation directory.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.compare \
+  --device cuda --start runs/pairs/g0096 --baseline runs/joint-stage2/b14 --out runs/pair-comparison
+```
+
+Each policy starts in the same worlds with the same random keys at each food density.
+`deaf` blocks hearing but permits calls and their costs.
+`mute` also stops calls.
+`reverse` reverses the direction of received calls, and `invert` changes their sign.
+The optional `--baseline` runs a second checkpoint unchanged.
+If `--start` has no voice weights, supply `--baseline` to compare only those two checkpoints.
+
+Read `live_minus` in the comparison's `summary.json` for the live score minus each control score.
+For example, a positive `meals` difference against `deaf` means that agents ate more when they could hear.
+`both_fed` gives the fraction of worlds where both agents ate.
+Each `ci95` gives a 95% bootstrap interval for one difference.
+Each draw keeps both agents and all policies together for each world seed.
+Open `standard/live` or `rich/live` in the viewer to inspect the live pair.
 
 ### Separate learning rules by input
 
