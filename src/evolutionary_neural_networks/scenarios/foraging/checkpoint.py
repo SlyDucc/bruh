@@ -48,6 +48,17 @@ def _readouts(saved, weights, lifetime_rate):
     return voice, feedback, responses, rates
 
 
+def _camera_prior(saved, weights, responses):
+    if "camera_prior" not in saved:
+        return None
+    if responses is None or len(responses) not in context.CAMERA:
+        raise ValueError("A training color requires camera responses")
+    prior = _matrix(saved, "camera_prior", 4, weights)
+    if (prior[:3] < 0).any() or prior[:3].max() != 1 or prior[3].abs() > 10:
+        raise ValueError("Invalid camera prior")
+    return prior
+
+
 def initialize(seed, source: Path | None = None):
     """A checkpoint directory transfers the whole policy. A bare genome starts a new readout."""
     if source is None:
@@ -65,7 +76,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     lifetime_rate = None
-    voice = feedback = responses = rates = None
+    voice = feedback = responses = rates = prior = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
             values = z["weights"]
@@ -78,8 +89,9 @@ def initialize(seed, source: Path | None = None):
                 if not 0 < lifetime_rate <= 1:
                     raise ValueError("Invalid lifetime learning rate")
             voice, feedback, responses, rates = _readouts(z, weights, lifetime_rate)
+            prior = _camera_prior(z, weights, responses)
             weights.copy_(torch.from_numpy(values))
-    return Agent(brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates)
+    return Agent(brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates, prior)
 
 
 def save(path: Path, agent: Agent, batch: int):
@@ -96,4 +108,6 @@ def save(path: Path, agent: Agent, batch: int):
         values["responses"] = agent.responses.cpu().numpy()
     if agent.exploration is not None:
         values["exploration"] = agent.exploration.cpu().numpy()
+    if agent.camera_prior is not None:
+        values["camera_prior"] = agent.camera_prior.cpu().numpy()
     np.savez(path / "values.npz", **values)

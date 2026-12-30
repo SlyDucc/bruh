@@ -378,6 +378,17 @@ The `send` and `listen` groups change how the same observations affect calls and
 The ordinary camera features stay available.
 A checkpoint keeps the new weights even when you omit `sight` in a later run.
 
+Use `--camera-prior` with `sight` or a checkpoint with camera weights to learn one initial color.
+The trainer first runs the current policy for `--duration` steps on the first training worlds.
+For each body, it reads the two colors and signed effects that the camera would use next.
+It limits the contribution of each body and gives zero weight to a missing observation.
+It keeps the color with the strongest average effect of either sign.
+
+The training estimate can replace the weaker camera query.
+The agent's own memory of the same color takes priority, even for a zero effect.
+Each agent starts with empty personal tables for interactions and movement.
+A checkpoint keeps the training estimate on later runs.
+
 Use `--blocks valuation listen` to let each agent adjust interaction scores for its own condition and recent calls.
 This option includes the local readings from `senses`.
 The agent estimates how much energy it could gain and how much of that gain its reserve could hold.

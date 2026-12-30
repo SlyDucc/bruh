@@ -37,12 +37,13 @@ class Agent:
     feedback: Tensor | None = None
     responses: Tensor | None = None
     exploration: Tensor | None = None
+    camera_prior: Tensor | None = None
 
 
 def _observe(state, chem, cfg, agent, filters, experience):
     if agent.responses is None or agent.responses.shape[-1] not in context.CAMERA:
         return observe_world(state, chem, cfg, filters), None
-    colors, effects = templates.retrieve(experience)
+    colors, effects = templates.retrieve(experience, agent.camera_prior)
     cues = colors.view(*state.bodies.alive.shape, *colors.shape[1:])
     peaks, hits = camera_query(state.cells, state.bodies, chem, cfg.body, filters, cues)
     obs = observe_world(state, chem, cfg).replace(camera=peaks)
