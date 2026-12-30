@@ -219,6 +219,8 @@ def details(item, index, steps):
     keys = ("id", "joint", "spawn", "preview_type", "density", "recorded_trace", "grid", "season_steps")
     result = {key: item[key] for key in keys if key in item}
     habitat = item["world_habitats"][index] if "world_habitats" in item else item["habitat"]
+    if item.get("spawn") == "mixed":
+        result["spawn"] = "lowland" if habitat == "strict" else "random"
     return dict(result, index=index, steps=steps, habitat=habitat)
 
 
@@ -262,6 +264,8 @@ def _seasonal(item, directory, device):
         preview_type="recorded",
         options=dict(trial=trial, source=meta["source"], settings=meta["settings"]),
     )
+    if isinstance(game, climate.MixedTerrain):
+        item["world_habitats"] = [game.kind(seed) for seed in item["world_seeds"]]
 
 
 def describe(directory: Path):
@@ -288,7 +292,7 @@ def describe(directory: Path):
         except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
             original = f" (original revision {revision})" if revision else ""
             item.update(playback_error=f"{reason}{original}. {error}.", preview_type="unavailable")
-    if "," in item["habitat"]:
+    if "," in item["habitat"] and "world_habitats" not in item:
         mix = tuple(item["habitat"].split(","))
         item["world_habitats"] = [environment_for_seed(mix, seed) for seed in item["world_seeds"]]
     return item
