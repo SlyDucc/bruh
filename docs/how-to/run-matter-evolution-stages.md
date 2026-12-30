@@ -743,6 +743,11 @@ Use `--harvest-jitter 40` with that interval to shift each harvest by up to 40 s
 The seed sets the dates and the site order. Each candidate sees the same dates on the same map.
 The viewer uses the saved settings. Without `--harvest-every`, only the ecosystem supplies new crops.
 
+Use `upper_crop_meals` to count positive meals that target a seed or fruit on the plateau while the eater is there.
+`returned_for_crop` counts agents that leave the plateau area between two such meals.
+`foraged_between_visits` counts those that also eat a crop outside the area during that time.
+These counts do not change selection.
+
 ### Compare habitats
 
 In [patchy habitats](../reference/matter-guide.md#world-generation), rock can hide a food patch from one agent.

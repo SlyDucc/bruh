@@ -99,7 +99,9 @@ def test_replay_keeps_calendar_and_simulates_the_same_crops(tmp_path):
         np.testing.assert_array_equal(actual[key][:, :4], prior[key][:, :4])
     np.testing.assert_array_equal(actual["counts"][:, 4, 1] - prior["counts"][:, 4, 1], [0, 2, 2, 0])
     out = tmp_path / "winner"
-    seasonal_evaluation.record(out, agent, 6, trial, 0, 4)
+    scores = seasonal_evaluation.record(out, agent, 6, trial, 0, 4)
+    assert scores["foraged_between_visits"] <= scores["returned_for_crop"] <= scores["ate_on_plateau"]
+    assert scores["by_map"]["ecosystem"]["upper_crop_meals"] == 0
     item = joint_catalog.describe(out)
     assert item["options"]["trial"].harvest_every == 8
     replay = joint.load(item, 1)
@@ -107,3 +109,30 @@ def test_replay_keeps_calendar_and_simulates_the_same_crops(tmp_path):
     for _ in range(replay.limit):
         replay.step_once()
     assert replay.status()["step"] == 32
+
+
+def test_returns_require_two_local_meals_by_the_same_agent_and_an_exit():
+    mask = np.zeros((3, 16, 16), dtype=bool)
+    mask[:, 8:12, 1:9] = True
+    track = np.zeros((3, 3, 2, len(climate.FIELDS)))
+    track[..., 5] = 1
+    track[..., 6:9] = [8, 6, 4]
+    track[..., 13] = 20
+    track[:, 1, :, 6:9] = [6, 4, 4]
+    names = compile_catalog().names
+    target = np.zeros((3, 3, 2, 4), dtype=int)
+    target[:] = [9, 6, 4, names.index("fruit")]
+    target[:, 1] = [5, 4, 4, names.index("seed")]
+    # World zero has a real trip and a return with a carried snack outside.
+    target[0, 1, 1, 3] = names.index("air")
+    # One agent stays up high. Its partner reaches across the rim from outside.
+    track[1, 1, 0, 6:9] = [8, 6, 4]
+    track[1, 1, 1, 6:9] = [7, 5, 4]
+    target[1, 1] = [8, 6, 4, names.index("seed")]
+    # Neither partner completes both visits in world two.
+    track[2, 0, 0, 13] = 0
+    track[2, 2, 1, 13] = 0
+    stats = seasonal_evaluation.orchard_access(track, mask, np.array([6, 5, 6]), target=target)
+    assert stats["upper_crop_meals"] == 11
+    assert stats["returned_for_crop"] == 3
+    assert stats["foraged_between_visits"] == 1
