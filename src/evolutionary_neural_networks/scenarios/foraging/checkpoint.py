@@ -9,7 +9,14 @@ import torch
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.scenarios.foraging import context, exploration, places, plastic_readout, refinement
+from evolutionary_neural_networks.scenarios.foraging import (
+    context,
+    credit,
+    exploration,
+    places,
+    plastic_readout,
+    refinement,
+)
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.rollout import Agent
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -88,7 +95,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     lifetime_rate = None
-    voice = feedback = responses = rates = prior = place_weights = rule = None
+    voice = feedback = responses = rates = prior = place_weights = rule = credit_rule = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
             values = z["weights"]
@@ -108,9 +115,23 @@ def initialize(seed, source: Path | None = None):
                 rule = _matrix(z, "local_rule", plastic_readout.width(brain), weights)
             if "place_weights" in z:
                 place_weights = _matrix(z, "place_weights", places.WIDTH, weights)
+            if "credit_rule" in z:
+                credit_rule = _matrix(z, "credit_rule", credit.WIDTH, weights)
             weights.copy_(torch.from_numpy(values))
     return Agent(
-        brain, genome, policy, weights, lifetime_rate, voice, feedback, responses, rates, prior, place_weights, rule
+        brain,
+        genome,
+        policy,
+        weights,
+        lifetime_rate,
+        voice,
+        feedback,
+        responses,
+        rates,
+        prior,
+        place_weights,
+        rule,
+        credit_rule,
     )
 
 
@@ -134,4 +155,6 @@ def save(path: Path, agent: Agent, batch: int):
         values["place_weights"] = agent.place_weights.cpu().numpy()
     if agent.local_rule is not None:
         values["local_rule"] = agent.local_rule.cpu().numpy()
+    if agent.credit_rule is not None:
+        values["credit_rule"] = agent.credit_rule.cpu().numpy()
     np.savez(path / "values.npz", **values)

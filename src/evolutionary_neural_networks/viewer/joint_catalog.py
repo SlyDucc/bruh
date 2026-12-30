@@ -10,7 +10,15 @@ import numpy as np
 
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, environment_for_seed
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE
-from evolutionary_neural_networks.scenarios.foraging import climate, context, exploration, places, refinement, voice
+from evolutionary_neural_networks.scenarios.foraging import (
+    climate,
+    context,
+    credit,
+    exploration,
+    places,
+    refinement,
+    voice,
+)
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -54,6 +62,7 @@ def readouts(path):
         camera_prior=(4,),
         place_weights=(places.WIDTH,),
         local_rule=(SCALAR_INPUTS + 2,),
+        credit_rule=(credit.WIDTH,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
@@ -227,7 +236,8 @@ def _seasonal(item, directory):
     if meta["fields"] != climate.FIELDS or not path.is_file():
         raise ValueError("Missing or incompatible seasonal recording")
     settings = dict(meta["settings"])
-    weather = climate.Climate(**settings.pop("climate"))
+    # Before terrain edits affected wind, recordings stored only the initial cliff geometry.
+    weather = climate.Climate(**{"dynamic_shelter": False, **settings.pop("climate")})
     trial = climate.Trial(weather, **settings)
     game = trial.ecosystem()
     seed, count = meta["seed"], meta["count"]

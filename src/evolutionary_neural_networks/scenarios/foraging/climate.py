@@ -15,6 +15,7 @@ from evolutionary_neural_networks.tensors import tree_map
 
 TRACK = "x y z energy health alive end_x end_y end_z after_energy after_health survived temp food reward lee end_lee"
 FIELDS = TRACK.split()
+EDIT_FIELDS = ("dig", "place", "pickup", "held", "material_after")
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,10 @@ class Trial:
 
 
 def _at(shadow, pos):
-    idx = pos[..., 0].long() * shadow.shape[-1] + pos[..., 2].long()
+    row = pos[..., 0].long()
+    if shadow.ndim == 4:
+        row = row * shadow.shape[-2] + pos[..., 1]
+    idx = row * shadow.shape[-1] + pos[..., 2]
     return shadow.flatten(1).gather(1, idx)
 
 
@@ -83,8 +87,28 @@ def _stock(material, seed, fruit):
     return (material == seed).any(2).byte() + 2 * (material == fruit).any(2).byte()
 
 
+def _edits(events, before, after):
+    dig, place, *_, material = events
+    pickup = (after.inv_has & ~before.inv_has).any(-1)
+    return torch.stack((dig, place, pickup, before.inv_has.any(-1), material), -1)
+
+
 def _step(
-    state, params, chem, brain, config, *, agent, weather, epsilon, detail, rate_tick, policy, plan=None, interval=0
+    state,
+    params,
+    chem,
+    brain,
+    config,
+    *,
+    agent,
+    weather,
+    epsilon,
+    detail,
+    rate_tick,
+    policy,
+    plan=None,
+    interval=0,
+    record=False,
 ):
     exposed, shadow = weather.apply(state)
     after, food, events, cmd, _, _ = rollout.advance(
@@ -97,6 +121,7 @@ def _step(
         interval=interval,
         epsilon=epsilon,
         training=not detail,
+        record_events=record,
         rate_tick=rate_tick,
         policy=policy,
     )
@@ -106,8 +131,11 @@ def _step(
         material = exposed.cells.material
         data["stock"] = _stock(material, seed, fruit)
         data["counts"] = torch.stack([(material == i).flatten(1).sum(1) for i in (seed, fruit)], -1)
+    if detail or record:
         data["actions"] = cmd
         data["target"] = torch.stack(events[-1][2:6], -1)
+    if record:
+        data["edits"] = _edits(events[-1], exposed.bodies, after.bodies)
     return after, data
 
 
@@ -117,7 +145,7 @@ def _replicate(state, count):
     return tree_map(lambda x: x.unflatten(0, (worlds, -1)).repeat_interleave(count, 0).flatten(0, 1), state)
 
 
-def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=None):
+def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=None, record=False):
     """Give each candidate the same initial cells, wind, keys and two starting positions in every world."""
     env = trial.ecosystem()
     count = 1 if variants is None else len(variants)
@@ -136,7 +164,13 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
         ids = np.repeat(seeds, count)
         weather = Weather.prepare(trial.climate, state.cells, chem, ids)
         transition = partial(
-            _step, agent=current, weather=weather, epsilon=trial.explore, detail=detail, **trial.nutrition(chem, ids)
+            _step,
+            agent=current,
+            weather=weather,
+            epsilon=trial.explore,
+            detail=detail,
+            record=record,
+            **trial.nutrition(chem, ids),
         )
         params = single_grouped(current.genome, cfg.max_agents, len(ids))
         _, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
