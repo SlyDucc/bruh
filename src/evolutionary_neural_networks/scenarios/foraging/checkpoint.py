@@ -161,7 +161,7 @@ def initialize(seed, source: Path | None = None):
             wind_weights = _optional(z, "wind_weights", wind.width(brain.config.projection_width), weights)
             handling_weights = _optional(z, "handling_weights", handling.width(brain.config.projection_width), weights)
             heat_weights = _optional(z, "heat_weights", thermogenesis.width(brain.m), weights)
-            mobility_weights = _optional(z, "mobility_weights", mobility.WIDTH, weights)
+            mobility_weights = _optional(z, "mobility_weights", mobility.WIDTHS, weights)
             conditional_weights = _optional(z, "conditional_weights", conditional.WIDTH, weights)
             if mobility_weights is not None and motor is None:
                 raise ValueError("Mobility gain requires continuous steering")

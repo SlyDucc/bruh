@@ -113,13 +113,15 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None):
         context_mutation=args.context_mutation,
         observations=observations if args.mobility_gain else None,
     )
-    if args.mobility_gain == "recenter":
+    if args.mobility_gain in ("recenter", "maxout"):
         mobility.recenter(family.mobility, observations, key)
     available = args.children - int(source is not None and args.fresh_archive)
     if args.heat_mutation:
         variation.calibrate_heat(family, observations, key, mobility_draw=args.mobility_gain, children=available)
+    reserved = int(bool(args.mobility_gain)) + int(args.heat_mutation) if observations is not None else 0
+    if args.mobility_gain == "maxout":
+        reserved += variation.calibrate_maxout(family, observations, key, children=available, reserved=reserved)
     if family.alignment is not None:
-        reserved = int(bool(args.mobility_gain)) + int(args.heat_mutation) if observations is not None else 0
         variation.focus_hand(family, key, args.context_mutation, children=available, reserved=reserved)
     if source is not None:
         family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
@@ -255,6 +257,19 @@ def _contact(args, agent):
     return replace(agent, reach_memory=args.reach_memory, hand_alignment=alignment)
 
 
+def _movement(args, agent):
+    weights = agent.mobility_weights
+    if weights is not None and len(weights) == mobility.MAXOUT_WIDTH:
+        args.mobility_gain = "maxout"
+    if args.mobility_gain and weights is None:
+        weights = agent.weights.new_zeros(mobility.WIDTH)
+    if args.mobility_gain == "maxout":
+        weights = mobility.maxout(weights)
+    if (args.continuous or args.mobility_gain) and agent.steering is None:
+        agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
+    return replace(agent, mobility_weights=weights)
+
+
 def _founder(args):
     agent = checkpoint.initialize(0, args.start)
     args.inventory_mask = args.inventory_mask or agent.inventory_mask
@@ -270,10 +285,7 @@ def _founder(args):
     args.conditional_actions = args.conditional_actions or agent.conditional_weights is not None
     if args.conditional_actions and agent.conditional_weights is None:
         agent = replace(agent, conditional_weights=agent.weights.new_zeros(conditional.WIDTH))
-    if args.mobility_gain and agent.mobility_weights is None:
-        agent = replace(agent, mobility_weights=agent.weights.new_zeros(mobility.WIDTH))
-    if (args.continuous or args.mobility_gain) and agent.steering is None:
-        agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
+    agent = _movement(args, agent)
     if args.heat_model in LOSS_MODELS and agent.wind_weights is None:
         agent = replace(agent, wind_weights=agent.weights.new_zeros(wind.width(agent.brain.config.projection_width)))
     if agent.credit_rule is None or (

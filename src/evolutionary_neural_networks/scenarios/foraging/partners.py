@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from evolutionary_neural_networks.scenarios.foraging import mobility
+
 OPTIONAL = (
     "feedback",
     "responses",
@@ -49,6 +51,8 @@ def _same(left, right):
 def _stack(name, left, right):
     if left is None and right is None:
         return None
+    if name == "mobility_weights":
+        left, right = mobility.match(left, right)
     if left is None or right is None or left.ndim != 1 or left.shape != right.shape:
         raise ValueError(f"Partner checkpoints need matching {name} shapes")
     return torch.stack((left, right))
