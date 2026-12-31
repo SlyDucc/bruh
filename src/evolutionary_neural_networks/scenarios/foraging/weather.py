@@ -8,7 +8,14 @@ from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
-from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, HeatExchange
+from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, Airflow, HeatExchange
+
+_AIRFLOW = {
+    "exchange-v3": Airflow.VENTILATED,
+    "exchange-v2": Airflow.BYPASS,
+    "exchange-v1": Airflow.SINGLE_RAY,
+}
+HEAT_MODELS = (*_AIRFLOW, "legacy")
 
 
 @dataclass(frozen=True)
@@ -22,7 +29,7 @@ class Climate:
     offset: int = 0
     dynamic_shelter: bool = True
     reciprocal_phase: bool = True
-    heat_model: str = "exchange-v1"
+    heat_model: str = HEAT_MODELS[0]
     wind_speed: float = HeatExchange.wind_speed
     insulation: float = HeatExchange.insulation
     heat_per_energy: float = HeatExchange.heat_per_energy
@@ -33,7 +40,7 @@ class Climate:
             raise ValueError("Expected positive period and reach and a finite winter low at most 20")
         if type(self.dynamic_shelter) is not bool:
             raise ValueError("Expected a boolean dynamic_shelter setting")
-        if self.heat_model not in ("legacy", "exchange-v1"):
+        if self.heat_model not in HEAT_MODELS:
             raise ValueError("Unknown heat model")
         if self.heat_model != "legacy" and not self.dynamic_shelter:
             raise ValueError("Heat exchange needs the current shelter geometry")
@@ -164,6 +171,7 @@ class Weather:
                 cfg.insulation,
                 cfg.heat_per_energy,
                 cfg.max_shiver,
+                airflow=_AIRFLOW[cfg.heat_model],
             )
         cells = state.cells
         field, shadow = self.field(state.step, cells.material)

@@ -13,6 +13,7 @@ from .chemistry import Chemistry, catalog_tables, material_names
 from .fields import (
     BODY_DEFAULTS,
     HEAT_FIELDS,
+    Airflow,
     Bodies,
     BodyConfig,
     Cells,
@@ -30,6 +31,7 @@ class _ThermalConfig(ct.Structure):
         ("insulation", ct.c_float),
         ("heat_per_energy", ct.c_float),
         ("max_shiver", ct.c_float),
+        ("airflow", ct.c_uint8),
     ]
 
 
@@ -55,9 +57,12 @@ class _Buffers(ct.Structure):
 
 
 @cache
-def _require_seasons():
+def _require_seasons(*, heat=False):
     try:
         size = function("bruh_settings_size", ct.c_size_t)()
+        # The original one-byte wind flag and the model number have the same size.
+        if heat and function("bruh_airflow_version", ct.c_int)() != Airflow.VENTILATED:
+            raise RuntimeError("Incompatible Sim airflow model. Rebuild bruh or check BRUH_LIBRARY.")
     except AttributeError:
         size = 0
     if size != ct.sizeof(_Settings):
@@ -200,13 +205,15 @@ class Buffers:
         return self.add(name, _OUTPUT, shape, dtype)
 
     def heat(self, heat: HeatExchange):
-        _require_seasons()
+        _require_seasons(heat=True)
         if type(heat.reach) is not int or not 0 < heat.reach < min(self.shape[-3], self.shape[-1]):
             raise ValueError("Wind reach must fit inside the map")
+        if not isinstance(heat.airflow, Airflow):
+            raise ValueError("Expected an Airflow model")
         if not heat.readings.is_contiguous():
             raise ValueError("Heat readings must be contiguous for in-place recording")
         self.settings.thermal = _ThermalConfig(
-            heat.reach, heat.wind_speed, heat.insulation, heat.heat_per_energy, heat.max_shiver
+            heat.reach, heat.wind_speed, heat.insulation, heat.heat_per_energy, heat.max_shiver, heat.airflow
         )
         self.add("outdoor", heat.outdoor, self.batch, torch.float32)
         self.add("direction", heat.direction, self.batch, torch.int32)
