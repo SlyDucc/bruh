@@ -246,6 +246,11 @@ The `foraging.heat` object gives outdoor temperature, wind direction, speed, and
 Its `bodies` array gives local conditions, heat production, signed heat loss, and shivering cost for each slot.
 An agent that was already dead has a `null` entry. The viewer compares these values with the recording on each step.
 
+For [solar heating](../how-to/run-matter-evolution-stages.md#train-with-wind-and-changes-to-the-terrain),
+`foraging.heat.solar` gives two values per agent slot for the last step.
+The first value is the gain in full sunlight. The second is the heat the body absorbed before exchange with its cell.
+Both values use degrees Celsius. The viewer checks both against the recording before it shows the frame.
+
 ### Foraging recordings
 
 Choose a run marked **(recording)** and a world. Click **Load replay**, then **Resume**.

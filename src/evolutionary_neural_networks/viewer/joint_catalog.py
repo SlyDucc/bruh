@@ -258,6 +258,22 @@ def seasonal_source(directory):
     return json.loads(manifest.read_text()), recording
 
 
+def _check_thermal_fields(saved, shape, meta, weather):
+    if weather.heat_model != "legacy":
+        if meta.get("heat_fields") != list(HEAT_FIELDS) or _shape(saved, "heat") != (*shape, len(HEAT_FIELDS)):
+            raise ValueError("Seasonal heat budget does not match its manifest")
+    if weather.max_active:
+        fields = thermogenesis.FIELDS
+        if meta.get("heating_fields") != list(fields) or _shape(saved, "heating") != (*shape, len(fields)):
+            raise ValueError("Seasonal heating effort does not match its manifest")
+    if weather.solar_peak:
+        fields = climate.SOLAR_FIELDS
+        if meta.get("solar_fields") != list(fields) or _shape(saved, "solar") != (*shape, len(fields)):
+            raise ValueError("Seasonal solar heat does not match its manifest")
+    elif "solar_fields" in meta or "solar.npy" in saved.namelist():
+        raise ValueError("Unexpected solar heat in a recording with sunlight heating disabled")
+
+
 def _seasonal(item, directory, device, continuous):
     meta, path = seasonal_source(directory)
     if meta["fields"] != climate.FIELDS or not path.is_file():
@@ -281,13 +297,7 @@ def _seasonal(item, directory, device, continuous):
         raise ValueError("Expected a positive seasonal recording length")
     with ZipFile(path) as saved:
         shape = (count, game.steps, game.config.max_agents)
-        if weather.heat_model != "legacy":
-            if meta.get("heat_fields") != list(HEAT_FIELDS) or _shape(saved, "heat") != (*shape, len(HEAT_FIELDS)):
-                raise ValueError("Seasonal heat budget does not match its manifest")
-        if weather.max_active:
-            fields = thermogenesis.FIELDS
-            if meta.get("heating_fields") != list(fields) or _shape(saved, "heating") != (*shape, len(fields)):
-                raise ValueError("Seasonal heating effort does not match its manifest")
+        _check_thermal_fields(saved, shape, meta, weather)
         if continuous and _shape(saved, "pose") != (*shape, POSE_WIDTH):
             raise ValueError("Seasonal pose does not match its manifest")
         width = N_ACTIONS + int(continuous)

@@ -648,7 +648,24 @@ The temperature stays at its minimum for the middle quarter. Warming ends after 
 
 Use `--summer-steps 80` to give the agents 160 warm steps before cooling and keep the same 160 steps of cold.
 For 160 warm steps and 140 steps of cold, use `--period 280 --summer-steps 90`.
-The daylight cycle lasts for the full year, including the extra warm steps.
+By default, the daylight cycle lasts for the full year, including the extra warm steps.
+Use `--daylight-period` to set a separate cycle in steps. Use zero to keep the sky light constant.
+
+For hot days, set `--high` to the peak air temperature in degrees Celsius.
+The air starts at `--low`, rises to the peak for the middle quarter, then cools.
+With `--high`, the default night temperature is 20 degrees Celsius.
+
+For three hot days during one regional daylight cycle, use these options with the seasonal trainer.
+
+```text
+--habitat valleys --period 320 --years 3 --daylight-period 960 --low 20 --high 30 --solar-peak 0.75
+```
+
+The solar input rises from zero to `--solar-peak` on the weather clock and falls to zero at night.
+Sim multiplies it by the light that reaches each body.
+Overhead materials and the regional daylight cycle affect this light.
+At the water surface a body receives the light at that surface. Deeper water reduces the light.
+Solar heat costs no energy and uses the same light field as plant growth.
 
 Wind changes direction each year. A solid block or loose soil can protect either agent downwind at the same height.
 Each decision uses the current terrain. A block that falls or breaks can leave an agent exposed.
@@ -672,6 +689,9 @@ In a closed room, the wall material affects how fast heat escapes.
 | Option | Default | Effect |
 | :--- | :--- | :--- |
 | `--low` | `-30` | Minimum outdoor temperature in degrees Celsius on the plain |
+| `--high` | Off | Peak air temperature in degrees Celsius for hot days |
+| `--solar-peak` | `0` | Peak body temperature gain per step in full sunlight, in degrees Celsius |
+| `--daylight-period` | Weather year | Steps per regional daylight cycle |
 | `--wind-speed` | `9` | Outdoor wind speed in metres per second |
 | `--reach` | `3` | Distance in cells that a windbreak can protect on the plain |
 | `--insulation` | `0.25` | Fraction of still air heat transfer blocked, from 0 to 1 |
@@ -734,7 +754,12 @@ Read `shiver_energy` for the automatic cost and `net_heat_loss_degrees` for the 
 
 For voluntary heating, `heating` records the effort and the actual cost. Read `active_energy` for the total cost.
 The `winters` list gives the number of agents alive at thaw and the time in cover at peak cold.
-Subtract `net_heat_loss_degrees` from `generated_degrees` for the change in body temperature before rounding.
+For hot days, `heatwaves` gives the peak core temperature and the number of steps that exceed the safe temperature.
+
+With solar heating, `solar` gives the input in full light and the absorbed heat in degrees per step.
+Read `solar_fields` for the field names and `solar_gain_degrees` for the mean total absorbed per agent.
+Add the solar gain to `generated_degrees` and subtract `net_heat_loss_degrees` for the change in body temperature.
+These totals exclude rounding.
 
 ### Train a pair to reach an orchard
 

@@ -75,6 +75,17 @@ def _require_seasons(*, heat=False):
         raise RuntimeError("Seasonal physics requires a matching Sim adapter. Rebuild bruh or check BRUH_LIBRARY.")
 
 
+@cache
+def _require_solar():
+    # Older feedback calls interpret trailing buffers as pose or bite records.
+    try:
+        version = function("bruh_solar_version", ct.c_int)()
+    except AttributeError:
+        version = 0
+    if version != 1:
+        raise RuntimeError("Incompatible Sim solar buffers. Rebuild bruh or check BRUH_LIBRARY.")
+
+
 def check_season_ticks(ticks):
     if type(ticks) is not int or not 0 <= ticks < 2**31:
         raise ValueError(f"invalid season_ticks {ticks}")
@@ -210,7 +221,8 @@ class Buffers:
     def output(self, name, shape, dtype):
         return self.add(name, _OUTPUT, shape, dtype)
 
-    def heat(self, heat: HeatExchange):
+    def heat(self, heat: HeatExchange) -> int:
+        """Pack thermal buffers and return the matching feedback flags for bindings/feedback.h."""
         _require_seasons(heat=True)
         if type(heat.reach) is not int or not 0 < heat.reach < min(self.shape[-3], self.shape[-1]):
             raise ValueError("Wind reach must fit inside the map")
@@ -238,11 +250,29 @@ class Buffers:
         self.add("heat readings", heat.readings, (*self.rows, len(HEAT_FIELDS)), torch.float32)
         if (heat.effort is None) != (heat.active_cost is None):
             raise ValueError("Provide both heating commands and the cost output")
+        flags = 4
         if heat.active_cost is not None:
             if not heat.active_cost.is_contiguous():
                 raise ValueError("Expected a contiguous output for voluntary heating costs")
             self.add("heating effort", heat.effort, self.rows, torch.float32)
             self.add("heating cost", heat.active_cost, self.rows, torch.float32)
+            flags |= 8
+        return flags | self._solar(heat)
+
+    def _solar(self, heat: HeatExchange) -> int:
+        if heat.solar is None and heat.solar_gain is None:
+            return 0
+        _require_solar()
+        flags = 0
+        if heat.solar is not None:
+            self.add("solar", heat.solar, self.batch, torch.float32)
+            flags |= 16
+        if heat.solar_gain is not None:
+            if not heat.solar_gain.is_contiguous():
+                raise ValueError("Expected a contiguous output for absorbed solar heat")
+            self.add("solar gain", heat.solar_gain, self.rows, torch.float32)
+            flags |= 32
+        return flags
 
     def optional(self, name, value, shape, dtype):
         if value is None:

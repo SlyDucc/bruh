@@ -21,6 +21,7 @@ export function heatRows(heat, slot, fmt) {
   if (!body) return [];
   const wind = heat.relative?.[slot];
   const effort = heat.heating?.[slot];
+  const solar = heat.solar?.[slot];
   const flow = wind && wind[2] ? " · " + direction(wind[0], wind[1]) : "";
   return [
     ["Outdoors", `${fmt(heat.outdoor, 1)} °C · ${heat.direction} ${fmt(heat.wind_speed, 1)} m/s`],
@@ -29,6 +30,7 @@ export function heatRows(heat, slot, fmt) {
     ["Wind protection", `${fmt(100 * body.end_lee, 0)}%`],
     ["Insulation", `${fmt(100 * heat.insulation, 0)}%`],
     ["Metabolic heat", `${fmt(body.generated)} °C`],
+    ...(solar ? [["Solar gain", `${fmt(solar[1], 3)} °C · ${fmt(solar[0], 3)} °C in full sun`]] : []),
     [body.loss < 0 ? "Heat from cell" : "Heat to cell", `${fmt(Math.abs(body.loss))} °C`],
     ["Shiver cost", `${fmt(body.shiver_cost)} energy`],
     ...(effort ? [["Voluntary heating", `${fmt(effort[0] * 100, 1)}% · ${fmt(effort[1])} energy`]] : []),

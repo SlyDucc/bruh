@@ -66,7 +66,10 @@ def parse_args(argv=None):
     parser.add_argument("--margin", type=float, default=1.5)
     parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
     parser.add_argument("--period", type=int, help="Seasonal cycle before adding extra summer steps")
-    parser.add_argument("--summer-steps", type=int, default=0, help="Extra warm steps before cooling each year")
+    parser.add_argument("--summer-steps", type=int, default=0, help="Extra steps before each weather cycle starts")
+    parser.add_argument(
+        "--daylight-period", type=int, help="Steps per regional daylight cycle, 0 for constant light (default one year)"
+    )
     parser.add_argument("--years", type=int, default=2)
     parser.add_argument("--side", type=int, default=32)
     parser.add_argument("--habitat", type=validate_habitat)
@@ -93,7 +96,16 @@ def parse_args(argv=None):
     parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
     parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
-    parser.add_argument("--low", type=float)
+    parser.add_argument("--low", type=float, help="Winter minimum in °C, or night temperature with --high")
+    parser.add_argument(
+        "--high", type=float, help="Use a daytime peak at this many °C with nights at --low (default 20)"
+    )
+    parser.add_argument(
+        "--solar-peak",
+        type=float,
+        default=0.0,
+        help="Peak solar heating in degrees of body temperature per step in full sunlight",
+    )
     parser.add_argument("--reach", type=int)
     parser.add_argument("--heat-model", choices=HEAT_MODELS, default=Climate.heat_model)
     parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
@@ -150,7 +162,7 @@ def _weather_defaults(args):
     if args.period is None:
         args.period = 320 if plain else 800
     if args.low is None:
-        args.low = -30.0 if plain else Climate.low
+        args.low = 20.0 if args.high is not None else (-30.0 if plain else Climate.low)
     if args.reach is None:
         args.reach = 3 if plain else Climate.reach
     if args.max_shiver is None:
@@ -284,6 +296,9 @@ def _trial(args):
         max_shiver=args.max_shiver,
         max_active=args.max_active,
         summer_steps=args.summer_steps,
+        high=args.high,
+        solar_peak=args.solar_peak,
+        daylight_period=args.daylight_period,
     )
     return climate.Trial(
         weather,

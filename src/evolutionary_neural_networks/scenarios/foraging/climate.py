@@ -27,6 +27,7 @@ from evolutionary_neural_networks.tensors import tree_map
 TRACK = "x y z energy health alive end_x end_y end_z after_energy after_health survived temp food reward lee end_lee"
 FIELDS = TRACK.split()
 EDIT_FIELDS = ("dig", "place", "pickup", "held", "material_after")
+SOLAR_FIELDS = ("full_light", "absorbed")
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ class Trial:
                 habitat=self.habitat,
                 spawn="random",
                 grid=grid,
-                season_steps=period,
+                season_steps=self.climate.daylight_steps,
                 weights=self.map_mix,
                 apron_width=self.apron_width,
                 allow_place=self.allow_place,
@@ -98,7 +99,7 @@ class Trial:
                 habitat=self.habitat,
                 spawn="random",
                 grid=grid,
-                season_steps=period,
+                season_steps=self.climate.daylight_steps,
                 footholds=self.footholds,
                 apron_width=self.apron_width,
                 lowland=self.lowland,
@@ -115,7 +116,7 @@ class Trial:
             habitat=self.habitat,
             spawn="random",
             grid=grid,
-            season_steps=period,
+            season_steps=self.climate.daylight_steps,
             compacted_soil=self.compacted_soil,
         )
 
@@ -172,6 +173,21 @@ def expose(state, weather, harvest):
     return weather.apply(state)
 
 
+def solar_readings(heat: HeatExchange):
+    """Pair the forcing in full light with the body's gain after optical attenuation."""
+    if heat.solar is None or heat.solar_gain is None:
+        raise ValueError("Solar recordings need both full sunlight and the absorbed heat")
+    return torch.stack((heat.solar[:, None].expand_as(heat.solar_gain), heat.solar_gain), -1)
+
+
+def _record_heat(data, heat):
+    data["heat"] = heat.readings
+    if heat.effort is not None:
+        data["heating"] = torch.stack((heat.effort, heat.active_cost), -1)
+    if heat.solar is not None:
+        data["solar"] = solar_readings(heat)
+
+
 def _step(
     state,
     params,
@@ -223,9 +239,7 @@ def _step(
         data["counts"] = torch.stack([(material == i).flatten(1).sum(1) for i in (seed, fruit)], -1)
     if detail or record:
         if heat is not None:
-            data["heat"] = heat.readings
-            if heat.effort is not None:
-                data["heating"] = torch.stack((heat.effort, heat.active_cost), -1)
+            _record_heat(data, heat)
         data["actions"] = cmd
         data["target"] = torch.stack(events[-1][2:6], -1)
     if record:
