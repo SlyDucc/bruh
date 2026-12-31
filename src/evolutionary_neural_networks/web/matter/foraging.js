@@ -19,10 +19,12 @@ function signed(value) {
 export function heatRows(heat, slot, fmt) {
   const body = heat?.bodies[slot];
   if (!body) return [];
+  const wind = heat.relative?.[slot];
+  const flow = wind && wind[2] ? " · " + direction(wind[0], wind[1]) : "";
   return [
     ["Outdoors", `${fmt(heat.outdoor, 1)} °C · ${heat.direction} ${fmt(heat.wind_speed, 1)} m/s`],
     ["Cell before transfer", `${fmt(body.local_temp, 1)} °C`],
-    ["Local wind", `${fmt(body.wind_speed, 1)} m/s`],
+    ["Local wind", `${fmt(body.wind_speed, 1)} m/s${flow}`],
     ["Wind protection", `${fmt(100 * body.end_lee, 0)}%`],
     ["Insulation", `${fmt(100 * heat.insulation, 0)}%`],
     ["Metabolic heat", `${fmt(body.generated)} °C`],

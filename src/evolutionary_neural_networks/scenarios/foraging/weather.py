@@ -11,6 +11,7 @@ from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
 from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, Airflow, HeatExchange
 
 _AIRFLOW = {
+    "exchange-v4": Airflow.VENTILATED,
     "exchange-v3": Airflow.VENTILATED,
     "exchange-v2": Airflow.BYPASS,
     "exchange-v1": Airflow.SINGLE_RAY,
@@ -172,6 +173,7 @@ class Weather:
                 cfg.heat_per_energy,
                 cfg.max_shiver,
                 airflow=_AIRFLOW[cfg.heat_model],
+                loss_response=cfg.heat_model == "exchange-v4",
             )
         cells = state.cells
         field, shadow = self.field(state.step, cells.material)

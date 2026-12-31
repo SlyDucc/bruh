@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, partners, rollout
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, partners, rollout, wind
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -159,6 +159,7 @@ class SeasonalTrace(_BatchedEpisode):
             pairs = world_sequence(item["seed"], 1, offset=index)
             seed = pairs[0][0]
             agent = _agent(directory, seed)
+            self._wind_sensor = agent.wind_weights is not None
             width = N_ACTIONS + int(agent.steering is not None)
             self._poses = None
             if agent.steering is not None:
@@ -228,6 +229,8 @@ class SeasonalTrace(_BatchedEpisode):
                     for row, alive in zip(heat.readings[0].tolist(), active, strict=True)
                 ],
             )
+            if self._wind_sensor:
+                payload["foraging"]["heat"]["relative"] = wind.observe(state.bodies, heat)[0].tolist()
         return payload
 
     @torch.no_grad()

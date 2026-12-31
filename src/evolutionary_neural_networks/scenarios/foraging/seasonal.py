@@ -18,6 +18,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     lineage,
     seasonal_evaluation,
     steering,
+    wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_world
 from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, Climate
@@ -41,7 +42,7 @@ def parse_args(argv=None):
     parser.add_argument("--readout", type=float, default=0.08)
     parser.add_argument("--margin", type=float, default=1.5)
     parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
-    parser.add_argument("--period", type=int, default=800)
+    parser.add_argument("--period", type=int)
     parser.add_argument("--years", type=int, default=2)
     parser.add_argument("--side", type=int, default=32)
     parser.add_argument("--habitat", type=validate_habitat)
@@ -60,8 +61,8 @@ def parse_args(argv=None):
     parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
     parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
-    parser.add_argument("--low", type=float, default=Climate.low)
-    parser.add_argument("--reach", type=int, default=Climate.reach)
+    parser.add_argument("--low", type=float)
+    parser.add_argument("--reach", type=int)
     parser.add_argument("--heat-model", choices=HEAT_MODELS, default=Climate.heat_model)
     parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
     parser.add_argument(
@@ -70,9 +71,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--heat-per-energy", type=float, default=Climate.heat_per_energy, help="Body degrees per metabolic energy unit"
     )
-    parser.add_argument(
-        "--max-shiver", type=float, default=Climate.max_shiver, help="Maximum extra energy spent per cold step"
-    )
+    parser.add_argument("--max-shiver", type=float, help="Maximum extra energy spent per cold step")
     parser.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
     parser.add_argument("--worlds", type=int, default=12, help="Fresh paired training worlds per generation")
     parser.add_argument("--archive-worlds", type=int, default=4, help="Shared MAP-Elites training panel, zero to omit")
@@ -83,13 +82,29 @@ def parse_args(argv=None):
     parser.add_argument("--validation-start", type=int, default=850000)
     parser.add_argument("--holdout-start", type=int, default=860000)
     args = parser.parse_args(argv)
-    if args.habitat is None:
-        args.habitat = "valleys" if args.footholds is None and args.map_mix is None else "ecosystem"
+    _weather_defaults(args)
     try:
         _check(args)
     except ValueError as exc:
         parser.error(str(exc))
     return args
+
+
+def _weather_defaults(args):
+    """Keep the orchard and older weather profiles separate from the open winter plain."""
+    if args.habitat is None:
+        args.habitat = "wind_plain" if args.heat_model == "exchange-v4" else "valleys"
+        if args.footholds is not None or args.map_mix is not None:
+            args.habitat = "ecosystem"
+    plain = args.habitat == "wind_plain" and args.heat_model == "exchange-v4"
+    if args.period is None:
+        args.period = 320 if plain else 800
+    if args.low is None:
+        args.low = -30.0 if plain else Climate.low
+    if args.reach is None:
+        args.reach = 3 if plain else Climate.reach
+    if args.max_shiver is None:
+        args.max_shiver = 0.5 if args.heat_model == "exchange-v4" else Climate.max_shiver
 
 
 def _ranges(args):
@@ -223,6 +238,8 @@ def fit(args, argv=None):
         raise ValueError("Expected a joint forager with personal memory and voice")
     if args.continuous and agent.steering is None:
         agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
+    if args.heat_model == "exchange-v4" and agent.wind_weights is None:
+        agent = replace(agent, wind_weights=agent.weights.new_zeros(wind.width(agent.brain.config.projection_width)))
     if agent.credit_rule is None:
         agent = replace(agent, credit_rule=credit.initial(agent.weights))
     rng = np.random.default_rng(args.seed)

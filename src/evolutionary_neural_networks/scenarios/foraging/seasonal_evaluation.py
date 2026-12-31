@@ -109,6 +109,58 @@ def trace(data, world=0, slot=0):
     )
 
 
+def _peak_motion(data, peak, live, cover):
+    """Distinguish entering a protected cell from pushing against an obstacle or resting there."""
+    commands = data["actions"][:, peak]
+    track = data["track"][:, peak]
+    moved = np.any(track[..., :3] != track[..., 6:9], axis=-1)
+    entered = moved & (track[..., 15] < 0.5) & cover
+    outcome = dict(entered_cover=int(entered.any(1).sum()), entries=int(entered.sum()))
+    if "pose" in data:
+        pose = data["pose"][:, peak]
+        travel = np.maximum(np.hypot(pose[..., 3], pose[..., 5]), abs(pose[..., 4]))
+        drive = np.hypot(commands[..., 1], commands[..., 2])
+        still = (travel < 0.01) & (commands[..., 3] == 0) & live
+        outcome.update(
+            stalled_steps=int(((drive > 0.8) & still).sum()),
+            stalled_in_cover=int(((drive > 0.8) & still & cover).sum()),
+            resting_in_cover=int(((drive < 0.2) & still & cover).sum()),
+        )
+    return outcome
+
+
+def winters(data, weather):
+    """Report observed movement and exposure per peak. Keep every initial body in the thaw count."""
+    track = data["track"]
+    period = weather.period
+    year, phase = np.divmod(np.arange(track.shape[1]) + weather.offset, period)
+    reports = []
+    for cycle in np.unique(year):
+        peak = (year == cycle) & (8 * phase >= 3 * period) & (8 * phase <= 5 * period)
+        if not peak.any():
+            continue
+        thaw = np.flatnonzero((year == cycle) & (phase == 3 * period // 4 - 1))
+        window = track[:, peak]
+        live = window[..., 5].astype(bool)
+        protection = window[..., 16]
+        cover = (protection >= 0.5) & live
+        budget = data["heat"][:, peak]
+        reports.append(
+            dict(
+                year=int(cycle),
+                reached_peak=int(live[:, 0].sum()),
+                survived_thaw=int(track[:, thaw[0], :, 11].sum()) if len(thaw) else None,
+                live_steps=int(live.sum()),
+                cover_steps=int(cover.sum()),
+                above_half_steps=int(((protection > 0.5) & live).sum()),
+                mean_wind=float(budget[..., 6][live].mean()) if live.any() else None,
+                mean_shiver=float(budget[..., 5][live].mean()) if live.any() else None,
+                **_peak_motion(data, peak, live, cover),
+            )
+        )
+    return reports
+
+
 def _metrics(data, cfg, score_from):
     outcome = summary(data, cfg)
     if "heat" in data:
@@ -130,6 +182,8 @@ def results(data, trial, score_from=0):
     game = trial.ecosystem()
     cfg = game.config.body
     outcome = _metrics(data, cfg, score_from)
+    if "heat" in data:
+        outcome["winters"] = winters(data, trial.climate)
     if isinstance(game, climate.MixedTerrain):
         kinds = np.array([game.kind(seed) for seed in data["seeds"]])
         outcome["by_map"] = {}

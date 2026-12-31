@@ -19,6 +19,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     refinement,
     steering,
     voice,
+    wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS
@@ -54,6 +55,14 @@ def _shape(archive, field):
         raise ValueError("Unsupported array header")
 
 
+def _wind_width(path):
+    with ZipFile(path.with_name("body.npz")) as body:
+        if "leaf__input_bias.npy" not in body.namelist():
+            return wind.width(0)
+        (projection,) = _shape(body, "leaf__input_bias")
+        return wind.width(projection)
+
+
 def readouts(path):
     """Check headers only, so listing runs never needs a model or experimental projection weights."""
     widths = dict(
@@ -71,6 +80,8 @@ def readouts(path):
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
         if len(fields) != len(archive.namelist()) or not {"weights", "active"} <= fields:
             raise ValueError("Duplicate or missing joint action values")
+        if "wind_weights" in fields:
+            widths["wind_weights"] = (_wind_width(path),)
         unknown = fields - {"weights", "active", "lifetime_rate"} - widths.keys()
         if unknown:
             return fields, f"Unsupported joint policy fields {sorted(unknown)}"

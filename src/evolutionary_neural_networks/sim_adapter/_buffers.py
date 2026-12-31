@@ -32,6 +32,7 @@ class _ThermalConfig(ct.Structure):
         ("heat_per_energy", ct.c_float),
         ("max_shiver", ct.c_float),
         ("airflow", ct.c_uint8),
+        ("loss_response", ct.c_bool),
     ]
 
 
@@ -63,6 +64,9 @@ def _require_seasons(*, heat=False):
         # The original one-byte wind flag and the model number have the same size.
         if heat and function("bruh_airflow_version", ct.c_int)() != Airflow.VENTILATED:
             raise RuntimeError("Incompatible Sim airflow model. Rebuild bruh or check BRUH_LIBRARY.")
+        # The loss response switch occupies former padding, so a size check alone cannot detect older bindings.
+        if heat and function("bruh_regulation_version", ct.c_int)() != 1:
+            raise RuntimeError("Incompatible Sim heat regulation. Rebuild bruh or check BRUH_LIBRARY.")
     except AttributeError:
         size = 0
     if size != ct.sizeof(_Settings):
@@ -210,10 +214,18 @@ class Buffers:
             raise ValueError("Wind reach must fit inside the map")
         if not isinstance(heat.airflow, Airflow):
             raise ValueError("Expected an Airflow model")
+        if type(heat.loss_response) is not bool:
+            raise ValueError("Expected a boolean loss response setting")
         if not heat.readings.is_contiguous():
             raise ValueError("Heat readings must be contiguous for in-place recording")
         self.settings.thermal = _ThermalConfig(
-            heat.reach, heat.wind_speed, heat.insulation, heat.heat_per_energy, heat.max_shiver, heat.airflow
+            heat.reach,
+            heat.wind_speed,
+            heat.insulation,
+            heat.heat_per_energy,
+            heat.max_shiver,
+            heat.airflow,
+            heat.loss_response,
         )
         self.add("outdoor", heat.outdoor, self.batch, torch.float32)
         self.add("direction", heat.direction, self.batch, torch.int32)

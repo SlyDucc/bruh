@@ -62,6 +62,7 @@ class Family:
     rules: Tensor | None
     credit_rules: Tensor | None = None
     motors: Tensor | None = None
+    wind: Tensor | None = None
 
     @classmethod
     def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08):
@@ -88,7 +89,8 @@ class Family:
         rules = None if agent.local_rule is None else draw(agent.local_rule.cpu().numpy())
         credit_rules = None if agent.credit_rule is None else draw(agent.credit_rule.cpu().numpy())
         motors = None if agent.steering is None else draw(agent.steering.cpu().numpy())
-        return cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors)
+        wind = None if agent.wind_weights is None else draw(agent.wind_weights.cpu().numpy())
+        return cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors, wind)
 
     def member(self, index):
         genome = tree_map(lambda x: x[index].clone(), self.brains)
@@ -106,6 +108,7 @@ class Family:
             local_rule=rule,
             credit_rule=credit,
             steering=None if self.motors is None else self.motors[index].clone(),
+            wind_weights=None if self.wind is None else self.wind[index].clone(),
         )
 
     def with_reference(self, agent):
@@ -131,6 +134,7 @@ class Family:
             rules=optional(self.rules, agent.local_rule),
             credit_rules=optional(self.credit_rules, agent.credit_rule),
             motors=optional(self.motors, agent.steering),
+            wind=optional(self.wind, agent.wind_weights),
         )
 
     def compact(self):
@@ -155,6 +159,7 @@ class Family:
             local_rule=rule,
             credit_rule=credit,
             steering=None if self.motors is None else self.motors[bodies],
+            wind_weights=None if self.wind is None else self.wind[bodies],
         )
         return agent, params
 

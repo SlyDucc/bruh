@@ -19,6 +19,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     sight,
     steering,
     templates,
+    wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.voice import Voice
@@ -53,6 +54,7 @@ class Agent:
     local_rule: Tensor | None = None
     credit_rule: Tensor | None = None
     steering: Tensor | None = None
+    wind_weights: Tensor | None = None
 
 
 def compact(brain, genomes):
@@ -88,6 +90,10 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     links = carry.pop("local_links", None)
     motor = carry.pop("motor", None)
     trace = carry.pop("action_credit", None)
+    delayed = None if trace is None else credit.scores(trace, state.bodies, cfg.body)
+    sample_wind = carry.pop("wind", None)
+    if sample_wind is not None:
+        params, delayed = wind.project(agent.wind_weights, sample_wind, params, delayed)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
     if history is not None:
@@ -124,7 +130,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         view=view,
         exploration_weights=agent.exploration,
         recall=None if past is None else (agent.place_weights, past),
-        delayed=None if trace is None else credit.scores(trace, state.bodies, cfg.body),
+        delayed=delayed,
     )
     if history is not None:
         updated["hearing"] = history
@@ -158,6 +164,9 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
     )
     before, body = state.bodies, after.bodies
     after = adaptation.energy_feedback(before, after)
+    if "wind" in state.brain_carry:
+        current = wind.observe(body, heat) if heat is not None else torch.zeros_like(state.brain_carry["wind"])
+        after = after.replace(brain_carry={**after.brain_carry, "wind": current})
     if "motor" in carry:
         motor = steering.learn(carry["motor"], after.last_reward_delta, before.alive)
         after = after.replace(brain_carry={**after.brain_carry, "motor": motor})
@@ -278,6 +287,8 @@ def begin(state, seeds, agent, chem, steps, interval):
         initial = {"association": energy.new_zeros((*energy.shape, 3))}
     else:
         initial = {"experience": memory.start(energy, context=agent.responses is not None)}
+    if agent.wind_weights is not None:
+        initial["wind"] = energy.new_zeros((*energy.shape, len(wind.CHANNELS)))
     if agent.steering is not None:
         state = state.replace(bodies=state.bodies.continuous())
         initial["motor"] = steering.start(energy)
