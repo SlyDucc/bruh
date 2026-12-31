@@ -144,7 +144,7 @@ struct Request {
 
 extern "C" size_t bruh_settings_size() { return sizeof(bruh::Settings); }
 
-extern "C" int bruh_regulation_version() { return 1; }
+extern "C" int bruh_regulation_version() { return 2; }
 
 extern "C" int bruh_airflow_version() { return static_cast<int>(sim::Airflow::Ventilated); }
 

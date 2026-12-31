@@ -33,6 +33,8 @@ class _ThermalConfig(ct.Structure):
         ("max_shiver", ct.c_float),
         ("airflow", ct.c_uint8),
         ("loss_response", ct.c_bool),
+        ("simultaneous", ct.c_bool),
+        ("max_active", ct.c_float),
     ]
 
 
@@ -65,7 +67,7 @@ def _require_seasons(*, heat=False):
         if heat and function("bruh_airflow_version", ct.c_int)() != Airflow.VENTILATED:
             raise RuntimeError("Incompatible Sim airflow model. Rebuild bruh or check BRUH_LIBRARY.")
         # The loss response switch occupies former padding, so a size check alone cannot detect older bindings.
-        if heat and function("bruh_regulation_version", ct.c_int)() != 1:
+        if heat and function("bruh_regulation_version", ct.c_int)() != 2:
             raise RuntimeError("Incompatible Sim heat regulation. Rebuild bruh or check BRUH_LIBRARY.")
     except AttributeError:
         size = 0
@@ -216,6 +218,8 @@ class Buffers:
             raise ValueError("Expected an Airflow model")
         if type(heat.loss_response) is not bool:
             raise ValueError("Expected a boolean loss response setting")
+        if type(heat.simultaneous) is not bool:
+            raise ValueError("Expected a boolean simultaneous heat setting")
         if not heat.readings.is_contiguous():
             raise ValueError("Heat readings must be contiguous for in-place recording")
         self.settings.thermal = _ThermalConfig(
@@ -226,10 +230,19 @@ class Buffers:
             heat.max_shiver,
             heat.airflow,
             heat.loss_response,
+            heat.simultaneous,
+            heat.max_active,
         )
         self.add("outdoor", heat.outdoor, self.batch, torch.float32)
         self.add("direction", heat.direction, self.batch, torch.int32)
         self.add("heat readings", heat.readings, (*self.rows, len(HEAT_FIELDS)), torch.float32)
+        if (heat.effort is None) != (heat.active_cost is None):
+            raise ValueError("Provide both heating commands and the cost output")
+        if heat.active_cost is not None:
+            if not heat.active_cost.is_contiguous():
+                raise ValueError("Expected a contiguous output for voluntary heating costs")
+            self.add("heating effort", heat.effort, self.rows, torch.float32)
+            self.add("heating cost", heat.active_cost, self.rows, torch.float32)
 
     def optional(self, name, value, shape, dtype):
         if value is None:

@@ -1,6 +1,7 @@
 """Check that stopping extinct seasonal batches preserves paired selection, archive bins and life histories."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,6 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     search,
     seasonal_evaluation,
     steering,
+    thermogenesis,
     wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -28,6 +30,8 @@ def family(request):
         pytest.skip("CUDA is unavailable")
     with torch.device(request.param), torch.no_grad():
         agent = checkpoint.initialize(37)
+        heating = torch.zeros(thermogenesis.width(agent.brain.m))
+        heating[0] = 0.25
         parent = replace(
             agent,
             lifetime_rate=0.56,
@@ -36,6 +40,7 @@ def family(request):
             credit_rule=credit.initial(agent.weights),
             wind_weights=torch.zeros(wind.width(agent.brain.config.projection_width)),
             steering=torch.zeros(steering.WIDTH),
+            heat_weights=heating,
         )
         return lineage.Family.sample(parent, 19, 2)
 
@@ -50,7 +55,7 @@ def _period(family, monkeypatch):
 def _decisions(data, start):
     reserve = seasonal_evaluation.reserve(data["track"], benchmark.CONFIG.body.max_energy, start)
     winner, margins = diversity.paired_winner(reserve[:2], 1.5)
-    bins = diversity.niches(data, 2)
+    bins = diversity.niches(data, 2), diversity.fresh_niches(data)
     traces = []
     for child in range(reserve.shape[1]):
         group = {name: data[name][:, child] for name in ("track", "edits", "target")}
@@ -64,7 +69,7 @@ def test_extinct_siblings_preserve_selection_and_the_fatal_step(monkeypatch, fam
     # Start near winter with little health so death leaves a positive reserve.
     body = replace(benchmark.CONFIG.body, temp_comfort_lo=18.0, max_health=3.0, temp_harm_rate=0.7)
     monkeypatch.setattr(benchmark, "CONFIG", replace(benchmark.CONFIG, body=body))
-    clock = climate.Climate(_period(family, monkeypatch), low=-30, offset=3, max_shiver=0.5)
+    clock = climate.Climate(_period(family, monkeypatch), low=-30, offset=3, max_shiver=0.5, max_active=0.25)
     trial = climate.Trial(clock, years=1, side=12, habitat="wind_plain", explore=1)
     played = []
 
@@ -79,6 +84,7 @@ def test_extinct_siblings_preserve_selection_and_the_fatal_step(monkeypatch, fam
         shorter = lineage.simulate(family, trial, 28, 2, panel=(70, 1), record=True, stop_on_extinction=True)
     length, cutoff = played
     assert cutoff < length == clock.period
+    assert full["heating"][..., 1].sum() > 0
     assert full["track"][:, :, cutoff:, :, 9].any()  # Death can leave energy in the body.
     assert not full["track"][:, :, cutoff:, :, 5].any()
     np.testing.assert_array_equal(full["seeds"], shorter["seeds"])
@@ -106,3 +112,31 @@ def test_one_remaining_panel_body_keeps_the_batch_and_its_odd_tail(monkeypatch, 
     assert full["track"][:, :, -1, :, 11].sum() == 1
     for key in full:
         np.testing.assert_array_equal(actual[key], full[key])
+
+
+def _empty_rollout(device):
+    bodies = SimpleNamespace(alive=torch.zeros((1, 2), device=device, dtype=torch.bool))
+    state = SimpleNamespace(tick=torch.zeros(1, device=device), bodies=bodies)
+
+    def transition(current, *args, **kwargs):
+        return current, {"alive": current.bodies.alive}
+
+    return rollout.run_steps(state, {}, None, None, None, 65, transition=transition, stop_on_extinction=True)[1]
+
+
+def test_outer_compilation_preserves_a_static_time_axis(monkeypatch):
+    assert _empty_rollout("cpu")["alive"].shape == (1, 64, 2)
+    monkeypatch.setattr(torch.compiler, "is_compiling", lambda: True)
+    assert _empty_rollout("cpu")["alive"].shape == (1, 65, 2)
+
+
+@pytest.mark.slow
+def test_outer_capture_never_reads_a_host_scalar():
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    assert _empty_rollout("cuda")["alive"].shape == (1, 64, 2)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        data = _empty_rollout("cuda")
+    graph.replay()
+    assert data["alive"].shape == (1, 65, 2) and not data["alive"].any()

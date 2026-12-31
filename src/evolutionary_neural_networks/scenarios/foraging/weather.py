@@ -11,12 +11,14 @@ from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
 from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, Airflow, HeatExchange
 
 _AIRFLOW = {
+    "exchange-v5": Airflow.VENTILATED,
     "exchange-v4": Airflow.VENTILATED,
     "exchange-v3": Airflow.VENTILATED,
     "exchange-v2": Airflow.BYPASS,
     "exchange-v1": Airflow.SINGLE_RAY,
 }
 HEAT_MODELS = (*_AIRFLOW, "legacy")
+LOSS_MODELS = {"exchange-v4", "exchange-v5"}
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Climate:
     heat_per_energy: float = HeatExchange.heat_per_energy
     max_shiver: float = HeatExchange.max_shiver
     summer_steps: int = 0
+    max_active: float = 0.0
 
     @property
     def year_steps(self):
@@ -56,8 +59,12 @@ class Climate:
         if not 0 <= self.insulation <= 1:
             raise ValueError("Insulation must be between 0 and 1")
         limit = torch.finfo(torch.float32).max
-        if not all(0 <= value <= limit for value in (self.wind_speed, self.heat_per_energy, self.max_shiver)):
-            raise ValueError("Expected finite nonnegative wind speed, heat per energy and shivering cost")
+        if self.max_active and self.heat_model == "legacy":
+            raise ValueError("Voluntary heating needs heat exchange")
+        if not all(
+            0 <= value <= limit for value in (self.wind_speed, self.heat_per_energy, self.max_shiver, self.max_active)
+        ):
+            raise ValueError("Expected finite nonnegative wind speed, heat per energy and heating costs")
 
 
 def wind_shadows(rock: Tensor, reach: int) -> Tensor:
@@ -192,7 +199,9 @@ class Weather:
                 cfg.heat_per_energy,
                 cfg.max_shiver,
                 airflow=_AIRFLOW[cfg.heat_model],
-                loss_response=cfg.heat_model == "exchange-v4",
+                loss_response=cfg.heat_model in LOSS_MODELS,
+                simultaneous=cfg.heat_model == "exchange-v5",
+                max_active=cfg.max_active,
             )
         cells = state.cells
         field, shadow = self.field(state.step, cells.material)

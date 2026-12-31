@@ -10,7 +10,7 @@ from torch import Tensor
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.scenarios.foraging import climate, rollout, search
+from evolutionary_neural_networks.scenarios.foraging import climate, rollout, search, variation
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome, world_sequence
@@ -63,10 +63,11 @@ class Family:
     credit_rules: Tensor | None = None
     motors: Tensor | None = None
     wind: Tensor | None = None
+    heating: Tensor | None = None
 
     @classmethod
-    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08):
-        """Use the stock mutator and an isotropic perturbation of inherited action and memory parameters."""
+    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08, context_mutation=0.0):
+        """Keep the parent in slot zero and optionally interleave focused changes with ordinary mutations."""
         if agent.lifetime_rate is None or agent.voice is None:
             raise ValueError("Expected a foraging policy with personal learning")
         rng = np.random.default_rng(seed)
@@ -90,7 +91,11 @@ class Family:
         credit_rules = None if agent.credit_rule is None else draw(agent.credit_rule.cpu().numpy())
         motors = None if agent.steering is None else draw(agent.steering.cpu().numpy())
         wind = None if agent.wind_weights is None else draw(agent.wind_weights.cpu().numpy())
-        return cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors, wind)
+        heating = None if agent.heat_weights is None else draw(agent.heat_weights.cpu().numpy())
+        family = cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors, wind, heating)
+        if context_mutation and count > 1:
+            variation.interleave(family, rng, context_mutation)
+        return family
 
     def member(self, index):
         genome = tree_map(lambda x: x[index].clone(), self.brains)
@@ -109,6 +114,7 @@ class Family:
             credit_rule=credit,
             steering=None if self.motors is None else self.motors[index].clone(),
             wind_weights=None if self.wind is None else self.wind[index].clone(),
+            heat_weights=None if self.heating is None else self.heating[index].clone(),
         )
 
     def with_reference(self, agent, *, keep_parent=False):
@@ -138,6 +144,7 @@ class Family:
             credit_rules=optional(self.credit_rules, agent.credit_rule),
             motors=optional(self.motors, agent.steering),
             wind=optional(self.wind, agent.wind_weights),
+            heating=optional(self.heating, agent.heat_weights),
         )
 
     def compact(self):
@@ -163,6 +170,7 @@ class Family:
             credit_rule=credit,
             steering=None if self.motors is None else self.motors[bodies],
             wind_weights=None if self.wind is None else self.wind[bodies],
+            heat_weights=None if self.heating is None else self.heating[bodies],
         )
         return agent, params
 

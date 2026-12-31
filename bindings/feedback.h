@@ -119,6 +119,10 @@ void training_step(const Backend& backend, const Settings& settings, Buffers buf
                   {buffers.take<int32_t>(worlds), worlds},
                   {buffers.take<float>(count), count},
                   settings.thermal};
+    if (options[3] & 8) {
+      clock.heat.effort = {buffers.take<float>(rows), rows};
+      clock.heat.active_cost = {buffers.take<float>(rows), rows};
+    }
   }
   // The optional bite trace alone adds one buffer. Continuous commands supply a
   // complete pose pair and effort.

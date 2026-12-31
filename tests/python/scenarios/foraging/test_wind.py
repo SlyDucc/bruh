@@ -89,7 +89,7 @@ def test_summer_extends_the_crop_calendar_and_the_daylight_clock():
 def test_plain_defaults_and_older_airflow_settings_remain_separate():
     args = ["--start", "in", "--out", "out"]
     new = seasonal.parse_args(args)
-    assert new.habitat == "wind_plain" and new.heat_model == "exchange-v4"
+    assert new.habitat == "wind_plain" and new.heat_model == "exchange-v5"
     assert (new.low, new.period, new.reach, new.max_shiver) == (-30, 320, 3, 0.5)
     old = seasonal.parse_args([*args, "--heat-model", "exchange-v3"])
     assert (old.habitat, old.period, old.max_shiver) == ("valleys", 800, 0.25)

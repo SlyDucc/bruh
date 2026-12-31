@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     plastic_readout,
     refinement,
     steering,
+    thermogenesis,
     wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
@@ -116,6 +117,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     inventory_mask = False
+    heat_weights = None
     lifetime_rate = None
     voice = feedback = responses = rates = prior = place_weights = rule = credit_rule = motor = wind_weights = None
     if source is not None and source.is_dir():
@@ -140,6 +142,7 @@ def initialize(seed, source: Path | None = None):
             motor = _optional(z, "steering", steering.WIDTH, weights)
             credit_rule = _optional(z, "credit_rule", credit.WIDTHS, weights)
             wind_weights = _optional(z, "wind_weights", wind.width(brain.config.projection_width), weights)
+            heat_weights = _optional(z, "heat_weights", thermogenesis.width(brain.m), weights)
             weights.copy_(torch.from_numpy(values))
     return Agent(
         brain,
@@ -158,6 +161,7 @@ def initialize(seed, source: Path | None = None):
         motor,
         wind_weights,
         inventory_mask=inventory_mask,
+        heat_weights=heat_weights,
     )
 
 
@@ -190,6 +194,8 @@ def save(path: Path, agent: Agent, batch: int):
         values["local_rule"] = agent.local_rule.cpu().numpy()
     if agent.steering is not None:
         values["steering"] = agent.steering.cpu().numpy()
+    if agent.heat_weights is not None:
+        values["heat_weights"] = agent.heat_weights.cpu().numpy()
     if agent.wind_weights is not None:
         values["wind_weights"] = agent.wind_weights.cpu().numpy()
     if agent.credit_rule is not None:

@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import numpy as np
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, thermogenesis
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
 from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks, winter_windows
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
@@ -152,6 +152,9 @@ def winters(data, weather):
                 **_peak_motion(data, peak, live, cover),
             )
         )
+        if "heating" in data:
+            efforts = data["heating"][:, peak][..., 0][live]
+            reports[-1]["mean_effort"] = float(efforts.mean()) if efforts.size else None
     return reports
 
 
@@ -162,6 +165,8 @@ def _metrics(data, cfg, score_from):
         outcome["shiver_energy"] = float(heat["shiver_cost"].sum(axis=1).mean())
         outcome["generated_degrees"] = float(heat["generated"].sum(axis=1).mean())
         outcome["net_heat_loss_degrees"] = float(heat["loss"].sum(axis=1).mean())
+    if "heating" in data:
+        outcome["active_energy"] = float(data["heating"][..., 1].sum(axis=1).mean())
     outcome["selection_reserve"] = outcome["reserve"]
     if score_from:
         outcome["selection_reserve"] = float(reserve(data["track"], cfg.max_energy, score_from).mean())
@@ -214,6 +219,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0):
         manifest["motion_model"] = MOTION_MODEL
     if "heat" in data:
         manifest["heat_fields"] = HEAT_FIELDS
+    if "heating" in data:
+        manifest["heating_fields"] = thermogenesis.FIELDS
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / "trace.json").write_text(json.dumps(route, indent=2) + "\n")
     return dict(generation=generation, **outcome)

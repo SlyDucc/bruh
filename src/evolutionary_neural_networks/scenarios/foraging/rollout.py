@@ -56,6 +56,7 @@ class Agent:
     steering: Tensor | None = None
     wind_weights: Tensor | None = None
     inventory_mask: bool = False
+    heat_weights: Tensor | None = None
 
 
 def compact(brain, genomes):

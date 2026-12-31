@@ -18,6 +18,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     places,
     refinement,
     steering,
+    thermogenesis,
     voice,
     wind,
 )
@@ -82,6 +83,10 @@ def readouts(path):
             raise ValueError("Duplicate or missing joint action values")
         if "wind_weights" in fields:
             widths["wind_weights"] = (_wind_width(path),)
+        if "heat_weights" in fields:
+            with ZipFile(path.with_name("body.npz")) as body:
+                (nodes,) = _shape(body, "leaf__node_mask")
+            widths["heat_weights"] = (thermogenesis.width(nodes),)
         if "inventory_mask" in fields and _shape(archive, "inventory_mask") != ():
             return fields, "Unsupported inventory mask shape"
         unknown = fields - {"weights", "active", "lifetime_rate", "inventory_mask"} - widths.keys()
@@ -275,6 +280,10 @@ def _seasonal(item, directory, device, continuous):
         if weather.heat_model != "legacy":
             if meta.get("heat_fields") != list(HEAT_FIELDS) or _shape(saved, "heat") != (*shape, len(HEAT_FIELDS)):
                 raise ValueError("Seasonal heat budget does not match its manifest")
+        if weather.max_active:
+            fields = thermogenesis.FIELDS
+            if meta.get("heating_fields") != list(fields) or _shape(saved, "heating") != (*shape, len(fields)):
+                raise ValueError("Seasonal heating effort does not match its manifest")
         if continuous and _shape(saved, "pose") != (*shape, POSE_WIDTH):
             raise ValueError("Seasonal pose does not match its manifest")
         width = N_ACTIONS + int(continuous)

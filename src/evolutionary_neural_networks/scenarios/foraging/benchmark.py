@@ -26,6 +26,7 @@ from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, wi
 from evolutionary_neural_networks.scenarios.world import WorldConfig
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.tensors import updated
 
 CONFIG = WorldConfig(Config(*stage1_defaults.GRID), max_agents=2, physics_ticks=stage1_defaults.PHYSICS_TICKS)
 
@@ -91,6 +92,7 @@ class Ecosystem:
     spawn: str = field(default="spread", kw_only=True)
     grid: tuple[int, int, int] = field(default=CONFIG.grid.shape, kw_only=True)
     season_steps: int = field(default=0, kw_only=True)
+    compacted_soil: bool = field(default=False, kw_only=True)
 
     def __post_init__(self):
         validate_world(self.grid, self.season_steps)
@@ -121,6 +123,13 @@ class Ecosystem:
 
     def _environment(self, cfg):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)
+        if self.compacted_soil:
+            # A hard surface leaves crops and loose building materials intact while closing the shallow pit shortcut.
+            soil, rock = chem.names.index("soil"), chem.names.index("rock")
+            chem = chem.replace(
+                hardness=updated(chem.hardness, soil, chem.hardness[rock]),
+                mass=updated(chem.mass, soil, chem.mass[rock]),
+            )
         mix = EnvironmentMix.from_options(self.habitat, extra_food_density=self.density)
         return chem, ForagingEvaluator(chem, cfg, self.steps, mix, self.spawn)
 

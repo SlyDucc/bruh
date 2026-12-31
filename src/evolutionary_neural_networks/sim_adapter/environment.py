@@ -152,6 +152,8 @@ def _feedback(
         buf.add("bite_samples", bite_samples, (*buf.rows, SPATIAL_CHANNELS), torch.float32)
     # Keep the four-option native call compatible with recordings from the original cell model.
     flags = int(record_events) | (int(legacy_cells) << 1) | (int(heat is not None) << 2)
+    if heat is not None and heat.effort is not None:
+        flags |= 8
     buf.call("feedback", int(ticks), actions_only, snapshot, flags)
     return after, food, cost, ((*resolved, events) if events else resolved), key
 

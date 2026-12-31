@@ -7,7 +7,7 @@ from functools import partial
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import rollout, search
+from evolutionary_neural_networks.scenarios.foraging import rollout, search, thermogenesis
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.harvest import Harvest
 from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import MixedTerrain
@@ -40,8 +40,13 @@ class Trial:
     map_mix: tuple[int, int, int, int] | None = None
     harvest_every: int = 0
     harvest_jitter: int = 0
+    compacted_soil: bool = False
 
     def __post_init__(self):
+        if type(self.compacted_soil) is not bool:
+            raise ValueError("Expected a boolean compacted soil setting")
+        if self.compacted_soil and (self.map_mix is not None or self.footholds is not None):
+            raise ValueError("Compacted soil requires a regular ecosystem")
         every, jitter = self.harvest_every, self.harvest_jitter
         if type(every) is not int or type(jitter) is not int or min(every, jitter) < 0:
             raise ValueError("Harvest interval and jitter must be nonnegative integers")
@@ -111,7 +116,14 @@ class Trial:
         if self.lowland or self.fixed or self.separate or not self.allow_place:
             raise ValueError("Orchard settings require a foothold count")
         return Ecosystem(
-            self.years * period, 0, self.density, habitat=self.habitat, spawn="random", grid=grid, season_steps=period
+            self.years * period,
+            0,
+            self.density,
+            habitat=self.habitat,
+            spawn="random",
+            grid=grid,
+            season_steps=period,
+            compacted_soil=self.compacted_soil,
         )
 
 
@@ -187,6 +199,7 @@ def _step(
 ):
     exposed, shadow = expose(state, weather, harvest)
     heat = shadow if isinstance(shadow, HeatExchange) else None
+    heat = thermogenesis.command(heat, exposed, agent.heat_weights, config.body)
     after, food, events, cmd, _, _ = rollout.advance(
         exposed,
         params,
@@ -211,6 +224,8 @@ def _step(
     if detail or record:
         if heat is not None:
             data["heat"] = heat.readings
+            if heat.effort is not None:
+                data["heating"] = torch.stack((heat.effort, heat.active_cost), -1)
         data["actions"] = cmd
         data["target"] = torch.stack(events[-1][2:6], -1)
     if record:
