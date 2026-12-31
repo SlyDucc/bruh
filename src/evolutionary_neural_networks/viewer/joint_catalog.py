@@ -18,7 +18,9 @@ from evolutionary_neural_networks.scenarios.foraging import (
     places,
     refinement,
     steering,
+    thermogenesis,
     voice,
+    wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS
@@ -54,6 +56,14 @@ def _shape(archive, field):
         raise ValueError("Unsupported array header")
 
 
+def _wind_width(path):
+    with ZipFile(path.with_name("body.npz")) as body:
+        if "leaf__input_bias.npy" not in body.namelist():
+            return wind.width(0)
+        (projection,) = _shape(body, "leaf__input_bias")
+        return wind.width(projection)
+
+
 def readouts(path):
     """Check headers only, so listing runs never needs a model or experimental projection weights."""
     widths = dict(
@@ -64,14 +74,22 @@ def readouts(path):
         camera_prior=(4,),
         place_weights=(places.WIDTH,),
         local_rule=(SCALAR_INPUTS + 2,),
-        credit_rule=(credit.WIDTH,),
+        credit_rule=credit.WIDTHS,
         steering=(steering.WIDTH,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
         if len(fields) != len(archive.namelist()) or not {"weights", "active"} <= fields:
             raise ValueError("Duplicate or missing joint action values")
-        unknown = fields - {"weights", "active", "lifetime_rate"} - widths.keys()
+        if "wind_weights" in fields:
+            widths["wind_weights"] = (_wind_width(path),)
+        if "heat_weights" in fields:
+            with ZipFile(path.with_name("body.npz")) as body:
+                (nodes,) = _shape(body, "leaf__node_mask")
+            widths["heat_weights"] = (thermogenesis.width(nodes),)
+        if "inventory_mask" in fields and _shape(archive, "inventory_mask") != ():
+            return fields, "Unsupported inventory mask shape"
+        unknown = fields - {"weights", "active", "lifetime_rate", "inventory_mask"} - widths.keys()
         if unknown:
             return fields, f"Unsupported joint policy fields {sorted(unknown)}"
         for name, sizes in widths.items():
@@ -262,6 +280,10 @@ def _seasonal(item, directory, device, continuous):
         if weather.heat_model != "legacy":
             if meta.get("heat_fields") != list(HEAT_FIELDS) or _shape(saved, "heat") != (*shape, len(HEAT_FIELDS)):
                 raise ValueError("Seasonal heat budget does not match its manifest")
+        if weather.max_active:
+            fields = thermogenesis.FIELDS
+            if meta.get("heating_fields") != list(fields) or _shape(saved, "heating") != (*shape, len(fields)):
+                raise ValueError("Seasonal heating effort does not match its manifest")
         if continuous and _shape(saved, "pose") != (*shape, POSE_WIDTH):
             raise ValueError("Seasonal pose does not match its manifest")
         width = N_ACTIONS + int(continuous)

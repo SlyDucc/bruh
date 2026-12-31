@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from evolutionary_neural_networks import randomness
@@ -70,3 +71,31 @@ def test_inherited_residuals_can_combine_forward_and_lateral_motion():
     assert command[0, 0, 2] == 0
     assert (command[0, 1, 1:3] > 0).all()
     torch.testing.assert_close(command[0, 1, 1:3].norm(), torch.tensor(1.0))
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.slow)])
+def test_duplicate_motor_rows(device):
+    """An unchanged policy and its copy must choose the same continuous motion in every sibling position."""
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    rng = torch.Generator(device="cpu").manual_seed(824)
+    count = 7
+    shape = (count, 2)
+
+    def duplicate(width):
+        return torch.randn(1, 2, width, generator=rng, device="cpu").repeat(count, 1, 1).to(device)
+
+    obs = SimpleNamespace(camera=duplicate(CAMERA_INPUTS), scalar=duplicate(SCALAR_INPUTS))
+    weights = 0.25 * duplicate(steering.WIDTH).flatten(0, 1)
+    pose = duplicate(POSE_WIDTH)
+    command = _commands()[:, :2].repeat(count, 1, 1).to(device)
+    keys = randomness.key(14, device=device).expand(*shape, 2)
+    live = torch.ones(shape, dtype=torch.bool, device=device)
+    motor = steering.start(torch.zeros(shape, device=device))
+
+    for reward in (13.0, -2.0):
+        issued, motor = steering.correct(weights, motor, obs, pose, command, keys, 1.0, live)
+        motor = steering.learn(motor, torch.full(shape, reward, device=device), live)
+        for values in (issued, motor.eligibility, motor.weights, motor.baseline):
+            assert torch.equal(values, values[:1].expand_as(values))
+    assert motor.eligibility.any()

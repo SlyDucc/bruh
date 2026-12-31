@@ -639,13 +639,27 @@ Use a new output directory.
   --generations 32 --worlds 12 --archive-worlds 4 --validation 64 --holdout 128
 ```
 
-Two agents share each world for up to two years of 800 steps each.
+Two agents share each world for up to two years.
+The default habitat is `wind_plain`. Crops and loose wood rise at most one cell from the flat ground.
+Use `--compacted-soil` to give the ground the mass and hardness of rock. Loose wood stays movable.
+
+On the plain, the default year has 320 steps. Cooling starts after the first quarter.
+The temperature stays at its minimum for the middle quarter. Warming ends after the third quarter.
+
+Use `--summer-steps 80` to give the agents 160 warm steps before cooling and keep the same 160 steps of cold.
+For 160 warm steps and 140 steps of cold, use `--period 280 --summer-steps 90`.
+The daylight cycle lasts for the full year, including the extra warm steps.
+
 Wind changes direction each year. A solid block or loose soil can protect either agent downwind at the same height.
 Each decision uses the current terrain. A block that falls or breaks can leave an agent exposed.
 The energy values of fruit and seeds can change in spring and autumn.
 
-New seasonal runs use `--heat-model exchange-v3`.
+New seasonal runs use `--heat-model exchange-v5`.
 The [Sim heat update](https://github.com/SlyDucc/sim/pull/34) transfers heat between bodies and cells.
+When two bodies occupy the same cell, both use the same air temperature before the transfer.
+
+Each agent can sense local wind speed and direction relative to its body after the first step.
+An older agent starts with zero weights for these inputs. Evolution can change the weights.
 Wind speeds up the transfer in air. It does not lower the outdoor temperature.
 
 Wind can pass around both ends of a barrier and over the top.
@@ -657,17 +671,25 @@ In a closed room, the wall material affects how fast heat escapes.
 
 | Option | Default | Effect |
 | :--- | :--- | :--- |
-| `--low` | `-3` | Minimum outdoor temperature in degrees Celsius |
+| `--low` | `-30` | Minimum outdoor temperature in degrees Celsius on the plain |
 | `--wind-speed` | `9` | Outdoor wind speed in metres per second |
-| `--reach` | `7` | Distance in cells that a windbreak can protect in open air |
+| `--reach` | `3` | Distance in cells that a windbreak can protect on the plain |
 | `--insulation` | `0.25` | Fraction of still air heat transfer blocked, from 0 to 1 |
-| `--heat-per-energy` | `1` | Body temperature increase per unit of energy spent on maintenance or shivering |
-| `--max-shiver` | `0.25` | Maximum extra energy per step to keep warm |
+| `--heat-per-energy` | `1` | Body temperature increase per unit of energy spent on heat |
+| `--max-shiver` | `0.5` | Maximum energy per step for automatic shivering |
+| `--max-active` | `0` | Maximum energy per step for voluntary heating |
 
-The maintenance cost already comes out of the energy reserve. Shivering spends extra energy only when the body is cold.
-Use `--max-shiver 0` to keep only maintenance heat. Use `--heat-per-energy 0` to stop both heat sources.
+Maintenance already uses energy. Shivering replaces part of the heat that the body loses.
+Use a positive `--max-active` to let the policy spend more of its remaining energy on heat.
+
+The agent uses its body, local wind, last energy change, and neural activity to choose its effort.
+A new set of weights starts at zero effort. The agent can spend energy even in warm air.
+Use `--max-shiver 0 --max-active 0` to keep only maintenance heat. Use `--heat-per-energy 0` to stop all three sources.
 
 The viewer uses the heat model from the recording.
+Use `--heat-model exchange-v4` to repeat the earlier transfer in agent order.
+Use `--heat-model exchange-v3` for the earlier shivering rule that depends only on body temperature.
+
 Use `--heat-model exchange-v2` to repeat the wind rule without air renewal under a roof.
 Use `--heat-model exchange-v1` to repeat the original wind rule, which checks one line upwind.
 Use `--heat-model legacy` to set the temperature of air and crops at each step.
@@ -678,10 +700,18 @@ It compares the changes in its energy, health, and temperature with its predicti
 The initial rule uses only the energy difference to adjust the scores of earlier moves and interactions.
 Evolution can change that rule. A dig or a placement gives no bonus. Digging costs energy.
 
+Use `--credit-mode energy` for a rule that uses the signed change in energy on each step.
+It can change the scores of the current action and earlier actions in the same life.
+Use `--inventory-mask` to exclude a placement with empty hands or a pickup with a full inventory.
+Use `--context-mutation 2` to vary one group of inputs or outputs in alternate offspring.
+
 The trainer compares each child with the current parent on fresh maps.
 The score averages energy over both lives and counts zero after death.
 The archive keeps parents with different numbers of completed digs and placements on a separate set of maps.
-Use `--archive-worlds 0` to omit the archive.
+
+Use `--fresh-archive` to keep different behaviors on the fresh maps and test a donor again in one child slot.
+Use `--archive-worlds 0` without `--fresh-archive` to omit the archive.
+Use `--score-from 240` to start the average after 240 steps. The agents still learn and spend energy from birth.
 
 Read `validation.json` to compare checkpoints with generation zero.
 The checkpoint with the highest validation score plays the holdout maps once.
@@ -692,7 +722,10 @@ The `placements` count excludes empty attempts and crops. A placement alone does
 For each new heat recording, `seasonal/live.npz` includes the `heat` array.
 Its axes are world, step, agent, and field. The `heat_fields` list in `seasonal/manifest.json` gives the column order.
 The summary reports mean totals per agent over a life.
-Read `shiver_energy` for the extra energy cost and `net_heat_loss_degrees` for the signed transfer to the environment.
+Read `shiver_energy` for the automatic cost and `net_heat_loss_degrees` for the signed transfer to the environment.
+
+For voluntary heating, `heating` records the effort and the actual cost. Read `active_energy` for the total cost.
+The `winters` list gives the number of agents alive at thaw and the time in cover at peak cold.
 Subtract `net_heat_loss_degrees` from `generated_degrees` for the change in body temperature before rounding.
 
 ### Train a pair to reach an orchard

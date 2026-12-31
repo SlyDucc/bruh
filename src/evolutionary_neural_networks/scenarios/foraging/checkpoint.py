@@ -17,6 +17,8 @@ from evolutionary_neural_networks.scenarios.foraging import (
     plastic_readout,
     refinement,
     steering,
+    thermogenesis,
+    wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.rollout import Agent
@@ -43,6 +45,15 @@ def _matrix(saved, name, width, weights):
     if not np.isfinite(values).all() or float(np.abs(values).max()) > torch.finfo(weights.dtype).max:
         raise ValueError(f"Invalid {name} weights")
     return torch.as_tensor(values, dtype=weights.dtype, device=weights.device)
+
+
+def _inventory_mask(saved):
+    if "inventory_mask" not in saved:
+        return False
+    setting = saved["inventory_mask"]
+    if setting.shape != () or setting.dtype != np.bool_:
+        raise ValueError("Invalid inventory mask setting")
+    return bool(setting.item())
 
 
 def _readouts(saved, weights, lifetime_rate):
@@ -80,7 +91,13 @@ def _camera_prior(saved, weights, responses):
 
 
 def _optional(saved, name, width, weights):
-    return _matrix(saved, name, width, weights) if name in saved else None
+    if name not in saved:
+        return None
+    if isinstance(width, tuple):
+        if saved[name].size not in width:
+            raise ValueError(f"Invalid {name} weights")
+        width = saved[name].size
+    return _matrix(saved, name, width, weights)
 
 
 def initialize(seed, source: Path | None = None):
@@ -99,10 +116,13 @@ def initialize(seed, source: Path | None = None):
         genome = tree_map(lambda x: x.to(device), genome)
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
+    inventory_mask = False
+    heat_weights = None
     lifetime_rate = None
-    voice = feedback = responses = rates = prior = place_weights = rule = credit_rule = motor = None
+    voice = feedback = responses = rates = prior = place_weights = rule = credit_rule = motor = wind_weights = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
+            inventory_mask = _inventory_mask(z)
             values = z["weights"]
             if values.shape != tuple(weights.shape) or not np.array_equal(z["active"], policy.active.cpu().numpy()):
                 raise ValueError("Action values do not match the growing brain")
@@ -120,7 +140,9 @@ def initialize(seed, source: Path | None = None):
                 rule = _matrix(z, "local_rule", plastic_readout.width(brain), weights)
             place_weights = _optional(z, "place_weights", places.WIDTH, weights)
             motor = _optional(z, "steering", steering.WIDTH, weights)
-            credit_rule = _optional(z, "credit_rule", credit.WIDTH, weights)
+            credit_rule = _optional(z, "credit_rule", credit.WIDTHS, weights)
+            wind_weights = _optional(z, "wind_weights", wind.width(brain.config.projection_width), weights)
+            heat_weights = _optional(z, "heat_weights", thermogenesis.width(brain.m), weights)
             weights.copy_(torch.from_numpy(values))
     return Agent(
         brain,
@@ -137,15 +159,25 @@ def initialize(seed, source: Path | None = None):
         rule,
         credit_rule,
         motor,
+        wind_weights,
+        inventory_mask=inventory_mask,
+        heat_weights=heat_weights,
     )
+
+
+def _settings(agent):
+    values = {}
+    if agent.inventory_mask:
+        values["inventory_mask"] = np.array(True)
+    if agent.lifetime_rate is not None:
+        values["lifetime_rate"] = np.array(agent.lifetime_rate)
+    return values
 
 
 def save(path: Path, agent: Agent, batch: int):
     path.mkdir(parents=True, exist_ok=False)
     save_genome(path / "body.npz", agent.genome, agent.brain.config, {"batch": batch})
-    values = dict(weights=agent.weights.cpu().numpy(), active=agent.policy.active.cpu().numpy())
-    if agent.lifetime_rate is not None:
-        values["lifetime_rate"] = np.array(agent.lifetime_rate)
+    values = dict(weights=agent.weights.cpu().numpy(), active=agent.policy.active.cpu().numpy(), **_settings(agent))
     if agent.voice is not None:
         values["voice"] = agent.voice.weights.cpu().numpy()
     if agent.feedback is not None:
@@ -162,6 +194,10 @@ def save(path: Path, agent: Agent, batch: int):
         values["local_rule"] = agent.local_rule.cpu().numpy()
     if agent.steering is not None:
         values["steering"] = agent.steering.cpu().numpy()
+    if agent.heat_weights is not None:
+        values["heat_weights"] = agent.heat_weights.cpu().numpy()
+    if agent.wind_weights is not None:
+        values["wind_weights"] = agent.wind_weights.cpu().numpy()
     if agent.credit_rule is not None:
         values["credit_rule"] = agent.credit_rule.cpu().numpy()
     np.savez(path / "values.npz", **values)

@@ -11,11 +11,14 @@ from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
 from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, Airflow, HeatExchange
 
 _AIRFLOW = {
+    "exchange-v5": Airflow.VENTILATED,
+    "exchange-v4": Airflow.VENTILATED,
     "exchange-v3": Airflow.VENTILATED,
     "exchange-v2": Airflow.BYPASS,
     "exchange-v1": Airflow.SINGLE_RAY,
 }
 HEAT_MODELS = (*_AIRFLOW, "legacy")
+LOSS_MODELS = {"exchange-v4", "exchange-v5"}
 
 
 @dataclass(frozen=True)
@@ -34,8 +37,17 @@ class Climate:
     insulation: float = HeatExchange.insulation
     heat_per_energy: float = HeatExchange.heat_per_energy
     max_shiver: float = HeatExchange.max_shiver
+    summer_steps: int = 0
+    max_active: float = 0.0
+
+    @property
+    def year_steps(self):
+        """One warm extension followed by the original seasonal cycle."""
+        return self.period + self.summer_steps
 
     def __post_init__(self):
+        if type(self.summer_steps) is not int or self.summer_steps < 0:
+            raise ValueError("Extra summer steps must be a nonnegative integer")
         if self.period < 1 or self.reach < 1 or not torch.finfo(torch.bfloat16).min <= self.low <= 20:
             raise ValueError("Expected positive period and reach and a finite winter low at most 20")
         if type(self.dynamic_shelter) is not bool:
@@ -47,8 +59,12 @@ class Climate:
         if not 0 <= self.insulation <= 1:
             raise ValueError("Insulation must be between 0 and 1")
         limit = torch.finfo(torch.float32).max
-        if not all(0 <= value <= limit for value in (self.wind_speed, self.heat_per_energy, self.max_shiver)):
-            raise ValueError("Expected finite nonnegative wind speed, heat per energy and shivering cost")
+        if self.max_active and self.heat_model == "legacy":
+            raise ValueError("Voluntary heating needs heat exchange")
+        if not all(
+            0 <= value <= limit for value in (self.wind_speed, self.heat_per_energy, self.max_shiver, self.max_active)
+        ):
+            raise ValueError("Expected finite nonnegative wind speed, heat per energy and heating costs")
 
 
 def wind_shadows(rock: Tensor, reach: int) -> Tensor:
@@ -70,12 +86,23 @@ def wind_shadows(rock: Tensor, reach: int) -> Tensor:
     return torch.stack(shadows, 1)
 
 
+def winter_windows(climate: Climate, steps: int):
+    """Yield zero-based year, peak mask and the last step before thaw for each recorded cold spell."""
+    year, tick = np.divmod(np.arange(steps) + climate.offset, climate.year_steps)
+    phase = tick - climate.summer_steps
+    for cycle in np.unique(year):
+        peak = (year == cycle) & (8 * phase >= 3 * climate.period) & (8 * phase <= 5 * climate.period)
+        if peak.any():
+            thaw = np.flatnonzero((year == cycle) & (phase == (3 * climate.period - 1) // 4))
+            yield int(cycle), peak, int(thaw[0]) if len(thaw) else None
+
+
 def season(step: Tensor, climate: Climate):
-    """Spend a quarter year at the low, with ramps on either side and a warm start and end."""
+    """Delay the first cooling ramp each year without changing either ramp or the length of peak cold."""
     time = step.to(torch.long) + climate.offset
-    year = time // climate.period
+    year = time // climate.year_steps
     # CUDA scalar division rounds the reciprocal before multiplying. One ulp can change bfloat16 air temperature.
-    tick = (time % climate.period).float()
+    tick = (time % climate.year_steps - climate.summer_steps).clamp_min(0).float()
     phase = tick * (1.0 / climate.period) if climate.reciprocal_phase else tick / climate.period
     chill = (2 - 8 * (phase - 0.5).abs()).clamp(0, 1)
     return year, chill
@@ -172,6 +199,9 @@ class Weather:
                 cfg.heat_per_energy,
                 cfg.max_shiver,
                 airflow=_AIRFLOW[cfg.heat_model],
+                loss_response=cfg.heat_model in LOSS_MODELS,
+                simultaneous=cfg.heat_model == "exchange-v5",
+                max_active=cfg.max_active,
             )
         cells = state.cells
         field, shadow = self.field(state.step, cells.material)

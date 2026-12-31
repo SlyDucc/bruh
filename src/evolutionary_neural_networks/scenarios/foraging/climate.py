@@ -1,12 +1,13 @@
 """Run continuous two-body lives under prescribed weather with native material and body effects."""
 
+import math
 from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import rollout, search
+from evolutionary_neural_networks.scenarios.foraging import rollout, search, thermogenesis
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.harvest import Harvest
 from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import MixedTerrain
@@ -39,8 +40,13 @@ class Trial:
     map_mix: tuple[int, int, int, int] | None = None
     harvest_every: int = 0
     harvest_jitter: int = 0
+    compacted_soil: bool = False
 
     def __post_init__(self):
+        if type(self.compacted_soil) is not bool:
+            raise ValueError("Expected a boolean compacted soil setting")
+        if self.compacted_soil and (self.map_mix is not None or self.footholds is not None):
+            raise ValueError("Compacted soil requires a regular ecosystem")
         every, jitter = self.harvest_every, self.harvest_jitter
         if type(every) is not int or type(jitter) is not int or min(every, jitter) < 0:
             raise ValueError("Harvest interval and jitter must be nonnegative integers")
@@ -67,11 +73,16 @@ class Trial:
         values = chem.energy.new_tensor([low, high])
         table[..., chem.names.index("fruit")] = values[quality]
         table[..., chem.names.index("seed")] = values[1 - quality]
-        quarters = (torch.arange(4 * self.years, device=quality.device) + 1) // 2
-        return dict(plan=table[:, quarters], interval=self.climate.period // 4)
+        quarter = self.climate.period // 4
+        interval = math.gcd(quarter, self.climate.summer_steps)
+        days = self.climate.year_steps
+        ticks = torch.arange(0, self.years * days, interval, device=quality.device)
+        phase = (ticks % days - self.climate.summer_steps).clamp_min(0) // quarter
+        index = 2 * (ticks // days) + (phase + 1) // 2
+        return dict(plan=table[:, index], interval=interval)
 
     def ecosystem(self):
-        period = self.climate.period
+        period = self.climate.year_steps
         grid = (self.side, 16, self.side)
         if self.map_mix is not None:
             if self.footholds is not None or self.lowland or self.fixed or self.separate:
@@ -105,7 +116,14 @@ class Trial:
         if self.lowland or self.fixed or self.separate or not self.allow_place:
             raise ValueError("Orchard settings require a foothold count")
         return Ecosystem(
-            self.years * period, 0, self.density, habitat=self.habitat, spawn="random", grid=grid, season_steps=period
+            self.years * period,
+            0,
+            self.density,
+            habitat=self.habitat,
+            spawn="random",
+            grid=grid,
+            season_steps=period,
+            compacted_soil=self.compacted_soil,
         )
 
 
@@ -181,6 +199,7 @@ def _step(
 ):
     exposed, shadow = expose(state, weather, harvest)
     heat = shadow if isinstance(shadow, HeatExchange) else None
+    heat = thermogenesis.command(heat, exposed, agent.heat_weights, config.body)
     after, food, events, cmd, _, _ = rollout.advance(
         exposed,
         params,
@@ -205,6 +224,8 @@ def _step(
     if detail or record:
         if heat is not None:
             data["heat"] = heat.readings
+            if heat.effort is not None:
+                data["heating"] = torch.stack((heat.effort, heat.active_cost), -1)
         data["actions"] = cmd
         data["target"] = torch.stack(events[-1][2:6], -1)
     if record:

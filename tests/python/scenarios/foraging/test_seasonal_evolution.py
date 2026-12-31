@@ -15,6 +15,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     lineage,
     search,
     seasonal,
+    wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
@@ -57,6 +58,7 @@ def test_archive_counts_completed_terrain_changes_on_the_panel_only():
 
 def test_archive_parent_changes_the_children_without_changing_the_reference_or_reset():
     parent = _parent()
+    parent = replace(parent, wind_weights=torch.zeros(wind.width(parent.brain.config.projection_width)))
     family = lineage.Family.sample(parent, 19, 3)
     archive = diversity.Archive()
     archive.update(family, 1, [(1, 0), (1, 0), (1, 0)], [20.0, 29.0, 22.0])
@@ -74,6 +76,27 @@ def test_archive_parent_changes_the_children_without_changing_the_reference_or_r
         np.testing.assert_array_equal(
             data["track"][:2, index], climate.collect(agent, trial, 30, 2, detail=False)["track"]
         )
+
+
+def test_fresh_archive_rechecks_unmutated_donor_and_fits_original_budget():
+    parent = _parent()
+    parent = replace(parent, wind_weights=torch.zeros(wind.width(parent.brain.config.projection_width)))
+    family = lineage.Family.sample(parent, 19, 2)
+    archive = diversity.Archive()
+    key = (0, 1, 0)
+    archive.refresh(family, 1, [key, key], np.array([[10.0, 11.0], [10.0, 11.0]]))
+    donor = archive.entries[key].agent
+    args = seasonal.parse_args("--start a --out b --fresh-archive --children 2".split())
+    group, seed, source = seasonal._offspring(parent, archive, 2, np.random.default_rng(3), args)
+    assert source == dict(bins=key, generation=1, index=1)
+    expected = lineage.Family.sample(donor, seed, 3)
+    trial = climate.Trial(climate.Climate(8), habitat="wind_plain", years=1)
+    data = lineage.simulate(group, trial, 10, 2, record=True)
+    assert data["track"].shape[:2] == (2, 3)
+    for index, agent in enumerate((parent, donor, expected.member(1))):
+        alone = climate.collect(agent, trial, 10, 2, record=True, detail=False)
+        for name in ("track", "actions", "target", "edits", "heat"):
+            np.testing.assert_array_equal(data[name][:, index], alone[name])
 
 
 @pytest.mark.parametrize("option", ["--archive-start", "--validation-start", "--holdout-start"])
@@ -124,6 +147,7 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path,
     winner = out / "winner"
     loaded = checkpoint.initialize(0, winner)
     assert loaded.credit_rule is not None
+    assert loaded.wind_weights is not None
     assert (loaded.steering is not None) == continuous
     item = joint_catalog.describe(winner)
     assert item["options"]["motion_model"] == ("capsule-v1" if continuous else None)
@@ -135,6 +159,11 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path,
     for _ in range(replay.limit):
         replay.step_once()
     assert replay.status()["step"] == 4
+    panel = json.loads(replay.state(-1)[1])["foraging"]["heat"]
+    assert len(panel["relative"]) == 2
+    for air, body in zip(panel["relative"], panel["bodies"], strict=True):
+        assert air[2] == body["wind_speed"]
+        assert np.hypot(*air[:2]) == pytest.approx(air[2])
     if continuous:
         manifest = winner / "seasonal" / "manifest.json"
         invalid = dict(json.loads(manifest.read_text()), motion_model="unknown")

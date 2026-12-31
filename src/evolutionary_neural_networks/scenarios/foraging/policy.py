@@ -181,6 +181,7 @@ class Policy:
         exploration_weights=None,
         recall=None,
         delayed=None,
+        inventory_mask=False,
     ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
         previous = old["state"][..., -N_ACTIONS:]
@@ -215,7 +216,8 @@ class Policy:
             travel, tool = delayed
             values = Scores(values.motion + travel, values.interaction + tool[:, None], values.signal)
         # A population explores calls through weight changes. Random calls would also give away the sender's location.
-        chosen = select(*values, keys, epsilon, explore_signal=hearing is None, rates=rates)
+        inventory = obs.scalar[..., 8].flatten() if inventory_mask else None
+        chosen = select(*values, keys, epsilon, explore_signal=hearing is None, rates=rates, inventory=inventory)
         local = selected_cells(cells, indices, chosen)
         decision = associations.selected(prediction, local, chosen) if prediction is not None else None
         batch = inputs.shape[:-1]

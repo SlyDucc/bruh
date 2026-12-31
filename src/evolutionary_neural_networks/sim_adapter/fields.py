@@ -131,6 +131,11 @@ class HeatExchange:
     heat_per_energy: float = 1.0
     max_shiver: float = 0.25
     airflow: Airflow = Airflow.VENTILATED
+    loss_response: bool = False
+    simultaneous: bool = False
+    max_active: float = 0.0
+    effort: Tensor | None = None
+    active_cost: Tensor | None = None
 
 
 POSE_WIDTH = 14

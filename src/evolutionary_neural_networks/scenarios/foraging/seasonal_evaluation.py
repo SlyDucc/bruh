@@ -5,9 +5,9 @@ from dataclasses import asdict
 
 import numpy as np
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, thermogenesis
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
-from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks
+from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks, winter_windows
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, MOTION_MODEL
 
@@ -109,6 +109,55 @@ def trace(data, world=0, slot=0):
     )
 
 
+def _peak_motion(data, peak, live, cover):
+    """Distinguish entering a protected cell from pushing against an obstacle or resting there."""
+    commands = data["actions"][:, peak]
+    track = data["track"][:, peak]
+    moved = np.any(track[..., :3] != track[..., 6:9], axis=-1)
+    entered = moved & (track[..., 15] < 0.5) & cover
+    outcome = dict(entered_cover=int(entered.any(1).sum()), entries=int(entered.sum()))
+    if "pose" in data:
+        pose = data["pose"][:, peak]
+        travel = np.maximum(np.hypot(pose[..., 3], pose[..., 5]), abs(pose[..., 4]))
+        drive = np.hypot(commands[..., 1], commands[..., 2])
+        still = (travel < 0.01) & (commands[..., 3] == 0) & live
+        outcome.update(
+            stalled_steps=int(((drive > 0.8) & still).sum()),
+            stalled_in_cover=int(((drive > 0.8) & still & cover).sum()),
+            resting_in_cover=int(((drive < 0.2) & still & cover).sum()),
+        )
+    return outcome
+
+
+def winters(data, weather):
+    """Report observed movement and exposure per peak. Keep every initial body in the thaw count."""
+    track = data["track"]
+    reports = []
+    for cycle, peak, thaw in winter_windows(weather, track.shape[1]):
+        window = track[:, peak]
+        live = window[..., 5].astype(bool)
+        protection = window[..., 16]
+        cover = (protection >= 0.5) & live
+        budget = data["heat"][:, peak]
+        reports.append(
+            dict(
+                year=int(cycle),
+                reached_peak=int(live[:, 0].sum()),
+                survived_thaw=int(track[:, thaw, :, 11].sum()) if thaw is not None else None,
+                live_steps=int(live.sum()),
+                cover_steps=int(cover.sum()),
+                above_half_steps=int(((protection > 0.5) & live).sum()),
+                mean_wind=float(budget[..., 6][live].mean()) if live.any() else None,
+                mean_shiver=float(budget[..., 5][live].mean()) if live.any() else None,
+                **_peak_motion(data, peak, live, cover),
+            )
+        )
+        if "heating" in data:
+            efforts = data["heating"][:, peak][..., 0][live]
+            reports[-1]["mean_effort"] = float(efforts.mean()) if efforts.size else None
+    return reports
+
+
 def _metrics(data, cfg, score_from):
     outcome = summary(data, cfg)
     if "heat" in data:
@@ -116,6 +165,8 @@ def _metrics(data, cfg, score_from):
         outcome["shiver_energy"] = float(heat["shiver_cost"].sum(axis=1).mean())
         outcome["generated_degrees"] = float(heat["generated"].sum(axis=1).mean())
         outcome["net_heat_loss_degrees"] = float(heat["loss"].sum(axis=1).mean())
+    if "heating" in data:
+        outcome["active_energy"] = float(data["heating"][..., 1].sum(axis=1).mean())
     outcome["selection_reserve"] = outcome["reserve"]
     if score_from:
         outcome["selection_reserve"] = float(reserve(data["track"], cfg.max_energy, score_from).mean())
@@ -130,6 +181,8 @@ def results(data, trial, score_from=0):
     game = trial.ecosystem()
     cfg = game.config.body
     outcome = _metrics(data, cfg, score_from)
+    if "heat" in data:
+        outcome["winters"] = winters(data, trial.climate)
     if isinstance(game, climate.MixedTerrain):
         kinds = np.array([game.kind(seed) for seed in data["seeds"]])
         outcome["by_map"] = {}
@@ -166,6 +219,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0):
         manifest["motion_model"] = MOTION_MODEL
     if "heat" in data:
         manifest["heat_fields"] = HEAT_FIELDS
+    if "heating" in data:
+        manifest["heating_fields"] = thermogenesis.FIELDS
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / "trace.json").write_text(json.dumps(route, indent=2) + "\n")
     return dict(generation=generation, **outcome)

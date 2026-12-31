@@ -10,7 +10,7 @@ from torch import Tensor
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.scenarios.foraging import climate, rollout, search
+from evolutionary_neural_networks.scenarios.foraging import climate, rollout, search, variation
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome, world_sequence
@@ -62,10 +62,12 @@ class Family:
     rules: Tensor | None
     credit_rules: Tensor | None = None
     motors: Tensor | None = None
+    wind: Tensor | None = None
+    heating: Tensor | None = None
 
     @classmethod
-    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08):
-        """Use the stock mutator and an isotropic perturbation of inherited action and memory parameters."""
+    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08, context_mutation=0.0):
+        """Keep the parent in slot zero and optionally interleave focused changes with ordinary mutations."""
         if agent.lifetime_rate is None or agent.voice is None:
             raise ValueError("Expected a foraging policy with personal learning")
         rng = np.random.default_rng(seed)
@@ -88,7 +90,12 @@ class Family:
         rules = None if agent.local_rule is None else draw(agent.local_rule.cpu().numpy())
         credit_rules = None if agent.credit_rule is None else draw(agent.credit_rule.cpu().numpy())
         motors = None if agent.steering is None else draw(agent.steering.cpu().numpy())
-        return cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors)
+        wind = None if agent.wind_weights is None else draw(agent.wind_weights.cpu().numpy())
+        heating = None if agent.heat_weights is None else draw(agent.heat_weights.cpu().numpy())
+        family = cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors, wind, heating)
+        if context_mutation and count > 1:
+            variation.interleave(family, rng, context_mutation)
+        return family
 
     def member(self, index):
         genome = tree_map(lambda x: x[index].clone(), self.brains)
@@ -106,15 +113,20 @@ class Family:
             local_rule=rule,
             credit_rule=credit,
             steering=None if self.motors is None else self.motors[index].clone(),
+            wind_weights=None if self.wind is None else self.wind[index].clone(),
+            heat_weights=None if self.heating is None else self.heating[index].clone(),
         )
 
-    def with_reference(self, agent):
+    def with_reference(self, agent, *, keep_parent=False):
         """Compare a different parent's offspring to the incumbent in slot zero on the same maps."""
+        if self.parent.inventory_mask != agent.inventory_mask:
+            raise ValueError("A reference policy must have the same inventory mask")
         if self.parent.brain.config != agent.brain.config:
             raise ValueError("A reference policy must have the same brain configuration")
 
         def first(rows, one):
-            return torch.cat((one[None], rows[1:]))
+            # Spend a mutation slot on the unmodified donor when its earlier score needs a fresh check.
+            return torch.cat((one[None], rows[:-1] if keep_parent else rows[1:]))
 
         def optional(rows, one):
             if (rows is None) != (one is None):
@@ -131,6 +143,8 @@ class Family:
             rules=optional(self.rules, agent.local_rule),
             credit_rules=optional(self.credit_rules, agent.credit_rule),
             motors=optional(self.motors, agent.steering),
+            wind=optional(self.wind, agent.wind_weights),
+            heating=optional(self.heating, agent.heat_weights),
         )
 
     def compact(self):
@@ -155,12 +169,24 @@ class Family:
             local_rule=rule,
             credit_rule=credit,
             steering=None if self.motors is None else self.motors[bodies],
+            wind_weights=None if self.wind is None else self.wind[bodies],
+            heat_weights=None if self.heating is None else self.heating[bodies],
         )
         return agent, params
 
 
-def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=None):
-    """Evaluate all siblings on each map before moving to the next seed."""
+def _history(values, worlds, count, steps):
+    rows = values.unflatten(0, (worlds, count)).cpu().numpy()
+    if rows.shape[2] == steps:
+        return rows
+    # Zero credit and no edits after death. Keep the time axis for the same reduction order and denominator.
+    full = np.zeros((worlds, count, steps, *rows.shape[3:]), dtype=rows.dtype)
+    full[:, :, : rows.shape[2]] = rows
+    return full
+
+
+def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=None, stop_on_extinction=False):
+    """Evaluate all siblings on each map. Selection may zero-fill the suffix after the last death."""
     env = trial.ecosystem()
     pairs = world_sequence(start, worlds)
     if panel is not None:
@@ -189,7 +215,9 @@ def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=
             record=record,
             **trial.nutrition(chem, ids),
         )
-        _, data = run_steps(state, params, chem, current.brain, cfg, env.steps, transition=step)
-        data = {k: t.unflatten(0, (len(seeds), count)).cpu().numpy() for k, t in data.items()}
+        _, data = run_steps(
+            state, params, chem, current.brain, cfg, env.steps, transition=step, stop_on_extinction=stop_on_extinction
+        )
+        data = {k: _history(t, len(seeds), count, env.steps) for k, t in data.items()}
         batches.append(dict(data, seeds=np.asarray(seeds)))
     return climate.merge_batches(batches, order)

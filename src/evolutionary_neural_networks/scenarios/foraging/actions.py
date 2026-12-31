@@ -95,9 +95,26 @@ class Actions:
         return torch.cat((self.motion[motion], aim, self.signal[signal, None], self.verb[verb]), -1)
 
 
-def select(values, interaction, signal, keys, epsilon, *, explore_signal=True, rates=None):
+def _inventory_choices(interaction, fill, draw):
+    """Only the actor can change its load. Movement and other actors can still change the target cell."""
+    blocked = torch.where(fill <= 0, 3, torch.where(fill >= 1, 2, KINDS))
+    columns = torch.arange(interaction.shape[-1], device=interaction.device)
+    verbs = (columns + len(AIMS) - 1) // len(AIMS)
+    allowed = interaction.masked_fill(verbs == blocked[:, None, None], -torch.inf)
+    # Reuse the fraction of the same uniform draw to redistribute only the forbidden verb over the other verbs.
+    original = draw * KINDS
+    chosen = original.long()
+    other = ((original - chosen) * (KINDS - 1)).long()
+    return allowed, torch.where(chosen == blocked, other + (other >= blocked), chosen)
+
+
+def select(values, interaction, signal, keys, epsilon, *, explore_signal=True, rates=None, inventory=None):
     """Maximize the joint score, including reachable targets, before independently exploring each choice."""
     draws = randomness.uniform(randomness.fold_in(keys, 8707), (7,)).unbind(-1)
+    if inventory is None:
+        kind = (draws[2] * KINDS).long()
+    else:
+        interaction, kind = _inventory_choices(interaction, inventory, draws[2])
     best, at_move = interaction.max(-1)
     scores = values + best
     move = scores.argmax(-1)
@@ -109,7 +126,6 @@ def select(values, interaction, signal, keys, epsilon, *, explore_signal=True, r
         # An exploratory step can change which targets the agent can reach.
         index = move[:, None, None].expand(-1, 1, interaction.shape[-1])
         tool = rates.probability(epsilon, 1, interaction.gather(1, index).squeeze(1))
-    kind = (draws[2] * KINDS).long()
     aimed = 1 + (kind - 1) * len(AIMS) + (draws[3] * len(AIMS)).long()
     chosen = torch.where(draws[4] < tool, torch.where(kind > 0, aimed, 0), chosen)
     call = signal.argmax(-1)

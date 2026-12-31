@@ -33,6 +33,15 @@ def _base(command):
     return torch.stack((turn, forward, side, jump, pitch, yaw, torch.ones_like(turn)), -1)
 
 
+def _feature_sum(terms):
+    # A CUDA reduction can regroup terms when a row begins at a different alignment. Keep the same
+    # feature count and give every sibling the same row alignment (test_duplicate_motor_rows).
+    width = terms.shape[-1]
+    if terms.is_cuda and width % 4:
+        terms = torch.nn.functional.pad(terms, (0, -width % 4))[..., :width]
+    return terms.sum(-1)
+
+
 def _bound(base, adjustment):
     values = (base + adjustment).clamp(-1, 1)
     turn, forward, side, jump, pitch, yaw, effort = values.unbind(-1)
@@ -46,9 +55,9 @@ def correct(inherited, history, obs, pose, command, keys, epsilon, alive):
     """Track the actual perturbation after clipping, including coupling between forward and lateral speed."""
     bias = torch.ones_like(command[..., :1])
     features = torch.cat((obs.camera, obs.scalar[..., :SCALAR_INPUTS], command, pose[..., :9], bias), -1)
-    features = features / features.square().sum(-1, keepdim=True).sqrt()
+    features = features / _feature_sum(features.square()).sqrt()[..., None]
     matrix = inherited.reshape(-1, CONTROLS, FEATURES).expand(alive.numel(), -1, -1).reshape_as(history.weights)
-    correction = ((matrix + history.weights) * features[..., None, :]).sum(-1).tanh()
+    correction = _feature_sum((matrix + history.weights) * features[..., None, :]).tanh()
     base = _base(command)
     center = _bound(base, correction)
     draws = randomness.uniform(randomness.fold_in(keys.reshape(-1, 2), 8711), (CONTROLS + 1,))

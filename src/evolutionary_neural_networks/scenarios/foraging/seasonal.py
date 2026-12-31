@@ -18,9 +18,11 @@ from evolutionary_neural_networks.scenarios.foraging import (
     lineage,
     seasonal_evaluation,
     steering,
+    thermogenesis,
+    wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_world
-from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, Climate
+from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, LOSS_MODELS, Climate
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
 
@@ -30,6 +32,9 @@ def parse_args(argv=None):
     parser.add_argument(
         "--continuous", action="store_true", help="Add continuous movement and aiming to the checkpoint"
     )
+    parser.add_argument(
+        "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
+    )
     parser.add_argument("--start", type=Path, required=True, help="A joint forager with personal memory and voice")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
@@ -38,13 +43,29 @@ def parse_args(argv=None):
     parser.add_argument("--every", type=int, default=8)
     parser.add_argument("--children", type=int, default=8)
     parser.add_argument("--sigma", type=float, default=0.02)
+    parser.add_argument(
+        "--credit-mode",
+        choices=("inherit", "energy"),
+        default="inherit",
+        help="Keep the checkpoint learning rule or use current and delayed energy credit",
+    )
     parser.add_argument("--readout", type=float, default=0.08)
+    parser.add_argument(
+        "--context-mutation",
+        nargs="?",
+        type=float,
+        default=0.0,
+        const=4.0,
+        help="Interleave changes in a single sensory response or action bias (off by default, scale 4 if set)",
+    )
     parser.add_argument("--margin", type=float, default=1.5)
     parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
-    parser.add_argument("--period", type=int, default=800)
+    parser.add_argument("--period", type=int, help="Seasonal cycle before adding extra summer steps")
+    parser.add_argument("--summer-steps", type=int, default=0, help="Extra warm steps before cooling each year")
     parser.add_argument("--years", type=int, default=2)
     parser.add_argument("--side", type=int, default=32)
     parser.add_argument("--habitat", type=validate_habitat)
+    parser.add_argument("--compacted-soil", action="store_true", help="Give the ground the hardness and mass of rock")
     parser.add_argument(
         "--map-mix",
         nargs=4,
@@ -60,8 +81,8 @@ def parse_args(argv=None):
     parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
     parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
-    parser.add_argument("--low", type=float, default=Climate.low)
-    parser.add_argument("--reach", type=int, default=Climate.reach)
+    parser.add_argument("--low", type=float)
+    parser.add_argument("--reach", type=int)
     parser.add_argument("--heat-model", choices=HEAT_MODELS, default=Climate.heat_model)
     parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
     parser.add_argument(
@@ -70,26 +91,52 @@ def parse_args(argv=None):
     parser.add_argument(
         "--heat-per-energy", type=float, default=Climate.heat_per_energy, help="Body degrees per metabolic energy unit"
     )
+    parser.add_argument("--max-shiver", type=float, help="Maximum extra energy spent per cold step")
     parser.add_argument(
-        "--max-shiver", type=float, default=Climate.max_shiver, help="Maximum extra energy spent per cold step"
+        "--max-active", type=float, default=0.0, help="Energy per step at full voluntary heating effort"
     )
     parser.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
+    _world_options(parser)
+    args = parser.parse_args(argv)
+    _weather_defaults(args)
+    if args.archive_worlds is None:
+        args.archive_worlds = 0 if args.fresh_archive else 4
+    try:
+        _check(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args
+
+
+def _world_options(parser):
     parser.add_argument("--worlds", type=int, default=12, help="Fresh paired training worlds per generation")
-    parser.add_argument("--archive-worlds", type=int, default=4, help="Shared MAP-Elites training panel, zero to omit")
+    parser.add_argument("--archive-worlds", type=int, help="Fixed MAP-Elites training panel (default 4, zero to omit)")
+    parser.add_argument(
+        "--fresh-archive", action="store_true", help="Use fresh training maps and recheck donors in one child slot"
+    )
     parser.add_argument("--validation", type=int, default=64)
     parser.add_argument("--holdout", type=int, default=128)
     parser.add_argument("--train-start", type=int, default=810000)
     parser.add_argument("--archive-start", type=int, default=840000)
     parser.add_argument("--validation-start", type=int, default=850000)
     parser.add_argument("--holdout-start", type=int, default=860000)
-    args = parser.parse_args(argv)
+
+
+def _weather_defaults(args):
+    """Keep the orchard and older weather profiles separate from the open winter plain."""
     if args.habitat is None:
-        args.habitat = "valleys" if args.footholds is None and args.map_mix is None else "ecosystem"
-    try:
-        _check(args)
-    except ValueError as exc:
-        parser.error(str(exc))
-    return args
+        args.habitat = "wind_plain" if args.heat_model in LOSS_MODELS else "valleys"
+        if args.footholds is not None or args.map_mix is not None:
+            args.habitat = "ecosystem"
+    plain = args.habitat == "wind_plain" and args.heat_model in LOSS_MODELS
+    if args.period is None:
+        args.period = 320 if plain else 800
+    if args.low is None:
+        args.low = -30.0 if plain else Climate.low
+    if args.reach is None:
+        args.reach = 3 if plain else Climate.reach
+    if args.max_shiver is None:
+        args.max_shiver = 0.5 if args.heat_model in LOSS_MODELS else Climate.max_shiver
 
 
 def _ranges(args):
@@ -105,15 +152,17 @@ def _ranges(args):
 
 
 def _check(args):
+    if args.fresh_archive and args.archive_worlds:
+        raise ValueError("Choose a fixed archive panel or --fresh-archive")
     if min(args.generations, args.every, args.children, args.years, args.worlds, args.validation, args.holdout) < 1:
         raise ValueError("Expected positive counts for generations, evaluation interval, children, years and maps")
     if min(args.archive_worlds, args.seed) < 0 or (args.margin and args.worlds < 2):
         raise ValueError("Use nonnegative seed and archive size, and two or more maps to estimate a margin")
-    if not all(math.isfinite(k) and k >= 0 for k in (args.sigma, args.readout, args.margin)):
+    if not all(math.isfinite(k) and k >= 0 for k in (args.sigma, args.readout, args.context_mutation, args.margin)):
         raise ValueError("Expected finite, nonnegative mutation scales and margin")
     if args.period <= 0 or args.period % 4 or not 0 < args.crops[0] < args.crops[1] < math.inf:
         raise ValueError("Use whole quarters and two positive increasing crop values")
-    validate_world((args.side, 16, args.side), args.period)
+    validate_world((args.side, 16, args.side), args.period + args.summer_steps)
     if not 0 < args.reach < args.side:
         raise ValueError("Wind reach must fit inside the map")
     if args.footholds is None and (args.lowland or args.fixed_orchard or args.separate):
@@ -130,9 +179,11 @@ def _offspring(incumbent, archive, generation, rng, args):
         source = dict(bins=bins, generation=donor.generation, index=donor.index)
         parent = donor.agent
     key = int(rng.integers(2**31))
-    family = lineage.Family.sample(parent, key, args.children + 1, sigma=args.sigma, readout=args.readout)
-    if parent is not incumbent:
-        family = family.with_reference(incumbent)
+    family = lineage.Family.sample(
+        parent, key, args.children + 1, sigma=args.sigma, readout=args.readout, context_mutation=args.context_mutation
+    )
+    if source is not None:
+        family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
     return family, key, source
 
 
@@ -141,7 +192,7 @@ def _generation(incumbent, archive, trial, generation, rng, args):
     first = args.train_start + (generation - 1) * args.worlds
     family, seed, source = _offspring(incumbent, archive, generation, rng, args)
     panel = (args.archive_start, args.archive_worlds) if args.archive_worlds else None
-    data = lineage.simulate(family, trial, first, args.worlds, panel=panel, record=True)
+    data = lineage.simulate(family, trial, first, args.worlds, panel=panel, record=True, stop_on_extinction=True)
     track = data["track"]
     np.testing.assert_array_equal(track[..., 14], (track[..., 9] - track[..., 3]) * track[..., 5])
     capacity = trial.ecosystem().config.body.max_energy
@@ -151,6 +202,11 @@ def _generation(incumbent, archive, trial, generation, rng, args):
     if panel:
         keys = diversity.niches(data, args.worlds)
         archive.update(family, generation, keys, reserve[args.worlds :].mean(0))
+    elif args.fresh_archive:
+        keys = diversity.fresh_niches(data)
+        archive.refresh(family, generation, keys, fresh, source["bins"] if source else None)
+        if source:
+            source["rechecked_bins"] = keys[1]
     agent = family.member(winner) if winner else incumbent
     example = {k: data[k][:1, winner] for k in ("track", "edits", "target")}
     route = seasonal_evaluation.trace({**example, "seeds": data["seeds"][:1]})
@@ -199,6 +255,8 @@ def _trial(args):
         insulation=args.insulation,
         heat_per_energy=args.heat_per_energy,
         max_shiver=args.max_shiver,
+        max_active=args.max_active,
+        summer_steps=args.summer_steps,
     )
     return climate.Trial(
         weather,
@@ -213,18 +271,32 @@ def _trial(args):
         lowland=args.lowland,
         fixed=args.fixed_orchard,
         separate=args.separate,
+        compacted_soil=args.compacted_soil,
     )
 
 
-def fit(args, argv=None):
-    trial = _trial(args)
+def _founder(args):
     agent = checkpoint.initialize(0, args.start)
+    args.inventory_mask = args.inventory_mask or agent.inventory_mask
+    agent = replace(agent, inventory_mask=args.inventory_mask)
     if agent.voice is None or agent.lifetime_rate is None:
         raise ValueError("Expected a joint forager with personal memory and voice")
     if args.continuous and agent.steering is None:
         agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
-    if agent.credit_rule is None:
-        agent = replace(agent, credit_rule=credit.initial(agent.weights))
+    if args.heat_model in LOSS_MODELS and agent.wind_weights is None:
+        agent = replace(agent, wind_weights=agent.weights.new_zeros(wind.width(agent.brain.config.projection_width)))
+    if agent.credit_rule is None or (
+        args.credit_mode == "energy" and agent.credit_rule.shape[-1] != credit.ENERGY_WIDTH
+    ):
+        agent = replace(agent, credit_rule=credit.initial(agent.weights, args.credit_mode))
+    if args.max_active and agent.heat_weights is None:
+        agent = replace(agent, heat_weights=agent.weights.new_zeros(thermogenesis.width(agent.brain.m)))
+    return agent
+
+
+def fit(args, argv=None):
+    trial = _trial(args)
+    agent = _founder(args)
     rng = np.random.default_rng(args.seed)
     archive = diversity.Archive()
     args.out.mkdir(parents=True, exist_ok=False)

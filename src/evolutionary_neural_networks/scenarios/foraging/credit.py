@@ -8,12 +8,16 @@ from torch import Tensor
 from evolutionary_neural_networks.brains.plasticity import sigmoid
 from evolutionary_neural_networks.scenarios.foraging.actions import AIMS, KINDS, MOVES
 from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
+from evolutionary_neural_networks.sim_adapter.fields import HeatExchange
 
 MOTORS = 2 * len(MOVES)
 TOOLS = 1 + (KINDS - 1) * len(AIMS)
 FEATURES = 10
 OUTCOMES = 3
 WIDTH = OUTCOMES + 2
+ENERGY_WIDTH = 6
+WIDTHS = (WIDTH, ENERGY_WIDTH)
+AIR = 3
 DISCOUNT = 0.99
 
 
@@ -23,27 +27,50 @@ class History(NamedTuple):
     preference: Tensor
 
 
-def initial(weights):
-    """Start with signed energy only. Evolution can use the other two predicted body changes."""
+class EnergyHistory(NamedTuple):
+    forecast: Tensor
+    eligibility: Tensor
+    preference: Tensor
+    baseline: Tensor
+    modulation: Tensor
+    gain: Tensor
+
+
+def initial(weights, mode="inherit"):
+    """The six-parameter rule evolves how to learn from reserve changes, without changing the reward."""
+    if mode == "energy":
+        # Four logits control actor rate, trace retention, forecast rate and baseline rate.
+        # The last two entries are the log energy scale and log action-score gain.
+        return weights.new_tensor([-2.6, 2.35, -2.0, -1.1, -1.35, 2.0])
+    if mode != "inherit":
+        raise ValueError("Unknown action credit mode")
     return weights.new_tensor([1.0, 0.0, 0.0, -3.0, 3.5])
 
 
-def start(energy):
+def start(energy, rule=None):
     n = energy.numel()
+    if rule is not None and rule.shape[-1] == ENERGY_WIDTH:
+        forecast = energy.new_zeros(n, FEATURES + AIR)
+        eligibility = energy.new_zeros(n, MOTORS + TOOLS, FEATURES + AIR)
+        return EnergyHistory(
+            forecast, eligibility, torch.zeros_like(eligibility), *(energy.new_zeros(n) for _ in range(3))
+        )
     forecast = energy.new_zeros(n, FEATURES, OUTCOMES)
     eligibility = energy.new_zeros(n, MOTORS + TOOLS, FEATURES)
     return History(forecast, eligibility, torch.zeros_like(eligibility))
 
 
-def _context(energy, health, temp, loaded, grounded, facing):
-    # These are proprioceptive inputs, independent of the wind field, terrain IDs and event log.
+def _context(energy, health, temp, loaded, grounded, facing, air=None):
+    # Combine body measurements before normalization so each trace has unit length.
     direction = facing[:, None] == torch.arange(4, device=energy.device)
     features = torch.stack((1 - loaded, loaded, 2 * energy - 1, 1 - health, temp, grounded), -1)
     vector = torch.cat((features, direction), -1)
+    if air is not None:
+        vector = torch.cat((vector, air.reshape(-1, AIR) / HeatExchange.wind_speed), -1)
     return vector / vector.square().sum(-1, keepdim=True).sqrt()
 
 
-def _body(body, cfg):
+def _body(body, cfg, air=None):
     return _context(
         body.energy.flatten() / cfg.max_energy,
         body.health.flatten() / cfg.max_health,
@@ -51,7 +78,14 @@ def _body(body, cfg):
         body.inv_has.float().mean(-1).flatten(),
         body.grounded.float().flatten(),
         body.facing.flatten(),
+        air,
     )
+
+
+def _energy_context(body, cfg, air):
+    if air is None:
+        air = body.energy.new_zeros(body.energy.numel(), AIR)
+    return _body(body, cfg, air)
 
 
 def _project(history, context):
@@ -59,8 +93,21 @@ def _project(history, context):
     return change.tanh().split((MOTORS, TOOLS), -1)
 
 
-def scores(history, body, cfg):
+def scores(history, body, cfg, air=None):
+    if isinstance(history, EnergyHistory):
+        motion, tools = _project(history, _energy_context(body, cfg, air))
+        return motion * history.gain[:, None], tools * history.gain[:, None]
     return _project(history, _body(body, cfg))
+
+
+def _actions(chosen, exchanged):
+    motor, tool = chosen.unbind(-1)
+    verb = (tool + len(AIMS) - 1) // len(AIMS)
+    # Inventory changes distinguish a real transfer from a repeated empty-handed command.
+    transfer = (verb == 2) | (verb == 3)
+    tool = torch.where(transfer & ~exchanged, 0, tool)
+    rows = torch.arange(MOTORS + TOOLS, device=chosen.device)
+    return (rows == motor[:, None]) | (rows == MOTORS + tool[:, None])
 
 
 def _update(history, rule, current, following, outcome, chosen, exchanged, alive, survived):
@@ -71,13 +118,7 @@ def _update(history, rule, current, following, outcome, chosen, exchanged, alive
     error = outcome + ((future - current)[:, :, None] * history.forecast).sum(1)
     forecast = history.forecast + (rate[:, None] * current)[:, :, None] * error[:, None]
 
-    motor, tool = chosen.unbind(-1)
-    verb = (tool + len(AIMS) - 1) // len(AIMS)
-    # Inventory changes distinguish a real transfer from a repeated empty-handed command.
-    transfer = (verb == 2) | (verb == 3)
-    tool = torch.where(transfer & ~exchanged, 0, tool)
-    rows = torch.arange(MOTORS + TOOLS, device=chosen.device)
-    active = (rows == motor[:, None]) | (rows == MOTORS + tool[:, None])
+    active = _actions(chosen, exchanged)
     faded = history.eligibility * (DISCOUNT * retention[..., None, None])
     # The immediate cue model already sees this step's meal. Apply surprise to earlier choices only.
     modulation = (error * rule[..., :OUTCOMES]).sum(-1)
@@ -87,8 +128,48 @@ def _update(history, rule, current, following, outcome, chosen, exchanged, alive
     return History(forecast, traces, preference)
 
 
-def learn(history, rule, choice, before, after, reward, cfg):
-    """Retain the observed energy change and separately forecast changes in health and temperature."""
+def _energy_update(history, rule, current, following, reward, chosen, exchanged, alive, survived):
+    """Apply centered TD errors to the current choice and earlier decayed choices in the same life."""
+    rate, retain, predict, center = sigmoid(rule[..., :4]).unbind(-1)
+    # Bound sensitivity after mutation. Large meals still have their full value in energy and in the cue learner.
+    scale, gain = rule[..., 4:].clamp(-4, 4).exp().unbind(-1)
+    difference = reward - history.baseline
+    baseline = history.baseline + center * alive * scale * (difference / scale).tanh()
+    future = DISCOUNT * survived[:, None] * following
+    error = difference + ((future - current) * history.forecast).sum(-1)
+    change = (error / scale).tanh()
+    forecast = history.forecast + (predict * alive * scale * change)[:, None] * current
+
+    active = _actions(chosen, exchanged)
+    faded = history.eligibility * (DISCOUNT * retain[..., None, None])
+    traces = torch.where(active[:, :, None], current[:, None], faded)
+    preference = history.preference + (rate * alive * change)[:, None, None] * traces
+    traces = torch.where(survived[:, None, None], traces, 0.0)
+    return EnergyHistory(
+        forecast,
+        traces,
+        preference,
+        baseline,
+        torch.where(alive, change, history.modulation),
+        torch.where(alive, gain, history.gain),
+    )
+
+
+def learn(history, rule, choice, before, after, reward, cfg, wind_before=None, wind_after=None):
+    """Associate experienced changes with the private action trace, including the final living step."""
+    if isinstance(history, EnergyHistory):
+        update = cuda_kernel(_energy_update) if reward.is_cuda else _energy_update
+        return update(
+            history,
+            rule,
+            _energy_context(before, cfg, wind_before),
+            _energy_context(after, cfg, wind_after),
+            reward.flatten(),
+            choice[..., :2].reshape(-1, 2).long(),
+            before.inv_has.ne(after.inv_has).any(-1).flatten(),
+            before.alive.flatten(),
+            after.alive.flatten(),
+        )
     # Use the energy scale of Policy.choose. A large meal must not overpower the inherited movement readout.
     outcome = torch.stack((reward, after.health - before.health, after.body_temp - before.body_temp), -1) / 40
     transferred = before.inv_has.ne(after.inv_has).any(-1)

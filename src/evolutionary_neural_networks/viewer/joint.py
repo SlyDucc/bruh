@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, partners, rollout
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, partners, rollout, thermogenesis, wind
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
@@ -132,6 +132,18 @@ def _heat_budget(archive, meta, index, trial, steps):
     return heat
 
 
+def _heating(archive, meta, index, trial, steps):
+    if not trial.climate.max_active:
+        return None
+    fields = thermogenesis.FIELDS
+    values = _array(archive, "heating", index, meta["count"], len(fields))
+    if meta.get("heating_fields") != list(fields) or len(values) != steps:
+        raise ValueError("Invalid seasonal heating effort")
+    if values.min() < 0 or values[..., 0].max() > 1:
+        raise ValueError("Seasonal heating effort outside its range")
+    return values
+
+
 class SeasonalTrace(_BatchedEpisode):
     """Replay archived decisions with the original weather, food calendar and physics keys."""
 
@@ -156,9 +168,11 @@ class SeasonalTrace(_BatchedEpisode):
         with torch.device("cpu"), np.load(path, allow_pickle=False) as archive:
             self._frames = _array(archive, "track", index, item["seeds"], len(climate.FIELDS))
             self._heat = _heat_budget(archive, meta, index, trial, self.limit)
+            self._heating = _heating(archive, meta, index, trial, self.limit)
             pairs = world_sequence(item["seed"], 1, offset=index)
             seed = pairs[0][0]
             agent = _agent(directory, seed)
+            self._wind_sensor = agent.wind_weights is not None
             width = N_ACTIONS + int(agent.steering is not None)
             self._poses = None
             if agent.steering is not None:
@@ -197,12 +211,19 @@ class SeasonalTrace(_BatchedEpisode):
         chem = self.foraging.active(state.step[0])
         cmd = self._commands[index].unsqueeze(0)
         heat = shadow if isinstance(shadow, HeatExchange) else None
+        if heat is not None and self._heating is not None:
+            requested = self._heating[None, index, :, 0].contiguous()
+            heat = replace(heat, effort=requested, active_cost=torch.empty_like(requested))
         after, food, _ = resolve_step(
             exposed, cmd, None, chem, self._world_cfg, snapshot=False, legacy_cells=self._legacy_cells, heat=heat
         )
         after = adaptation.energy_feedback(state.bodies, after)
         if heat is not None and (self._heat is None or not torch.equal(heat.readings[0], self._heat[index])):
             raise ValueError(f"Seasonal heat budget differs at step {index + 1}")
+        if self._heating is not None and (
+            heat is None or heat.active_cost is None or not torch.equal(heat.active_cost[0], self._heating[index, :, 1])
+        ):
+            raise ValueError(f"Seasonal heating cost differs at step {index + 1}")
         self._exchange = heat
         if self._poses is not None and not torch.equal(after.bodies.pose[0], self._poses[index]):
             raise ValueError(f"Seasonal pose differs at step {index + 1}")
@@ -228,6 +249,10 @@ class SeasonalTrace(_BatchedEpisode):
                     for row, alive in zip(heat.readings[0].tolist(), active, strict=True)
                 ],
             )
+            if self._heating is not None:
+                payload["foraging"]["heat"]["heating"] = self._heating[step - 1].tolist()
+            if self._wind_sensor:
+                payload["foraging"]["heat"]["relative"] = wind.observe(state.bodies, heat)[0].tolist()
         return payload
 
     @torch.no_grad()
