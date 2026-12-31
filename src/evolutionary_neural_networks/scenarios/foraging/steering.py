@@ -1,5 +1,6 @@
 """Refine the inherited joint action with a continuous readout and private motor credit."""
 
+import math
 from typing import NamedTuple
 
 import torch
@@ -33,19 +34,29 @@ def _base(command):
     return torch.stack((turn, forward, side, jump, pitch, yaw, torch.ones_like(turn)), -1)
 
 
+def _body_frame(pose, facing):
+    """Turn world offsets and velocities to the current heading, the frame of the forward and side controls."""
+    axis = facing @ torch.arange(4.0, device=pose.device)
+    angle = (axis + pose[..., 6]) * (math.pi / 2)
+    cos, sin = angle.cos()[..., None], angle.sin()[..., None]
+    x, z = pose[..., (0, 3)], pose[..., (2, 5)]
+    forward, side = cos * x + sin * z, cos * z - sin * x
+    return torch.cat((torch.stack((forward, pose[..., (1, 4)], side), -1).flatten(-2), pose[..., 6:9]), -1)
+
+
 def _bound(base, adjustment):
     values = (base + adjustment).clamp(-1, 1)
-    turn, forward, side, jump, pitch, yaw, effort = values.unbind(-1)
+    turn, forward, side, _, pitch, yaw, effort = values.unbind(-1)
     scale = (forward.square() + side.square()).clamp_min(1).sqrt()
-    # A residual at rest must not trigger a jump and interrupt the next step.
-    jump = jump.clamp_min(0) * base[..., 3]
-    return torch.stack((turn, forward / scale, side / scale, jump, pitch, yaw, effort.clamp_min(0)), -1)
+    # Sim climbs only at full height. A lower jump drops the body back into its cell.
+    return torch.stack((turn, forward / scale, side / scale, base[..., 3], pitch, yaw, effort.clamp_min(0)), -1)
 
 
 def correct(inherited, history, obs, pose, command, keys, epsilon, alive):
     """Track the actual perturbation after clipping, including coupling between forward and lateral speed."""
     bias = torch.ones_like(command[..., :1])
-    features = torch.cat((obs.camera, obs.scalar[..., :SCALAR_INPUTS], command, pose[..., :9], bias), -1)
+    motion = _body_frame(pose, obs.scalar[..., 4:8])
+    features = torch.cat((obs.camera, obs.scalar[..., :SCALAR_INPUTS], command, motion, bias), -1)
     features = features / features.square().sum(-1, keepdim=True).sqrt()
     matrix = inherited.reshape(-1, CONTROLS, FEATURES).expand(alive.numel(), -1, -1).reshape_as(history.weights)
     correction = ((matrix + history.weights) * features[..., None, :]).sum(-1).tanh()

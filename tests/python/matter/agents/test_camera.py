@@ -212,7 +212,6 @@ def test_camera_query_uses_strict_channel_tolerance_and_checks_inputs(chem):
             camera_query(*args, invalid)
 
 
-@pytest.mark.slow
 def test_camera_follows_fractional_heading_and_eye_position(chem):
     cells, chem = _scene(chem)
     bodies = _bodies([EYE]).continuous()
@@ -224,12 +223,15 @@ def test_camera_follows_fractional_heading_and_eye_position(chem):
     expected = torch.tensor([1, 37.75 * math.cos(angle), 0, -37.75 * math.sin(angle)])
     torch.testing.assert_close(matches[0, 0, 0], expected)
     assert not matches[0, 1:].any()
+    view = _view(cells, bodies, chem)[0]
+    assert view[0, 0].any() and not view[1:, 0].any()
     bodies.pose[0, 8] = -0.4
     _, centered = camera_query(cells, bodies, chem, BodyConfig(), _bank(1), cues)
     torch.testing.assert_close(centered[0, 1, 0], expected)
     assert not centered[0, 0].any()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("continuous", [False, True])
 def test_camera_cuda_matches_cpu_for_batched_views(chem, continuous):
     if not cuda_available():

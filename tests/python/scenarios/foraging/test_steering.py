@@ -1,13 +1,15 @@
 """Check transfer, bounded movement and signed private credit for the continuous motor readout."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import torch
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
-from evolutionary_neural_networks.scenarios.foraging import steering
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, steering
 from evolutionary_neural_networks.scenarios.foraging.actions import AIMS, Actions
+from evolutionary_neural_networks.scenarios.foraging.weather import Climate
 from evolutionary_neural_networks.scenarios.world.brain_io import motor_actions
 from evolutionary_neural_networks.sim_adapter.agents import SCALAR_INPUTS, BodyConfig
 from evolutionary_neural_networks.sim_adapter.fields import POSE_WIDTH
@@ -70,3 +72,50 @@ def test_inherited_residuals_can_combine_forward_and_lateral_motion():
     assert command[0, 0, 2] == 0
     assert (command[0, 1, 1:3] > 0).all()
     torch.testing.assert_close(command[0, 1, 1:3].norm(), torch.tensor(1.0))
+
+
+def test_a_residual_never_lowers_a_climb():
+    cmd = _commands()[:, :1].clone()
+    cmd[..., 1] = cmd[..., 3] = 1
+    weights = torch.zeros(steering.CONTROLS, steering.FEATURES)
+    weights[3] = -4
+    command, _ = _correct(cmd, weights.flatten(), 1.0)
+    assert (command[..., 3] == 1).all()
+
+
+def test_position_and_speed_inputs_follow_the_heading():
+    pose = torch.zeros(4, POSE_WIDTH)
+    heading = torch.tensor([0.0, 0.25, -0.4, 0.1])
+    angle = (torch.arange(4) + heading) * torch.pi / 2
+    for first, forward, side in ((0, 0.3, -0.1), (3, -0.2, 0.4)):
+        pose[:, first] = forward * angle.cos() - side * angle.sin()
+        pose[:, first + 2] = forward * angle.sin() + side * angle.cos()
+    pose[:, 6] = heading
+    seen = steering._body_frame(pose, torch.eye(4))
+    assert seen.shape == (4, 9)
+    torch.testing.assert_close(seen[:, :6], torch.tensor([0.3, 0, -0.1, -0.2, 0, 0.4]).expand(4, -1))
+    assert torch.equal(seen[:, 6], heading)
+
+
+def test_credit_covers_the_issued_change_and_fades_by_a_tenth():
+    cmd = _commands()[:, :1].clone()
+    cmd[..., 1] = 1
+    pushed = torch.zeros(steering.CONTROLS, steering.FEATURES)
+    pushed[1] = 4  # Forward stays at its limit, so noise that raises it earns nothing.
+    for seed in range(8):
+        obs = SimpleNamespace(camera=torch.zeros(1, 1, CAMERA_INPUTS), scalar=torch.zeros(1, 1, SCALAR_INPUTS))
+        args = obs, torch.zeros(1, 1, POSE_WIDTH), cmd, randomness.key(seed).expand(1, 1, 2)
+        live = torch.ones(1, 1, dtype=torch.bool)
+        first = steering.correct(pushed.flatten(), steering.start(torch.zeros(1, 1)), *args, 1.0, live)[1]
+        assert (first.eligibility[0, 0, 1] <= 0).all() and not first.eligibility[0, 0, 6].any()
+        later = steering.correct(pushed.flatten(), first, *args, 0.0, live)[1]
+        torch.testing.assert_close(later.eligibility, 0.9 * first.eligibility)
+
+
+def test_a_life_learns_from_its_own_energy(monkeypatch):
+    agent = checkpoint.initialize(3)
+    agent = replace(agent, steering=torch.zeros(steering.WIDTH))
+    trial = climate.Trial(Climate(40), years=1, explore=0.5)
+    learned = climate.collect(agent, trial, 201, 2, record=True)["pose"]
+    monkeypatch.setattr(steering, "learn", lambda history, *_: history)
+    assert (climate.collect(agent, trial, 201, 2, record=True)["pose"] != learned).any()

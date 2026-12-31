@@ -53,6 +53,26 @@ def test_rock_divides_the_lower_ground_and_leaves_the_upper_orchard_connected():
         assert not (m[:, 3, :][meta["apron_mask"]] == chem.names.index("brick")).any()
 
 
+def test_only_the_interior_of_a_living_orchard_can_regrow_and_the_fixed_one_never_does():
+    chem = compile_catalog()
+    soil, seed, rock = (chem.names.index(k) for k in ("soil", "seed", "rock"))
+    for number in range(8):
+        cells, _, meta = terraces.orchard(Config(16, 16, 16), chem, number, 0, 2, False)
+        layer = cells.material.numpy()[:, terraces.TOP - 1, :]
+        x, z = np.nonzero(meta["apron_mask"])
+        rim = np.zeros_like(meta["plateau_mask"])
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            rim[(x + dx) % 16, (z + dz) % 16] = True
+        upper = meta["plateau_mask"]
+        assert np.all(layer[upper & rim] == rock) and np.all(layer[upper & ~rim] == soil)
+        # A seed on this ground could give a step without placing a brick.
+        firm = terraces.orchard(Config(16, 16, 16), chem, number, 0, 0, True)[0].material.numpy()
+        assert np.all(firm[:, terraces.TOP - 1, :][upper] == rock) and not np.any(firm == seed)
+    agent, trial = checkpoint.initialize(0), climate.Trial(climate.Climate(8), 1, 16, "ecosystem", footholds=0)
+    state, *_ = next(replace(trial, fixed=True).ecosystem().worlds(agent, world_sequence(1231, 2)))
+    assert not torch.any(state.cells.material[:, :, terraces.TOP - 1][:, 1:-1, 1:-1] == soil)
+
+
 def test_seasonal_control_changes_placement_alone_and_fixed_orchard_keeps_fruit():
     agent = checkpoint.initialize(0)
     trial = climate.Trial(climate.Climate(8), 1, 16, "ecosystem", footholds=0, separate=True)
@@ -99,6 +119,14 @@ def test_energy_window_counts_dead_bodies_and_scores_batched_and_single_policies
 def test_invalid_overrides_do_not_silently_change_the_trial(option):
     with pytest.raises(SystemExit):
         seasonal.parse_args(["--start", "agent", "--out", "run", *option.split()])
+
+
+def test_every_orchard_option_reaches_the_trial():
+    base = ["--start", "a", "--out", "r", "--footholds", "2"]
+    trial = seasonal._trial(seasonal.parse_args([*base, "--separate", "--lowland", "1"]))
+    assert (trial.footholds, trial.separate, trial.lowland, trial.fixed) == (2, True, 1, False)
+    trial = seasonal._trial(seasonal.parse_args([*base, "--fixed-orchard"]))
+    assert (trial.footholds, trial.separate, trial.lowland, trial.fixed) == (2, False, 0, True)
 
 
 def test_terrace_recording_reconstructs_both_bodies_and_their_physics(tmp_path):
@@ -153,6 +181,8 @@ def test_access_counts_both_agents_once_and_excludes_jumps_outside_the_orchard()
     track[1, :, 0, 6:9] = [8, 4, 2]
     track[1, :, 1, 6] = 8
     track[1, :, 1, 13] = 0
+    # This agent eats on the lower ground and only then climbs. That is no meal on the plateau.
+    track[1, 0, 1, 6:9], track[1, 0, 1, 13] = [4, 3, 6], 20
     assert seasonal_evaluation.orchard_access(track, mask) == {
         "reached_plateau": 3,
         "ate_on_plateau": 2,

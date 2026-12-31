@@ -1,9 +1,8 @@
 """Combine a local training queue with one switchable viewer simulation."""
 
 import threading
-from zipfile import BadZipFile
 
-from evolutionary_neural_networks.viewer import joint
+from evolutionary_neural_networks.viewer import joint, joint_catalog
 from evolutionary_neural_networks.viewer.metrics import read_rows
 from evolutionary_neural_networks.viewer.replay import RecordedForaging, Replay
 from evolutionary_neural_networks.viewer.runs import Runs, choices, integer
@@ -98,7 +97,9 @@ class TrainingViewer:
                 return self._leave_replay()
             if action == "metrics":
                 return self._metrics(cmd)
-        except (OSError, BadZipFile, EOFError, KeyError, TypeError) as exc:
+        except ValueError:
+            raise
+        except joint_catalog.DAMAGED as exc:
             raise ValueError(f"Training data unavailable: {exc}") from exc
         return self.sim.control(cmd)
 

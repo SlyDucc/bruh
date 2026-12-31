@@ -140,3 +140,51 @@ def test_continuous_replay_checks_the_whole_budget_and_resets_the_panel(tmp_path
         joint.load(item, 1)
     np.savez(file, **{**data, "heat": data["heat"][..., 1:]})
     assert joint_catalog.describe(path)["preview_type"] == "unavailable"
+
+
+def test_command_options_reach_sim():
+    options = "--low -9 --reach 5 --wind-speed 7 --insulation 0.4 --heat-per-energy 2 --max-shiver 0.5"
+    args = seasonal.parse_args(["--start", "agent", "--out", "run", *options.split()])
+    trial = seasonal._trial(args)
+    state, seeds, chem, _ = next(trial.ecosystem().worlds(checkpoint.initialize(27), world_sequence(1, 1)))
+    winter = state.replace(step=state.step + trial.climate.period // 2)
+    _, heat = Weather.prepare(trial.climate, state.cells, chem, seeds).apply(winter)
+    assert heat.outdoor.eq(-9).all()
+    settings = (heat.reach, heat.wind_speed, heat.insulation, heat.heat_per_energy, heat.max_shiver)
+    assert settings == (5, 7, 0.4, 2, 0.5)
+    legacy = seasonal.parse_args(["--start", "agent", "--out", "run", "--heat-model", "legacy"])
+    assert seasonal._trial(legacy).climate.heat_model == "legacy"
+
+
+def test_summary_and_track_use_the_matching_heat_columns():
+    trial = climate.Trial(Climate(16, low=-16), years=1, habitat="forest")
+    data = climate.collect(checkpoint.initialize(27), trial, 1010, 4, record=True)
+    track = dict(zip(climate.FIELDS, np.moveaxis(data["track"], -1, 0), strict=True))
+    heat = dict(zip(HEAT_FIELDS, np.moveaxis(data["heat"], -1, 0), strict=True))
+    assert not np.array_equal(heat["lee"], heat["end_lee"])
+    np.testing.assert_array_equal(track["lee"], heat["lee"])
+    np.testing.assert_array_equal(track["end_lee"], heat["end_lee"])
+    summary = seasonal_evaluation._metrics(data, trial.ecosystem().config.body, 0)
+    names = {"shiver_energy": "shiver_cost", "generated_degrees": "generated", "net_heat_loss_degrees": "loss"}
+    for total, field in names.items():
+        assert summary[total] == pytest.approx(heat[field].sum(1).mean())
+
+
+def test_viewer_names_the_wind_and_hides_the_heat_of_dead_agents(tmp_path):
+    trial = climate.Trial(Climate(16), years=1)
+    path = tmp_path / "winner"
+    with torch.no_grad():
+        seasonal_evaluation.record(path, checkpoint.initialize(28), 7, trial, 1010, 4)
+    item = joint_catalog.describe(path)
+    winds = set()
+    for index in range(4):
+        replay = joint.load(item, index)
+        replay.step_once()
+        heat = json.loads(replay.state(-1)[1])["foraging"]["heat"]
+        assert heat["direction"] == ("+x", "-x", "+z", "-z")[replay.weather.wind.item()]
+        winds.add(heat["direction"])
+    assert len(winds) > 1
+    replay.step_once()
+    replay._frames[1, 0, climate.FIELDS.index("alive")] = 0
+    bodies = replay._encode_snapshot(replay._state)["foraging"]["heat"]["bodies"]
+    assert bodies[0] is None and bodies[1] is not None

@@ -83,3 +83,12 @@ def test_footprint_support_and_material_change_at_sandbox_boundary(chem):
     after = environment.settle(bodies, cells, chem, CFG)
     assert after.pose[0, 0] <= 0.15 and not after.grounded[0]
     assert bodies.pose[0, 0] == 0.25
+
+
+def test_settling_clears_the_lift_only_when_the_body_changes_level(chem):
+    bodies = _bodies([(2, 1, 2), (5, 1, 5)]).continuous()
+    bodies.pose[:, 1] = 0.3
+    after = environment.settle(bodies, _cells(chem, {(2, 1, 2): "sand"}), chem, CFG)
+    assert after.pos[:, 1].tolist() == [2, 1]
+    torch.testing.assert_close(after.pose[:, 1], torch.tensor([0.0, 0.3]))
+    assert not after.grounded[1]
