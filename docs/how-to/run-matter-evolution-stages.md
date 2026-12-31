@@ -705,6 +705,14 @@ It can change the scores of the current action and earlier actions in the same l
 Use `--inventory-mask` to exclude a placement with empty hands or a pickup with a full inventory.
 Use `--context-mutation 2` to vary one group of inputs or outputs in alternate offspring.
 
+Use `--mobility-gain` to let a continuous agent slow down or stop in response to body and wind signals.
+A full stop also cancels a jump. Slower movement keeps the jump height, aim and turn.
+Use `--place-memory` to let each agent remember up to 12 energy changes and their relative positions.
+
+The agent tracks these positions with its own horizontal displacement. It has no map of food locations.
+Both options start with zero weights when the checkpoint lacks them. A later run inherits the saved weights.
+The weights can change across generations. The contents of each memory start empty at birth.
+
 The trainer compares each child with the current parent on fresh maps.
 The score averages energy over both lives and counts zero after death.
 The archive keeps parents with different numbers of completed digs and placements on a separate set of maps.
@@ -768,6 +776,28 @@ In `validation.json`, compare `reached_plateau` and `ate_on_plateau` for counts 
 The `worlds_fed_on_plateau` field counts each map once.
 Inspect a recording to see whether the agent stood on a block it placed before it climbed.
 
+### Change food values at irregular intervals
+
+Use the same pair and a new directory for each run.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --continuous --start runs/pairs/g0096 --out runs/variable-food \
+  --habitat groves,valleys --low 20 --crops 10 90 --crop-window 90 170 \
+  --credit-mode energy --inventory-mask --mobility-gain --place-memory
+```
+
+Each world assigns 90 energy units to fruit or seeds and 10 to the other crop.
+After 90 to 170 steps, the world draws the values again. Either crop can keep the higher value.
+The simulation uses the world seed for each interval and each draw. The weather and the appearance of the crops stay on their usual cycles.
+
+Compare the first meals after a change with meals after the same value occurs again.
+Check both directions of change. An agent with little space in its energy reserve can gain the same amount from both crops.
+A higher reserve alone does not show that the agent learned the new values.
+
+Omit `--crop-window` to use the seasonal schedule. Use `--native-food` alone to keep the catalog values of fruit and seeds.
+None of these options change the energy value of a plant.
+
 ### Mix regular maps with raised orchards
 
 Use `--map-mix` with four integer weights. To keep the same proportions in every set, use complete cycles.
@@ -779,6 +809,10 @@ Each generation in this example gives every candidate two cycles of 20 fresh map
 | 5 | `cliff` | A raised orchard at one edge, loose bricks and the rest of the ecosystem |
 | 3 | `slope` | The same layout as a cliff for that seed, with two adjacent stone steps |
 | 2 | `strict` | The fixed orchard with a ridge, no starting step and no food on the lower floor |
+
+Use `--apron-width 2` to start with two rows clear of loose bricks at the foot of the wall on strict maps.
+The default width is one row. The other map types keep their original layouts.
+For a run with only the fixed orchard, combine this option with `--footholds 0 --fixed-orchard --separate`.
 
 The seed chooses the map type. Both agents start outside the raised orchard.
 They can forage elsewhere on a cliff or slope map.

@@ -1,0 +1,67 @@
+"""Scale continuous translation and jumps from inherited responses to the body's current observations."""
+
+import numpy as np
+
+from evolutionary_neural_networks.scenarios.foraging import thermogenesis, wind
+from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
+
+WIDTH = len(thermogenesis.BODY) + len(wind.CHANNELS)
+
+
+def _read(weights, energy, health, temperature, grounded, inventory, reward, air, cfg):
+    features = thermogenesis.senses(energy, health, temperature, grounded, inventory, reward, air, cfg)
+    rows = weights if weights.ndim == 1 else weights.reshape_as(features)
+    return (1 + (features * rows).sum(-1)).clamp(0, 1), features
+
+
+def read(state, weights, cfg):
+    """Read only present body signals and the last completed wind sample, as for voluntary heat."""
+    body = state.bodies
+    air = state.brain_carry.get("wind")
+    if air is None:
+        air = body.energy.new_zeros((*body.energy.shape, len(wind.CHANNELS)))
+    project = cuda_kernel(_read) if body.energy.is_cuda else _read
+    return project(
+        weights,
+        body.energy,
+        body.health,
+        body.body_temp,
+        body.grounded,
+        body.inv_has,
+        state.last_reward_delta,
+        air,
+        cfg,
+    )
+
+
+class Sample:
+    """Retain a small uniform sample of living inputs from the latest fresh training batch."""
+
+    def __init__(self):
+        self.rows = None
+
+    def refresh(self, features, alive, worlds, seed):
+        # The archive panel follows the fresh training maps in the combined batch.
+        values = features[:worlds].reshape(-1, WIDTH)
+        live = np.flatnonzero(alive[:worlds])
+        rng = np.random.default_rng(seed)
+        self.rows = values[rng.choice(live, size=min(len(live), 256), replace=False)] if live.size else None
+
+
+def perturb(rows, rng):
+    """Place a signed response across observed input differences without using any outcomes or task labels."""
+    direction = np.zeros(WIDTH, dtype=np.float32)
+    varying = np.flatnonzero(np.ptp(rows, axis=0) > 0)
+    body = len(thermogenesis.BODY)
+    for group in (varying[varying < body], varying[varying >= body]):
+        if group.size:
+            direction[rng.choice(group)] = rng.standard_normal()
+    scores = rows @ direction
+    # Use a random tail so a new response leaves most previously issued controls unchanged.
+    fraction = rng.uniform(0.02, 0.2)
+    lower, edge = np.quantile(scores, (fraction / 4, fraction))
+    spread = max(float(edge - lower), 0.05 * float(np.ptp(scores)))
+    if spread:
+        direction[0] = -edge
+        direction *= 2 ** rng.uniform(-1, 1) / spread
+    return direction

@@ -51,7 +51,14 @@ def _bound(base, adjustment):
     return torch.stack((turn, forward / scale, side / scale, jump, pitch, yaw, effort.clamp_min(0)), -1)
 
 
-def correct(inherited, history, obs, pose, command, keys, epsilon, alive):
+def _mobility(controls, gain):
+    # A fractional jump cannot clear a full block. Keep its chosen height while mobile.
+    planar = controls[..., 1:3] * gain[..., None]
+    jump = torch.where(gain > 0, controls[..., 3], 0.0)
+    return torch.cat((controls[..., :1], planar, jump[..., None], controls[..., 4:]), -1)
+
+
+def correct(inherited, history, obs, pose, command, keys, epsilon, alive, *, gain=None):
     """Track the actual perturbation after clipping, including coupling between forward and lateral speed."""
     bias = torch.ones_like(command[..., :1])
     features = torch.cat((obs.camera, obs.scalar[..., :SCALAR_INPUTS], command, pose[..., :9], bias), -1)
@@ -64,6 +71,9 @@ def correct(inherited, history, obs, pose, command, keys, epsilon, alive):
     draws = draws.reshape(*alive.shape, -1)
     noise = (draws[..., 1:] - 0.5) * 0.5 * (draws[..., :1] < epsilon)
     controls = _bound(base, correction + noise)
+    if gain is not None:
+        # Match the eligibility trace to the motion that survives the final control.
+        center, controls = _mobility(center, gain), _mobility(controls, gain)
     # Effort can only affect a dig. Do not reinforce an unused motor.
     change = controls - center
     change = torch.cat((change[..., :6], change[..., 6:] * command[..., 11:12]), -1)

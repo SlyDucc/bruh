@@ -13,6 +13,33 @@ from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.viewer import joint, joint_catalog
 
 
+@pytest.mark.parametrize("side", [12, 16, 32])
+def test_wide_apron_keeps_matched_food_and_starts_and_leaves_bricks_on_both_sides(side):
+    chem = compile_catalog()
+    grid = Config(side, 16, side)
+    brick, air = chem.names.index("brick"), chem.names.index("air")
+    sides = set()
+    for seed in range(24):
+        original, starts, meta = terraces.orchard(grid, chem, seed, 0, 0, True, True)
+        wide, same, _ = terraces.orchard(grid, chem, seed, 0, 0, True, True, apron_width=2)
+        sides.add(meta["side"])
+        np.testing.assert_array_equal(starts, same)
+        before = original.material.numpy()
+        after = wide.material.numpy()
+        np.testing.assert_array_equal(np.where(before == brick, air, before), np.where(after == brick, air, after))
+        assert (after == brick).sum() == (before == brick).sum()
+        assert (after[tuple(starts.T)] == air).all()
+        x, y, z = np.nonzero(after == brick)
+        upper = np.argwhere(meta["plateau_mask"])
+        distance = abs(np.stack((x, z), -1)[:, None] - upper).sum(-1)
+        assert distance.min() >= 3 and (y == 3).all()
+        ridge = np.argwhere(after[:, 5, :] == chem.names.index("rock"))
+        axis = int(np.ptp(ridge[:, 0]) > 0)
+        cut = ridge[0, axis]
+        assert (x, z)[axis].min() < cut < (x, z)[axis].max()
+    assert len(sides) == 4
+
+
 @pytest.mark.parametrize("separate", [False, True])
 def test_footholds_change_only_the_strip_below_the_rock_face(separate):
     chem = compile_catalog()
@@ -93,6 +120,10 @@ def test_energy_window_counts_dead_bodies_and_scores_batched_and_single_policies
         "--footholds -1",
         "--footholds 0 --lowland -1",
         "--footholds 1 --fixed-orchard --lowland 2",
+        "--apron-width 2",
+        "--apron-width 2 --map-mix 1 1 1 0",
+        "--apron-width 2 --footholds 0 --fixed-orchard",
+        "--apron-width 2 --footholds 1 --fixed-orchard --separate",
         "--score-from 1600",
     ],
 )

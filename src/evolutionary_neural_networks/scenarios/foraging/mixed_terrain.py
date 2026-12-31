@@ -14,7 +14,7 @@ from evolutionary_neural_networks.scenarios.environments import (
 )
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
-from evolutionary_neural_networks.scenarios.foraging.terraces import TOP, Terraces
+from evolutionary_neural_networks.scenarios.foraging.terraces import TOP, Terraces, check_apron
 from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, with_plant_energy
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.generation import sample_spawns
@@ -125,10 +125,12 @@ class MixedTerrain(Ecosystem):
 
     weights: tuple[int, ...] = (10, 5, 3, 2)
     allow_place: bool = True
+    apron_width: int = 1
 
     def __post_init__(self):
         super().__post_init__()
         object.__setattr__(self, "weights", cycle(self.weights))
+        check_apron(self.apron_width, self.weights[3] > 0)
         if self.grid[0] != self.grid[2] or self.grid[0] < 12 or self.grid[1] < 10:
             raise ValueError("The orchard mix uses square worlds at least 12 cells wide and 10 cells tall")
         if self.habitat != "ecosystem" or self.density:
@@ -168,6 +170,7 @@ class MixedTerrain(Ecosystem):
             season_steps=self.season_steps,
             fixed=True,
             separate=True,
+            apron_width=self.apron_width,
             allow_place=self.allow_place,
         )
 

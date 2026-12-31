@@ -7,7 +7,17 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation import foraging
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, compare, context, exploration, partners, search
+from evolutionary_neural_networks.scenarios.foraging import (
+    checkpoint,
+    climate,
+    compare,
+    context,
+    exploration,
+    mobility,
+    partners,
+    search,
+    steering,
+)
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.mismatched import Mismatched, RecordedVoice, donor_pairs
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -150,3 +160,18 @@ def test_mixed_comparison_rejects_unknown_arrays_before_evaluation(tmp_path, slo
     np.savez(archive, **payload, **{field: np.ones(1)})
     with pytest.raises(ValueError, match=field):
         _policies(*paths, tmp_path / "out")
+
+
+def test_seasonal_worlds_keep_each_partners_speed_readout():
+    base, _ = _models()
+    left = replace(base, steering=torch.zeros(steering.WIDTH), mobility_weights=torch.zeros(mobility.WIDTH))
+    right = replace(left, mobility_weights=torch.zeros(mobility.WIDTH))
+    right.mobility_weights[0] = -1
+    pair = partners.pair(left, right)
+    trial = climate.Trial(climate.Climate(8), years=1, habitat="wind_plain")
+    actual = climate.collect(pair, trial, 4611, 3, detail=False, record=True)
+    expected = climate.collect(partners.expand(pair, 3), trial, 4611, 3, detail=False, record=True)
+    for field in ("track", "actions", "pose"):
+        np.testing.assert_array_equal(actual[field], expected[field])
+    assert actual["actions"][:, :, 0, 1:4].any()
+    assert not actual["actions"][:, :, 1, 1:4].any()

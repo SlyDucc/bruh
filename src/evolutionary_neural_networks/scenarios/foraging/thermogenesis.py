@@ -15,10 +15,8 @@ def width(nodes):
     return len(BODY) + len(wind.CHANNELS) + nodes
 
 
-def _drive(weights, energy, health, temperature, grounded, inventory, reward, air, activity, cfg):
-    # Scale the neural vector as a group so that growth does not amplify the command at fixed input strength.
-    unit = activity / activity.square().sum(-1, keepdim=True).clamp_min(1).sqrt()
-    senses = torch.stack(
+def senses(energy, health, temperature, grounded, inventory, reward, air, cfg):
+    body = torch.stack(
         (
             torch.ones_like(energy),
             energy / cfg.max_energy,
@@ -30,7 +28,14 @@ def _drive(weights, energy, health, temperature, grounded, inventory, reward, ai
         ),
         -1,
     )
-    features = torch.cat((senses, air / wind.REFERENCE_SPEED, unit), -1)
+    return torch.cat((body, air / wind.REFERENCE_SPEED), -1)
+
+
+def _drive(weights, energy, health, temperature, grounded, inventory, reward, air, activity, cfg):
+    # Scale the neural vector as a group so that growth does not amplify the command at fixed input strength.
+    unit = activity / activity.square().sum(-1, keepdim=True).clamp_min(1).sqrt()
+    inputs = senses(energy, health, temperature, grounded, inventory, reward, air, cfg)
+    features = torch.cat((inputs, unit), -1)
     rows = weights if weights.ndim == 1 else weights.reshape_as(features)
     return (features * rows).sum(-1).clamp(0, 1)
 
