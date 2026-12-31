@@ -810,7 +810,7 @@ Each generation in this example gives every candidate two cycles of 20 fresh map
 | 3 | `slope` | The same layout as a cliff for that seed, with two adjacent stone steps |
 | 2 | `strict` | The fixed orchard with a ridge, no starting step and no food on the lower floor |
 
-Use `--apron-width 2` to start with two rows clear of loose bricks below the wall on strict maps.
+Use `--apron-width 2` to start with two rows clear of loose bricks at the foot of the wall on strict maps.
 The default width is one row. The other map types keep their original layouts.
 For a run with only the fixed orchard, combine this option with `--footholds 0 --fixed-orchard --separate`.
 
