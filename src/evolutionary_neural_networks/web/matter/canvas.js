@@ -69,6 +69,12 @@ function frameCell(ctx, x, y, color) {
   ctx.strokeRect(x + half, y + half, 1 - 2 * half, 1 - 2 * half);
 }
 
+function fillCircle(ctx, x, y, radius) {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.fill();
+}
+
 function drawSideBody(ctx, agent, z, sizeY, opts) {
   const [cx, cy, cz] = bodyCenter(agent);
   const distance = Math.max(0, Math.abs(cz - z - 0.5) - 0.5);
@@ -92,9 +98,7 @@ function drawSideBody(ctx, agent, z, sizeY, opts) {
   ctx.fill();
   const [dx, dy] = gaze(agent);
   ctx.fillStyle = cssVar(opts, "--surface");
-  ctx.beginPath();
-  ctx.arc(cx + dx * half * 0.7, y - dy * (half + HALF_SEGMENT) * 0.7, Math.min(0.1, half * 0.3), 0, 2 * Math.PI);
-  ctx.fill();
+  fillCircle(ctx, cx + dx * half * 0.7, y - dy * (half + HALF_SEGMENT) * 0.7, Math.min(0.1, half * 0.3));
 }
 
 // Side view: x left to right, y bottom to top, at the given depth z.
@@ -191,23 +195,22 @@ export function drawTopView(canvas, snap, info, opts) {
   for (const agent of snap.agents) {
     if (!agent.alive) continue;
     if (agent.x < 0 || agent.z < 0 || agent.x >= sizeX || agent.z >= sizeZ) continue;
-    const cx = agent.x + (agent.pose?.[0] ?? 0), cy = agent.z + (agent.pose?.[2] ?? 0);
     ctx.fillStyle = slotColor(opts, agent.slot);
     if (agent.pose) {
-      ctx.beginPath();
-      ctx.arc(cx + 0.5, cy + 0.5, BODY_RADIUS, 0, 2 * Math.PI);
-      ctx.fill();
-    } else {
-      ctx.fillRect(cx, cy, 1, 1);
+      const [x, , z] = bodyCenter(agent);
+      const [dx, , dz] = gaze(agent);
+      fillCircle(ctx, x, z, BODY_RADIUS);
+      ctx.fillStyle = cssVar(opts, "--surface");
+      fillCircle(ctx, x + dx * BODY_RADIUS * 0.7, z + dz * BODY_RADIUS * 0.7, 0.1);
+      continue;
     }
+    const { x, z, facing } = agent;
+    ctx.fillRect(x, z, 1, 1);
     ctx.strokeStyle = cssVar(opts, "--surface");
     ctx.lineWidth = BACKING_PX;
-    const angle = (agent.facing + (agent.pose?.[6] ?? 0)) * Math.PI / 2;
-    const ex = cx + 0.5 + (agent.pose ? BODY_RADIUS * Math.cos(angle) : [0.4, 0, -0.4, 0][agent.facing]);
-    const ey = cy + 0.5 + (agent.pose ? BODY_RADIUS * Math.sin(angle) : [0, 0.4, 0, -0.4][agent.facing]);
     ctx.beginPath();
-    ctx.moveTo(cx + 0.5, cy + 0.5);
-    ctx.lineTo(ex, ey);
+    ctx.moveTo(x + 0.5, z + 0.5);
+    ctx.lineTo(x + 0.5 + [0.4, 0, -0.4, 0][facing], z + 0.5 + [0, 0.4, 0, -0.4][facing]);
     ctx.stroke();
   }
 

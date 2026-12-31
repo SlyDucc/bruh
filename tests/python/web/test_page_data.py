@@ -197,7 +197,8 @@ assert.equal(shown.at(-1), 2011);
 SLICES = """
 import { overlayColor } from "./view3d/color.js";
 const drawn = [];
-const context = () => ({ setTransform() {}, drawImage() {}, strokeRect() {}, fillRect() {}, beginPath() {}, arc() {},
+const context = () => ({ setTransform() {}, drawImage() {}, strokeRect() {}, fillRect() {}, beginPath() {}, fill() {},
+  arc: (x, y, r) => drawn.push(["circle", [x, y, r]]),
   stroke() {}, setLineDash() {}, createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
   putImageData: (img) => drawn.push(["image", img.data]), moveTo: (...p) => drawn.push(["from", p]),
   lineTo: (...p) => drawn.push(["to", p]) });
@@ -212,6 +213,16 @@ const at = { alive: true, slot: 0, x: 0, y: 0, z: 0 };
 for (const [facing, dx, dz] of [[0, 0.4, 0], [1, 0, 0.4], [2, -0.4, 0], [3, 0, -0.4]]) {
   drawTopView({ getContext: context }, { ...snap, agents: [{ ...at, facing }] }, info, opts);
   assert.deepEqual(drawn.slice(-2), [["from", [0.5, 0.5]], ["to", [0.5 + dx, 0.5 + dz]]]);
+}
+// Head yaw turns the gaze away from the body. A vertical gaze projects to the center of the map marker.
+for (const [pitch, expectedZ] of [[0, 0.745], [1, 0.5], [-1, 0.5]]) {
+  const pose = [0.25, 0, 0, 0, 0, 0, 0.25, pitch, 0.75];
+  drawn.length = 0;
+  drawTopView({ getContext: context }, { ...snap, agents: [{ ...at, facing: 0, pose }] }, info, opts);
+  assert.deepEqual(drawn.map(([op]) => op), ["image", "circle", "circle"]);
+  assert.deepEqual(drawn[1][1], [0.75, 0.5, 0.35]);
+  const [x, z, radius] = drawn[2][1];
+  assert.ok(Math.abs(x - 0.75) < 1e-6 && Math.abs(z - expectedZ) < 1e-6 && radius < 0.35);
 }
 assert.deepEqual(overlayColor("light", 0), [10, 10, 30, 0]);
 assert.deepEqual(overlayColor("light", 0.5), [130, 113, 60, 0.275]);

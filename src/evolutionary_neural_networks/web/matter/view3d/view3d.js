@@ -56,12 +56,9 @@ void main() {
   float lit = 0.42 + 0.58 * diff;
   vec4 color = vColor;
   if (uCapsule) {
-    // Paint the heading and eye on the body so they cannot extend into walls.
+    // The gaze ray can meet either rounded end as well as the side.
     float eye = smoothstep(0.93, 0.96, dot(normalize(vLocal), vAim));
-    float cap = 1.0 - smoothstep(0.09, 0.11, length(vLocal.xz - 0.20 * vAim.xz));
-    float band = 1.0 - smoothstep(0.019, 0.032, abs(vLocal.y - 0.19));
-    float mark = max(band, mix(eye, cap, smoothstep(0.38, 0.60, vNorm.y)));
-    color = vec4(mix(vColor.rgb, vec3(vColor.a), mark), 1.0);
+    color = vec4(mix(vColor.rgb, vec3(vColor.a), eye), 1.0);
   }
   fragColor = vec4(color.rgb * lit, color.a);
 }`;
