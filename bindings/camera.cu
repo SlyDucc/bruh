@@ -1,4 +1,5 @@
-// Reduce RGB-D filter peaks and optional color matches in one CUDA block per body and viewing sector.
+// Reduce RGB-D filter peaks and optional color matches in one CUDA block per
+// body and viewing sector.
 #include <cuda_runtime.h>
 
 #include <stdexcept>
@@ -33,6 +34,7 @@ __global__ void encode_sector(Sensor sensor) {
   const int agents = sensor.source.env.agents, agent = row % agents;
   const auto scene = sensor.source.scene_at(row / agents);
   const senses::Frame eye(scene.bodies, agent);
+  const View view(sensor, row, eye);
   auto* out = sensor.features + static_cast<size_t>(row) * kFeatures + sector * kFilters * 4;
   if (!can_see(scene, eye, agent)) {
     if (threadIdx.x < kFilters * 4) out[threadIdx.x] = 0.f;
@@ -44,7 +46,7 @@ __global__ void encode_sector(Sensor sensor) {
   FilterPeak peaks[kFilters]{};
   Match matches[kCues]{};
   for (int i = threadIdx.x; i < kRays; i += kThreads) {
-    const auto hit = trace(scene, eye, sensor.directions + 3 * (sector * kRays + i));
+    const auto hit = trace(scene, eye, view, sensor.directions + 3 * (sector * kRays + i));
     sample<Query>(peaks, matches, sensor, row, hit, i);
   }
   __shared__ FilterPeak winners[kFilters][kWarps];
@@ -58,7 +60,7 @@ __global__ void encode_sector(Sensor sensor) {
   if constexpr (Query) {
     if (warp < kCues) {
       const auto match = warp_peak(lane < kWarps ? nearest[warp][lane] : Match{});
-      if (lane == 0) write_match(match, sensor.match_output(row, sector) + 4 * warp, scene.env.grid, eye);
+      if (lane == 0) write_match(match, sensor.match_output(row, sector) + 4 * warp, scene, eye, view);
     }
   }
 }

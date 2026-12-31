@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     diversity,
     lineage,
     seasonal_evaluation,
+    steering,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_world
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate
@@ -26,6 +27,9 @@ from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--continuous", action="store_true", help="Add continuous movement and aiming to the checkpoint"
+    )
     parser.add_argument("--start", type=Path, required=True, help="A joint forager with personal memory and voice")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
@@ -197,6 +201,8 @@ def fit(args, argv=None):
     agent = checkpoint.initialize(0, args.start)
     if agent.voice is None or agent.lifetime_rate is None:
         raise ValueError("Expected a joint forager with personal memory and voice")
+    if args.continuous and agent.steering is None:
+        agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
     if agent.credit_rule is None:
         agent = replace(agent, credit_rule=credit.initial(agent.weights))
     rng = np.random.default_rng(args.seed)

@@ -106,6 +106,12 @@ class BodyConfig:
     vision_range: int = 24
 
 
+POSE_WIDTH = 14
+MOTION_MODEL = "capsule-v1"
+BODY_RADIUS = 0.35
+BODY_HEIGHT = 0.9
+
+
 @tensor_record
 class Bodies(TensorRecord):
     """Body state for one or more worlds.
@@ -130,6 +136,13 @@ class Bodies(TensorRecord):
     signal: torch.Tensor | None = None
     oxygen: torch.Tensor | None = None
     inv_moisture: torch.Tensor | None = None
+    pose: torch.Tensor | None = None
+
+    def continuous(self):
+        """Enable fractional controls at the current cell centers."""
+        if self.pose is not None:
+            return self
+        return self.replace(pose=self.energy.new_zeros((*self.energy.shape, POSE_WIDTH)))
 
     def oxygen_fraction(self) -> torch.Tensor:
         """Return each body's remaining air supply."""

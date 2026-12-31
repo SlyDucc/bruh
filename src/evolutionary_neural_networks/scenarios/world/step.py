@@ -70,7 +70,7 @@ def act_step(
     cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, bite_samples=None, *, record_events=False
 ) -> ActedStep:
     """Run Sim through the action phase and leave physics for the caller."""
-    actions = motor_actions(logits, bodies.alive, body_cfg)
+    actions = motor_actions(logits, bodies.alive, body_cfg, continuous=bodies.pose is not None)
     resolved, food_eaten, physics_key, next_key = environment.act(
         cells, bodies, actions, chem, body_cfg, key, record_events=record_events, bite_samples=bite_samples
     )
@@ -105,6 +105,7 @@ def resolve_step(
     record_events=False,
     snapshot=True,
     record_bites=True,
+    legacy_cells=False,
 ) -> tuple[WorldState, Tensor, tuple]:
     """Run one step and return the state, food eaten and requested action data.
 
@@ -112,14 +113,22 @@ def resolve_step(
     avoid a second grid copy. When requested, action events always come last.
     """
     before = state.bodies
-    actions = motor_actions(logits, before.alive, config.body)
+    actions = motor_actions(logits, before.alive, config.body, continuous=before.pose is not None)
     samples = None
     if record_bites and isinstance(brain_carry, dict) and "ret_input" in brain_carry:
         # Keep hypothetical actions independent when the same decision is replayed against different worlds.
         samples = brain_carry["ret_input"].clone(memory_format=torch.contiguous_format)
         brain_carry = {**brain_carry, "ret_input": samples}
     frame, food_eaten, expected_cost, resolved = environment.step_with_metrics(
-        state, actions, chem, config, rate_tick, record_events=record_events, snapshot=snapshot, bite_samples=samples
+        state,
+        actions,
+        chem,
+        config,
+        rate_tick,
+        record_events=record_events,
+        snapshot=snapshot,
+        bite_samples=samples,
+        legacy_cells=legacy_cells,
     )
     feedback = learning_signal(
         before.alive, frame.bodies.energy, frame.bodies.health, before.energy, before.health, expected_cost, config.body

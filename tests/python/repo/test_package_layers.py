@@ -127,6 +127,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.foraging": 1,
     f"{ROOT_PKG}.scenarios.foraging.actions": 1,
     f"{ROOT_PKG}.scenarios.foraging.credit": 1,
+    f"{ROOT_PKG}.scenarios.foraging.steering": 1,
     f"{ROOT_PKG}.scenarios.foraging.exploration": 1,
     f"{ROOT_PKG}.scenarios.foraging.weather": 1,
     f"{ROOT_PKG}.scenarios.foraging.reach": 1,

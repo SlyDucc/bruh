@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     places,
     plastic_readout,
     sight,
+    steering,
     templates,
 )
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
@@ -51,6 +52,7 @@ class Agent:
     place_weights: Tensor | None = None
     local_rule: Tensor | None = None
     credit_rule: Tensor | None = None
+    steering: Tensor | None = None
 
 
 def compact(brain, genomes):
@@ -80,11 +82,11 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     """Let plastic activation and the executed command both affect the next decision."""
     alive = state.bodies.alive
     carry = state.brain_carry.copy()
-    previous = carry.pop("association", None)
     experience = carry.pop("experience", None)
-    past = carry.pop("places", None)
+    previous, past = carry.pop("association", None), carry.pop("places", None)
     history = carry.pop("hearing", None)
     links = carry.pop("local_links", None)
+    motor = carry.pop("motor", None)
     trace = carry.pop("action_credit", None)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
@@ -128,8 +130,12 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         updated["hearing"] = history
         if agent.voice.mode == "mute":
             cmd = torch.cat((cmd[..., :6], torch.zeros_like(cmd[..., 6:7]), cmd[..., 7:]), -1)
+    if motor is not None:
+        cmd, updated["motor"] = steering.correct(
+            agent.steering, motor, obs, state.bodies.pose, cmd, carry["rng"], epsilon, alive
+        )
     issued = torch.where(alive[..., None], cmd, 0.0)
-    last = torch.where(alive[..., None], cmd, carry["state"][..., -N_ACTIONS:])
+    last = torch.where(alive[..., None], cmd[..., :N_ACTIONS], carry["state"][..., -N_ACTIONS:])
     updated["state"] = torch.cat((updated["state"][..., :-N_ACTIONS], last), -1)
     return issued, inputs, updated, decision
 
@@ -144,6 +150,9 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
     )
     before, body = state.bodies, after.bodies
     after = adaptation.energy_feedback(before, after)
+    if "motor" in carry:
+        motor = steering.learn(carry["motor"], after.last_reward_delta, before.alive)
+        after = after.replace(brain_carry={**after.brain_carry, "motor": motor})
     if "places" in state.brain_carry:
         past = state.brain_carry["places"]
         moved = places.learn(past, body.pos - before.pos, after.last_reward_delta, before.alive)
@@ -153,7 +162,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
         experience = memory.learn(
             state.brain_carry["experience"],
             decision,
-            cmd,
+            cmd[..., :N_ACTIONS],
             body.pos - before.pos,
             bite,
             after.last_reward_delta,
@@ -248,6 +257,9 @@ def begin(state, seeds, agent, chem, steps, interval):
         initial = {"association": energy.new_zeros((*energy.shape, 3))}
     else:
         initial = {"experience": memory.start(energy, context=agent.responses is not None)}
+    if agent.steering is not None:
+        state = state.replace(bodies=state.bodies.continuous())
+        initial["motor"] = steering.start(energy)
     if agent.local_rule is not None:
         initial["local_links"] = plastic_readout.start(energy, agent.local_rule)
     if agent.credit_rule is not None:

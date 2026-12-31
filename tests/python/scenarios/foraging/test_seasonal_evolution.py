@@ -82,7 +82,8 @@ def test_trainer_rejects_overlap_before_allocating_worlds(option):
         seasonal.parse_args(["--start", "agent", "--out", "run", option, "810001"])
 
 
-def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path):
+@pytest.mark.parametrize("continuous", [False, True])
+def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path, continuous):
     source, out = tmp_path / "source", tmp_path / "out"
     checkpoint.save(source, replace(_parent(), credit_rule=None), 27)
     argv = [
@@ -111,6 +112,8 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path)
         "--holdout",
         "2",
     ]
+    if continuous:
+        argv.append("--continuous")
     args = seasonal.parse_args(argv)
     result = seasonal.fit(args, argv)
     scores = json.loads((out / "validation.json").read_text())
@@ -119,8 +122,11 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path)
     assert [row["trace"]["seed"] for row in log] == [810000, 810002]
     assert log[0]["source"] is None and log[1]["source"]["generation"] == 1
     winner = out / "winner"
-    assert checkpoint.initialize(0, winner).credit_rule is not None
+    loaded = checkpoint.initialize(0, winner)
+    assert loaded.credit_rule is not None
+    assert (loaded.steering is not None) == continuous
     item = joint_catalog.describe(winner)
+    assert item["options"]["motion_model"] == ("capsule-v1" if continuous else None)
     assert item["generation"] == result["best"]["generation"] and "batch" not in item
     assert item["world_seeds"] == [860000, 860001] and item["preview_type"] == "recorded"
     assert item["world_habitats"] == ["forest", "highlands"]
@@ -129,3 +135,10 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path)
     for _ in range(replay.limit):
         replay.step_once()
     assert replay.status()["step"] == 4
+    if continuous:
+        manifest = winner / "seasonal" / "manifest.json"
+        invalid = dict(json.loads(manifest.read_text()), motion_model="unknown")
+        manifest.write_text(json.dumps(invalid))
+        assert "motion model" in joint_catalog.describe(winner)["playback_error"]
+        with pytest.raises(ValueError, match="motion model changed"):
+            joint.load(item, 1)

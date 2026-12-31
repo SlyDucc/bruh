@@ -57,6 +57,20 @@ def test_calendar_uses_elapsed_steps_and_preserves_map_specific_draws():
     assert not torch.equal(both.dates, harvest.dates)
 
 
+def test_harvest_respects_a_body_across_the_cell_boundary_and_preserves_old_recordings():
+    state, harvest = _batch(_trial(), 1, 1)
+    state = state.replace(step=state.step + 4, bodies=state.bodies.continuous())
+    first = int(harvest.additions(state).flatten().nonzero()[0, 0])
+    _, _, height, side = state.cells.material.shape
+    x, y, z = first // (side * height), first // side % height, first % side
+    state.bodies.pos[0, 0] = torch.tensor([x - 1, y, z])
+    state.bodies.pose[0, 0, 0] = 0.25
+    assert not harvest.additions(state).flatten()[first]
+    assert replace(harvest, legacy_cells=True).additions(state).flatten()[first]
+    state.bodies.pose[0, 0, 0] = 0.15
+    assert harvest.additions(state).flatten()[first]
+
+
 def test_harvest_skips_crops_agents_builds_and_missing_soil_without_resetting_the_world():
     state, harvest = _batch(_trial(), 1, 1)
     cells = state.cells

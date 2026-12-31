@@ -11,6 +11,7 @@ from evolutionary_neural_networks.sim_adapter._buffers import Buffers
 from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
 from evolutionary_neural_networks.sim_adapter.agents.senses import SPATIAL_CHANNELS, sense_all
 from evolutionary_neural_networks.sim_adapter.cells import Cells, FluidCells
+from evolutionary_neural_networks.sim_adapter.fields import POSE_WIDTH
 from evolutionary_neural_networks.tensors import tree_map
 
 
@@ -76,6 +77,8 @@ def _request(state, actions, chem, body, rates=True, *, season_ticks=0):
     buf.cells(state.cells)
     buf.bodies(state.bodies)
     buf.clocks(state.key, state.tick, state.step)
+    if state.bodies.pose is not None and actions.motion.shape[-1] == 7:
+        actions = actions._replace(motion=actions.motion[..., :6])
     buf.actions(actions)
     return buf, Frame(buf.cells(), buf.bodies(), *buf.clocks())
 
@@ -87,7 +90,7 @@ def _clock(buf, tick):
 
 def step(state, actions: Actions, chem, config, rate_tick=None) -> Frame:
     """Ask Sim for the next frame, omitting the data used only for training."""
-    if chem.energy.ndim > 1 or chem.toxicity.ndim > 1:
+    if state.bodies.pose is not None or chem.energy.ndim > 1 or chem.toxicity.ndim > 1:
         return step_with_metrics(state, actions, chem, config, rate_tick, snapshot=False)[0]
     if not 0 <= config.physics_ticks < 2**31:
         raise ValueError(f"invalid tick count {config.physics_ticks}")
@@ -104,7 +107,20 @@ def _markers(kinds, device):
     )
 
 
-def _feedback(buf, chem, ticks, *, actions_only=False, snapshot=False, record_events=False, bite_samples=None):
+def _feedback(
+    buf,
+    chem,
+    ticks,
+    bodies,
+    actions,
+    after,
+    *,
+    actions_only=False,
+    snapshot=False,
+    record_events=False,
+    bite_samples=None,
+    legacy_cells=False,
+):
     if not 0 <= ticks < 2**31:
         raise ValueError(f"invalid tick count {ticks}")
     cost = buf.output("cost", buf.rows, torch.float32).zero_()
@@ -114,26 +130,55 @@ def _feedback(buf, chem, ticks, *, actions_only=False, snapshot=False, record_ev
         buf.add("marker", marker, (kinds,), torch.float32)
     key = buf.output("physics_key", (*buf.batch, 2), torch.int32) if actions_only else None
     resolved = (buf.cells(), buf.bodies(), cost) if snapshot else ()
+    events = ()
     if record_events:
         types = (torch.bool, torch.bool, torch.int32, torch.int32, torch.int32, torch.uint8, torch.uint8)
         events = tuple(buf.output("event", buf.rows, dtype) for dtype in types)
-        resolved = (*resolved, events)
+    if bodies.pose is not None:
+        shape = (*buf.rows, POSE_WIDTH)
+        buf.add("pose", bodies.pose, shape, torch.float32)
+        after = after._replace(bodies=after.bodies.replace(pose=buf.output("next pose", shape, torch.float32)))
+        effort = actions.motion[..., 6] if actions.motion.shape[-1] == 7 else torch.ones_like(bodies.energy)
+        buf.add("effort", effort, buf.rows, torch.float32)
+        if resolved:
+            saved = resolved[1].replace(pose=buf.output("snapshot pose", shape, torch.float32))
+            resolved = (resolved[0], saved, cost)
     if bite_samples is not None:
         if not bite_samples.is_contiguous():
             raise ValueError("bite_samples must be contiguous for in-place recording")
         buf.add("bite_samples", bite_samples, (*buf.rows, SPATIAL_CHANNELS), torch.float32)
-    buf.call("feedback", int(ticks), actions_only, snapshot, record_events)
-    return food, cost, resolved, key
+    # Keep the four-option native call compatible with recordings from the original cell model.
+    flags = int(record_events) | (int(legacy_cells) << 1)
+    buf.call("feedback", int(ticks), actions_only, snapshot, flags)
+    return after, food, cost, ((*resolved, events) if events else resolved), key
 
 
 def step_with_metrics(
-    state, actions, chem, config, rate_tick=None, *, record_events=False, snapshot=True, bite_samples=None
+    state,
+    actions,
+    chem,
+    config,
+    rate_tick=None,
+    *,
+    record_events=False,
+    snapshot=True,
+    bite_samples=None,
+    legacy_cells=False,
 ):
     """Capture costs and meals, replacing rows of bite_samples in place only for agents that consumed an item."""
     buf, after = _request(state, actions, chem, config.body, config.use_pass_rates, season_ticks=config.season_ticks)
     _clock(buf, state.tick if rate_tick is None else rate_tick)
-    food, cost, resolved, _ = _feedback(
-        buf, chem, config.physics_ticks, snapshot=snapshot, record_events=record_events, bite_samples=bite_samples
+    after, food, cost, resolved, _ = _feedback(
+        buf,
+        chem,
+        config.physics_ticks,
+        state.bodies,
+        actions,
+        after,
+        snapshot=snapshot,
+        record_events=record_events,
+        bite_samples=bite_samples,
+        legacy_cells=legacy_cells,
     )
     return after, food, cost, resolved
 
@@ -143,8 +188,8 @@ def act(cells, bodies, actions, chem, body_cfg, key, *, record_events=False, bit
     clock = key.new_zeros(key.shape[:-1])
     buf, after = _request(Frame(cells, bodies, key, clock, clock), actions, chem, body_cfg)
     _clock(buf, clock)
-    food, cost, events, physics = _feedback(
-        buf, chem, 0, actions_only=True, record_events=record_events, bite_samples=bite_samples
+    after, food, cost, events, physics = _feedback(
+        buf, chem, 0, bodies, actions, after, actions_only=True, record_events=record_events, bite_samples=bite_samples
     )
     return (after.cells, after.bodies, cost, *events), food, physics, after.key
 
@@ -153,7 +198,11 @@ def settle(bodies, cells, chem, body_cfg):
     """Resolve body effects after the sandbox advances the edited scene."""
     buf = Buffers(cells.material.shape, chem, isinstance(cells, FluidCells), bodies.pos.shape[-2], body_cfg)
     buf.cells(cells)
-    after = buf.bodies(tree_map(torch.clone, bodies))
+    cloned = tree_map(torch.clone, bodies)
+    after = buf.bodies(cloned)
     buf.workspace(1)
+    if cloned.pose is not None:
+        pose = buf.add("pose", cloned.pose, (*buf.rows, POSE_WIDTH), torch.float32)
+        after = after.replace(pose=pose)
     buf.call("feedback", -1)
     return after

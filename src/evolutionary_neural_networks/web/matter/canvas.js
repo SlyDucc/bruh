@@ -5,6 +5,7 @@
 // Colors come from the server palette and from the --s0..--s7 design tokens.
 import { materialAt, overlaySnapshotT, topAt } from "./decode.js";
 import { overlayColor } from "./view3d/color.js";
+import { BODY_RADIUS, HALF_SEGMENT, bodyCenter, gaze } from "./view3d/capsule.js";
 
 export { overlayColor } from "./view3d/color.js";
 export const FACING_LABELS = ["+x", "+z", "-x", "-z"];
@@ -68,6 +69,38 @@ function frameCell(ctx, x, y, color) {
   ctx.strokeRect(x + half, y + half, 1 - 2 * half, 1 - 2 * half);
 }
 
+function fillCircle(ctx, x, y, radius) {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.fill();
+}
+
+function drawSideBody(ctx, agent, z, sizeY, opts) {
+  const [cx, cy, cz] = bodyCenter(agent);
+  const distance = Math.max(0, Math.abs(cz - z - 0.5) - 0.5);
+  const adjacent = distance >= BODY_RADIUS;
+  const half = adjacent ? BODY_RADIUS : Math.sqrt(BODY_RADIUS ** 2 - distance ** 2);
+  const y = sizeY - cy;
+  const color = slotColor(opts, agent.slot);
+  ctx.beginPath();
+  ctx.arc(cx, y - HALF_SEGMENT, half, Math.PI, 2 * Math.PI);
+  ctx.arc(cx, y + HALF_SEGMENT, half, 0, Math.PI);
+  ctx.closePath();
+  if (adjacent) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = BACKING_PX;
+    ctx.setLineDash([0.3, 0.2]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    return;
+  }
+  ctx.fillStyle = color;
+  ctx.fill();
+  const [dx, dy] = gaze(agent);
+  ctx.fillStyle = cssVar(opts, "--surface");
+  fillCircle(ctx, cx + dx * half * 0.7, y - dy * (half + HALF_SEGMENT) * 0.7, Math.min(0.1, half * 0.3));
+}
+
 // Side view: x left to right, y bottom to top, at the given depth z.
 // opts: { z, overlay, selected, cssVar }
 export function drawSideView(canvas, snap, info, opts) {
@@ -96,6 +129,10 @@ export function drawSideView(canvas, snap, info, opts) {
     if (!agent.alive) continue;
     const dz = Math.abs(agent.z - z);
     if (dz > 1 || agent.x < 0 || agent.y < 0 || agent.x >= sizeX || agent.y >= sizeY) continue;
+    if (agent.pose) {
+      drawSideBody(ctx, agent, z, sizeY, opts);
+      continue;
+    }
     const cx = agent.x, cy = sizeY - 1 - agent.y;
     ctx.strokeStyle = slotColor(opts, agent.slot);
     ctx.lineWidth = BACKING_PX;
@@ -154,20 +191,26 @@ export function drawTopView(canvas, snap, info, opts) {
     ctx.fillRect(0, opts.z, sizeX, 0.15);
   }
 
-  // Agents: filled cell in the slot color with an arrow for facing.
+  // The outline in the top view follows the horizontal footprint.
   for (const agent of snap.agents) {
     if (!agent.alive) continue;
     if (agent.x < 0 || agent.z < 0 || agent.x >= sizeX || agent.z >= sizeZ) continue;
-    const cx = agent.x, cy = agent.z;
     ctx.fillStyle = slotColor(opts, agent.slot);
-    ctx.fillRect(cx, cy, 1, 1);
+    if (agent.pose) {
+      const [x, , z] = bodyCenter(agent);
+      const [dx, , dz] = gaze(agent);
+      fillCircle(ctx, x, z, BODY_RADIUS);
+      ctx.fillStyle = cssVar(opts, "--surface");
+      fillCircle(ctx, x + dx * BODY_RADIUS * 0.7, z + dz * BODY_RADIUS * 0.7, 0.1);
+      continue;
+    }
+    const { x, z, facing } = agent;
+    ctx.fillRect(x, z, 1, 1);
     ctx.strokeStyle = cssVar(opts, "--surface");
     ctx.lineWidth = BACKING_PX;
-    const ex = cx + 0.5 + [0.4, 0, -0.4, 0][agent.facing] || cx + 0.5;
-    const ey = cy + 0.5 + [0, 0.4, 0, -0.4][agent.facing] || cy + 0.5;
     ctx.beginPath();
-    ctx.moveTo(cx + 0.5, cy + 0.5);
-    ctx.lineTo(ex, ey);
+    ctx.moveTo(x + 0.5, z + 0.5);
+    ctx.lineTo(x + 0.5 + [0.4, 0, -0.4, 0][facing], z + 0.5 + [0, 0.4, 0, -0.4][facing]);
     ctx.stroke();
   }
 

@@ -10,8 +10,8 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-30T20:13:00Z"
-stale_after: "2027-06-29"
+  at: "2026-12-31T00:49:00Z"
+stale_after: "2027-06-30"
 ---
 
 # How to run matter evolution stages
@@ -747,6 +747,40 @@ Use `upper_crop_meals` to count positive meals that target a seed or fruit on th
 `returned_for_crop` counts agents that leave the plateau area between two such meals.
 `foraged_between_visits` counts those that also eat a crop outside the area during that time.
 These counts do not change selection.
+
+### Use continuous movement
+
+Add `--continuous` to a seasonal training command. Start from a joint checkpoint and use a new output directory.
+A checkpoint with continuous controls keeps them when you resume training.
+Older checkpoints keep the original movement unless you add the option.
+
+The agent first chooses a movement and an interaction. A second matrix adjusts the movement and aim.
+It reads the camera, body sensors, recent motion, position within the cell, and the chosen action.
+The matrix starts at zero. Evolution changes its weights.
+
+During each life, the agent also tries small changes to its controls.
+The difference between the latest energy change and its recent average adjusts the weights for that life.
+
+The agent can turn through part of a quarter turn and combine forward and sideways movement.
+A jump can cover part of a cell. Digging can take part of a stroke.
+Eating, picking up an item, placing it, and pushing still act on one target cell.
+The grid and the number of physics ticks stay the same.
+
+Continuous agents have rounded tops and bottoms.
+The capsule is 0.7 cells wide and 0.9 cells high. Its straight section is 0.2 cells high.
+
+The body can slide along walls, rest on edges, and land on other agents.
+The camera and the viewer use the same shape. The agent can reach 0.65 cells beyond its surface.
+
+The viewer checks each recorded pose when it plays a seasonal run.
+New continuous recordings include `"motion_model": "capsule-v1"` in `seasonal/manifest.json`.
+An older recording without this field uses the original cell contacts during playback.
+When you resume training from its weights, the new run uses capsules.
+
+In `seasonal/live.npz`, the last column of `command` gives dig effort for these runs.
+The first three columns of `pose` give the offsets after each step.
+For a capsule, add the x and z offsets to the horizontal center of the cell at `end_x` and `end_z`.
+Add the y offset to `end_y` to find the bottom of the body.
 
 ### Compare habitats
 

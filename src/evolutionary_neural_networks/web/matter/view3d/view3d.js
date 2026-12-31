@@ -18,7 +18,8 @@ import {
 } from "./geom.js";
 import { parseColor } from "./color.js";
 import { agentPicker, packMarkers } from "./markers.js";
-import { createDynamicBuffers, createProgram, makeStaticBuffer } from "./gl.js";
+import { capsuleMesh } from "./capsule.js";
+import { createDynamicBuffers, createProgram, makeMesh } from "./gl.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -27,17 +28,25 @@ layout(location = 2) in vec3 aInstPos;
 layout(location = 3) in vec3 aInstScale;
 layout(location = 4) in vec4 aInstColor;
 uniform mat4 uViewProj;
+uniform bool uCapsule;
+out vec3 vLocal;
+flat out vec3 vAim;
 out vec3 vNorm;
 out vec4 vColor;
 void main() {
   vNorm = aNorm;
   vColor = aInstColor;
-  vec3 world = aInstPos + aPos * aInstScale;
+  vLocal = aPos;
+  vAim = aInstScale;
+  vec3 world = aInstPos + (uCapsule ? aPos : aPos * aInstScale);
   gl_Position = uViewProj * vec4(world, 1.0);
 }`;
 
 const FRAG = `#version 300 es
 precision mediump float;
+uniform bool uCapsule;
+in vec3 vLocal;
+flat in vec3 vAim;
 in vec3 vNorm;
 in vec4 vColor;
 out vec4 fragColor;
@@ -45,7 +54,13 @@ void main() {
   vec3 lightDir = normalize(vec3(0.55, 0.85, 0.45));
   float diff = max(dot(normalize(vNorm), lightDir), 0.0);
   float lit = 0.42 + 0.58 * diff;
-  fragColor = vec4(vColor.rgb * lit, vColor.a);
+  vec4 color = vColor;
+  if (uCapsule) {
+    // The gaze ray can meet either rounded end as well as the side.
+    float eye = smoothstep(0.93, 0.96, dot(normalize(vLocal), vAim));
+    color = vec4(mix(vColor.rgb, vec3(vColor.a), eye), 1.0);
+  }
+  fragColor = vec4(color.rgb * lit, color.a);
 }`;
 
 function bindInstances(s, buf) {
@@ -90,7 +105,7 @@ function _drawInstanced(s, entry, count) {
   if (!count) return;
   const gl = s.gl;
   gl.bindVertexArray(entry.vao);
-  gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, entry.vertices, count);
 }
 
 function _render(s) {
@@ -119,6 +134,11 @@ function _drawFrame(s) {
   gl.disable(gl.BLEND);
   _drawInstanced(s, s.dyn.opaque, s.counts.opaque);
   _drawInstanced(s, s.dyn.mOpaque, s.counts.mOpaque);
+  if (s.counts.bodies) {
+    gl.uniform1i(s.uCapsule, 1);
+    _drawInstanced(s, s.dyn.bodies, s.counts.bodies);
+    gl.uniform1i(s.uCapsule, 0);
+  }
   gl.depthMask(false);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -178,6 +198,8 @@ function _update(s, nextSnap, nextOpts, nextOverlay, nextSelected) {
   const markerKey = [selKey, opts.cutX, opts.cutY, opts.cutZ, colors.join(",")].join("|");
   if (s.snap !== s.lastMarkerSnap || markerKey !== s.lastMarkerKey) {
     const packed = packMarkers(s.snap, opts, s.selected, colors, s.markerScratch);
+    s.counts.bodies = packed.bodyCount;
+    upload(s, s.dyn.bodies, packed.bodies, packed.bodyCount);
     s.counts.mOpaque = packed.opaqueCount; s.counts.mTrans = packed.translucentCount;
     upload(s, s.dyn.mOpaque, packed.opaque, packed.opaqueCount); upload(s, s.dyn.mTrans, packed.translucent, packed.translucentCount);
     s.lastMarkerSnap = s.snap;
@@ -312,14 +334,16 @@ export function createView3D(canvas, callbacks) {
   const prog = createProgram(gl, VERT, FRAG);
   if (!prog) return { supported: false };
   const s = { canvas, callbacks, gl, prog, uViewProj: gl.getUniformLocation(prog, "uViewProj"),
+    uCapsule: gl.getUniformLocation(prog, "uCapsule"),
     info: null, snap: null, opts: {}, overlay: "none", selected: null, cam: null, lost: false,
     lastSnap: null, lastVoxelKey: "", lastMarkerSnap: null, lastMarkerKey: "",
-    counts: { opaque: 0, translucent: 0, mOpaque: 0, mTrans: 0 },
+    counts: { bodies: 0, opaque: 0, translucent: 0, mOpaque: 0, mTrans: 0 },
     voxelScratch: makeScratch(), markerScratch: makeScratch(), pointers: new Map(),
     dragMode: "orbit", lastX: 0, lastY: 0, traveled: 0, pinch: null,
     sandboxPacker: null, sandboxOn: false, ghostCount: 0, frameId: 0, lastFrameTs: 0, dyn: null };
-  const staticBufs = [makeStaticBuffer(gl, CUBE_POS), makeStaticBuffer(gl, CUBE_NORM)];
-  s.dyn = createDynamicBuffers(gl, staticBufs, (buf) => bindInstances(s, buf));
+  const cube = makeMesh(gl, CUBE_POS, CUBE_NORM), body = capsuleMesh();
+  const capsule = makeMesh(gl, body.positions, body.normals);
+  s.dyn = createDynamicBuffers(gl, cube, capsule, (buf) => bindInstances(s, buf));
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
   canvas.addEventListener("webglcontextlost", (ev) => _onContextLost(s, ev));
   canvas.addEventListener("webglcontextrestored", () => _onContextRestored(s));

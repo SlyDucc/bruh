@@ -1,5 +1,6 @@
 """Run a saved joint policy one decision at a time on the viewer's CPU."""
 
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from evolutionary_neural_networks.scenarios.world import WorldState, resolve_ste
 from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
 from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
+from evolutionary_neural_networks.sim_adapter.fields import POSE_WIDTH
 from evolutionary_neural_networks.tensors import tree_map
 from evolutionary_neural_networks.viewer import joint_catalog
 from evolutionary_neural_networks.viewer.joint_trace import RecordedTrace, _array
@@ -134,6 +136,8 @@ class SeasonalTrace(_BatchedEpisode):
             item["seeds"],
         ):
             raise ValueError("Seasonal recording changed during loading")
+        if meta.get("motion_model") != item["options"]["motion_model"]:
+            raise ValueError("Seasonal motion model changed during loading")
         if meta["source"] != item["options"]["source"]:
             raise ValueError("Seasonal recording belongs to another checkpoint")
         trial = item["options"]["trial"]
@@ -142,12 +146,18 @@ class SeasonalTrace(_BatchedEpisode):
         self.details = joint_catalog.details(item, index, self.limit)
         with torch.device("cpu"), np.load(path, allow_pickle=False) as archive:
             self._frames = _array(archive, "track", index, item["seeds"], len(climate.FIELDS))
-            self._commands = _array(archive, "command", index, item["seeds"], N_ACTIONS)
-            if len(self._commands) != self.limit or len(self._frames) != self.limit or self._commands.abs().gt(1).any():
-                raise ValueError("Invalid seasonal commands or duration")
             pairs = world_sequence(item["seed"], 1, offset=index)
             seed = pairs[0][0]
             agent = _agent(directory, seed)
+            width = N_ACTIONS + int(agent.steering is not None)
+            self._poses = None
+            if agent.steering is not None:
+                self._poses = _array(archive, "pose", index, item["seeds"], POSE_WIDTH)
+                if len(self._poses) != self.limit:
+                    raise ValueError("Invalid seasonal pose duration")
+            self._commands = _array(archive, "command", index, item["seeds"], width)
+            if len(self._commands) != self.limit or len(self._frames) != self.limit or self._commands.abs().gt(1).any():
+                raise ValueError("Invalid seasonal commands or duration")
             if meta["source"] != checkpoint.fingerprints(directory):
                 raise ValueError("Seasonal recording belongs to another checkpoint")
             state, seeds, chem, cfg = next(game.worlds(agent, pairs))
@@ -156,9 +166,14 @@ class SeasonalTrace(_BatchedEpisode):
             )
             super().__init__(config, chem=chem, brain=agent.brain)
             self._world_cfg = cfg
+            self._legacy_cells = agent.steering is not None and meta.get("motion_model") is None
+            if agent.steering is not None:
+                state = state.replace(bodies=state.bodies.continuous())
             self.initial = state
             self.weather = Weather.prepare(trial.climate, state.cells, chem, seeds)
             self.harvest = trial.harvest(game, state.cells, chem, seeds)
+            if self._legacy_cells and self.harvest is not None:
+                self.harvest = replace(self.harvest, legacy_cells=True)
             self.foraging = _Foraging(chem, cfg.max_agents, seed, game.steps, None, PLANT_ENERGY)
             if schedule := trial.nutrition(chem, seeds):
                 self.foraging.plan = schedule["plan"][0]
@@ -171,8 +186,12 @@ class SeasonalTrace(_BatchedEpisode):
         exposed, shadow = climate.expose(state, self.weather, self.harvest)
         chem = self.foraging.active(state.step[0])
         cmd = self._commands[index].unsqueeze(0)
-        after, food, _ = resolve_step(exposed, cmd, None, chem, self._world_cfg, snapshot=False)
+        after, food, _ = resolve_step(
+            exposed, cmd, None, chem, self._world_cfg, snapshot=False, legacy_cells=self._legacy_cells
+        )
         after = adaptation.energy_feedback(state.bodies, after)
+        if self._poses is not None and not torch.equal(after.bodies.pose[0], self._poses[index]):
+            raise ValueError(f"Seasonal pose differs at step {index + 1}")
         actual = climate._record(exposed, after, food, shadow)[0]
         if not torch.equal(actual, self._frames[index]):
             field = int((actual != self._frames[index]).nonzero()[0, 1])

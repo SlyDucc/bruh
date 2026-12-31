@@ -9,6 +9,7 @@ from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
 from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.fields import MOTION_MODEL
 
 
 def terrain_edits(data):
@@ -32,7 +33,7 @@ def summary(data, cfg):
     np.testing.assert_array_equal(x["reward"], (x["after_energy"] - x["energy"]) * x["alive"])
     dug, placed = terrain_edits(data)
     pickup, held = data["edits"][..., 2:4].astype(bool).transpose(3, 0, 1, 2)
-    attempts = (data["actions"][..., 7:].argmax(-1) == 3) & (x["alive"] > 0)
+    attempts = (data["actions"][..., 7:13].argmax(-1) == 3) & (x["alive"] > 0)
     cold = np.maximum(cfg.temp_comfort_lo - x["temp"], 0) * x["alive"]
     return dict(
         reserve=float(climate.scores(track).mean() * 100 / cfg.max_energy),
@@ -156,6 +157,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0):
         source=checkpoint.fingerprints(directory),
         summary=outcome,
     )
+    if loaded.steering is not None:
+        manifest["motion_model"] = MOTION_MODEL
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / "trace.json").write_text(json.dumps(route, indent=2) + "\n")
     return dict(generation=generation, **outcome)
