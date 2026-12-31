@@ -140,13 +140,21 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     return issued, inputs, updated, decision
 
 
-def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate, record_events):
+def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate, record_events, heat):
     # Sim overwrites this buffer only on consumption. Keep an unambiguous miss even for a bite straight ahead.
     forward = carry["ret_input"]
     if decision is not None:
         carry = {**carry, "ret_input": torch.full_like(forward, -1)}
     after, food, events = resolve_step(
-        state, cmd, carry, chem, config, rate_tick, record_events=record_events or not training, snapshot=not training
+        state,
+        cmd,
+        carry,
+        chem,
+        config,
+        rate_tick,
+        record_events=record_events or not training,
+        snapshot=not training,
+        heat=heat,
     )
     before, body = state.bodies, after.bodies
     after = adaptation.energy_feedback(before, after)
@@ -177,14 +185,27 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
 
 
 def advance(
-    state, params, chem, agent, config, *, plan, interval, epsilon, training, rate_tick, policy, record_events=False
+    state,
+    params,
+    chem,
+    agent,
+    config,
+    *,
+    plan,
+    interval,
+    epsilon,
+    training,
+    rate_tick,
+    policy,
+    record_events=False,
+    heat=None,
 ):
     """Use the same physical transition when collecting features, recording and comparing continuations."""
     if plan is not None:
         chem = adaptation.active_chemistry(chem, plan, state.step, interval)
     cmd, inputs, carry, decision = decide(state, params, chem, agent, config, policy, epsilon)
     after, food, events = _resolve(
-        state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate, record_events
+        state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate, record_events, heat
     )
     if agent.credit_rule is not None:
         learned = credit.learn(

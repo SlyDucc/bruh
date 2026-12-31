@@ -17,11 +17,14 @@ def recorded(tmp_path, request):
     directory = tmp_path / "g0096"
     agent = checkpoint.initialize(27)
     checkpoint.save(directory, agent, 96)
-    episode = climate.Trial(Climate(12, dynamic_shelter=request.param), years=2, crop_range=(20, 80))
+    weather = Climate(12, dynamic_shelter=request.param, heat_model="legacy")
+    episode = climate.Trial(weather, years=2, crop_range=(20, 80))
     track = climate.collect(agent, episode, 170007, 2)
     meta = dict(
         settings=asdict(episode), seed=170007, count=2, fields=climate.FIELDS, source=checkpoint.fingerprints(directory)
     )
+    for key in ("heat_model", "insulation", "wind_speed", "max_shiver", "heat_per_energy"):
+        del meta["settings"]["climate"][key]
     if not request.param:
         del meta["settings"]["climate"]["dynamic_shelter"]
     folder = directory / "seasonal"

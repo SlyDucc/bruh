@@ -106,6 +106,23 @@ class BodyConfig:
     vision_range: int = 24
 
 
+HEAT_FIELDS = ("lee", "end_lee", "local_temp", "generated", "loss", "shiver_cost", "wind_speed")
+
+
+@dataclass(frozen=True)
+class HeatExchange:
+    """Sim writes readings in place, in HEAT_FIELDS order, for each world and agent."""
+
+    outdoor: Tensor
+    direction: Tensor
+    readings: Tensor
+    reach: int = 7
+    wind_speed: float = 9.0
+    insulation: float = 0.25
+    heat_per_energy: float = 1.0
+    max_shiver: float = 0.25
+
+
 POSE_WIDTH = 14
 MOTION_MODEL = "capsule-v1"
 BODY_RADIUS = 0.35

@@ -1,0 +1,142 @@
+"""Check seasonal heat against actual terrain edits, energy feedback and replayed decisions."""
+
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+import torch
+
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, seasonal, seasonal_evaluation, steering
+from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather
+from evolutionary_neural_networks.scenarios.stage_common import world_sequence
+from evolutionary_neural_networks.scenarios.tasks import adaptation
+from evolutionary_neural_networks.scenarios.world import resolve_step
+from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS
+from evolutionary_neural_networks.viewer import joint, joint_catalog
+
+
+def _winter(**settings):
+    trial = climate.Trial(Climate(80, low=-16, **settings))
+    state, seeds, chem, cfg = next(trial.ecosystem().worlds(checkpoint.initialize(27), world_sequence(1, 1)))
+    state.cells.material[:, 1:-1, 1:-1, 1:-1] = chem.names.index("air")
+    state.cells.temp.fill_(-16)
+    state.cells.material[:, 1:-1, 1:3, 1:-1] = chem.names.index("rock")
+    state.bodies.pos[0] = torch.tensor([[10, 3, 10], [11, 3, 10]])
+    state.bodies.facing.fill_(2)
+    state = state.replace(step=state.step + 40)
+    return state, Weather.prepare(trial.climate, state.cells, chem, seeds), chem, replace(cfg, physics_ticks=0)
+
+
+def _act(state, weather, chem, cfg, verb=0):
+    cmd = torch.zeros(1, 2, 13)
+    cmd[0, 0, 7 + verb] = 1
+    exposed, heat = weather.apply(state)
+    assert exposed is state
+    after, _, resolved = resolve_step(state, cmd, None, chem, cfg, heat=heat, record_events=True)
+    return (
+        adaptation.energy_feedback(state.bodies, after),
+        dict(zip(HEAT_FIELDS, heat.readings.unbind(-1), strict=True)),
+        resolved,
+    )
+
+
+def test_actual_pickup_and_placement_change_wind_on_the_same_step():
+    state, weather, chem, cfg = _winter()
+    state.cells.material[0, 9, 3, 10] = chem.names.index("clay")
+    carrying, before, _ = _act(state, weather, chem, cfg, 2)
+    assert carrying.bodies.inv_has[0, 0, 0]
+    assert before["lee"][0, 0] == 1 and before["end_lee"][0, 0] == 0
+    assert before["wind_speed"].eq(9).all()
+    _, unbuilt, _ = _act(carrying, weather, chem, cfg)
+    built, after, resolved = _act(carrying, weather, chem, cfg, 3)
+    assert resolved[-1][1][0, 0]
+    torch.testing.assert_close(after["end_lee"], torch.tensor([[1.0, 6 / 7]]))
+    assert after["wind_speed"][0, 0] == 0 < after["wind_speed"][0, 1]
+    assert torch.equal(after["local_temp"], unbuilt["local_temp"])
+    assert (after["loss"] < unbuilt["loss"]).all()
+    assert after["loss"][0, 0] < after["loss"][0, 1]
+    assert torch.equal(built.last_reward_delta, built.bodies.energy - carrying.bodies.energy)
+    _, reversed_wind, _ = _act(built.replace(step=built.step + 80), weather, chem, cfg)
+    assert reversed_wind["wind_speed"].eq(9).all()
+
+
+@pytest.mark.parametrize("continuous", [False, True])
+def test_warming_spends_reserves_once_and_makes_a_signed_heat_deposit(continuous):
+    state, weather, chem, cfg = _winter(heat_per_energy=0.75, max_shiver=0.5, insulation=0.4)
+    if continuous:
+        state = state.replace(bodies=state.bodies.continuous())
+    state.bodies.body_temp.fill_(8)
+    state.bodies.energy[0] = torch.tensor([12.0, 0.375])
+    after, heat, (cells, bodies, cost, _) = _act(state, weather, chem, cfg)
+    assert cost.eq(0.25).all() and torch.equal(bodies.energy, state.bodies.energy - cost)
+    assert torch.equal(heat["shiver_cost"], torch.tensor([[0.5, 0.125]]))
+    assert torch.equal(after.last_reward_delta, -(cost + heat["shiver_cost"]))
+    assert torch.equal(heat["generated"], -0.75 * after.last_reward_delta)
+    assert torch.equal(after.bodies.body_temp, state.bodies.body_temp + heat["generated"] - heat["loss"])
+    assert cells.temp[0, 10, 3, 10] == -16 < after.cells.temp[0, 10, 3, 10]
+    assert after.bodies.health.eq(cfg.body.max_health).tolist() == [[True, False]]
+    assert state.cells.temp.eq(-16).all()
+
+
+def test_exchange_buffers_require_compatible_shapes_and_writable_output():
+    state, weather, chem, cfg = _winter()
+    _, heat = weather.apply(state)
+    bad = [
+        replace(heat, direction=heat.direction.long()),
+        replace(heat, outdoor=heat.outdoor[0]),
+        replace(heat, readings=heat.readings[..., :-1].contiguous()),
+        replace(heat, readings=torch.zeros(1, 7, 2).transpose(1, 2)),
+        replace(heat, reach=2**32 + 1),
+    ]
+    for request in bad:
+        with pytest.raises(ValueError):
+            resolve_step(state, torch.zeros(1, 2, 13), None, chem, cfg, heat=request)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--wind-speed", "-1"),
+        ("--max-shiver", "inf"),
+        ("--insulation", "1.1"),
+        ("--heat-per-energy", "nan"),
+        ("--wind-speed", "1e100"),
+    ],
+)
+def test_invalid_thermal_settings_fail_before_training(option, value):
+    with pytest.raises(SystemExit):
+        seasonal.parse_args(["--start", "agent", "--out", "run", option, value])
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.slow)])
+def test_continuous_replay_checks_the_whole_budget_and_resets_the_panel(tmp_path, device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    trial = climate.Trial(Climate(16, low=-23, wind_speed=7, insulation=0.6, max_shiver=0.5), years=2)
+    path = tmp_path / "winner"
+    with torch.no_grad(), torch.device(device):
+        agent = replace(checkpoint.initialize(28), steering=torch.zeros(steering.WIDTH))
+        seasonal_evaluation.record(path, agent, 7, trial, 1010, 2)
+    item = joint_catalog.describe(path)
+    assert item["options"]["trial"].climate == trial.climate
+    replay = joint.load(item, 1)
+    replay.reset_state()
+    file = path / "seasonal/live.npz"
+    with np.load(file) as saved:
+        data = dict(saved)
+    for tick in range(replay.limit):
+        replay.step_once()
+        heat = json.loads(replay.state(-1)[1])["foraging"]["heat"]
+        assert heat["wind_speed"] == 7 and heat["insulation"] == 0.6
+        assert heat["bodies"][0] == dict(zip(HEAT_FIELDS, data["heat"][1, tick, 0], strict=True))
+        if tick == 8:
+            assert heat["outdoor"] == -23
+    replay.reset_state()
+    assert "heat" not in json.loads(replay.state(-1)[1])["foraging"]
+    data["heat"][1, 0, 0, -1] += 1
+    np.savez(file, **data)
+    with pytest.raises(ValueError, match="heat budget differs at step 1"):
+        joint.load(item, 1)
+    np.savez(file, **{**data, "heat": data["heat"][..., 1:]})
+    assert joint_catalog.describe(path)["preview_type"] == "unavailable"

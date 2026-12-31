@@ -1,4 +1,4 @@
-// Show food, energy and signed calls for the same replay frame.
+// Show food, energy, heat and signed calls for the same replay frame.
 import { createAgentsTable } from "./agents_table.js";
 
 const $ = id => document.getElementById(id);
@@ -14,6 +14,21 @@ function signed(value) {
   if (!value) return "0";
   const amount = Math.abs(value);
   return (value > 0 ? "+" : "−") + (amount < 0.01 ? amount.toPrecision(2) : amount.toFixed(2));
+}
+
+export function heatRows(heat, slot, fmt) {
+  const body = heat?.bodies[slot];
+  if (!body) return [];
+  return [
+    ["Outdoors", `${fmt(heat.outdoor, 1)} °C · ${heat.direction} ${fmt(heat.wind_speed, 1)} m/s`],
+    ["Cell before transfer", `${fmt(body.local_temp, 1)} °C`],
+    ["Local wind", `${fmt(body.wind_speed, 1)} m/s`],
+    ["Wind protection", `${fmt(100 * body.end_lee, 0)}%`],
+    ["Insulation", `${fmt(100 * heat.insulation, 0)}%`],
+    ["Metabolic heat", `${fmt(body.generated)} °C`],
+    [body.loss < 0 ? "Heat from cell" : "Heat to cell", `${fmt(Math.abs(body.loss))} °C`],
+    ["Shiver cost", `${fmt(body.shiver_cost)} energy`],
+  ];
 }
 
 export function createForagingPanel(select, fmt) {

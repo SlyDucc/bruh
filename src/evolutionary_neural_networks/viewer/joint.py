@@ -17,7 +17,7 @@ from evolutionary_neural_networks.scenarios.world import WorldState, resolve_ste
 from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
 from evolutionary_neural_networks.sim_adapter import environment
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS
-from evolutionary_neural_networks.sim_adapter.fields import POSE_WIDTH
+from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, POSE_WIDTH, HeatExchange
 from evolutionary_neural_networks.tensors import tree_map
 from evolutionary_neural_networks.viewer import joint_catalog
 from evolutionary_neural_networks.viewer.joint_trace import RecordedTrace, _array
@@ -123,6 +123,15 @@ class JointForaging(_BatchedEpisode):
         return after, _living_metrics(bodies)
 
 
+def _heat_budget(archive, meta, index, trial, steps):
+    if trial.climate.heat_model == "legacy":
+        return None
+    heat = _array(archive, "heat", index, meta["count"], len(HEAT_FIELDS))
+    if meta.get("heat_fields") != list(HEAT_FIELDS) or len(heat) != steps:
+        raise ValueError("Invalid seasonal heat budget")
+    return heat
+
+
 class SeasonalTrace(_BatchedEpisode):
     """Replay archived decisions with the original weather, food calendar and physics keys."""
 
@@ -146,6 +155,7 @@ class SeasonalTrace(_BatchedEpisode):
         self.details = joint_catalog.details(item, index, self.limit)
         with torch.device("cpu"), np.load(path, allow_pickle=False) as archive:
             self._frames = _array(archive, "track", index, item["seeds"], len(climate.FIELDS))
+            self._heat = _heat_budget(archive, meta, index, trial, self.limit)
             pairs = world_sequence(item["seed"], 1, offset=index)
             seed = pairs[0][0]
             agent = _agent(directory, seed)
@@ -186,10 +196,14 @@ class SeasonalTrace(_BatchedEpisode):
         exposed, shadow = climate.expose(state, self.weather, self.harvest)
         chem = self.foraging.active(state.step[0])
         cmd = self._commands[index].unsqueeze(0)
+        heat = shadow if isinstance(shadow, HeatExchange) else None
         after, food, _ = resolve_step(
-            exposed, cmd, None, chem, self._world_cfg, snapshot=False, legacy_cells=self._legacy_cells
+            exposed, cmd, None, chem, self._world_cfg, snapshot=False, legacy_cells=self._legacy_cells, heat=heat
         )
         after = adaptation.energy_feedback(state.bodies, after)
+        if heat is not None and (self._heat is None or not torch.equal(heat.readings[0], self._heat[index])):
+            raise ValueError(f"Seasonal heat budget differs at step {index + 1}")
+        self._exchange = heat
         if self._poses is not None and not torch.equal(after.bodies.pose[0], self._poses[index]):
             raise ValueError(f"Seasonal pose differs at step {index + 1}")
         actual = climate._record(exposed, after, food, shadow)[0]
@@ -197,6 +211,24 @@ class SeasonalTrace(_BatchedEpisode):
             field = int((actual != self._frames[index]).nonzero()[0, 1])
             raise ValueError(f"Seasonal {climate.FIELDS[field]} differs at step {index + 1}")
         return after, food
+
+    def _encode_snapshot(self, state):
+        payload = super()._encode_snapshot(state)
+        step = payload["step"]
+        heat = self._exchange
+        if step and heat is not None:
+            active = self._frames[step - 1, :, climate.FIELDS.index("alive")]
+            payload["foraging"]["heat"] = dict(
+                outdoor=heat.outdoor.item(),
+                direction=("+x", "-x", "+z", "-z")[heat.direction.item()],
+                wind_speed=heat.wind_speed,
+                insulation=heat.insulation,
+                bodies=[
+                    dict(zip(HEAT_FIELDS, row, strict=True)) if alive else None
+                    for row, alive in zip(heat.readings[0].tolist(), active, strict=True)
+                ],
+            )
+        return payload
 
     @torch.no_grad()
     def _advance(self, state, genomes):

@@ -60,8 +60,19 @@ def parse_args(argv=None):
     parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
     parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
-    parser.add_argument("--low", type=float, default=-3)
-    parser.add_argument("--reach", type=int, default=7)
+    parser.add_argument("--low", type=float, default=Climate.low)
+    parser.add_argument("--reach", type=int, default=Climate.reach)
+    parser.add_argument("--heat-model", choices=(Climate.heat_model, "legacy"), default=Climate.heat_model)
+    parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
+    parser.add_argument(
+        "--insulation", type=float, default=Climate.insulation, help="Fraction of still-air conductance blocked"
+    )
+    parser.add_argument(
+        "--heat-per-energy", type=float, default=Climate.heat_per_energy, help="Body degrees per metabolic energy unit"
+    )
+    parser.add_argument(
+        "--max-shiver", type=float, default=Climate.max_shiver, help="Maximum extra energy spent per cold step"
+    )
     parser.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
     parser.add_argument("--worlds", type=int, default=12, help="Fresh paired training worlds per generation")
     parser.add_argument("--archive-worlds", type=int, default=4, help="Shared MAP-Elites training panel, zero to omit")
@@ -179,7 +190,16 @@ def _validate(agent, trial, generation, scores, args):
 
 
 def _trial(args):
-    weather = Climate(args.period, low=args.low, reach=args.reach)
+    weather = Climate(
+        args.period,
+        low=args.low,
+        reach=args.reach,
+        heat_model=args.heat_model,
+        wind_speed=args.wind_speed,
+        insulation=args.insulation,
+        heat_per_energy=args.heat_per_energy,
+        max_shiver=args.max_shiver,
+    )
     return climate.Trial(
         weather,
         args.years,

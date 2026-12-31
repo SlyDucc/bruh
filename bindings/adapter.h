@@ -16,6 +16,7 @@ struct Settings {
   const double* options;
   const void* const* tables;
   int season_ticks;
+  sim::ThermalConfig thermal{};
 
   sim::Environment environment() const {
     sim::Environment env{sim::make_grid(nx, ny, nz, worlds), agents};

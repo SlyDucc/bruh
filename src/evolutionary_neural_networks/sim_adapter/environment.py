@@ -88,10 +88,10 @@ def _clock(buf, tick):
     buf.workspace(1)
 
 
-def step(state, actions: Actions, chem, config, rate_tick=None) -> Frame:
+def step(state, actions: Actions, chem, config, rate_tick=None, *, heat=None) -> Frame:
     """Ask Sim for the next frame, omitting the data used only for training."""
-    if state.bodies.pose is not None or chem.energy.ndim > 1 or chem.toxicity.ndim > 1:
-        return step_with_metrics(state, actions, chem, config, rate_tick, snapshot=False)[0]
+    if heat is not None or state.bodies.pose is not None or chem.energy.ndim > 1 or chem.toxicity.ndim > 1:
+        return step_with_metrics(state, actions, chem, config, rate_tick, snapshot=False, heat=heat)[0]
     if not 0 <= config.physics_ticks < 2**31:
         raise ValueError(f"invalid tick count {config.physics_ticks}")
     buf, after = _request(state, actions, chem, config.body, config.use_pass_rates, season_ticks=config.season_ticks)
@@ -120,6 +120,7 @@ def _feedback(
     record_events=False,
     bite_samples=None,
     legacy_cells=False,
+    heat=None,
 ):
     if not 0 <= ticks < 2**31:
         raise ValueError(f"invalid tick count {ticks}")
@@ -134,6 +135,8 @@ def _feedback(
     if record_events:
         types = (torch.bool, torch.bool, torch.int32, torch.int32, torch.int32, torch.uint8, torch.uint8)
         events = tuple(buf.output("event", buf.rows, dtype) for dtype in types)
+    if heat is not None:
+        buf.heat(heat)
     if bodies.pose is not None:
         shape = (*buf.rows, POSE_WIDTH)
         buf.add("pose", bodies.pose, shape, torch.float32)
@@ -148,7 +151,7 @@ def _feedback(
             raise ValueError("bite_samples must be contiguous for in-place recording")
         buf.add("bite_samples", bite_samples, (*buf.rows, SPATIAL_CHANNELS), torch.float32)
     # Keep the four-option native call compatible with recordings from the original cell model.
-    flags = int(record_events) | (int(legacy_cells) << 1)
+    flags = int(record_events) | (int(legacy_cells) << 1) | (int(heat is not None) << 2)
     buf.call("feedback", int(ticks), actions_only, snapshot, flags)
     return after, food, cost, ((*resolved, events) if events else resolved), key
 
@@ -164,6 +167,7 @@ def step_with_metrics(
     snapshot=True,
     bite_samples=None,
     legacy_cells=False,
+    heat=None,
 ):
     """Capture costs and meals, replacing rows of bite_samples in place only for agents that consumed an item."""
     buf, after = _request(state, actions, chem, config.body, config.use_pass_rates, season_ticks=config.season_ticks)
@@ -179,6 +183,7 @@ def step_with_metrics(
         record_events=record_events,
         bite_samples=bite_samples,
         legacy_cells=legacy_cells,
+        heat=heat,
     )
     return after, food, cost, resolved
 

@@ -106,6 +106,7 @@ def resolve_step(
     snapshot=True,
     record_bites=True,
     legacy_cells=False,
+    heat=None,
 ) -> tuple[WorldState, Tensor, tuple]:
     """Run one step and return the state, food eaten and requested action data.
 
@@ -129,6 +130,7 @@ def resolve_step(
         snapshot=snapshot,
         bite_samples=samples,
         legacy_cells=legacy_cells,
+        heat=heat,
     )
     feedback = learning_signal(
         before.alive, frame.bodies.energy, frame.bodies.health, before.energy, before.health, expected_cost, config.body

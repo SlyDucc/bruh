@@ -14,6 +14,7 @@ from evolutionary_neural_networks.scenarios.foraging.terraces import Terraces
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate, Weather
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped, world_sequence
 from evolutionary_neural_networks.scenarios.world import run_steps
+from evolutionary_neural_networks.sim_adapter.fields import HeatExchange
 from evolutionary_neural_networks.tensors import tree_map
 
 TRACK = "x y z energy health alive end_x end_y end_z after_energy after_health survived temp food reward lee end_lee"
@@ -118,6 +119,10 @@ def _at(shadow, pos):
 
 def _record(before, after, food, shadow):
     b, a = before.bodies, after.bodies
+    if isinstance(shadow, HeatExchange):
+        start, end = shadow.readings[..., 0], shadow.readings[..., 1]
+    else:
+        start, end = _at(shadow, b.pos), _at(shadow, a.pos)
     return torch.stack(
         (
             *b.pos.unbind(-1),
@@ -131,8 +136,8 @@ def _record(before, after, food, shadow):
             a.body_temp,
             food,
             after.last_reward_delta,
-            _at(shadow, b.pos),
-            _at(shadow, a.pos),
+            start,
+            end,
         ),
         -1,
     )
@@ -150,7 +155,7 @@ def _edits(events, before, after):
 
 
 def expose(state, weather, harvest):
-    """Let sensors and physics see the same new crops and air temperatures."""
+    """Prepare the same harvest and weather for live agents and saved commands."""
     if harvest is not None:
         state = harvest.apply(state)
     return weather.apply(state)
@@ -175,6 +180,7 @@ def _step(
     record=False,
 ):
     exposed, shadow = expose(state, weather, harvest)
+    heat = shadow if isinstance(shadow, HeatExchange) else None
     after, food, events, cmd, _, _ = rollout.advance(
         exposed,
         params,
@@ -188,6 +194,7 @@ def _step(
         record_events=record,
         rate_tick=rate_tick,
         policy=policy,
+        heat=heat,
     )
     data = {"track": _record(exposed, after, food, shadow)}
     if detail:
@@ -196,6 +203,8 @@ def _step(
         data["stock"] = _stock(material, seed, fruit)
         data["counts"] = torch.stack([(material == i).flatten(1).sum(1) for i in (seed, fruit)], -1)
     if detail or record:
+        if heat is not None:
+            data["heat"] = heat.readings
         data["actions"] = cmd
         data["target"] = torch.stack(events[-1][2:6], -1)
     if record:

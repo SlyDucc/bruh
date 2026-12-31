@@ -69,7 +69,7 @@ def test_archive_parent_changes_the_children_without_changing_the_reference_or_r
     assert data["seeds"].tolist() == [30, 31, 76]
     for index, agent in enumerate((parent, challengers.member(1))):
         separate = climate.collect(agent, trial, 30, 2, record=True, detail=False)
-        for key in ("track", "actions", "target", "edits"):
+        for key in ("track", "actions", "target", "edits", "heat"):
             np.testing.assert_array_equal(data[key][:2, index], separate[key])
         np.testing.assert_array_equal(
             data["track"][:2, index], climate.collect(agent, trial, 30, 2, detail=False)["track"]

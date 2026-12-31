@@ -12,7 +12,7 @@ import { createEnergyChart } from "./metrics_chart.js";
 import { renderSeason } from "./season.js";
 import { createVisibility } from "./visibility.js";
 import { createAgentsTable } from "./agents_table.js";
-import { createForagingPanel } from "./foraging.js";
+import { createForagingPanel, heatRows } from "./foraging.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -171,6 +171,7 @@ function renderCell() {
   addRow(box, "Health", fmt(agent.health, 2));
   addRow(box, "Oxygen", fmt(agent.oxygen * 100, 0) + "%");
   addRow(box, "Body temp", `${fmt(agent.body_temp, 2)} °C`);
+  for (const [label, value] of heatRows(snap.foraging?.heat, agent.slot, fmt)) addRow(box, label, value);
   addRow(box, "Grounded", agent.grounded ? "yes" : "no");
   addRow(box, "Carrying", carryName(agent));
   els.agentInfo.appendChild(box);

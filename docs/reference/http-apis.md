@@ -10,7 +10,7 @@ tags:
   - sandbox
 generated:
   by: human+agent
-  at: "2026-12-29T22:26:20Z"
+  at: "2026-12-31T02:45:00Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -238,6 +238,13 @@ On **Metrics**, the daylight strip in a seasonal world shows the measured sky li
 The numbers show where the living agents are. The light below a canopy can be lower.
 Move the pointer over a history plot to hold its values while you read them.
 Move the pointer away to see the latest samples.
+
+Open a [seasonal recording](../how-to/run-matter-evolution-stages.md#train-with-wind-and-changes-to-the-terrain).
+After the first step, choose an agent to see its heat budget.
+The `foraging.heat` object gives outdoor temperature, wind direction, speed, and insulation.
+
+Its `bodies` array gives local conditions, heat production, signed heat loss, and shivering cost for each slot.
+An agent that was already dead has a `null` entry. The viewer compares these values with the recording on each step.
 
 ### Foraging recordings
 
