@@ -8,7 +8,6 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from zipfile import BadZipFile
 
 import numpy as np
 
@@ -240,7 +239,7 @@ def discover(roots):
             item = _describe(folder)
             if item:
                 results[item["id"]] = item
-        except (ValueError, KeyError, OSError, TypeError, BadZipFile, EOFError, AttributeError):
+        except joint_catalog.DAMAGED:
             continue  # A concurrent writer can still be filling the archive.
     return dict(sorted(results.items(), key=lambda pair: pair[1]["updated"], reverse=True))
 

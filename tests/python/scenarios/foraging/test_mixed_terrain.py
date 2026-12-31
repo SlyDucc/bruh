@@ -20,6 +20,7 @@ from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
 from evolutionary_neural_networks.scenarios.stage_common import world_sequence
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.tensors import tree_stack
 from evolutionary_neural_networks.viewer import joint, joint_catalog
 
 
@@ -70,6 +71,47 @@ def test_raised_food_preserves_the_surrounding_ecosystem_and_steps_only_change_t
         assert (m[:, y[0], :][margin == 2] == chem.names.index("brick")).any()
         assert (m[:, y[0] + 2, :][margin < 0] == chem.names.index("fruit")).any()
         assert (m[:, y[0] + 1, :][margin == 0] == chem.names.index("rock")).all()
+
+
+def test_rebuilt_ground_starts_at_rest_with_crops_and_a_measured_orchard():
+    chem = compile_catalog()
+    game = _trial().ecosystem()
+    for seed in (1, 5, 9):
+        cells, _ = mixed_terrain.ecosystem_map(game.config.grid, chem, seed, "cliff")
+        margin = mixed_terrain._margin(16, seed)
+        upper, top = game.plateau(tree_stack([cells]), chem, [seed])
+        np.testing.assert_array_equal(upper[0], margin <= 0)
+        x, z = np.nonzero(margin < 0)
+        crops = cells.material.numpy()[x, int(top[0]), z]
+        assert {chem.names[i] for i in crops} == {"air", "fruit", "seed"}
+        soil = cells.material.numpy() == chem.names.index("soil")
+        rebuilt = np.zeros_like(soil)
+        rebuilt[:, 1:-1, :] = (margin <= 2)[:, None, :]
+        wet = round(255 * 0.35 * float(chem.water_capacity[chem.names.index("soil")]))
+        assert (cells.moisture.numpy()[rebuilt & soil] == wet).all()
+        assert (cells.moisture.numpy()[rebuilt & ~soil] == 0).all()
+        for field in (cells.age, cells.burn, cells.charge):
+            assert field is None or not field.numpy()[rebuilt].any()
+        assert (cells.temp.float().numpy()[rebuilt] == float(chem.start_temp[chem.names.index("air")])).all()
+
+
+def test_placement_control_reaches_every_map():
+    game = replace(_trial(), allow_place=False).ecosystem()
+    batches = list(game.worlds(checkpoint.initialize(71), game.grouped(world_sequence(6000, 4))))
+    assert len(batches) == 2
+    assert not any(cfg.body.allow_place for *_, cfg in batches)
+
+
+def test_access_uses_the_height_of_each_map():
+    track = np.zeros((2, 1, 1, len(climate.FIELDS)), dtype=np.float32)
+    for name, value in dict(end_y=6, alive=1, food=1).items():
+        track[..., climate.FIELDS.index(name)] = value
+    plateau = np.ones((2, 1, 1), dtype=bool)
+    assert seasonal_evaluation.orchard_access(track, plateau, np.array([6, 7]))["worlds_fed_on_plateau"] == 1
+    data = dict(track=track, plateau=plateau, plateau_y=np.array([7, 7]))
+    data.update(edits=np.zeros((2, 1, 1, 5), dtype=int), target=np.zeros((2, 1, 1, 4), dtype=int))
+    data["actions"] = np.zeros((2, 1, 1, 13))
+    assert seasonal_evaluation._metrics(data, _trial().ecosystem().config.body, 0)["reached_plateau"] == 0
 
 
 def test_same_worlds_and_physics_as_unmixed_controls():

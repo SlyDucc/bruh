@@ -3,7 +3,9 @@
 import json
 import math
 import re
+import zlib
 from pathlib import Path
+from tokenize import TokenError
 from zipfile import BadZipFile, ZipFile
 
 import numpy as np
@@ -29,6 +31,22 @@ from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS, SCALAR_INPUTS
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, MOTION_MODEL, POSE_WIDTH
+
+# Everything that numpy, zipfile or json raise for a damaged file. One bad recording must not hide the other runs.
+DAMAGED = (
+    ValueError,
+    OSError,
+    KeyError,
+    TypeError,
+    AttributeError,
+    BadZipFile,
+    EOFError,
+    zlib.error,
+    MemoryError,
+    RecursionError,
+    NotImplementedError,
+    TokenError,
+)
 
 # foraging.train fixes the validation stream across training seeds. foraging.evolve uses each run's seed.
 _TRAIN_KEY_SEED = 20261228
@@ -321,12 +339,12 @@ def describe(directory: Path):
     if (directory / "seasonal").is_dir():
         try:
             _seasonal(item, directory, args.get("device"), "steering" in fields)
-        except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
+        except DAMAGED as error:
             item.update(playback_error=f"Invalid seasonal recording. {error}", preview_type="unavailable")
     elif reason:
         try:
             _recorded(item, fields)
-        except (ValueError, OSError, KeyError, TypeError, BadZipFile, EOFError) as error:
+        except DAMAGED as error:
             original = f" (original revision {revision})" if revision else ""
             item.update(playback_error=f"{reason}{original}. {error}.", preview_type="unavailable")
     if "," in item["habitat"] and "world_habitats" not in item:

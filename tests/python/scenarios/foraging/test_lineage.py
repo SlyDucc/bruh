@@ -11,9 +11,11 @@ from evolutionary_neural_networks.scenarios.foraging import (
     climate,
     context,
     lineage,
+    memory,
     plastic_readout,
     rollout,
     search,
+    steering,
 )
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate
@@ -75,9 +77,11 @@ def test_compact_rollout_keeps_the_mutable_genomes_separate_and_aligned():
     assert rollout.compact(brain, one)[1] is one
 
 
-@pytest.mark.parametrize("plastic", [True, False])
-def test_training_siblings_replay_their_individual_actions(plastic, tmp_path):
+@pytest.mark.parametrize(("plastic", "continuous"), [(True, False), (False, False), (False, True)])
+def test_training_siblings_replay_their_individual_actions(plastic, continuous, tmp_path):
     ancestor = _parent()
+    if continuous:
+        ancestor = replace(ancestor, steering=torch.linspace(-1, 1, steering.WIDTH))
     if plastic:
         ancestor = replace(ancestor, local_rule=torch.zeros(plastic_readout.width(ancestor.brain)))
     family = lineage.Family.sample(ancestor, 766, 3)
@@ -90,3 +94,41 @@ def test_training_siblings_replay_their_individual_actions(plastic, tmp_path):
         reference = climate.collect(checkpoint.initialize(0, path), trial, 201, 2)
         for name in ("track", "actions", "target", "counts"):
             np.testing.assert_array_equal(packed[name][:, i], reference[name])
+
+
+def test_the_reference_and_each_child_keep_their_own_steering():
+    parent, other = (replace(_parent(), steering=torch.full((steering.WIDTH,), value)) for value in (0.5, -0.25))
+    family = lineage.Family.sample(parent, 142, 2)
+    assert torch.equal(family.member(0).steering, parent.steering)
+    assert not torch.equal(family.member(1).steering, parent.steering)
+    assert torch.equal(family.with_reference(other).member(0).steering, other.steering)
+
+
+def test_the_local_rule_changes_actions_only_when_it_is_not_zero():
+    parent = _parent()
+    trial = climate.Trial(Climate(48), years=1)
+    width = plastic_readout.width(parent.brain)
+    plain = climate.collect(parent, trial, 201, 2)["actions"]
+    unused, learned = (
+        climate.collect(replace(parent, local_rule=torch.full((width,), value)), trial, 201, 2)["actions"]
+        for value in (0.0, 3.0)
+    )
+    np.testing.assert_array_equal(plain, unused)
+    assert not np.array_equal(plain, learned)
+
+
+def test_each_sibling_learns_at_its_own_rate():
+    stats = torch.tensor([[[10.0, 1.0]] * 9] * 2)
+    cmd = torch.zeros(2, 13)
+    still, learn = torch.zeros(2, dtype=torch.bool), torch.ones(2, dtype=torch.bool)
+    _, after = memory._baseline(stats, cmd, still, torch.zeros(2), learn, torch.tensor([0.25, 0.5]))
+    assert after[:, 0, 0].tolist() == [7.5, 5.0]
+
+
+def test_a_score_counts_only_the_energy_of_survivors():
+    track = np.zeros((1, 2, 2, len(climate.FIELDS)), dtype=np.float32)
+    track[..., climate.FIELDS.index("after_energy")] = 80
+    track[..., climate.FIELDS.index("health")] = 7
+    track[0, 0, :, climate.FIELDS.index("survived")] = 1
+    track[0, 1, 0, climate.FIELDS.index("survived")] = 1
+    assert climate.scores(track).tolist() == [60.0]

@@ -171,3 +171,70 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path,
         assert "motion model" in joint_catalog.describe(winner)["playback_error"]
         with pytest.raises(ValueError, match="motion model changed"):
             joint.load(item, 1)
+
+
+def _scripted(monkeypatch, tmp_path, reserves):
+    """Replace the rollout by fixed after-energy values, [maps, siblings], with every second agent dead."""
+    args = seasonal.parse_args(["--start", "a", "--out", str(tmp_path), "--worlds", "2", "--archive-worlds", "2"])
+    trial = climate.Trial(climate.Climate(4), years=1)
+    track = np.zeros((4, 3, 4, 2, len(climate.FIELDS)), dtype=np.float32)
+    track[..., 3] = track[..., 9] = np.asarray(reserves)[:, :, None, None]
+    track[..., 5] = 1
+    track[..., 0, 11] = 1
+    edits = np.zeros((4, 3, 4, 2, 5), dtype=np.int32)
+    data = dict(track=track, edits=edits, target=np.zeros((4, 3, 4, 2, 4), dtype=np.int32), seeds=np.arange(4))
+    monkeypatch.setattr(lineage, "simulate", lambda *_, **__: data)
+    monkeypatch.setattr(args, "children", 2)
+    return args, trial, track
+
+
+def test_selection_uses_fresh_maps_and_the_archive_uses_its_panel(monkeypatch, tmp_path):
+    # Child 1 leads on the fresh maps. Child 2 leads on the panel by a wide margin.
+    args, trial, _ = _scripted(monkeypatch, tmp_path, [[10, 20, 9], [10, 21, 9], [10, 9, 90], [10, 9, 91]])
+    parent, archive = _parent(), diversity.Archive()
+    chosen = seasonal._generation(parent, archive, trial, 1, np.random.default_rng(3), args)
+    row = json.loads((tmp_path / "history.jsonl").read_text())
+    capacity = trial.ecosystem().config.body.max_energy
+    assert row["winner"] == 1 and not torch.equal(chosen.credit_rule, parent.credit_rule)
+    np.testing.assert_allclose(row["mean"], np.array([10, 20.5, 9]) * 50 / capacity)
+    (entry,) = archive.entries.values()
+    assert entry.index == 2 and entry.reserve == pytest.approx(90.5 * 50 / capacity)
+
+
+def test_training_ranks_only_the_scoring_interval(monkeypatch, tmp_path):
+    # Child 1 leads over the whole life. Child 2 leads in the last two steps.
+    args, trial, track = _scripted(monkeypatch, tmp_path, [[10, 90, 20]] * 4)
+    track[:, 1, 2:, :, 9] = track[:, 1, 2:, :, 3] = 5
+    args.score_from = 2
+    seasonal._generation(_parent(), diversity.Archive(), trial, 1, np.random.default_rng(3), args)
+    assert json.loads((tmp_path / "history.jsonl").read_text())["winner"] == 2
+
+
+def test_the_best_validated_checkpoint_plays_the_holdout(monkeypatch, tmp_path):
+    source, out = tmp_path / "source", tmp_path / "out"
+    checkpoint.save(source, _parent(), 27)
+    args = seasonal.parse_args(["--start", str(source), "--out", str(out), "--generations", "2", "--every", "1"])
+    args.score_from = 5
+    scores = {0: 10.0, 1: 30.0, 2: 20.0}
+    played = []
+
+    def record(path, agent, generation, trial, first, count, *, score_from):
+        assert score_from == 5
+        checkpoint.save(path, agent, generation)
+        played.append((path.name, generation, first))
+        return dict(generation=generation, reserve=-scores[generation], selection_reserve=scores[generation])
+
+    monkeypatch.setattr(seasonal, "_generation", lambda agent, *_: agent)
+    monkeypatch.setattr(seasonal.seasonal_evaluation, "record", record)
+    assert seasonal.fit(args)["best"]["generation"] == 1
+    assert played[-1] == ("winner", 1, args.holdout_start)
+
+
+def test_recorded_edits_keep_digs_and_placements_apart():
+    trial = climate.Trial(climate.Climate(40), years=1, explore=1)
+    data = climate.collect(_parent(), trial, 30, 4, detail=False, record=True)
+    verb = data["actions"][..., 7:].argmax(-1)
+    # The command lists pick up, place and dig as choices 2 to 4.
+    dug, placed = (data["edits"][..., i] > 0 for i in (0, 1))
+    assert dug.any() and placed.any()
+    assert (verb[dug] == 4).all() and (verb[placed] == 3).all()

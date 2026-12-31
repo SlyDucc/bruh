@@ -114,3 +114,54 @@ def test_credit_is_born_blank_and_only_the_learning_rule_is_inherited(tmp_path):
     np.savez(directory / "values.npz", **{**fields, "credit_rule": np.array([1.0])})
     with pytest.raises(ValueError, match="credit_rule"):
         checkpoint.initialize(0, directory)
+
+
+def test_learned_scores_reach_the_policy_and_each_sibling_uses_its_own_rule():
+    agent = _family()
+    trial = climate.Trial(Climate(12), years=1)
+    family = lineage.Family.sample(agent, 331, 2)
+    strong = torch.stack((agent.credit_rule * 0, agent.credit_rule))
+    seen = []
+
+    def spy(history, rule, *rest):
+        seen.append(rule)
+        return learn(history, rule, *rest)
+
+    learn = credit.learn
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(credit, "learn", spy)
+        lineage.simulate(replace(family, credit_rules=strong), trial, 88, 2)
+    assert all(torch.equal(rule, strong.repeat_interleave(2, 0).repeat(2, 1)) for rule in seen)
+
+    actions = checkpoint.initialize(57).policy.actions
+    for part, column, pick in ((0, slice(0, 4), 2), (1, slice(7, None), 1 + 2 * len(AIMS))):
+
+        def favor(history, body, cfg, air, part=part, pick=pick):
+            bias = [agent.weights.new_zeros(2, n) for n in (credit.MOTORS, credit.TOOLS)]
+            bias[part][:, pick] = 1000
+            return bias
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(credit, "scores", favor)
+            forced = climate.collect(agent, trial, 88, 1)["actions"][..., column]
+        choice = torch.tensor([pick, 0, 0] if part == 0 else [0, pick, 0])
+        # Only random exploration, 8 percent for each choice, can override such a strong preference.
+        assert (forced == actions.commands(choice)[column].numpy()).all(-1).mean() > 0.7
+
+
+def test_forecast_learns_an_expected_reward_and_ignores_the_future_after_death():
+    body, cfg = _start()
+    rule = credit.initial(body.energy)
+    fed = body.replace(energy=body.energy + 4)
+    errors, history = [], credit.start(body.energy)
+    for _ in range(3):
+        before = history.forecast
+        history = _take(history, body, fed, cfg, rule, 1, 0)
+        errors.append((history.forecast - before)[0, :, 0].abs().sum())
+    assert errors[0] > errors[1] > errors[2] > 0
+    dead = fed.replace(alive=torch.zeros_like(fed.alive))
+    last = _take(history, body, dead, cfg, rule, 1, 0)
+    here = credit._body(body, cfg)
+    expected = 0.1 - (here * history.forecast[..., 0]).sum(-1)
+    change = (last.forecast - history.forecast)[..., 0]
+    torch.testing.assert_close(change, rule[-2].sigmoid() * expected[:, None] * here)

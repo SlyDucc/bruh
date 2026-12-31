@@ -7,7 +7,15 @@ import pytest
 import torch
 
 from evolutionary_neural_networks.scenarios.evaluation import foraging
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, compare, context, exploration, partners, search
+from evolutionary_neural_networks.scenarios.foraging import (
+    checkpoint,
+    compare,
+    context,
+    exploration,
+    partners,
+    search,
+    steering,
+)
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.mismatched import Mismatched, RecordedVoice, donor_pairs
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
@@ -43,6 +51,13 @@ def test_equal_partners_reproduce_every_field_of_the_shared_policy():
     _, shared = next(env.episodes(agent, worlds, 0.25, False))
     _, mixed = next(env.episodes(partners.pair(agent, agent), worlds, 0.25, False))
     torch.testing.assert_close(mixed, shared, atol=0, rtol=0)
+
+
+def test_partners_keep_their_own_steering():
+    left, right = (
+        replace(a, steering=torch.full((steering.WIDTH,), x)) for a, x in zip(_models(), (1.0, 2.0), strict=True)
+    )
+    assert partners.expand(partners.pair(left, right), 2).steering[:, 0].tolist() == [1, 2, 1, 2]
 
 
 def test_reversing_checkpoints_swaps_only_the_policy_at_each_spawn(tmp_path, monkeypatch):
