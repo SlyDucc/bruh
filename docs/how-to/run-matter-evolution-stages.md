@@ -644,9 +644,12 @@ Wind changes direction each year. A solid block or loose soil can protect either
 Each decision uses the current terrain. A block that falls or breaks can leave an agent exposed.
 The energy values of fruit and seeds can change in spring and autumn.
 
-New seasonal runs use `--heat-model exchange-v1`.
+New seasonal runs use `--heat-model exchange-v2`.
 The [Sim heat update](https://github.com/SlyDucc/sim/pull/34) transfers heat between bodies and cells.
 Wind speeds up the transfer in air. It does not lower the outdoor temperature.
+
+Wind can pass around both ends of a barrier and over the top.
+A single adjacent block in open air halves the wind speed. Wider and taller barriers give more protection.
 Air under a roof keeps heat between steps. Gaps let heat escape, and wall materials affect the rate.
 
 | Option | Default | Effect |
@@ -660,8 +663,11 @@ Air under a roof keeps heat between steps. Gaps let heat escape, and wall materi
 
 The maintenance cost already comes out of the energy reserve. Shivering spends extra energy only when the body is cold.
 Use `--max-shiver 0` to keep only maintenance heat. Use `--heat-per-energy 0` to stop both heat sources.
-Use `--heat-model legacy` for the earlier rule that sets the temperature of air and crops at each step.
-The viewer uses that rule for recordings without a heat model.
+
+The viewer uses the heat model from the recording.
+Use `--heat-model exchange-v1` to repeat the original wind rule, which checks one line upwind.
+Use `--heat-model legacy` to set the temperature of air and crops at each step.
+The viewer uses the legacy rule for recordings without a heat model.
 
 Each agent starts with an empty memory of earlier actions.
 It compares the changes in its energy, health, and temperature with its predictions.

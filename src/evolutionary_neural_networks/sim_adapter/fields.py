@@ -121,6 +121,7 @@ class HeatExchange:
     insulation: float = 0.25
     heat_per_energy: float = 1.0
     max_shiver: float = 0.25
+    single_ray: bool = False
 
 
 POSE_WIDTH = 14

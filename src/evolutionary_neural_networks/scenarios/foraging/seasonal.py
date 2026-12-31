@@ -20,7 +20,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     steering,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_world
-from evolutionary_neural_networks.scenarios.foraging.weather import Climate
+from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, Climate
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
 
@@ -62,7 +62,7 @@ def parse_args(argv=None):
     parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
     parser.add_argument("--low", type=float, default=Climate.low)
     parser.add_argument("--reach", type=int, default=Climate.reach)
-    parser.add_argument("--heat-model", choices=(Climate.heat_model, "legacy"), default=Climate.heat_model)
+    parser.add_argument("--heat-model", choices=HEAT_MODELS, default=Climate.heat_model)
     parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
     parser.add_argument(
         "--insulation", type=float, default=Climate.insulation, help="Fraction of still-air conductance blocked"

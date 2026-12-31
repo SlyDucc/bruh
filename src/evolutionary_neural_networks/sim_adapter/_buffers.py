@@ -30,6 +30,7 @@ class _ThermalConfig(ct.Structure):
         ("insulation", ct.c_float),
         ("heat_per_energy", ct.c_float),
         ("max_shiver", ct.c_float),
+        ("single_ray", ct.c_bool),
     ]
 
 
@@ -203,10 +204,12 @@ class Buffers:
         _require_seasons()
         if type(heat.reach) is not int or not 0 < heat.reach < min(self.shape[-3], self.shape[-1]):
             raise ValueError("Wind reach must fit inside the map")
+        if type(heat.single_ray) is not bool:
+            raise ValueError("Expected a boolean single_ray setting")
         if not heat.readings.is_contiguous():
             raise ValueError("Heat readings must be contiguous for in-place recording")
         self.settings.thermal = _ThermalConfig(
-            heat.reach, heat.wind_speed, heat.insulation, heat.heat_per_energy, heat.max_shiver
+            heat.reach, heat.wind_speed, heat.insulation, heat.heat_per_energy, heat.max_shiver, heat.single_ray
         )
         self.add("outdoor", heat.outdoor, self.batch, torch.float32)
         self.add("direction", heat.direction, self.batch, torch.int32)
