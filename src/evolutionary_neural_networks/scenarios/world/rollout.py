@@ -144,8 +144,18 @@ def _capture(device: torch.device) -> _Capture:
     return _Capture(torch.cuda.Stream(device=device))
 
 
-def _extinct(state, steps):
-    return steps % _EXTINCTION_INTERVAL == 0 and not state.bodies.alive.any()
+def _can_poll(state):
+    # An enclosing graph cannot synchronize a device scalar with the host.
+    if torch.compiler.is_compiling():
+        return False
+    if not state.tick.is_cuda:
+        return True
+    with torch.cuda.device(state.tick.device):
+        return not torch.cuda.is_current_stream_capturing()
+
+
+def _extinct(state, steps, limit):
+    return steps < limit and steps % _EXTINCTION_INTERVAL == 0 and not state.bodies.alive.any()
 
 
 def _replay_blocks(state: WorldState, n_steps: int, block, stop_on_extinction: bool) -> tuple[WorldState, dict]:
@@ -172,7 +182,7 @@ def _replay_blocks(state: WorldState, n_steps: int, block, stop_on_extinction: b
             for _ in range(blocks - 1):
                 graph.replay()
                 history.append(tree_map(torch.clone, metrics))
-                if stop_on_extinction and _extinct(fixed, len(history) * _BLOCK_STEPS):
+                if stop_on_extinction and _extinct(fixed, len(history) * _BLOCK_STEPS, n_steps):
                     break
             else:
                 if tail:
@@ -203,6 +213,7 @@ def run_steps(
     An explicit signed 32-bit clock controls pass rates independently of each world's physical tick.
     With `stop_on_extinction`, return the played prefix at a check with no survivors in the entire batch.
     Use this only when later changes to the empty worlds cannot affect any result.
+    An enclosing compilation or CUDA graph capture keeps the full horizon.
     """
     if n_steps <= 0:
         return state, _empty_metrics(state)
@@ -220,7 +231,7 @@ def run_steps(
             history.append(metrics)
             if schedule is not None:
                 schedule.add_(config.physics_ticks)
-            if check and _extinct(current, len(history)):
+            if check and _extinct(current, len(history), steps):
                 break
         return current, tree_stack(history, dim=current.tick.ndim)
 
@@ -229,4 +240,4 @@ def run_steps(
         genomes = tree_map(torch.Tensor.contiguous, genomes)
         with torch.cuda.device(state.tick.device), _capture_lock:
             return _replay_blocks(state, n_steps, block, stop_on_extinction)
-    return block(state, n_steps, check=stop_on_extinction)
+    return block(state, n_steps, check=stop_on_extinction and _can_poll(state))
