@@ -185,6 +185,7 @@ def test_command_options_reach_sim():
     assert settings == (5, 7, 0.4, 2, 0.5)
     legacy = seasonal.parse_args(["--start", "agent", "--out", "run", "--heat-model", "legacy"])
     assert seasonal._trial(legacy).climate.heat_model == "legacy"
+    assert seasonal.parse_args(["--start", "agent", "--out", "run"]).heat_model == "exchange-v3"
 
 
 def test_summary_and_track_use_the_matching_heat_columns():
