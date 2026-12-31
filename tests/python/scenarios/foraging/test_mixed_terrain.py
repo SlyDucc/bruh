@@ -105,9 +105,12 @@ def test_grouping_does_not_mix_panel_seeds_or_change_trajectories(every, jitter)
             np.testing.assert_array_equal(data[key][section, 0], single[key])
 
 
-def test_recorded_worlds_keep_their_own_map_labels_physics_and_selection_scores(tmp_path):
+@pytest.mark.parametrize("width", [1, 2])
+def test_recorded_worlds_keep_their_own_map_labels_physics_and_selection_scores(tmp_path, width):
     out = tmp_path / "winner"
-    trial = replace(_trial(), map_mix=(2, 1, 1, 1))
+    flags = "--start p --out r --period 8 --years 1 --side 16 --map-mix 2 1 1 1"
+    trial = seasonal._trial(seasonal.parse_args(f"{flags} --apron-width {width} --harvest-every 4".split()))
+    assert trial.ecosystem().strict().apron_width == width
     scores = seasonal_evaluation.record(out, checkpoint.initialize(71), 8, trial, 14, 5, score_from=3)
     info = joint_catalog.describe(out)
     assert info["world_habitats"] == ["strict", "ecosystem", "ecosystem", "cliff", "slope"]

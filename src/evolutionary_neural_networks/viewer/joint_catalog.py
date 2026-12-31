@@ -15,6 +15,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     context,
     credit,
     exploration,
+    mobility,
     places,
     refinement,
     steering,
@@ -76,11 +77,14 @@ def readouts(path):
         local_rule=(SCALAR_INPUTS + 2,),
         credit_rule=credit.WIDTHS,
         steering=(steering.WIDTH,),
+        mobility_weights=(mobility.WIDTH,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
         if len(fields) != len(archive.namelist()) or not {"weights", "active"} <= fields:
             raise ValueError("Duplicate or missing joint action values")
+        if "mobility_weights" in fields and "steering" not in fields:
+            return fields, "Continuous control is required for mobility weights"
         if "wind_weights" in fields:
             widths["wind_weights"] = (_wind_width(path),)
         if "heat_weights" in fields:

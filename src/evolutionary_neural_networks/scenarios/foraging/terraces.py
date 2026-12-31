@@ -29,8 +29,37 @@ def _ridge(material, chem, base, upper, first):
     return (coord < cut) != (start < cut)
 
 
-def orchard(grid, chem, seed, footholds, lowland, fixed, separate=False):
+def check_apron(width, strict):
+    if type(width) is not int or width not in (1, 2):
+        raise ValueError("Choose an apron width of one or two cells")
+    if width == 2 and not strict:
+        raise ValueError("The wide apron needs strict maps or a fixed, separated orchard with zero footholds")
+
+
+def _widen(material, chem, base, opposite, vacant):
+    """Keep starts and fruit paired. Preserve the brick count and leave a supply on each side of the ridge."""
+    floor = material[:, FLOOR, :]
+    brick = chem.names.index("brick")
+    original = np.argwhere(floor == brick)
+    axis = int(np.ptp(np.nonzero(base)[0]) > 0)
+    row = np.nonzero(base)[axis][0]
+    # Retain legal bricks first, then fill from the same seeded permutation used to select the second start.
+    sites = np.concatenate((original, vacant))
+    sites = sites[np.abs(sites[:, axis] - row) >= 2]
+    count = len(original)
+    side = opposite[sites[:, 0], sites[:, 1]]
+    if count < 2 or len(sites) < count or not side.any() or side.all():
+        raise ValueError("Not enough space for bricks on both sides of the orchard")
+    other = np.flatnonzero(side != side[0])[0]
+    if other >= count:
+        sites[count - 1] = sites[other]
+    floor[floor == brick] = chem.names.index("air")
+    floor[tuple(sites[:count].T)] = brick
+
+
+def orchard(grid, chem, seed, footholds, lowland, fixed, separate=False, *, apron_width=1):
     """Keep starts and loose bricks identical as the number of existing steps changes."""
+    check_apron(apron_width, fixed and separate and not footholds)
     cells, first, meta = build_step_up_cells(grid, chem, seed)
     rng = np.random.default_rng([seed, 5719])
     material = cells.material.numpy()
@@ -50,6 +79,8 @@ def orchard(grid, chem, seed, footholds, lowland, fixed, separate=False):
         sites[[0, i]] = sites[[i, 0]]
     x, z = sites[0]
     spawn = np.array([first[0], [x, FLOOR, z]], dtype=np.int32)
+    if apron_width == 2:
+        _widen(material, chem, base, opposite, sites[1:])
     x, z = rng.permutation(np.argwhere(base & (material[:, FLOOR, :] == chem.names.index("air"))))[:footholds].T
     material[x, FLOOR, z] = chem.names.index("brick")
     if not fixed:
@@ -74,7 +105,16 @@ class _OrchardEvaluator(ForagingEvaluator):
         host = self._chem.cpu()
         game = self.game
         worlds = [
-            orchard(self._cfg.grid, host, seed, game.footholds, game.lowland, game.fixed, game.separate)
+            orchard(
+                self._cfg.grid,
+                host,
+                seed,
+                game.footholds,
+                game.lowland,
+                game.fixed,
+                game.separate,
+                apron_width=game.apron_width,
+            )
             for seed in seeds
         ]
         cells, starts, _ = zip(*worlds, strict=True)
@@ -90,9 +130,11 @@ class Terraces(Ecosystem):
     fixed: bool = False
     allow_place: bool = True
     separate: bool = False
+    apron_width: int = 1
 
     def __post_init__(self):
         super().__post_init__()
+        check_apron(self.apron_width, self.fixed and self.separate and not self.footholds)
         nx, _, nz = self.grid
         if nx != nz or nx < 12 or not 0 <= self.footholds <= nx - 2 - self.separate:
             raise ValueError("Use a square orchard at least 12 cells wide with at most one step per interior column")

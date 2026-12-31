@@ -1,13 +1,19 @@
 """Run continuous two-body lives under prescribed weather with native material and body effects."""
 
-import math
 from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import rollout, search, thermogenesis
+from evolutionary_neural_networks.scenarios.foraging import (
+    crop_calendar,
+    mobility,
+    partners,
+    rollout,
+    search,
+    thermogenesis,
+)
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.harvest import Harvest
 from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import MixedTerrain
@@ -41,8 +47,11 @@ class Trial:
     harvest_every: int = 0
     harvest_jitter: int = 0
     compacted_soil: bool = False
+    apron_width: int = 1
+    crop_window: tuple[int, int] | None = None
 
     def __post_init__(self):
+        crop_calendar.validate(self.crop_range, self.crop_window)
         if type(self.compacted_soil) is not bool:
             raise ValueError("Expected a boolean compacted soil setting")
         if self.compacted_soil and (self.map_mix is not None or self.footholds is not None):
@@ -61,25 +70,7 @@ class Trial:
         return None
 
     def nutrition(self, chem, seeds):
-        """Let crop quality persist between spring and autumn, independently of the better crop last season."""
-        if self.crop_range is None:
-            return {}
-        low, high = self.crop_range
-        if not 0 < low < high < float("inf") or self.climate.period % 4:
-            raise ValueError("Expected two positive crop values and a whole number of steps per quarter")
-        flips = [np.random.default_rng([int(seed), 9035]).integers(2, size=2 * self.years + 1) for seed in seeds]
-        quality = torch.as_tensor(np.stack(flips), device=chem.energy.device)
-        table = chem.energy.expand(*quality.shape, -1).clone()
-        values = chem.energy.new_tensor([low, high])
-        table[..., chem.names.index("fruit")] = values[quality]
-        table[..., chem.names.index("seed")] = values[1 - quality]
-        quarter = self.climate.period // 4
-        interval = math.gcd(quarter, self.climate.summer_steps)
-        days = self.climate.year_steps
-        ticks = torch.arange(0, self.years * days, interval, device=quality.device)
-        phase = (ticks % days - self.climate.summer_steps).clamp_min(0) // quarter
-        index = 2 * (ticks // days) + (phase + 1) // 2
-        return dict(plan=table[:, index], interval=interval)
+        return crop_calendar.nutrition(chem, seeds, self.climate, self.years, self.crop_range, self.crop_window)
 
     def ecosystem(self):
         period = self.climate.year_steps
@@ -96,6 +87,7 @@ class Trial:
                 grid=grid,
                 season_steps=period,
                 weights=self.map_mix,
+                apron_width=self.apron_width,
                 allow_place=self.allow_place,
             )
         if self.footholds is not None:
@@ -108,12 +100,13 @@ class Trial:
                 grid=grid,
                 season_steps=period,
                 footholds=self.footholds,
+                apron_width=self.apron_width,
                 lowland=self.lowland,
                 fixed=self.fixed,
                 allow_place=self.allow_place,
                 separate=self.separate,
             )
-        if self.lowland or self.fixed or self.separate or not self.allow_place:
+        if self.lowland or self.fixed or self.separate or not self.allow_place or self.apron_width != 1:
             raise ValueError("Orchard settings require a foothold count")
         return Ecosystem(
             self.years * period,
@@ -196,10 +189,14 @@ def _step(
     plan=None,
     interval=0,
     record=False,
+    capture_mobility=False,
 ):
     exposed, shadow = expose(state, weather, harvest)
     heat = shadow if isinstance(shadow, HeatExchange) else None
     heat = thermogenesis.command(heat, exposed, agent.heat_weights, config.body)
+    gain = inputs = None
+    if capture_mobility:
+        gain, inputs = mobility.read(exposed, agent.mobility_weights, config.body)
     after, food, events, cmd, _, _ = rollout.advance(
         exposed,
         params,
@@ -214,8 +211,11 @@ def _step(
         rate_tick=rate_tick,
         policy=policy,
         heat=heat,
+        gain=gain,
     )
     data = {"track": _record(exposed, after, food, shadow)}
+    if inputs is not None:
+        data["mobility"] = inputs
     if detail:
         seed, fruit = (chem.names.index(k) for k in ("seed", "fruit"))
         material = exposed.cells.material
@@ -241,6 +241,16 @@ def _replicate(state, count):
     return tree_map(lambda x: x.unflatten(0, (worlds, -1)).repeat_interleave(count, 0).flatten(0, 1), state)
 
 
+def _decision_readouts(agent, bodies):
+    # A compiled dot product can sum a shared row in a different order from the per-body rows used in selection.
+    rows = {}
+    for field in ("heat_weights", "mobility_weights"):
+        value = getattr(agent, field)
+        if value is not None and value.ndim == 1:
+            rows[field] = value.expand(bodies, -1).contiguous()
+    return replace(agent, **rows) if rows else agent
+
+
 def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=None, record=False, grouped=False):
     """Give each candidate the same initial cells, wind, keys and two starting positions in every world."""
     env = trial.ecosystem()
@@ -254,11 +264,12 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
         agent = replace(agent, brain=brain, genome=genome)
     for initial, seeds, chem, cfg in env.worlds(agent, pairs):
         state, _ = rollout.begin(initial, seeds, agent, chem, n_steps, 0)
-        current = agent
+        current = partners.expand(agent, len(seeds) * count)
         if variants is not None:
             vector = np.tile(variants, (len(seeds), 1)).repeat(cfg.max_agents, axis=0)
-            current = search.policy(agent, vector)
+            current = search.policy(current, vector)
             state = _replicate(state, count)
+        current = _decision_readouts(current, state.bodies.alive.numel())
         ids = np.repeat(seeds, count)
         weather = Weather.prepare(trial.climate, state.cells, chem, ids)
         transition = partial(

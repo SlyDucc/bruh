@@ -64,9 +64,10 @@ class Family:
     motors: Tensor | None = None
     wind: Tensor | None = None
     heating: Tensor | None = None
+    mobility: Tensor | None = None
 
     @classmethod
-    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08, context_mutation=0.0):
+    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08, context_mutation=0.0, observations=None):
         """Keep the parent in slot zero and optionally interleave focused changes with ordinary mutations."""
         if agent.lifetime_rate is None or agent.voice is None:
             raise ValueError("Expected a foraging policy with personal learning")
@@ -92,9 +93,10 @@ class Family:
         motors = None if agent.steering is None else draw(agent.steering.cpu().numpy())
         wind = None if agent.wind_weights is None else draw(agent.wind_weights.cpu().numpy())
         heating = None if agent.heat_weights is None else draw(agent.heat_weights.cpu().numpy())
-        family = cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors, wind, heating)
-        if context_mutation and count > 1:
-            variation.interleave(family, rng, context_mutation)
+        movement = None if agent.mobility_weights is None else draw(agent.mobility_weights.cpu().numpy())
+        family = cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors, wind, heating, movement)
+        if count > 1 and (context_mutation or observations is not None):
+            variation.interleave(family, rng, context_mutation, observations)
         return family
 
     def member(self, index):
@@ -115,6 +117,7 @@ class Family:
             steering=None if self.motors is None else self.motors[index].clone(),
             wind_weights=None if self.wind is None else self.wind[index].clone(),
             heat_weights=None if self.heating is None else self.heating[index].clone(),
+            mobility_weights=None if self.mobility is None else self.mobility[index].clone(),
         )
 
     def with_reference(self, agent, *, keep_parent=False):
@@ -145,6 +148,7 @@ class Family:
             motors=optional(self.motors, agent.steering),
             wind=optional(self.wind, agent.wind_weights),
             heating=optional(self.heating, agent.heat_weights),
+            mobility=optional(self.mobility, agent.mobility_weights),
         )
 
     def compact(self):
@@ -171,6 +175,7 @@ class Family:
             steering=None if self.motors is None else self.motors[bodies],
             wind_weights=None if self.wind is None else self.wind[bodies],
             heat_weights=None if self.heating is None else self.heating[bodies],
+            mobility_weights=None if self.mobility is None else self.mobility[bodies],
         )
         return agent, params
 
@@ -213,6 +218,7 @@ def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=
             epsilon=trial.explore,
             detail=detail,
             record=record,
+            capture_mobility=current.mobility_weights is not None,
             **trial.nutrition(chem, ids),
         )
         _, data = run_steps(

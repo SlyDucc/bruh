@@ -13,6 +13,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     context,
     credit,
     memory,
+    mobility,
     partners,
     places,
     plastic_readout,
@@ -57,6 +58,7 @@ class Agent:
     wind_weights: Tensor | None = None
     inventory_mask: bool = False
     heat_weights: Tensor | None = None
+    mobility_weights: Tensor | None = None
 
 
 def compact(brain, genomes):
@@ -82,7 +84,7 @@ def _observe(state, chem, cfg, agent, filters, experience):
     return obs, sight.View(hits.flatten(0, -4), effects)
 
 
-def decide(state, params, chem, agent, cfg, policy, epsilon):
+def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
     """Let plastic activation and the executed command both affect the next decision."""
     alive = state.bodies.alive
     carry = state.brain_carry.copy()
@@ -140,8 +142,10 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         if agent.voice.mode == "mute":
             cmd = torch.cat((cmd[..., :6], torch.zeros_like(cmd[..., 6:7]), cmd[..., 7:]), -1)
     if motor is not None:
+        if gain is None and agent.mobility_weights is not None:
+            gain, _ = mobility.read(state, agent.mobility_weights, cfg.body)
         cmd, updated["motor"] = steering.correct(
-            agent.steering, motor, obs, state.bodies.pose, cmd, carry["rng"], epsilon, alive
+            agent.steering, motor, obs, state.bodies.pose, cmd, carry["rng"], epsilon, alive, gain=gain
         )
     issued = torch.where(alive[..., None], cmd, 0.0)
     last = torch.where(alive[..., None], cmd[..., :N_ACTIONS], carry["state"][..., -N_ACTIONS:])
@@ -211,11 +215,12 @@ def advance(
     policy,
     record_events=False,
     heat=None,
+    gain=None,
 ):
     """Use the same physical transition when collecting features, recording and comparing continuations."""
     if plan is not None:
         chem = adaptation.active_chemistry(chem, plan, state.step, interval)
-    cmd, inputs, carry, decision = decide(state, params, chem, agent, config, policy, epsilon)
+    cmd, inputs, carry, decision = decide(state, params, chem, agent, config, policy, epsilon, gain=gain)
     after, food, events = _resolve(
         state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate, record_events, heat
     )

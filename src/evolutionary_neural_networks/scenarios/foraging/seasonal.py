@@ -16,6 +16,8 @@ from evolutionary_neural_networks.scenarios.foraging import (
     credit,
     diversity,
     lineage,
+    mobility,
+    places,
     seasonal_evaluation,
     steering,
     thermogenesis,
@@ -31,6 +33,9 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--continuous", action="store_true", help="Add continuous movement and aiming to the checkpoint"
+    )
+    parser.add_argument(
+        "--mobility-gain", action="store_true", help="Evolve continuous speed and stopping from body and air inputs"
     )
     parser.add_argument(
         "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
@@ -78,6 +83,13 @@ def parse_args(argv=None):
     )
     parser.add_argument("--harvest-jitter", type=int, default=0, help="Vary each harvest by up to this many steps")
     parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
+    parser.add_argument(
+        "--apron-width",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="Clear one or two rows of loose bricks below the cliff on strict maps only",
+    )
     parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
     parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
@@ -95,7 +107,13 @@ def parse_args(argv=None):
     parser.add_argument(
         "--max-active", type=float, default=0.0, help="Energy per step at full voluntary heating effort"
     )
-    parser.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
+    food = parser.add_mutually_exclusive_group()
+    food.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
+    food.add_argument("--native-food", action="store_true", help="Keep the catalog values for fruit and seeds")
+    parser.add_argument(
+        "--crop-window", nargs=2, type=int, metavar=("MIN", "MAX"), help="Redraw food values after a random duration"
+    )
+    parser.add_argument("--place-memory", action="store_true", help="Start or inherit private memory of visited places")
     _world_options(parser)
     args = parser.parse_args(argv)
     _weather_defaults(args)
@@ -160,8 +178,8 @@ def _check(args):
         raise ValueError("Use nonnegative seed and archive size, and two or more maps to estimate a margin")
     if not all(math.isfinite(k) and k >= 0 for k in (args.sigma, args.readout, args.context_mutation, args.margin)):
         raise ValueError("Expected finite, nonnegative mutation scales and margin")
-    if args.period <= 0 or args.period % 4 or not 0 < args.crops[0] < args.crops[1] < math.inf:
-        raise ValueError("Use whole quarters and two positive increasing crop values")
+    if args.period <= 0 or args.period % 4:
+        raise ValueError("Use a positive period that divides into whole quarters")
     validate_world((args.side, 16, args.side), args.period + args.summer_steps)
     if not 0 < args.reach < args.side:
         raise ValueError("Wind reach must fit inside the map")
@@ -172,7 +190,7 @@ def _check(args):
     _ranges(args)
 
 
-def _offspring(incumbent, archive, generation, rng, args):
+def _offspring(incumbent, archive, generation, rng, args, *, observations=None):
     parent, source = incumbent, None
     if generation % 2 == 0 and archive.entries:
         donor, bins = archive.parent(rng)
@@ -180,20 +198,29 @@ def _offspring(incumbent, archive, generation, rng, args):
         parent = donor.agent
     key = int(rng.integers(2**31))
     family = lineage.Family.sample(
-        parent, key, args.children + 1, sigma=args.sigma, readout=args.readout, context_mutation=args.context_mutation
+        parent,
+        key,
+        args.children + 1,
+        sigma=args.sigma,
+        readout=args.readout,
+        context_mutation=args.context_mutation,
+        observations=observations,
     )
     if source is not None:
         family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
     return family, key, source
 
 
-def _generation(incumbent, archive, trial, generation, rng, args):
+def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None):
     start = time.monotonic()
     first = args.train_start + (generation - 1) * args.worlds
-    family, seed, source = _offspring(incumbent, archive, generation, rng, args)
+    observations = None if sample is None else sample.rows
+    family, seed, source = _offspring(incumbent, archive, generation, rng, args, observations=observations)
     panel = (args.archive_start, args.archive_worlds) if args.archive_worlds else None
     data = lineage.simulate(family, trial, first, args.worlds, panel=panel, record=True, stop_on_extinction=True)
     track = data["track"]
+    if sample is not None:
+        sample.refresh(data.pop("mobility"), track[..., 5], args.worlds, seed)
     np.testing.assert_array_equal(track[..., 14], (track[..., 9] - track[..., 3]) * track[..., 5])
     capacity = trial.ecosystem().config.body.max_energy
     reserve = seasonal_evaluation.reserve(track, capacity, args.score_from)
@@ -263,8 +290,10 @@ def _trial(args):
         args.years,
         side=args.side,
         habitat=args.habitat,
-        crop_range=tuple(args.crops),
+        crop_range=None if args.native_food else tuple(args.crops),
+        crop_window=None if args.crop_window is None else tuple(args.crop_window),
         footholds=args.footholds,
+        apron_width=args.apron_width,
         map_mix=tuple(args.map_mix) if args.map_mix is not None else None,
         harvest_every=args.harvest_every,
         harvest_jitter=args.harvest_jitter,
@@ -281,7 +310,11 @@ def _founder(args):
     agent = replace(agent, inventory_mask=args.inventory_mask)
     if agent.voice is None or agent.lifetime_rate is None:
         raise ValueError("Expected a joint forager with personal memory and voice")
-    if args.continuous and agent.steering is None:
+    if args.place_memory and agent.place_weights is None:
+        agent = replace(agent, place_weights=agent.weights.new_zeros(places.WIDTH))
+    if args.mobility_gain and agent.mobility_weights is None:
+        agent = replace(agent, mobility_weights=agent.weights.new_zeros(mobility.WIDTH))
+    if (args.continuous or args.mobility_gain) and agent.steering is None:
         agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
     if args.heat_model in LOSS_MODELS and agent.wind_weights is None:
         agent = replace(agent, wind_weights=agent.weights.new_zeros(wind.width(agent.brain.config.projection_width)))
@@ -304,9 +337,10 @@ def fit(args, argv=None):
     manifest["source"] = checkpoint.fingerprints(args.start)
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     scores = []
+    sample = mobility.Sample() if args.mobility_gain else None
     _validate(agent, trial, 0, scores, args)
     for generation in range(1, args.generations + 1):
-        agent = _generation(agent, archive, trial, generation, rng, args)
+        agent = _generation(agent, archive, trial, generation, rng, args, sample=sample)
         if generation % args.every == 0 or generation == args.generations:
             _validate(agent, trial, generation, scores, args)
     best = max(scores, key=lambda row: row["selection_reserve"])

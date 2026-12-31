@@ -4,7 +4,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
-from evolutionary_neural_networks.scenarios.foraging import credit, steering, thermogenesis, wind
+from evolutionary_neural_networks.scenarios.foraging import credit, mobility, steering, thermogenesis, wind
 from evolutionary_neural_networks.scenarios.foraging.actions import AIMS
 from evolutionary_neural_networks.sim_adapter.agents import SCALAR_INPUTS
 from evolutionary_neural_networks.tensors import tree_leaves
@@ -51,20 +51,24 @@ def draw(layout, action, motors, air, rng, scale, *, heating=None):
     block[:] = np.outer(direction, inputs) * (scale * 2 ** rng.uniform(-2, 2))
 
 
-def interleave(family, rng, scale):
-    """Replace alternate newborns with readout variants of the parent after all ordinary draws."""
-    inherited = (family.values, family.rates, family.rules, family.credit_rules)
+def interleave(family, rng, scale, observations=None):
+    """Reserve one child for a calibrated movement response and keep other focused and ordinary draws."""
+    slots = slice(1, None, 2) if scale else slice(1, 2)
+    inherited = (family.values, family.rates, family.rules, family.credit_rules, family.mobility)
     for rows in (*tree_leaves(family.brains), *inherited):
         if rows is not None:
-            rows[1::2].copy_(rows[:1])
+            rows[slots].copy_(rows[:1])
 
     # Generate shifts on the host for deterministic draws and one transfer per matrix.
-    count = len(family.action) // 2
+    count = len(family.action[slots])
     tensors = family.action, family.motors, family.wind, family.heating
     shifts = [None if t is None else np.zeros((count, t.shape[-1]), dtype=np.float32) for t in tensors]
-    for i in range(count):
+    if observations is not None:
+        delta = mobility.perturb(observations, rng)
+        family.mobility[1].add_(family.mobility.new_tensor(delta))
+    for i in range(int(observations is not None), count):
         action, motors, air, heating = (None if shift is None else shift[i] for shift in shifts)
         draw(family.policy.layout, action, motors, air, rng, scale, heating=heating)
     for rows, shift in zip(tensors, shifts, strict=True):
         if rows is not None:
-            rows[1::2].copy_(rows[:1] + rows.new_tensor(shift))
+            rows[slots].copy_(rows[:1] + rows.new_tensor(shift))

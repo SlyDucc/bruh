@@ -15,6 +15,7 @@ OPTIONAL = (
     "steering",
     "wind_weights",
     "heat_weights",
+    "mobility_weights",
 )
 
 
