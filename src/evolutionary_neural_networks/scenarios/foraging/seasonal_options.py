@@ -37,6 +37,12 @@ def _controls(parser):
         action="store_true",
         help="Redraw one child's heating response using a sparse sample of recent body and wind inputs",
     )
+    parser.add_argument(
+        "--reach-memory", action="store_true", help="Use the visible cue at the actual continuous hand contact"
+    )
+    parser.add_argument(
+        "--hand-alignment", action="store_true", help="Evolve how strongly each continuous interaction aligns its aim"
+    )
     parser.add_argument("--place-memory", action="store_true", help="Start or inherit private memory of visited places")
     parser.add_argument(
         "--handling-memory", action="store_true", help="Remember the relative position and age of the last release"

@@ -67,6 +67,7 @@ class Family:
     mobility: Tensor | None = None
     handling: Tensor | None = None
     conditional: Tensor | None = None
+    alignment: Tensor | None = None
 
     @classmethod
     def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08, context_mutation=0.0, observations=None):
@@ -113,6 +114,7 @@ class Family:
             movement,
             handling,
             conditional,
+            None if agent.hand_alignment is None else draw(agent.hand_alignment.cpu().numpy()).clamp_(0, 1),
         )
         if count > 1 and (context_mutation or observations is not None):
             variation.interleave(family, rng, context_mutation, observations)
@@ -139,12 +141,15 @@ class Family:
             mobility_weights=None if self.mobility is None else self.mobility[index].clone(),
             handling_weights=None if self.handling is None else self.handling[index].clone(),
             conditional_weights=None if self.conditional is None else self.conditional[index].clone(),
+            hand_alignment=None if self.alignment is None else self.alignment[index].clone(),
         )
 
     def with_reference(self, agent, *, keep_parent=False):
         """Compare a different parent's offspring to the incumbent in slot zero on the same maps."""
         if self.parent.inventory_mask != agent.inventory_mask:
             raise ValueError("A reference policy must have the same inventory mask")
+        if self.parent.reach_memory != agent.reach_memory:
+            raise ValueError("A reference policy must have the same reach memory setting")
         if self.parent.brain.config != agent.brain.config:
             raise ValueError("A reference policy must have the same brain configuration")
 
@@ -172,6 +177,7 @@ class Family:
             mobility=optional(self.mobility, agent.mobility_weights),
             handling=optional(self.handling, agent.handling_weights),
             conditional=optional(self.conditional, agent.conditional_weights),
+            alignment=optional(self.alignment, agent.hand_alignment),
         )
 
     def compact(self):
@@ -201,6 +207,7 @@ class Family:
             mobility_weights=None if self.mobility is None else self.mobility[bodies],
             handling_weights=None if self.handling is None else self.handling[bodies],
             conditional_weights=None if self.conditional is None else self.conditional[bodies],
+            hand_alignment=None if self.alignment is None else self.alignment[bodies],
         )
         return agent, params
 

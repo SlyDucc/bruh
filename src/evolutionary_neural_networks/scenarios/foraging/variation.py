@@ -68,7 +68,7 @@ def draw(layout, action, motors, air, rng, scale, *, heating=None, release=None,
 def interleave(family, rng, scale, observations=None):
     """Reserve one child for a calibrated movement response and keep other focused and ordinary draws."""
     slots = slice(1, None, 2) if scale else slice(1, 2)
-    inherited = (family.values, family.rates, family.rules, family.credit_rules, family.mobility)
+    inherited = (family.values, family.rates, family.rules, family.credit_rules, family.mobility, family.alignment)
     for rows in (*tree_leaves(family.brains), *inherited):
         if rows is not None:
             rows[slots].copy_(rows[:1])
@@ -109,6 +109,34 @@ def heat_response(rows, rng):
     return direction
 
 
+def _isolate(family, slot):
+    inherited = (family.values, family.rates, family.rules, family.credit_rules)
+    controls = (
+        family.action,
+        family.motors,
+        family.wind,
+        family.mobility,
+        family.handling,
+        family.conditional,
+        family.heating,
+    )
+    for tensor in (*tree_leaves(family.brains), *inherited, *controls, family.alignment):
+        if tensor is not None:
+            tensor[slot].copy_(tensor[0])
+
+
+def focus_hand(family, seed, scale, *, children, reserved):
+    """Use a free focused slot for one verb without displacing heat, mobility or an archive reference."""
+    slot = children - int(children % 2 == 0)
+    if family.alignment is None or not scale or slot < 1 + 2 * reserved:
+        return
+    _isolate(family, slot)
+    row = family.alignment[slot]
+    rng = np.random.default_rng([seed, 3])
+    index = int(rng.integers(len(row)))
+    row[index].lerp_(row.new_tensor(rng.random()), min(1.0, scale))
+
+
 def calibrate_heat(family, rows, seed, *, mobility_draw, children):
     """Give one existing child a fresh heat row while retaining the parent's other inherited parameters."""
     if children == 0 or rows is None:
@@ -123,11 +151,7 @@ def calibrate_heat(family, rows, seed, *, mobility_draw, children):
     response = heat_response(rows, rng)
     if response is None:
         return
-    inherited = (family.values, family.rates, family.rules, family.credit_rules)
-    controls = (family.action, family.motors, family.wind, family.mobility, family.handling, family.conditional)
-    for tensor in (*tree_leaves(family.brains), *inherited, *controls):
-        if tensor is not None:
-            tensor[slot].copy_(tensor[0])
+    _isolate(family, slot)
     # A clipped parent can hide arbitrarily large offsets. Replace this one row including its recurrent tail.
     weights = family.heating[slot]
     weights.zero_()

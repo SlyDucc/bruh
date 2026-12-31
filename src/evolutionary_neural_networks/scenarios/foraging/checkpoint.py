@@ -14,6 +14,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     context,
     credit,
     exploration,
+    hand,
     handling,
     mobility,
     places,
@@ -50,13 +51,25 @@ def _matrix(saved, name, width, weights):
     return torch.as_tensor(values, dtype=weights.dtype, device=weights.device)
 
 
-def _inventory_mask(saved):
-    if "inventory_mask" not in saved:
+def _flag(saved, name):
+    if name not in saved:
         return False
-    setting = saved["inventory_mask"]
+    setting = saved[name]
     if setting.shape != () or setting.dtype != np.bool_:
-        raise ValueError("Invalid inventory mask setting")
+        raise ValueError(f"Invalid {name.replace('_', ' ')} setting")
     return bool(setting.item())
+
+
+def _contact(saved, weights, motor, lifetime_rate):
+    remember = _flag(saved, "reach_memory")
+    if remember and lifetime_rate is None:
+        raise ValueError("Reach memory requires lifetime learning")
+    angles = _optional(saved, "hand_alignment", hand.WIDTH, weights)
+    if (remember or angles is not None) and motor is None:
+        raise ValueError("Hand alignment and reach memory require continuous steering")
+    if angles is not None and ((angles < 0) | (angles > 1)).any():
+        raise ValueError("Invalid hand_alignment fraction")
+    return remember, angles
 
 
 def _readouts(saved, weights, lifetime_rate):
@@ -119,13 +132,14 @@ def initialize(seed, source: Path | None = None):
         genome = tree_map(lambda x: x.to(device), genome)
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
-    inventory_mask = False
+    inventory_mask = reach_memory = False
+    hand_alignment = None
     heat_weights = mobility_weights = handling_weights = conditional_weights = None
     lifetime_rate = None
     voice = feedback = responses = rates = prior = place_weights = rule = credit_rule = motor = wind_weights = None
     if source is not None and source.is_dir():
         with np.load(source / "values.npz", allow_pickle=False) as z:
-            inventory_mask = _inventory_mask(z)
+            inventory_mask = _flag(z, "inventory_mask")
             values = z["weights"]
             if values.shape != tuple(weights.shape) or not np.array_equal(z["active"], policy.active.cpu().numpy()):
                 raise ValueError("Action values do not match the growing brain")
@@ -151,6 +165,7 @@ def initialize(seed, source: Path | None = None):
             conditional_weights = _optional(z, "conditional_weights", conditional.WIDTH, weights)
             if mobility_weights is not None and motor is None:
                 raise ValueError("Mobility gain requires continuous steering")
+            reach_memory, hand_alignment = _contact(z, weights, motor, lifetime_rate)
             weights.copy_(torch.from_numpy(values))
     return Agent(
         brain,
@@ -173,13 +188,16 @@ def initialize(seed, source: Path | None = None):
         mobility_weights=mobility_weights,
         handling_weights=handling_weights,
         conditional_weights=conditional_weights,
+        reach_memory=reach_memory,
+        hand_alignment=hand_alignment,
     )
 
 
 def _settings(agent):
     values = {}
-    if agent.inventory_mask:
-        values["inventory_mask"] = np.array(True)
+    for name in ("inventory_mask", "reach_memory"):
+        if getattr(agent, name):
+            values[name] = np.array(True)
     if agent.lifetime_rate is not None:
         values["lifetime_rate"] = np.array(agent.lifetime_rate)
     return values
@@ -210,6 +228,7 @@ def save(path: Path, agent: Agent, batch: int):
         "wind_weights",
         "handling_weights",
         "conditional_weights",
+        "hand_alignment",
     ):
         matrix = getattr(agent, name)
         if matrix is not None:

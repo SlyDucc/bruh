@@ -35,6 +35,7 @@ class Decision(NamedTuple):
     route: Tensor
     cues: Tensor
     prediction: Tensor
+    patch: Tensor | None = None
 
 
 def start(energy, *, context=False):
@@ -172,7 +173,7 @@ def _activity(previous, displacement, delta, live):
     return torch.where(live[:, None], recent, previous)
 
 
-def learn(memory, decision, command, displacement, bite, reward, energy, capacity, alive, rate):
+def learn(memory, decision, command, displacement, bite, reward, energy, capacity, alive, rate, *, observed=None):
     """Associate the actual contact with its energy change relative to a similar move without interaction."""
     reached = reach.pose(displacement.reshape(-1, 3))
     cmd = command.flatten(0, -2)
@@ -180,7 +181,9 @@ def learn(memory, decision, command, displacement, bite, reward, energy, capacit
     verb = torch.where(live, cmd[:, 7:].argmax(-1), 0)
     baseline, motion = _baseline(memory.motion, cmd, reached > 0, delta, live & (verb == 0), rate)
     visits = reach.record(memory.visits, decision.route, reached, live)
-    seen = decision.cues.gather(1, reached[:, None, None].expand(-1, 1, CUE)).squeeze(1)
+    seen = observed
+    if seen is None:
+        seen = decision.cues.gather(1, reached[:, None, None].expand(-1, 1, CUE)).squeeze(1)
     sensed = bite.flatten(0, -2)
     consumed = (verb == EAT) & (sensed[:, 0] >= 0)
     cue = _cue(torch.where(consumed[:, None], sensed[:, :CUE], seen))

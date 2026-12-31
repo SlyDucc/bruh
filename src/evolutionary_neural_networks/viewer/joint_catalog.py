@@ -16,6 +16,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     context,
     credit,
     exploration,
+    hand,
     handling,
     mobility,
     places,
@@ -67,6 +68,20 @@ def _projection_width(path):
         return projection
 
 
+def _settings_error(fields, archive):
+    if "mobility_weights" in fields and "steering" not in fields:
+        return "Continuous control is required for mobility weights"
+    if fields & {"reach_memory", "hand_alignment"} and "steering" not in fields:
+        return "Continuous control is required for reach memory and hand alignment"
+    if "reach_memory" in fields and "lifetime_rate" not in fields:
+        return "Reach memory requires lifetime learning"
+    if "inventory_mask" in fields and _shape(archive, "inventory_mask") != ():
+        return "Unsupported inventory mask shape"
+    if "reach_memory" in fields and _shape(archive, "reach_memory") != ():
+        return "Unsupported reach memory shape"
+    return None
+
+
 def readouts(path):
     """Check headers only, so listing runs never needs a model or experimental projection weights."""
     widths = dict(
@@ -81,13 +96,15 @@ def readouts(path):
         steering=(steering.WIDTH,),
         mobility_weights=(mobility.WIDTH,),
         conditional_weights=(conditional.WIDTH,),
+        hand_alignment=(hand.WIDTH,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
         if len(fields) != len(archive.namelist()) or not {"weights", "active"} <= fields:
             raise ValueError("Duplicate or missing joint action values")
-        if "mobility_weights" in fields and "steering" not in fields:
-            return fields, "Continuous control is required for mobility weights"
+        issue = _settings_error(fields, archive)
+        if issue:
+            return fields, issue
         if fields & {"wind_weights", "handling_weights"}:
             projection = _projection_width(path)
             widths["wind_weights"] = (wind.width(projection),)
@@ -96,9 +113,7 @@ def readouts(path):
             with ZipFile(path.with_name("body.npz")) as body:
                 (nodes,) = _shape(body, "leaf__node_mask")
             widths["heat_weights"] = (thermogenesis.width(nodes),)
-        if "inventory_mask" in fields and _shape(archive, "inventory_mask") != ():
-            return fields, "Unsupported inventory mask shape"
-        unknown = fields - {"weights", "active", "lifetime_rate", "inventory_mask"} - widths.keys()
+        unknown = fields - {"weights", "active", "lifetime_rate", "inventory_mask", "reach_memory"} - widths.keys()
         if unknown:
             return fields, f"Unsupported joint policy fields {sorted(unknown)}"
         for name, sizes in widths.items():
