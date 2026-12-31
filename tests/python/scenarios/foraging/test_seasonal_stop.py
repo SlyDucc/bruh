@@ -140,3 +140,19 @@ def test_outer_capture_never_reads_a_host_scalar():
         data = _empty_rollout("cuda")
     graph.replay()
     assert data["alive"].shape == (1, 65, 2) and not data["alive"].any()
+
+
+def test_selection_keeps_edits_and_inputs_without_the_viewer_history(family):
+    steps = 65 if family.action.is_cuda else 4
+    clock = climate.Climate(steps, low=20, high=30, solar_peak=0.75, max_active=0.15)
+    trial = climate.Trial(clock, years=1, side=12, habitat="ecosystem", map_mix=(1, 1, 1, 1), harvest_every=4)
+    settings = dict(panel=(29, 2), stop_on_extinction=True, capture_inputs=True)
+    with torch.device(family.action.device), torch.no_grad():
+        full = lineage.simulate(family, trial, 63, 2, record=True, **settings)
+        selected = lineage.simulate(family, trial, 63, 2, capture_edits=True, **settings)
+    assert selected.keys() == {"seeds", "track", "target", "edits", "mobility"}
+    assert {"actions", "heat", "heating", "pose", "solar"}.issubset(full)
+    for key, values in selected.items():
+        assert values.shape == full[key].shape and values.dtype == full[key].dtype
+        assert values.tobytes() == full[key].tobytes(), key
+    assert _decisions(full, 1) == _decisions(selected, 1)

@@ -171,3 +171,62 @@ def test_single_family_and_recording_use_the_same_per_body_control_rows(device):
         recorded = climate.collect(agent, trial, 190013, 3, record=True, detail=False)
         for field in ("track", "pose", "actions", "heating", "heat", "target", "edits"):
             np.testing.assert_array_equal(batch[field][:, 0], recorded[field], err_msg=field)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_recenter_moves_only_the_flat_challenger_bias_and_preserves_ordinary_siblings(sign):
+    rows = np.zeros((256, mobility.WIDTH), dtype=np.float32)
+    rows[:, 0] = 1
+    rows[:, 1] = np.linspace(0, 1, len(rows))
+    weights = torch.zeros(3, mobility.WIDTH)
+    weights[:, 0] = sign * 100
+    weights[1, 1] = 32
+    before = weights.clone()
+    mobility.recenter(weights, rows, 101)
+    expected = before.clone()
+    expected[1, 0] = weights[1, 0]
+    assert torch.equal(weights, expected)
+    original = np.clip(1 + rows @ before[0].numpy(), 0, 1)
+    actual = np.clip(1 + rows @ weights[1].numpy(), 0, 1)
+    assert (actual == 0).any() and (actual == 1).any()
+    assert ((actual > 0) & (actual < 1)).any()
+    assert np.mean(actual == original) >= 0.8
+    mobility.recenter(before, rows, 101)
+    assert torch.equal(weights, before)
+
+
+def test_recenter_keeps_responsive_parents_visible_mutations_and_constant_rows_unchanged():
+    rows = np.ones((256, mobility.WIDTH), dtype=np.float32)
+    rows[:, 1] = np.linspace(0, 1, len(rows))
+    for biases in ((0, -0.5), (-0.5, 5), (-2, 5), (5, -3), (-3, -3)):
+        weights = torch.zeros(2, mobility.WIDTH)
+        weights[:, 0] = torch.tensor(biases)
+        weights[:, 1] = 1
+        initial = weights.clone()
+        mobility.recenter(weights, rows, 9)
+        assert torch.equal(weights, initial)
+    weights[1, 0] = -7
+    initial = weights.clone()
+    for sample in (None, rows[:1], np.ones_like(rows)):
+        mobility.recenter(weights, sample, 9)
+        assert torch.equal(weights, initial)
+
+
+def test_opt_in_recenter_applies_to_only_the_reserved_challenger():
+    args = "--start a --out b --children 6 --mobility-gain".split()
+    old = seasonal.parse_args(args)
+    new = seasonal.parse_args([*args, "recenter"])
+    assert seasonal.parse_args(args[:-1]).mobility_gain is False
+    assert old.mobility_gain is True
+    parent = replace(_parent(), mobility_weights=torch.zeros(mobility.WIDTH))
+    parent.mobility_weights[0] = 1000
+    rows = np.random.default_rng(34).normal(size=(256, mobility.WIDTH)).astype(np.float32)
+    rows[:, 0] = 1
+    previous, _, _ = seasonal._offspring(parent, None, 1, np.random.default_rng(1), old, observations=rows)
+    current, _, _ = seasonal._offspring(parent, None, 1, np.random.default_rng(1), new, observations=rows)
+    assert torch.equal(current.mobility[0], parent.mobility_weights)
+    assert current.mobility[1, 0] != previous.mobility[1, 0]
+    previous.mobility[1, 0] = current.mobility[1, 0]
+    assert torch.equal(current.mobility, previous.mobility)
+    for field in ("action", "values", "motors", "heating", "wind"):
+        assert torch.equal(getattr(current, field), getattr(previous, field))

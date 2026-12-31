@@ -10,6 +10,8 @@ WIDTH = len(thermogenesis.BODY) + len(wind.CHANNELS)
 
 def _read(weights, energy, health, temperature, grounded, inventory, reward, air, cfg):
     features = thermogenesis.senses(energy, health, temperature, grounded, inventory, reward, air, cfg)
+    if weights is None:
+        return None, features
     rows = weights if weights.ndim == 1 else weights.reshape_as(features)
     return (1 + (features * rows).sum(-1)).clamp(0, 1), features
 
@@ -65,3 +67,23 @@ def perturb(rows, rng):
         direction[0] = -edge
         direction *= 2 ** rng.uniform(-1, 1) / spread
     return direction
+
+
+def recenter(weights, rows, seed):
+    """Expose an otherwise invisible mutation when the parent and child share one saturated response."""
+    if rows is None or weights is None or len(weights) < 2 or len(rows) < 2:
+        return
+    pair = weights[:2].detach().cpu().numpy()
+    scores = rows @ pair.T
+    child = scores[:, 1]
+    if np.ptp(child) == 0 or np.array_equal(pair[0], pair[1]):
+        return
+    # Preserve the proposed direction, the untouched parent and the draws for its siblings.
+    fraction = np.random.default_rng([seed, 2]).uniform(0.02, 0.2)
+    if scores.min() >= 0:
+        offset = -np.quantile(child, fraction)
+    elif scores.max() <= -1:
+        offset = -1 - np.quantile(child, 1 - fraction)
+    else:
+        return
+    weights[1, 0].add_(float(offset))

@@ -10,9 +10,11 @@ from evolutionary_neural_networks.brains.genome_io import load_genome, save_geno
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.foraging import (
+    conditional,
     context,
     credit,
     exploration,
+    handling,
     mobility,
     places,
     plastic_readout,
@@ -118,7 +120,7 @@ def initialize(seed, source: Path | None = None):
     policy = Policy.create(config, genome)
     weights = genome["node_mask"].new_zeros(policy.layout.size, dtype=torch.float32)
     inventory_mask = False
-    heat_weights = mobility_weights = None
+    heat_weights = mobility_weights = handling_weights = conditional_weights = None
     lifetime_rate = None
     voice = feedback = responses = rates = prior = place_weights = rule = credit_rule = motor = wind_weights = None
     if source is not None and source.is_dir():
@@ -143,8 +145,10 @@ def initialize(seed, source: Path | None = None):
             motor = _optional(z, "steering", steering.WIDTH, weights)
             credit_rule = _optional(z, "credit_rule", credit.WIDTHS, weights)
             wind_weights = _optional(z, "wind_weights", wind.width(brain.config.projection_width), weights)
+            handling_weights = _optional(z, "handling_weights", handling.width(brain.config.projection_width), weights)
             heat_weights = _optional(z, "heat_weights", thermogenesis.width(brain.m), weights)
             mobility_weights = _optional(z, "mobility_weights", mobility.WIDTH, weights)
+            conditional_weights = _optional(z, "conditional_weights", conditional.WIDTH, weights)
             if mobility_weights is not None and motor is None:
                 raise ValueError("Mobility gain requires continuous steering")
             weights.copy_(torch.from_numpy(values))
@@ -167,6 +171,8 @@ def initialize(seed, source: Path | None = None):
         inventory_mask=inventory_mask,
         heat_weights=heat_weights,
         mobility_weights=mobility_weights,
+        handling_weights=handling_weights,
+        conditional_weights=conditional_weights,
     )
 
 
@@ -197,7 +203,14 @@ def save(path: Path, agent: Agent, batch: int):
         values["place_weights"] = agent.place_weights.cpu().numpy()
     if agent.local_rule is not None:
         values["local_rule"] = agent.local_rule.cpu().numpy()
-    for name in ("steering", "heat_weights", "mobility_weights", "wind_weights"):
+    for name in (
+        "steering",
+        "heat_weights",
+        "mobility_weights",
+        "wind_weights",
+        "handling_weights",
+        "conditional_weights",
+    ):
         matrix = getattr(agent, name)
         if matrix is not None:
             values[name] = matrix.cpu().numpy()

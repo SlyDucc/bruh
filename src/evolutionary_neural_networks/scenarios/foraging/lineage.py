@@ -65,6 +65,8 @@ class Family:
     wind: Tensor | None = None
     heating: Tensor | None = None
     mobility: Tensor | None = None
+    handling: Tensor | None = None
+    conditional: Tensor | None = None
 
     @classmethod
     def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08, context_mutation=0.0, observations=None):
@@ -94,7 +96,24 @@ class Family:
         wind = None if agent.wind_weights is None else draw(agent.wind_weights.cpu().numpy())
         heating = None if agent.heat_weights is None else draw(agent.heat_weights.cpu().numpy())
         movement = None if agent.mobility_weights is None else draw(agent.mobility_weights.cpu().numpy())
-        family = cls(agent, brains, policy, action, values, rates, rules, credit_rules, motors, wind, heating, movement)
+        handling = None if agent.handling_weights is None else draw(agent.handling_weights.cpu().numpy())
+        conditional = None if agent.conditional_weights is None else draw(agent.conditional_weights.cpu().numpy())
+        family = cls(
+            agent,
+            brains,
+            policy,
+            action,
+            values,
+            rates,
+            rules,
+            credit_rules,
+            motors,
+            wind,
+            heating,
+            movement,
+            handling,
+            conditional,
+        )
         if count > 1 and (context_mutation or observations is not None):
             variation.interleave(family, rng, context_mutation, observations)
         return family
@@ -118,6 +137,8 @@ class Family:
             wind_weights=None if self.wind is None else self.wind[index].clone(),
             heat_weights=None if self.heating is None else self.heating[index].clone(),
             mobility_weights=None if self.mobility is None else self.mobility[index].clone(),
+            handling_weights=None if self.handling is None else self.handling[index].clone(),
+            conditional_weights=None if self.conditional is None else self.conditional[index].clone(),
         )
 
     def with_reference(self, agent, *, keep_parent=False):
@@ -149,6 +170,8 @@ class Family:
             wind=optional(self.wind, agent.wind_weights),
             heating=optional(self.heating, agent.heat_weights),
             mobility=optional(self.mobility, agent.mobility_weights),
+            handling=optional(self.handling, agent.handling_weights),
+            conditional=optional(self.conditional, agent.conditional_weights),
         )
 
     def compact(self):
@@ -176,6 +199,8 @@ class Family:
             wind_weights=None if self.wind is None else self.wind[bodies],
             heat_weights=None if self.heating is None else self.heating[bodies],
             mobility_weights=None if self.mobility is None else self.mobility[bodies],
+            handling_weights=None if self.handling is None else self.handling[bodies],
+            conditional_weights=None if self.conditional is None else self.conditional[bodies],
         )
         return agent, params
 
@@ -190,7 +215,19 @@ def _history(values, worlds, count, steps):
     return full
 
 
-def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=None, stop_on_extinction=False):
+def simulate(
+    family,
+    trial,
+    start,
+    worlds,
+    *,
+    detail=False,
+    record=False,
+    panel=None,
+    stop_on_extinction=False,
+    capture_inputs=False,
+    capture_edits=False,
+):
     """Evaluate all siblings on each map. Selection may zero-fill the suffix after the last death."""
     env = trial.ecosystem()
     pairs = world_sequence(start, worlds)
@@ -218,7 +255,8 @@ def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=
             epsilon=trial.explore,
             detail=detail,
             record=record,
-            capture_mobility=current.mobility_weights is not None,
+            capture_edits=capture_edits,
+            capture_mobility=capture_inputs or current.mobility_weights is not None,
             **trial.nutrition(chem, ids),
         )
         _, data = run_steps(

@@ -206,6 +206,7 @@ def _step(
     interval=0,
     record=False,
     capture_mobility=False,
+    capture_edits=False,
 ):
     exposed, shadow = expose(state, weather, harvest)
     heat = shadow if isinstance(shadow, HeatExchange) else None
@@ -213,6 +214,7 @@ def _step(
     gain = inputs = None
     if capture_mobility:
         gain, inputs = mobility.read(exposed, agent.mobility_weights, config.body)
+    capture_edits = record or capture_edits
     after, food, events, cmd, _, _ = rollout.advance(
         exposed,
         params,
@@ -223,7 +225,7 @@ def _step(
         interval=interval,
         epsilon=epsilon,
         training=not detail,
-        record_events=record,
+        record_events=capture_edits,
         rate_tick=rate_tick,
         policy=policy,
         heat=heat,
@@ -241,10 +243,11 @@ def _step(
         if heat is not None:
             _record_heat(data, heat)
         data["actions"] = cmd
+    if detail or capture_edits:
         data["target"] = torch.stack(events[-1][2:6], -1)
-    if record:
-        if after.bodies.pose is not None:
-            data["pose"] = after.bodies.pose
+    if record and after.bodies.pose is not None:
+        data["pose"] = after.bodies.pose
+    if capture_edits:
         data["edits"] = _edits(events[-1], exposed.bodies, after.bodies)
     return after, data
 
@@ -258,7 +261,7 @@ def _replicate(state, count):
 def _decision_readouts(agent, bodies):
     # A compiled dot product can sum a shared row in a different order from the per-body rows used in selection.
     rows = {}
-    for field in ("heat_weights", "mobility_weights"):
+    for field in ("heat_weights", "mobility_weights", "handling_weights", "conditional_weights"):
         value = getattr(agent, field)
         if value is not None and value.ndim == 1:
             rows[field] = value.expand(bodies, -1).contiguous()

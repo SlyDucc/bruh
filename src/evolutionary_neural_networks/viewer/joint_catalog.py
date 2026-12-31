@@ -12,9 +12,11 @@ from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONM
 from evolutionary_neural_networks.scenarios.evaluation.foraging import EVAL_SEED_BASE
 from evolutionary_neural_networks.scenarios.foraging import (
     climate,
+    conditional,
     context,
     credit,
     exploration,
+    handling,
     mobility,
     places,
     refinement,
@@ -57,12 +59,12 @@ def _shape(archive, field):
         raise ValueError("Unsupported array header")
 
 
-def _wind_width(path):
+def _projection_width(path):
     with ZipFile(path.with_name("body.npz")) as body:
         if "leaf__input_bias.npy" not in body.namelist():
-            return wind.width(0)
+            return 0
         (projection,) = _shape(body, "leaf__input_bias")
-        return wind.width(projection)
+        return projection
 
 
 def readouts(path):
@@ -78,6 +80,7 @@ def readouts(path):
         credit_rule=credit.WIDTHS,
         steering=(steering.WIDTH,),
         mobility_weights=(mobility.WIDTH,),
+        conditional_weights=(conditional.WIDTH,),
     )
     with ZipFile(path) as archive:
         fields = {key.removesuffix(".npy") for key in archive.namelist()}
@@ -85,8 +88,10 @@ def readouts(path):
             raise ValueError("Duplicate or missing joint action values")
         if "mobility_weights" in fields and "steering" not in fields:
             return fields, "Continuous control is required for mobility weights"
-        if "wind_weights" in fields:
-            widths["wind_weights"] = (_wind_width(path),)
+        if fields & {"wind_weights", "handling_weights"}:
+            projection = _projection_width(path)
+            widths["wind_weights"] = (wind.width(projection),)
+            widths["handling_weights"] = (handling.width(projection),)
         if "heat_weights" in fields:
             with ZipFile(path.with_name("body.npz")) as body:
                 (nodes,) = _shape(body, "leaf__node_mask")

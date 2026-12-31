@@ -108,9 +108,22 @@ def _inventory_choices(interaction, fill, draw):
     return allowed, torch.where(chosen == blocked, other + (other >= blocked), chosen)
 
 
-def select(values, interaction, signal, keys, epsilon, *, explore_signal=True, rates=None, inventory=None):
+def _rerank(interaction, move, chosen, preferences):
+    """Keep the selected verb's peak score and compare only its directions before exploration."""
+    first = (chosen - 1).clamp_min(0) // len(AIMS) * len(AIMS)
+    indices = first[:, None] + torch.arange(len(AIMS), device=move.device)
+    scores = interaction[torch.arange(len(move), device=move.device), move]
+    adjusted = scores.gather(1, indices + 1) + preferences.gather(1, indices)
+    return torch.where(chosen > 0, first + 1 + adjusted.argmax(-1), chosen)
+
+
+def select(
+    values, interaction, signal, keys, epsilon, *, explore_signal=True, rates=None, inventory=None, response=None
+):
     """Maximize the joint score, including reachable targets, before independently exploring each choice."""
     draws = randomness.uniform(randomness.fold_in(keys, 8707), (7,)).unbind(-1)
+    if response is not None:
+        interaction = interaction + response[0][:, None]
     if inventory is None:
         kind = (draws[2] * KINDS).long()
     else:
@@ -121,6 +134,8 @@ def select(values, interaction, signal, keys, epsilon, *, explore_signal=True, r
     motor = epsilon if rates is None else rates.probability(epsilon, 0, scores)
     move = torch.where(draws[0] < motor, (draws[1] * values.shape[-1]).long(), move)
     chosen = at_move.gather(-1, move.unsqueeze(-1)).squeeze(-1)
+    if response is not None:
+        chosen = _rerank(interaction, move, chosen, response[1])
     tool = epsilon
     if rates is not None:
         # An exploratory step can change which targets the agent can reach.
