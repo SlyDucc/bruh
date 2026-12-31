@@ -60,7 +60,7 @@ __global__ void encode_sector(Sensor sensor) {
   if constexpr (Query) {
     if (warp < kCues) {
       const auto match = warp_peak(lane < kWarps ? nearest[warp][lane] : Match{});
-      if (lane == 0) write_match(match, sensor.match_output(row, sector) + 4 * warp, scene.env.grid, eye, view);
+      if (lane == 0) write_match(match, sensor.match_output(row, sector) + 4 * warp, scene, eye, view);
     }
   }
 }

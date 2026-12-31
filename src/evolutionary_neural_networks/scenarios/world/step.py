@@ -105,6 +105,7 @@ def resolve_step(
     record_events=False,
     snapshot=True,
     record_bites=True,
+    legacy_cells=False,
 ) -> tuple[WorldState, Tensor, tuple]:
     """Run one step and return the state, food eaten and requested action data.
 
@@ -119,7 +120,15 @@ def resolve_step(
         samples = brain_carry["ret_input"].clone(memory_format=torch.contiguous_format)
         brain_carry = {**brain_carry, "ret_input": samples}
     frame, food_eaten, expected_cost, resolved = environment.step_with_metrics(
-        state, actions, chem, config, rate_tick, record_events=record_events, snapshot=snapshot, bite_samples=samples
+        state,
+        actions,
+        chem,
+        config,
+        rate_tick,
+        record_events=record_events,
+        snapshot=snapshot,
+        bite_samples=samples,
+        legacy_cells=legacy_cells,
     )
     feedback = learning_signal(
         before.alive, frame.bodies.energy, frame.bodies.health, before.energy, before.health, expected_cost, config.body

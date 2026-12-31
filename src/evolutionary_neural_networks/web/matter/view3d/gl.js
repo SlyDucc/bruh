@@ -1,5 +1,5 @@
 // WebGL2 program and buffer setup for view3d: shader compile and link,
-// static cube buffers, and the dynamic instanced buffers. Pure GL calls
+// static mesh buffers, and the dynamic instanced buffers. Pure GL calls
 // through the passed context; imported by view3d.js.
 
 export function createProgram(gl, vertSrc, fragSrc) {
@@ -28,25 +28,30 @@ export function createProgram(gl, vertSrc, fragSrc) {
   return prog;
 }
 
-export function makeStaticBuffer(gl, data) {
+function makeStaticBuffer(gl, data) {
   const buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   return buf;
 }
 
-export function createDynamicBuffers(gl, staticBufs, bindInstances) {
+export function makeMesh(gl, positions, normals) {
+  return { buffers: [makeStaticBuffer(gl, positions), makeStaticBuffer(gl, normals)], vertices: positions.length / 3 };
+}
+
+export function createDynamicBuffers(gl, cube, capsule, bindInstances) {
   const dyn = {};
-  for (const name of ["opaque", "translucent", "mOpaque", "mTrans", "ghost"]) {
+  for (const name of ["opaque", "translucent", "mOpaque", "mTrans", "ghost", "bodies"]) {
+    const mesh = name === "bodies" ? capsule : cube;
     const buf = gl.createBuffer(), vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     for (let loc = 0; loc < 2; loc++) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, staticBufs[loc]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers[loc]);
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
     }
     bindInstances(buf);
-    dyn[name] = { buf, vao };
+    dyn[name] = { buf, vao, vertices: mesh.vertices };
   }
   gl.bindVertexArray(null);
   return dyn;

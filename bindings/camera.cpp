@@ -27,7 +27,7 @@ static void encode_rows(const Sensor& sensor, int rows) {
       for (int i = 0; i < kFilters; ++i) write_peak(peaks[i], out + i * 4, sector);
       if constexpr (Query) {
         auto* targets = sensor.match_output(row, sector);
-        for (int i = 0; i < kCues; ++i) write_match(matches[i], targets + i * 4, scene.env.grid, eye, view);
+        for (int i = 0; i < kCues; ++i) write_match(matches[i], targets + i * 4, scene, eye, view);
       }
     }
   }

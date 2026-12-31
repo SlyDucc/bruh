@@ -97,6 +97,39 @@ def test_agents_occlude_material_and_each_agent_has_its_own_filters(chem):
     assert (forward[:, 2, 3] / forward[:, 2, 0]).tolist() == pytest.approx([0.1, 0.1])
 
 
+def test_continuous_camera_sees_around_partner_and_reports_its_actual_center(chem):
+    cells, chem = _scene(chem)
+    bodies = _bodies([EYE, (14, 5, 16)], facing=[0, 2]).continuous()
+    cues = torch.tensor([[[1.0, 0, 0], [1.0, 0, 1]]]).expand(2, -1, -1)
+    args = cells, bodies, chem, BodyConfig(), _bank(2), cues
+    _, blocked = camera_query(*args)
+    assert not blocked[0, :, 0].any()
+    torch.testing.assert_close(blocked[0, 1, 1], torch.tensor([1.0, 10, -0.05, 0]))
+
+    bodies.pose[1, 2] = 0.4
+    _, visible = camera_query(*args)
+    torch.testing.assert_close(visible[0, 1, 0], torch.tensor([1.0, 38, 0, 0]))
+    torch.testing.assert_close(visible[0, 1, 1], torch.tensor([1.0, 10, -0.05, 0.4]))
+    cells.material[8, 5, 16] = chem.names.index("rock")
+    assert not camera_query(*args)[1][0].any()
+
+
+@pytest.mark.parametrize("height", [-0.325, 0.425])
+def test_forward_ray_passes_the_rounded_end_but_hits_nearer_the_axis(chem, height):
+    cells, chem = _scene(chem)
+    bodies = _bodies([EYE, (14, 5, 16)], facing=[0, 2]).continuous()
+    bodies.pose[1, 1] = height
+    cues = torch.tensor([[[1.0, 0, 0], [1.0, 0, 1]]]).expand(2, -1, -1)
+    args = cells, bodies, chem, BodyConfig(), _bank(2), cues
+    # The ray is 0.275 cells from the hemisphere center vertically. Its horizontal reach is about 0.217.
+    bodies.pose[1, 2] = 0.30
+    torch.testing.assert_close(camera_query(*args)[1][0, 1, 0], torch.tensor([1.0, 38, 0, 0]))
+    bodies.pose[1, 2] = 0.15
+    _, blocked = camera_query(*args)
+    assert not blocked[0, :, 0].any()
+    torch.testing.assert_close(blocked[0, 1, 1], torch.tensor([1.0, 10, height - 0.05, 0.15]))
+
+
 def test_camera_respects_world_colors_moisture_and_filter_shapes(chem):
     cells, chem = _scene(chem)
     cells.moisture[FRUIT] = 255

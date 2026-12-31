@@ -9,6 +9,7 @@ from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
 from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
+from evolutionary_neural_networks.sim_adapter.fields import MOTION_MODEL
 
 
 def terrain_edits(data):
@@ -156,6 +157,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0):
         source=checkpoint.fingerprints(directory),
         summary=outcome,
     )
+    if loaded.steering is not None:
+        manifest["motion_model"] = MOTION_MODEL
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / "trace.json").write_text(json.dumps(route, indent=2) + "\n")
     return dict(generation=generation, **outcome)

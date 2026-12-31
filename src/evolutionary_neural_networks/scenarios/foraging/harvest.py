@@ -7,6 +7,7 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import _margin
+from evolutionary_neural_networks.sim_adapter.agents.bodies import occupied_sites
 
 
 def _schedule(seed, steps, every, jitter):
@@ -32,6 +33,7 @@ class Harvest:
     soil: int
     rock: int
     fruit: int
+    legacy_cells: bool = False
 
     @classmethod
     def prepare(cls, game, cells, chem, seeds, every, jitter):
@@ -50,16 +52,14 @@ class Harvest:
     def additions(self, state):
         """Find space for two fruit without displacing bodies, crops or construction."""
         material = state.cells.material
-        _, _, height, side = material.shape
+        side = material.shape[-1]
         step = state.step.long()[:, None]
         window = step // self.every
         due = self.dates.gather(1, window) == step
         width = self.sites.size(1)
         order = (torch.arange(width, device=step.device) + 2 * window) % width
         sites = self.sites.gather(1, order)
-        x, y, z = state.bodies.pos.unbind(-1)
-        bodies = (x * height + y) * side + z
-        occupied = (sites[:, :, None] == bodies[:, None, :]).any(-1)
+        occupied = occupied_sites(state.bodies, sites, material.shape, legacy_cells=self.legacy_cells)
         flat = material.flatten(1)
         free = due & (flat.gather(1, sites) == self.air) & ~occupied
         ground = flat.gather(1, sites - side)

@@ -12,7 +12,7 @@ struct BiteTrace {
   bool world_colors{};
 
   SIM_HD void record(const sim::Environment& env, sim::ReadFrame input, sim::Bodies output, int w, int agent,
-                     const float* motion, int eaten, const float* pose) const {
+                     const float* motion, int eaten, sim::agents::continuous::Buffers poses) const {
     namespace actions = sim::agents::action_detail;
     const size_t row = static_cast<size_t>(w) * env.agents + agent;
     const size_t offset = world_colors ? static_cast<size_t>(w) * env.chem.kinds * 3 : 0;
@@ -35,8 +35,9 @@ struct BiteTrace {
 
     const auto body = output.world(w, env.agents, env.body);
     const actions::Command cmd{motion + row * sim::kMotionWidth, sim::Interaction::Eat, nullptr};
-    const auto delta = pose ? sim::agents::continuous::aim(pose + row * sim::kPoseWidth, body.facing[agent])
-                            : actions::aim(cmd, body.facing[agent]);
+    const auto delta = poses.after ? sim::agents::continuous::aim(poses.after + row * sim::kPoseWidth,
+                                                                  body.facing[agent], poses.legacy_cells)
+                                   : actions::aim(cmd, body.facing[agent]);
     const auto target = (actions::position(body, agent) + delta).clipped(env.grid);
     const int site = target.index(env.grid);
     // An earlier actor can replace this voxel. Sim's consumption marker

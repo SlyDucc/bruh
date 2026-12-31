@@ -107,6 +107,9 @@ class BodyConfig:
 
 
 POSE_WIDTH = 14
+MOTION_MODEL = "capsule-v1"
+BODY_RADIUS = 0.35
+BODY_HEIGHT = 0.9
 
 
 @tensor_record

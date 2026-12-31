@@ -119,6 +119,7 @@ def _feedback(
     snapshot=False,
     record_events=False,
     bite_samples=None,
+    legacy_cells=False,
 ):
     if not 0 <= ticks < 2**31:
         raise ValueError(f"invalid tick count {ticks}")
@@ -146,12 +147,23 @@ def _feedback(
         if not bite_samples.is_contiguous():
             raise ValueError("bite_samples must be contiguous for in-place recording")
         buf.add("bite_samples", bite_samples, (*buf.rows, SPATIAL_CHANNELS), torch.float32)
-    buf.call("feedback", int(ticks), actions_only, snapshot, record_events)
+    # Keep the four-option native call compatible with recordings from the original cell model.
+    flags = int(record_events) | (int(legacy_cells) << 1)
+    buf.call("feedback", int(ticks), actions_only, snapshot, flags)
     return after, food, cost, ((*resolved, events) if events else resolved), key
 
 
 def step_with_metrics(
-    state, actions, chem, config, rate_tick=None, *, record_events=False, snapshot=True, bite_samples=None
+    state,
+    actions,
+    chem,
+    config,
+    rate_tick=None,
+    *,
+    record_events=False,
+    snapshot=True,
+    bite_samples=None,
+    legacy_cells=False,
 ):
     """Capture costs and meals, replacing rows of bite_samples in place only for agents that consumed an item."""
     buf, after = _request(state, actions, chem, config.body, config.use_pass_rates, season_ticks=config.season_ticks)
@@ -166,6 +178,7 @@ def step_with_metrics(
         snapshot=snapshot,
         record_events=record_events,
         bite_samples=bite_samples,
+        legacy_cells=legacy_cells,
     )
     return after, food, cost, resolved
 
@@ -185,11 +198,11 @@ def settle(bodies, cells, chem, body_cfg):
     """Resolve body effects after the sandbox advances the edited scene."""
     buf = Buffers(cells.material.shape, chem, isinstance(cells, FluidCells), bodies.pos.shape[-2], body_cfg)
     buf.cells(cells)
-    after = buf.bodies(tree_map(torch.clone, bodies))
+    cloned = tree_map(torch.clone, bodies)
+    after = buf.bodies(cloned)
     buf.workspace(1)
+    if cloned.pose is not None:
+        pose = buf.add("pose", cloned.pose, (*buf.rows, POSE_WIDTH), torch.float32)
+        after = after.replace(pose=pose)
     buf.call("feedback", -1)
-    if bodies.pose is None:
-        return after
-    pose = bodies.pose.clone()
-    pose[..., 1].masked_fill_(after.pos[..., 1] != bodies.pos[..., 1], 0)
-    return after.replace(pose=pose, grounded=after.grounded & (pose[..., 1] <= 0))
+    return after

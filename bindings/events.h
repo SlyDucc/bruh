@@ -34,14 +34,15 @@ SIM_HD inline bool item_used(sim::ReadBodies input, sim::Bodies output, int agen
 }
 
 SIM_HD inline void single_event(const sim::Environment& env, sim::ReadFrame input, sim::Frame output, int w,
-                                const float* motion, const uint8_t* codes, Events events, const float* pose) {
+                                const float* motion, const uint8_t* codes, Events events, analog::Buffers poses) {
   const auto& cfg = env.body;
   const auto before = sim::agents::world(env, input, w);
   const auto after = sim::agents::world(env, output, w);
   const actions::Command command{motion + static_cast<size_t>(w) * sim::kMotionWidth, actions::interaction(codes[w]),
                                  nullptr};
-  const auto aim = pose ? analog::aim(pose + w * sim::kPoseWidth, after.bodies.facing[0])
-                        : actions::aim(command, after.bodies.facing[0]);
+  const auto aim = poses.after ? analog::aim(poses.after + static_cast<size_t>(w) * sim::kPoseWidth,
+                                             after.bodies.facing[0], poses.legacy_cells)
+                               : actions::aim(command, after.bodies.facing[0]);
   const auto target = (actions::position(after.bodies, 0) + aim).clipped(env.grid);
   const int site = target.index(env.grid);
   events.record(w, target, command.interaction, before.cells.material[site], after.cells.material[site],
@@ -64,8 +65,8 @@ struct Trace {
                                   signals + row * scene.cfg.signal_width()};
     if (poses.before) {
       const analog::Effort work{poses.before + row * sim::kPoseWidth, poses.after + row * sim::kPoseWidth,
-                                poses.effort[row]};
-      const auto plan = analog::prepare(scene, agent, action, work.prev, work.pose);
+                                poses.effort[row], poses.world(base)};
+      const auto plan = analog::prepare(scene, agent, action, work.prev, work.pose, work.world);
       const auto target = (plan.end + plan.delta).clipped(scene.grid);
       const int site = target.index(scene.grid);
       const uint8_t original = scene.cells.material[site];
@@ -97,6 +98,7 @@ void trace_events(const Exec& exec, const sim::Environment& env, sim::ReadFrame 
     const auto before = input.bodies.world(w, env.agents, env.body);
     const size_t base = static_cast<size_t>(w) * env.agents;
     auto* order = trace.scratch + base;
+    trace.poses.begin(base, env.agents);
     actions::draw_order(order, env.agents, sim::split(input.keys[w], 1));
     for (int i = 0; i < env.agents; ++i) sim::agents::copy_body(before, s.bodies, env.body, i);
     for (int i = 0; i < env.agents; ++i) trace.resolve(s, before, base, order[i].order, env.chem.air);

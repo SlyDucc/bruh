@@ -25,12 +25,20 @@ struct Sensor {
 
 namespace motion = sim::agents::continuous;
 
+struct Relative {
+  float f, u, r;
+};
+
 struct View {
   float f{}, u{}, r{};
   motion::Rotation body{1, 0}, yaw{1, 0}, pitch{1, 0};
+  const float* poses{};
+  int self{};
 
   SIM_HD View(const Sensor& sensor, size_t row, const senses::Frame& eye) {
     if (!sensor.poses) return;
+    self = static_cast<int>(row % sensor.source.env.agents);
+    poses = sensor.poses + (row - self) * sim::kPoseWidth;
     const float* p = sensor.poses + row * sim::kPoseWidth;
     const float x = motion::offset(p[motion::X]), z = motion::offset(p[motion::Z]);
     f = x * eye.fx + z * eye.fz;
@@ -40,6 +48,15 @@ struct View {
     body = motion::rotation(0, heading);
     yaw = motion::rotation(0, heading + motion::control(p[motion::Yaw]));
     pitch = motion::rotation(0, motion::control(p[motion::Pitch]));
+  }
+
+  SIM_HD Relative center(const senses::ReadScene& scene, const senses::Frame& eye, int i) const {
+    const auto* pos = scene.bodies.pos + 3ULL * i;
+    const float* pose = poses + static_cast<size_t>(i) * sim::kPoseWidth;
+    const float x = pos[0] - eye.eye.x + motion::offset(pose[motion::X]);
+    const float y = pos[1] - eye.eye.y + motion::offset(pose[motion::Y]) + (sim::kBodyHeight - 1.f) * 0.5f;
+    const float z = pos[2] - eye.eye.z + motion::offset(pose[motion::Z]);
+    return {x * eye.fx + z * eye.fz - f, y - u, z * eye.fx - x * eye.fz - r};
   }
 };
 
@@ -64,15 +81,70 @@ struct Hit {
   int site;
 };
 
+inline constexpr float kMiss = 1.e20f;
+
+SIM_HD inline float sphere_entry(Relative c, Relative ray, float norm2) {
+  const float along = c.f * ray.f + c.u * ray.u + c.r * ray.r;
+  const float distance2 = c.f * c.f + c.u * c.u + c.r * c.r;
+  constexpr float kRadius2 = sim::kBodyRadius * sim::kBodyRadius;
+  if (distance2 <= kRadius2) return 0;
+  if (along <= 0) return kMiss;
+  // Use the perpendicular distance so a small body remains visible far from the observer.
+  const float x = c.u * ray.r - c.r * ray.u, y = c.r * ray.f - c.f * ray.r, z = c.f * ray.u - c.u * ray.f;
+  const float d = kRadius2 * norm2 - (x * x + y * y + z * z);
+  return d < 0 ? kMiss : (along - sqrtf(d)) / norm2;
+}
+
+SIM_HD inline float entry(Relative center, Relative ray) {
+  constexpr float kHalf = sim::agents::capsule::kSegment * 0.5f;
+  constexpr float kRadius2 = sim::kBodyRadius * sim::kBodyRadius;
+  const float a = ray.f * ray.f + ray.r * ray.r;
+  const float cross = center.f * ray.r - center.r * ray.f;
+  const float d = kRadius2 * a - cross * cross;
+  if (d < 0) return kMiss;
+  if (a > 0) {
+    const float along = center.f * ray.f + center.r * ray.r;
+    const float t = (along - sqrtf(d)) / a;
+    if (t >= 0 && fabsf(t * ray.u - center.u) <= kHalf) return t;
+  }
+  const float norm2 = a + ray.u * ray.u;
+  const float top = sphere_entry({center.f, center.u + kHalf, center.r}, ray, norm2);
+  const float bottom = sphere_entry({center.f, center.u - kHalf, center.r}, ray, norm2);
+  return fminf(top, bottom);
+}
+
+struct Occluder {
+  float time = kMiss;
+  Hit hit{};
+};
+
+SIM_HD inline Occluder nearest_body(const senses::ReadScene& scene, const senses::Frame& eye, const View& view,
+                                    Relative ray) {
+  Occluder nearest;
+  if (!view.poses) return nearest;
+  for (int i = 0; i < scene.env.agents; ++i) {
+    if (i == view.self || !scene.bodies.alive[i]) continue;
+    const auto c = view.center(scene, eye, i);
+    const float time = entry(c, ray);
+    if (time >= nearest.time) continue;
+    const float norm = sqrtf(c.f * c.f + c.u * c.u + c.r * c.r);
+    // Negative sites refer to bodies. A matched color then reports the fractional center of that body.
+    nearest = {time, {1.f, 0.f, 1.f, 1.f / fmaxf(norm, sim::kBodyRadius), -1 - i}};
+  }
+  return nearest;
+}
+
 SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye, const View& view,
                         const float* direction) {
   const auto y = view.yaw, p = view.pitch;
   const float fwd = p.x * direction[0] - p.z * direction[1];
-  Axis forward(y.x * fwd - y.z * direction[2], view.f);
-  Axis up(p.z * direction[0] + p.x * direction[1], view.u);
-  Axis right(y.z * fwd + y.x * direction[2], view.r);
+  const Relative ray{y.x * fwd - y.z * direction[2], p.z * direction[0] + p.x * direction[1],
+                     y.z * fwd + y.x * direction[2]};
+  Axis forward(ray.f, view.f), up(ray.u, view.u), right(ray.r, view.r);
+  const auto nearest = nearest_body(scene, eye, view, ray);
   const auto& grid = scene.env.grid;
   for (;;) {
+    if (nearest.time < kMiss && nearest.time <= fminf(forward.next, fminf(right.next, up.next))) return nearest.hit;
     if (forward.next <= right.next && forward.next <= up.next)
       forward.advance();
     else if (right.next <= up.next)
@@ -83,7 +155,7 @@ SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye
     if (!point.inside(grid)) return {};
     const int site = grid.index(point.x, point.y, point.z);
     const int kind = scene.env.chem.id(scene.cells.material[site]);
-    const bool body = senses::occupied(scene, point);
+    const bool body = !view.poses && senses::occupied(scene, point);
     if (!body && scene.env.chem.empty[kind]) continue;
     const float f = forward.offset - view.f, u = up.offset - view.u, r = right.offset - view.r;
     const float proximity = 1.f / sqrtf(f * f + u * u + r * r);
@@ -118,18 +190,25 @@ SIM_HD inline void write_peak(FilterPeak peak, float* out, int sector) {
   out[3] = strength * peak.value;
 }
 
-SIM_HD inline void write_match(Match match, float* out, const sim::Grid& grid, const senses::Frame& eye,
+SIM_HD inline void write_match(Match match, float* out, const senses::ReadScene& scene, const senses::Frame& eye,
                                const View& view) {
   if (!match.score) {
     out[0] = out[1] = out[2] = out[3] = 0.f;
     return;
   }
-  const int dx = grid.x(match.value) - eye.eye.x, dz = grid.z(match.value) - eye.eye.z;
+  Relative target;
+  if (match.value < 0) {
+    target = view.center(scene, eye, -1 - match.value);
+  } else {
+    const auto& grid = scene.env.grid;
+    const int dx = grid.x(match.value) - eye.eye.x, dz = grid.z(match.value) - eye.eye.z;
+    target = {dx * eye.fx + dz * eye.fz - view.f, grid.y(match.value) - eye.eye.y - view.u,
+              dz * eye.fx - dx * eye.fz - view.r};
+  }
   out[0] = 1.f;
-  const float f = dx * eye.fx + dz * eye.fz - view.f, r = dz * eye.fx - dx * eye.fz - view.r;
-  out[1] = view.body.x * f + view.body.z * r;
-  out[2] = grid.y(match.value) - eye.eye.y - view.u;
-  out[3] = view.body.x * r - view.body.z * f;
+  out[1] = view.body.x * target.f + view.body.z * target.r;
+  out[2] = target.u;
+  out[3] = view.body.x * target.r - view.body.z * target.f;
 }
 
 // Prefer a ray close to the sector center on a flat surface. Row order breaks

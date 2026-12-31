@@ -126,6 +126,7 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path,
     assert loaded.credit_rule is not None
     assert (loaded.steering is not None) == continuous
     item = joint_catalog.describe(winner)
+    assert item["options"]["motion_model"] == ("capsule-v1" if continuous else None)
     assert item["generation"] == result["best"]["generation"] and "batch" not in item
     assert item["world_seeds"] == [860000, 860001] and item["preview_type"] == "recorded"
     assert item["world_habitats"] == ["forest", "highlands"]
@@ -134,3 +135,10 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path,
     for _ in range(replay.limit):
         replay.step_once()
     assert replay.status()["step"] == 4
+    if continuous:
+        manifest = winner / "seasonal" / "manifest.json"
+        invalid = dict(json.loads(manifest.read_text()), motion_model="unknown")
+        manifest.write_text(json.dumps(invalid))
+        assert "motion model" in joint_catalog.describe(winner)["playback_error"]
+        with pytest.raises(ValueError, match="motion model changed"):
+            joint.load(item, 1)
