@@ -26,7 +26,7 @@ from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.sim_adapter.agents import N_ACTIONS, SCALAR_INPUTS
 from evolutionary_neural_networks.sim_adapter.cells import Config
-from evolutionary_neural_networks.sim_adapter.fields import MOTION_MODEL, POSE_WIDTH
+from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, MOTION_MODEL, POSE_WIDTH
 
 # foraging.train fixes the validation stream across training seeds. foraging.evolve uses each run's seed.
 _TRAIN_KEY_SEED = 20261228
@@ -245,8 +245,11 @@ def _seasonal(item, directory, device, continuous):
         raise ValueError("Unknown seasonal motion model")
     settings = dict(meta["settings"])
     # Before terrain edits affected wind, recordings stored only the initial cliff geometry.
-    legacy = {"dynamic_shelter": False, "reciprocal_phase": device == "cuda"}
-    weather = climate.Climate(**{**legacy, **settings.pop("climate")})
+    options = dict(settings.pop("climate"))
+    options.setdefault("dynamic_shelter", False)
+    options.setdefault("reciprocal_phase", device == "cuda")
+    options.setdefault("heat_model", "legacy")
+    weather = climate.Climate(**options)
     trial = climate.Trial(weather, **settings)
     game = trial.ecosystem()
     seed, count = meta["seed"], meta["count"]
@@ -256,6 +259,9 @@ def _seasonal(item, directory, device, continuous):
         raise ValueError("Expected a positive seasonal recording length")
     with ZipFile(path) as saved:
         shape = (count, game.steps, game.config.max_agents)
+        if weather.heat_model != "legacy":
+            if meta.get("heat_fields") != list(HEAT_FIELDS) or _shape(saved, "heat") != (*shape, len(HEAT_FIELDS)):
+                raise ValueError("Seasonal heat budget does not match its manifest")
         if continuous and _shape(saved, "pose") != (*shape, POSE_WIDTH):
             raise ValueError("Seasonal pose does not match its manifest")
         width = N_ACTIONS + int(continuous)

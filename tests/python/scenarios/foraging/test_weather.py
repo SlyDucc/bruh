@@ -28,7 +28,7 @@ def test_wind_directions_are_finite_and_never_wrap():
 
 
 def test_winter_uses_the_world_clock_and_changes_wind_in_a_new_year():
-    climate = Climate(80)
+    climate = Climate(80, heat_model="legacy")
     years, cold = season(torch.tensor([0, 20, 25, 30, 50, 55, 60, 105]), climate)
     assert years.tolist() == [0] * 7 + [1]
     assert cold.tolist() == [0, 0, 0.5, 1, 1, 0.5, 0, 0.5]
@@ -48,7 +48,7 @@ def test_invalid_weather_is_rejected(values):
 
 
 def test_opposing_weather_preserves_the_actual_ridges_and_other_materials():
-    trial = climate.Trial(Climate(80))
+    trial = climate.Trial(Climate(80, heat_model="legacy"))
     agent = checkpoint.initialize(71)
     state, seeds, chem, _ = next(trial.ecosystem().worlds(agent, world_sequence(3300, 2)))
     baseline = state.cells.temp.clone()
@@ -89,7 +89,7 @@ def test_candidate_batching_replays_native_full_lives_and_energy_changes():
         feedback=torch.zeros(search.BASE - WIDTH),
         responses=torch.zeros(context.LOCAL_WIDTH),
     )
-    trial = climate.Trial(Climate(16), years=1)
+    trial = climate.Trial(Climate(16, heat_model="legacy"), years=1)
     ordinary = climate.collect(agent, trial, 42, 2)
     weights = search.parameters(agent)
     pair = np.stack((weights, weights))
@@ -106,7 +106,7 @@ def test_candidate_batching_replays_native_full_lives_and_energy_changes():
 def test_air_temperature_matches_cuda_clock_at_rounding_boundary(period, step, lee):
     shadow = torch.full((1, 2, 1, 1), lee, dtype=torch.float32)
     tick = torch.tensor([step])
-    current = Climate(period, dynamic_shelter=False)
+    current = Climate(period, dynamic_shelter=False, heat_model="legacy")
     legacy = replace(current, reciprocal_phase=False)
     assert Weather(current, shadow, ()).field(tick)[0].bfloat16().item() == 18.625
     assert Weather(legacy, shadow, ()).field(tick)[0].bfloat16().item() == 18.5
@@ -117,7 +117,7 @@ def test_all_phases_match_between_training_and_cpu_playback():
     if not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable")
     for period in (320, 480, 800):
-        clock = Climate(period, dynamic_shelter=False)
+        clock = Climate(period, dynamic_shelter=False, heat_model="legacy")
         ticks = torch.arange(2 * period)
         protection = torch.linspace(0, 1, 8).expand(2 * period, 2, 1, 8)
         cpu = Weather(clock, protection, ()).field(ticks)[0]

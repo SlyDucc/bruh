@@ -10,7 +10,29 @@ from torch import Tensor
 from evolutionary_neural_networks._native import dispatch, function
 
 from .chemistry import Chemistry, catalog_tables, material_names
-from .fields import BODY_DEFAULTS, Bodies, BodyConfig, Cells, FluidCells, signal_array, signal_width
+from .fields import (
+    BODY_DEFAULTS,
+    HEAT_FIELDS,
+    Airflow,
+    Bodies,
+    BodyConfig,
+    Cells,
+    FluidCells,
+    HeatExchange,
+    signal_array,
+    signal_width,
+)
+
+
+class _ThermalConfig(ct.Structure):
+    _fields_ = [
+        ("reach", ct.c_int),
+        ("wind_speed", ct.c_float),
+        ("insulation", ct.c_float),
+        ("heat_per_energy", ct.c_float),
+        ("max_shiver", ct.c_float),
+        ("airflow", ct.c_uint8),
+    ]
 
 
 class _Settings(ct.Structure):
@@ -22,6 +44,7 @@ class _Settings(ct.Structure):
         ("options", ct.POINTER(ct.c_double)),
         ("tables", ct.POINTER(ct.c_void_p)),
         ("season_ticks", ct.c_int),
+        ("thermal", _ThermalConfig),
     ]
 
 
@@ -34,13 +57,16 @@ class _Buffers(ct.Structure):
 
 
 @cache
-def _require_seasons():
+def _require_seasons(*, heat=False):
     try:
         size = function("bruh_settings_size", ct.c_size_t)()
+        # The original one-byte wind flag and the model number have the same size.
+        if heat and function("bruh_airflow_version", ct.c_int)() != Airflow.VENTILATED:
+            raise RuntimeError("Incompatible Sim airflow model. Rebuild bruh or check BRUH_LIBRARY.")
     except AttributeError:
         size = 0
     if size != ct.sizeof(_Settings):
-        raise RuntimeError("season_ticks requires a matching Sim adapter. Rebuild bruh or check BRUH_LIBRARY.")
+        raise RuntimeError("Seasonal physics requires a matching Sim adapter. Rebuild bruh or check BRUH_LIBRARY.")
 
 
 def check_season_ticks(ticks):
@@ -177,6 +203,21 @@ class Buffers:
 
     def output(self, name, shape, dtype):
         return self.add(name, _OUTPUT, shape, dtype)
+
+    def heat(self, heat: HeatExchange):
+        _require_seasons(heat=True)
+        if type(heat.reach) is not int or not 0 < heat.reach < min(self.shape[-3], self.shape[-1]):
+            raise ValueError("Wind reach must fit inside the map")
+        if not isinstance(heat.airflow, Airflow):
+            raise ValueError("Expected an Airflow model")
+        if not heat.readings.is_contiguous():
+            raise ValueError("Heat readings must be contiguous for in-place recording")
+        self.settings.thermal = _ThermalConfig(
+            heat.reach, heat.wind_speed, heat.insulation, heat.heat_per_energy, heat.max_shiver, heat.airflow
+        )
+        self.add("outdoor", heat.outdoor, self.batch, torch.float32)
+        self.add("direction", heat.direction, self.batch, torch.int32)
+        self.add("heat readings", heat.readings, (*self.rows, len(HEAT_FIELDS)), torch.float32)
 
     def optional(self, name, value, shape, dtype):
         if value is None:

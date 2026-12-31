@@ -113,6 +113,13 @@ void training_step(const Backend& backend, const Settings& settings, Buffers buf
                 buffers.take<int32_t>(rows), buffers.take<int32_t>(rows), buffers.take<uint8_t>(rows),
                 buffers.take<uint8_t>(rows)};
   }
+  if (options[3] & 4) {
+    const size_t count = rows * sim::kHeatWidth;
+    clock.heat = {{buffers.take<float>(worlds), worlds},
+                  {buffers.take<int32_t>(worlds), worlds},
+                  {buffers.take<float>(count), count},
+                  settings.thermal};
+  }
   // The optional bite trace alone adds one buffer. Continuous commands supply a
   // complete pose pair and effort.
   if (buffers.remaining > 1) {

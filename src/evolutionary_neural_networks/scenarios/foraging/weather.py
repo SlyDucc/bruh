@@ -1,4 +1,4 @@
-"""Apply seasonal air and vegetation temperatures in the lee of the current terrain."""
+"""Drive outdoor temperature and wind from the seasonal clock, including legacy recordings."""
 
 from dataclasses import dataclass
 
@@ -8,6 +8,14 @@ from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
+from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, Airflow, HeatExchange
+
+_AIRFLOW = {
+    "exchange-v3": Airflow.VENTILATED,
+    "exchange-v2": Airflow.BYPASS,
+    "exchange-v1": Airflow.SINGLE_RAY,
+}
+HEAT_MODELS = (*_AIRFLOW, "legacy")
 
 
 @dataclass(frozen=True)
@@ -16,17 +24,31 @@ class Climate:
 
     period: int
     low: float = -3.0
-    reach: int = 7
+    reach: int = HeatExchange.reach
     reverse: bool = False
     offset: int = 0
     dynamic_shelter: bool = True
     reciprocal_phase: bool = True
+    heat_model: str = HEAT_MODELS[0]
+    wind_speed: float = HeatExchange.wind_speed
+    insulation: float = HeatExchange.insulation
+    heat_per_energy: float = HeatExchange.heat_per_energy
+    max_shiver: float = HeatExchange.max_shiver
 
     def __post_init__(self):
-        if self.period < 1 or self.reach < 1 or not np.isfinite(self.low) or self.low > 20:
+        if self.period < 1 or self.reach < 1 or not torch.finfo(torch.bfloat16).min <= self.low <= 20:
             raise ValueError("Expected positive period and reach and a finite winter low at most 20")
         if type(self.dynamic_shelter) is not bool:
             raise ValueError("Expected a boolean dynamic_shelter setting")
+        if self.heat_model not in HEAT_MODELS:
+            raise ValueError("Unknown heat model")
+        if self.heat_model != "legacy" and not self.dynamic_shelter:
+            raise ValueError("Heat exchange needs the current shelter geometry")
+        if not 0 <= self.insulation <= 1:
+            raise ValueError("Insulation must be between 0 and 1")
+        limit = torch.finfo(torch.float32).max
+        if not all(0 <= value <= limit for value in (self.wind_speed, self.heat_per_energy, self.max_shiver)):
+            raise ValueError("Expected finite nonnegative wind speed, heat per energy and shivering cost")
 
 
 def wind_shadows(rock: Tensor, reach: int) -> Tensor:
@@ -111,11 +133,15 @@ class Weather:
         index = torch.as_tensor(np.stack((winds, winds ^ 1), 1), device=rock.device)
         protection = shadow[torch.arange(len(seeds), device=rock.device)[:, None], index]
         affected = tuple(chem.names.index(k) for k in ("air", "plant", "seed", "fruit"))
+        if climate.heat_model != "legacy":
+            return cls(climate, protection, (), index[:, 0])
         if not climate.dynamic_shelter:
             return cls(climate, protection, affected)
         return cls(climate, protection, affected, index[:, 0], windbreaks(chem))
 
     def field(self, step, material=None):
+        if self.climate.heat_model != "legacy":
+            raise ValueError("Only legacy weather prescribes a temperature at every cell")
         year, chill = season(step, self.climate)
         if self.wind is None:
             even, odd = self.protection.unbind(1)
@@ -130,7 +156,23 @@ class Weather:
         return 20 - drop * (1 - 0.75 * shadow), shadow
 
     def apply(self, state):
-        """Expose the normal sensors and native growth and settlement passes to the same temperatures."""
+        """Leave stored heat in the sensed frame until Sim advances the material and body temperatures."""
+        cfg = self.climate
+        if cfg.heat_model != "legacy":
+            if self.wind is None:
+                raise ValueError("Heat exchange requires wind directions")
+            year, chill = season(state.step, cfg)
+            return state, HeatExchange(
+                20 - (20 - cfg.low) * chill,
+                (self.wind ^ (year & 1)).int(),
+                state.bodies.energy.new_empty((*state.bodies.energy.shape, len(HEAT_FIELDS))),
+                cfg.reach,
+                cfg.wind_speed,
+                cfg.insulation,
+                cfg.heat_per_energy,
+                cfg.max_shiver,
+                airflow=_AIRFLOW[cfg.heat_model],
+            )
         cells = state.cells
         field, shadow = self.field(state.step, cells.material)
         update = cuda_kernel(_temperature) if cells.material.is_cuda else _temperature

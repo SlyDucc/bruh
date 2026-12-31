@@ -9,7 +9,7 @@ from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
 from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
-from evolutionary_neural_networks.sim_adapter.fields import MOTION_MODEL
+from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, MOTION_MODEL
 
 
 def terrain_edits(data):
@@ -111,6 +111,11 @@ def trace(data, world=0, slot=0):
 
 def _metrics(data, cfg, score_from):
     outcome = summary(data, cfg)
+    if "heat" in data:
+        heat = dict(zip(HEAT_FIELDS, np.moveaxis(data["heat"], -1, 0), strict=True))
+        outcome["shiver_energy"] = float(heat["shiver_cost"].sum(axis=1).mean())
+        outcome["generated_degrees"] = float(heat["generated"].sum(axis=1).mean())
+        outcome["net_heat_loss_degrees"] = float(heat["loss"].sum(axis=1).mean())
     outcome["selection_reserve"] = outcome["reserve"]
     if score_from:
         outcome["selection_reserve"] = float(reserve(data["track"], cfg.max_energy, score_from).mean())
@@ -159,6 +164,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0):
     )
     if loaded.steering is not None:
         manifest["motion_model"] = MOTION_MODEL
+    if "heat" in data:
+        manifest["heat_fields"] = HEAT_FIELDS
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / "trace.json").write_text(json.dumps(route, indent=2) + "\n")
     return dict(generation=generation, **outcome)

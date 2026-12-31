@@ -33,7 +33,7 @@ def test_each_level_uses_its_own_upwind_neighbors_without_wrapping(device):
 
 
 def _winter():
-    trial = climate.Trial(Climate(80))
+    trial = climate.Trial(Climate(80, heat_model="legacy"))
     agent = checkpoint.initialize(27)
     state, seeds, chem, cfg = next(trial.ecosystem().worlds(agent, world_sequence(1, 1)))
     state.cells.material[:, 1:-1, 1:-1, 1:-1] = chem.names.index("air")

@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-31T00:49:00Z"
+  at: "2026-12-31T02:45:00Z"
 stale_after: "2027-06-30"
 ---
 
@@ -644,6 +644,35 @@ Wind changes direction each year. A solid block or loose soil can protect either
 Each decision uses the current terrain. A block that falls or breaks can leave an agent exposed.
 The energy values of fruit and seeds can change in spring and autumn.
 
+New seasonal runs use `--heat-model exchange-v3`.
+The [Sim heat update](https://github.com/SlyDucc/sim/pull/34) transfers heat between bodies and cells.
+Wind speeds up the transfer in air. It does not lower the outdoor temperature.
+
+Wind can pass around both ends of a barrier and over the top.
+A single adjacent block in open air halves the wind speed. Wider and taller barriers give more protection.
+
+A roof blocks vertical air exchange, but a draft can enter through an open side.
+At 9 m/s or more, the draft replaces 75 percent of the air in one step. At 4.5 m/s, it replaces half that amount.
+In a closed room, the wall material affects how fast heat escapes.
+
+| Option | Default | Effect |
+| :--- | :--- | :--- |
+| `--low` | `-3` | Minimum outdoor temperature in degrees Celsius |
+| `--wind-speed` | `9` | Outdoor wind speed in metres per second |
+| `--reach` | `7` | Distance in cells that a windbreak can protect in open air |
+| `--insulation` | `0.25` | Fraction of still air heat transfer blocked, from 0 to 1 |
+| `--heat-per-energy` | `1` | Body temperature increase per unit of energy spent on maintenance or shivering |
+| `--max-shiver` | `0.25` | Maximum extra energy per step to keep warm |
+
+The maintenance cost already comes out of the energy reserve. Shivering spends extra energy only when the body is cold.
+Use `--max-shiver 0` to keep only maintenance heat. Use `--heat-per-energy 0` to stop both heat sources.
+
+The viewer uses the heat model from the recording.
+Use `--heat-model exchange-v2` to repeat the wind rule without air renewal under a roof.
+Use `--heat-model exchange-v1` to repeat the original wind rule, which checks one line upwind.
+Use `--heat-model legacy` to set the temperature of air and crops at each step.
+The viewer uses the legacy rule for recordings without a heat model.
+
 Each agent starts with an empty memory of earlier actions.
 It compares the changes in its energy, health, and temperature with its predictions.
 The initial rule uses only the energy difference to adjust the scores of earlier moves and interactions.
@@ -659,6 +688,12 @@ The checkpoint with the highest validation score plays the holdout maps once.
 Open `runs/winter/winner` in **Training** to replay those lives.
 Use `trace.json` to check the first agent's path, meals, and edits.
 The `placements` count excludes empty attempts and crops. A placement alone does not show that an agent learned to build.
+
+For each new heat recording, `seasonal/live.npz` includes the `heat` array.
+Its axes are world, step, agent, and field. The `heat_fields` list in `seasonal/manifest.json` gives the column order.
+The summary reports mean totals per agent over a life.
+Read `shiver_energy` for the extra energy cost and `net_heat_loss_degrees` for the signed transfer to the environment.
+Subtract `net_heat_loss_degrees` from `generated_degrees` for the change in body temperature before rounding.
 
 ### Train a pair to reach an orchard
 
