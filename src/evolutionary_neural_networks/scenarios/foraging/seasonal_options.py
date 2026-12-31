@@ -79,6 +79,8 @@ def _search(parser):
 def _landscape(parser):
     parser.add_argument("--side", type=int, default=32)
     parser.add_argument("--habitat", type=validate_habitat)
+    parser.add_argument("--subsoil-saturation", type=float, help="Clay water fraction from 0 to 1 under a flat plain")
+    parser.add_argument("--subsoil-width", type=int, help="Clay strip width in cells, defaults to the full plain")
     parser.add_argument("--compacted-soil", action="store_true", help="Give the ground the hardness and mass of rock")
     parser.add_argument(
         "--map-mix",

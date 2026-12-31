@@ -50,6 +50,8 @@ class Trial:
     compacted_soil: bool = False
     apron_width: int = 1
     crop_window: tuple[int, int] | None = None
+    subsoil_saturation: float | None = None
+    subsoil_width: int | None = None
 
     def __post_init__(self):
         crop_calendar.validate(self.crop_range, self.crop_window)
@@ -57,6 +59,9 @@ class Trial:
             raise ValueError("Expected a boolean compacted soil setting")
         if self.compacted_soil and (self.map_mix is not None or self.footholds is not None):
             raise ValueError("Compacted soil requires a regular ecosystem")
+        if self.subsoil_saturation is not None or self.subsoil_width is not None:
+            if self.map_mix is not None or self.footholds is not None:
+                raise ValueError("Subsoil requires a plain without orchards")
         every, jitter = self.harvest_every, self.harvest_jitter
         if type(every) is not int or type(jitter) is not int or min(every, jitter) < 0:
             raise ValueError("Harvest interval and jitter must be nonnegative integers")
@@ -118,6 +123,8 @@ class Trial:
             grid=grid,
             season_steps=self.climate.daylight_steps,
             compacted_soil=self.compacted_soil,
+            subsoil_saturation=self.subsoil_saturation,
+            subsoil_width=self.subsoil_width,
         )
 
 

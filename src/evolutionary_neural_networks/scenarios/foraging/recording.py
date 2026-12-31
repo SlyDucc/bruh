@@ -19,6 +19,8 @@ SPAWN = "spawn"
 LAYOUT_SHA256 = "layout_sha256"
 GRID = "grid"
 SEASON_STEPS = "season_steps"
+SUBSOIL_SATURATION = "subsoil_saturation"
+SUBSOIL_WIDTH = "subsoil_width"
 METADATA_KEYS = frozenset(
     (
         FOOD_DENSITY,
@@ -31,6 +33,8 @@ METADATA_KEYS = frozenset(
         LAYOUT_SHA256,
         GRID,
         SEASON_STEPS,
+        SUBSOIL_SATURATION,
+        SUBSOIL_WIDTH,
     )
 )
 
@@ -44,6 +48,20 @@ def write_recording(directory: Path, actions, *, density: float, interval: int):
     temp.replace(directory / RECORDING)
 
 
+def _subsoil(archive):
+    if SUBSOIL_SATURATION not in archive.files and SUBSOIL_WIDTH not in archive.files:
+        return None, None
+    water = np.asarray(archive.get(SUBSOIL_SATURATION))
+    if water.ndim or water.dtype.kind not in "iuf" or not 0 <= water.item() <= 1:
+        raise ValueError("Expected subsoil saturation in [0, 1]")
+    if SUBSOIL_WIDTH not in archive.files:
+        return water.item(), None
+    width = np.asarray(archive[SUBSOIL_WIDTH])
+    if width.ndim or width.dtype.kind not in "iu" or width.item() < 1:
+        raise ValueError("Expected a positive integer subsoil width")
+    return water.item(), width.item()
+
+
 def recorded_food(archive, habitat=DEFAULT_ENVIRONMENT):
     decay = np.asarray(archive.get(FRUIT_DECAY, False))
     if decay.ndim or decay.dtype.kind != "b":
@@ -51,7 +69,10 @@ def recorded_food(archive, habitat=DEFAULT_ENVIRONMENT):
     density = np.asarray(archive.get(FOOD_DENSITY, 0.0))
     if density.ndim or density.dtype.kind not in "iuf":
         raise ValueError("Expected a numeric extra_food_density scalar")
-    worlds = EnvironmentMix.from_options(habitat, extra_food_density=density.item())
+    water, width = _subsoil(archive)
+    worlds = EnvironmentMix.from_options(
+        habitat, extra_food_density=density.item(), subsoil_saturation=water, subsoil_width=width
+    )
     interval = None
     if FOOD_INTERVAL in archive.files:
         value = np.asarray(archive[FOOD_INTERVAL])

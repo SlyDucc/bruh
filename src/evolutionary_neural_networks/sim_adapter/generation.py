@@ -182,6 +182,8 @@ def generate_world(
     region_side: int | None = None,
     region_biomes: tuple[str, ...] | None = None,
     extra_food_density: float = 0.0,
+    subsoil_saturation: float | None = None,
+    subsoil_width: int | None = None,
     agents: int = 1,
     per_cue: int | None = None,
     side: int | None = None,
@@ -209,7 +211,18 @@ def generate_world(
     cells = buf.cells()
     ids = None if material is None else _material(material, chem, grid.shape)
     buf.optional("material", ids, grid.shape, torch.uint8)
-    spawn, *fields = _collect("generate_world", *_fields(buf), _seed(seed), ct.pointer(options))
+    args = (*_fields(buf), _seed(seed), ct.pointer(options))
+    if subsoil_saturation is None:
+        if subsoil_width is not None:
+            raise ValueError("Subsoil width requires a saturation")
+        spawn, *fields = _collect("generate_world", *args)
+    else:
+        if not 0 <= subsoil_saturation <= 1:
+            raise ValueError("Expected subsoil saturation in [0, 1]")
+        width = ct.POINTER(ct.c_int)()
+        if subsoil_width is not None:
+            width = ct.pointer(ct.c_int(_integer(subsoil_width, "subsoil_width")))
+        spawn, *fields = _collect("generate_world_with_subsoil", *args, ct.c_float(subsoil_saturation), width)
     metadata = {key: _metadata(kind, raw, grid) for key, kind, raw in fields}
     if chem.state.device.type != "cpu":
         cells = tree_map(lambda t: t.to(chem.state.device), cells)

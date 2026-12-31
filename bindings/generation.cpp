@@ -127,8 +127,9 @@ extern "C" const char* bruh_patchwork_plan(int x, int y, int z, uint64_t seed, R
   });
 }
 
-extern "C" const char* bruh_generate_world(const bruh::Settings* settings, bruh::Buffers buffers, uint64_t seed,
-                                           const Options* args, Emit emit) {
+namespace {
+const char* generate(const bruh::Settings* settings, bruh::Buffers buffers, uint64_t seed, const Options* args,
+                     Emit emit, const float* saturation, const int* width) {
   return bruh::checked([&] {
     const auto env = settings->environment();
     auto cells = buffers.cells(env);
@@ -139,9 +140,24 @@ extern "C" const char* bruh_generate_world(const bruh::Settings* settings, bruh:
     }
     buffers.finish();
     std::vector<std::string_view> biomes;
-    const auto options = args->unpack(env, biomes);
+    auto options = args->unpack(env, biomes);
+    if (saturation) options.subsoil_saturation = *saturation;
+    if (width) options.subsoil_width = *width;
     send_layout(emit, sim::generate_world(env.grid, cells, seed, options, env.chem, customize));
   });
+}
+
+}  // namespace
+
+extern "C" const char* bruh_generate_world(const bruh::Settings* settings, bruh::Buffers buffers, uint64_t seed,
+                                           const Options* args, Emit emit) {
+  return generate(settings, buffers, seed, args, emit, nullptr, nullptr);
+}
+
+extern "C" const char* bruh_generate_world_with_subsoil(const bruh::Settings* settings, bruh::Buffers buffers,
+                                                        uint64_t seed, const Options* args, float saturation,
+                                                        const int* width, Emit emit) {
+  return generate(settings, buffers, seed, args, emit, &saturation, width);
 }
 
 extern "C" const char* bruh_safe_spawn_spots(const bruh::Settings* settings, bruh::Buffers buffers, Emit emit) {
