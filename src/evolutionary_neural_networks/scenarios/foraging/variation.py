@@ -79,7 +79,7 @@ def interleave(family, rng, scale, observations=None):
     shifts = [None if t is None else np.zeros((count, t.shape[-1]), dtype=np.float32) for t in tensors]
     if observations is not None:
         delta = mobility.perturb(observations, rng)
-        family.mobility[1].add_(family.mobility.new_tensor(delta))
+        family.mobility[1, : mobility.WIDTH].add_(family.mobility.new_tensor(delta))
     for i in range(int(observations is not None), count):
         action, motors, air, heating, release, choices = (None if shift is None else shift[i] for shift in shifts)
         draw(family.policy.layout, action, motors, air, rng, scale, heating=heating, release=release, choices=choices)
@@ -123,6 +123,20 @@ def _isolate(family, slot):
     for tensor in (*tree_leaves(family.brains), *inherited, *controls, family.alignment):
         if tensor is not None:
             tensor[slot].copy_(tensor[0])
+
+
+def calibrate_maxout(family, rows, seed, *, children, reserved):
+    """Use the next free focused child for the second movement score when the sample varies."""
+    slot = 1 + 2 * reserved
+    if slot > children or rows is None:
+        return False
+    delta = mobility.second_response(family.mobility[0], rows, seed)
+    if delta is None:
+        return False
+    _isolate(family, slot)
+    second = family.mobility[slot, mobility.WIDTH :]
+    second.add_(second.new_tensor(delta))
+    return True
 
 
 def focus_hand(family, seed, scale, *, children, reserved):

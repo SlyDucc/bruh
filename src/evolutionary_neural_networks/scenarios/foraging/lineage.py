@@ -10,7 +10,7 @@ from torch import Tensor
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.scenarios.foraging import climate, rollout, search, variation
+from evolutionary_neural_networks.scenarios.foraging import climate, mobility, rollout, search, variation
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome, world_sequence
@@ -49,6 +49,16 @@ def _newborns(center, scale, count, rng):
     noise = rng.normal(size=(count, len(center)))
     noise[0] = 0
     return center + scale[:, None] * noise
+
+
+def _movement(weights, draw):
+    if weights is None:
+        return None
+    # Inherit the extra row until input samples are available. Keep the original random stream for every sibling.
+    first = draw(weights[: mobility.WIDTH].cpu().numpy())
+    if len(weights) == mobility.WIDTH:
+        return first
+    return torch.cat((first, weights[mobility.WIDTH :].expand_as(first)), -1)
 
 
 @dataclass(frozen=True)
@@ -96,7 +106,7 @@ class Family:
         motors = None if agent.steering is None else draw(agent.steering.cpu().numpy())
         wind = None if agent.wind_weights is None else draw(agent.wind_weights.cpu().numpy())
         heating = None if agent.heat_weights is None else draw(agent.heat_weights.cpu().numpy())
-        movement = None if agent.mobility_weights is None else draw(agent.mobility_weights.cpu().numpy())
+        movement = _movement(agent.mobility_weights, draw)
         handling = None if agent.handling_weights is None else draw(agent.handling_weights.cpu().numpy())
         conditional = None if agent.conditional_weights is None else draw(agent.conditional_weights.cpu().numpy())
         family = cls(
@@ -162,6 +172,7 @@ class Family:
                 raise ValueError("The reference policy and its challengers need matching learning rules")
             return None if rows is None else first(rows, one)
 
+        movement, reference = mobility.match(self.mobility, agent.mobility_weights)
         return replace(
             self,
             parent=agent,
@@ -174,7 +185,7 @@ class Family:
             motors=optional(self.motors, agent.steering),
             wind=optional(self.wind, agent.wind_weights),
             heating=optional(self.heating, agent.heat_weights),
-            mobility=optional(self.mobility, agent.mobility_weights),
+            mobility=optional(movement, reference),
             handling=optional(self.handling, agent.handling_weights),
             conditional=optional(self.conditional, agent.conditional_weights),
             alignment=optional(self.alignment, agent.hand_alignment),

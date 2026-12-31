@@ -94,7 +94,7 @@ def readouts(path):
         local_rule=(SCALAR_INPUTS + 2,),
         credit_rule=credit.WIDTHS,
         steering=(steering.WIDTH,),
-        mobility_weights=(mobility.WIDTH,),
+        mobility_weights=mobility.WIDTHS,
         conditional_weights=(conditional.WIDTH,),
         hand_alignment=(hand.WIDTH,),
     )

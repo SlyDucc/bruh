@@ -13,18 +13,23 @@ from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
     climate,
     credit,
+    hand,
     lineage,
     mobility,
+    partners,
     search,
     seasonal,
+    seasonal_evaluation,
     steering,
     thermogenesis,
+    variation,
     wind,
 )
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
-from evolutionary_neural_networks.sim_adapter.agents import SCALAR_INPUTS
+from evolutionary_neural_networks.sim_adapter.agents import SCALAR_INPUTS, BodyConfig
 from evolutionary_neural_networks.sim_adapter.fields import POSE_WIDTH
 from evolutionary_neural_networks.tensors import tree_leaves
+from evolutionary_neural_networks.viewer import joint, joint_catalog
 
 
 def _parent():
@@ -230,3 +235,116 @@ def test_opt_in_recenter_applies_to_only_the_reserved_challenger():
     assert torch.equal(current.mobility, previous.mobility)
     for field in ("action", "values", "motors", "heating", "wind"):
         assert torch.equal(getattr(current, field), getattr(previous, field))
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_maxout_is_neutral_on_transfer_and_survives_viewer_playback_and_restart(tmp_path, existing):
+    start, saved = tmp_path / "source", tmp_path / "saved"
+    first = torch.linspace(-0.6, 0.3, mobility.WIDTH)
+    checkpoint.save(start, replace(_parent(), mobility_weights=first if existing else None), 0)
+    argv = ["--start", str(start), "--out", str(saved)]
+    before = seasonal._founder(seasonal.parse_args(argv))
+    after = seasonal._founder(seasonal.parse_args([*argv, "--mobility-gain", "maxout"]))
+    primary, second = after.mobility_weights.split(mobility.WIDTH)
+    assert torch.equal(primary, first if existing else torch.zeros_like(first))
+    assert not second.any()
+    trial = climate.Trial(climate.Climate(8, max_active=0.2), years=1, habitat="wind_plain")
+    old = climate.collect(before, trial, 1841, 2, record=True)
+    new = climate.collect(after, trial, 1841, 2, record=True)
+    for name in ("actions", "track", "edits", "pose", "heating"):
+        np.testing.assert_array_equal(old[name], new[name])
+    second[0] = 0.5
+    seasonal_evaluation.record(saved, after, 1, trial, 1841, 2)
+    args = seasonal.parse_args(["--start", str(saved), "--out", "next"])
+    inherited = seasonal._founder(args)
+    assert args.mobility_gain == "maxout"
+    assert torch.equal(inherited.mobility_weights, after.mobility_weights)
+    assert joint_catalog.readouts(saved / "values.npz")[1] is None
+    replay = joint.load(joint_catalog.describe(saved), 1)
+    replay.reset_state()
+    for _ in range(replay.limit):
+        replay.step_once()
+    assert replay.status()["step"] == 8
+
+
+def test_unknown_movement_widths_fail_in_the_viewer_and_checkpoint_loader(tmp_path):
+    source = tmp_path / "source"
+    checkpoint.save(source, replace(_parent(), mobility_weights=torch.zeros(mobility.WIDTH + 1)), 0)
+    with pytest.raises(ValueError, match="mobility_weights"):
+        checkpoint.initialize(0, source)
+    assert "mobility_weights" in joint_catalog.readouts(source / "values.npz")[1]
+
+
+def test_maxout_matches_legacy_reference_and_pair_by_body():
+    first = torch.zeros(mobility.WIDTH)
+    first[0] = -1
+    old = replace(_parent(), mobility_weights=first)
+    new = replace(old, mobility_weights=mobility.maxout(first))
+    new.mobility_weights[mobility.WIDTH] = 0.5
+    for donor, reference in ((old, new), (new, old)):
+        family = lineage.Family.sample(donor, 188, 2).with_reference(reference, keep_parent=True)
+        pair = partners.pair(reference, donor)
+        assert torch.equal(family.mobility, pair.mobility_weights)
+        assert torch.equal(family.member(1).mobility_weights, pair.mobility_weights[1])
+        agent, _ = family.broadcast(2, 2)
+        assert torch.equal(agent.mobility_weights, pair.mobility_weights.repeat_interleave(2, 0).repeat(2, 1))
+        assert torch.equal(partners.expand(pair, 2).mobility_weights, pair.mobility_weights.repeat(2, 1))
+    cfg = BodyConfig()
+    energy = torch.linspace(0, cfg.max_energy, 8).reshape(4, 2)
+    rows = agent.mobility_weights.clone()
+    rows[:, 1] = 1.5
+    gain, features = mobility._read(
+        rows, energy, energy, energy, energy, energy[..., None], energy, torch.zeros(4, 2, 3), cfg
+    )
+    expected = (1.5 * features[..., 1]).maximum(rows[:, mobility.WIDTH].view_as(energy)).clamp(0, 1)
+    assert torch.equal(gain, expected)
+
+
+@pytest.mark.parametrize("scale", [0, 1.8])
+def test_second_score_changes_one_focused_child_and_preserves_prior_draws(scale):
+    width = mobility.WIDTH
+    old = replace(_parent(), mobility_weights=torch.zeros(width), hand_alignment=torch.zeros(hand.WIDTH))
+    new = replace(old, mobility_weights=mobility.maxout(old.mobility_weights))
+    new.mobility_weights[width] = -0.25
+    rows = np.random.default_rng(3).normal(size=(256, width)).astype(np.float32)
+    rows[:, 0] = 1
+    base = f"--start a --out b --max-active .2 --heat-mutation --context-mutation {scale} --mobility-gain".split()
+
+    def group(parent, mode):
+        args = seasonal.parse_args([*base, mode])
+        return seasonal._offspring(parent, None, 1, np.random.default_rng(49), args, observations=rows)[0]
+
+    single, dual = group(old, "recenter"), group(new, "maxout")
+    slot = 5
+    keep = torch.arange(len(dual.mobility)) != slot
+    assert torch.equal(dual.mobility[keep, :width], single.mobility[keep])
+    assert torch.equal(dual.mobility[slot, :width], dual.mobility[0, :width])
+    assert (dual.mobility[keep, width:] == new.mobility_weights[width:]).all()
+    assert dual.mobility[slot, width + 1 :].count_nonzero() == 1
+    for key in ("action", "values", "motors", "wind", "heating", "rates", "alignment"):
+        current = getattr(dual, key)
+        assert torch.equal(current[keep], getattr(single, key)[keep])
+        assert torch.equal(current[slot], current[0])
+    for leaf in tree_leaves(dual.brains):
+        assert torch.equal(leaf[slot], leaf[0])
+
+
+def test_second_draw_uses_closed_variation_and_skips_constant_samples_and_reserved_slots():
+    width = mobility.WIDTH
+    weights = torch.zeros(mobility.MAXOUT_WIDTH)
+    weights[1] = -2
+    rows = np.ones((256, width), dtype=np.float32)
+    rows[:128, 1] = 0
+    rows[128:, -1] = np.linspace(-1, 1, 128)
+    delta = mobility.second_response(weights, rows, 81)
+    np.testing.assert_array_equal(delta, mobility.second_response(weights, rows, 81))
+    assert np.flatnonzero(delta[1:]).tolist() == [width - 2]
+    assert 0 < (rows[128:] @ delta > 0).mean() <= 0.21
+    rows[128:, -1] = 1
+    assert mobility.second_response(weights, rows, 81)[1] != 0
+    family = lineage.Family.sample(replace(_parent(), mobility_weights=weights), 9, 6)
+    original = family.mobility.clone()
+    for sample in (None, rows[:1], np.ones_like(rows)):
+        assert not variation.calibrate_maxout(family, sample, 9, children=5, reserved=2)
+    assert not variation.calibrate_maxout(family, rows, 9, children=4, reserved=2)
+    assert torch.equal(family.mobility, original)

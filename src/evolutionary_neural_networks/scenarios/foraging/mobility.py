@@ -1,19 +1,41 @@
 """Scale continuous translation and jumps from inherited responses to the body's current observations."""
 
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.scenarios.foraging import thermogenesis, wind
 from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 
 WIDTH = len(thermogenesis.BODY) + len(wind.CHANNELS)
+MAXOUT_WIDTH = 2 * WIDTH
+WIDTHS = (WIDTH, MAXOUT_WIDTH)
+
+
+def maxout(weights):
+    """Give a single response a neutral second row without changing an inherited pair."""
+    if weights.shape[-1] == WIDTH:
+        return torch.nn.functional.pad(weights, (0, WIDTH))
+    if weights.shape[-1] != MAXOUT_WIDTH:
+        raise ValueError("Invalid mobility_weights shape")
+    return weights
+
+
+def match(left, right):
+    """Allow one- and two-response controllers in the same batch."""
+    if left is not None and right is not None and left.shape[-1] != right.shape[-1]:
+        return maxout(left), maxout(right)
+    return left, right
 
 
 def _read(weights, energy, health, temperature, grounded, inventory, reward, air, cfg):
     features = thermogenesis.senses(energy, health, temperature, grounded, inventory, reward, air, cfg)
     if weights is None:
         return None, features
-    rows = weights if weights.ndim == 1 else weights.reshape_as(features)
-    return (1 + (features * rows).sum(-1)).clamp(0, 1), features
+    rows = weights if weights.ndim == 1 else weights.reshape(*features.shape[:-1], weights.shape[-1])
+    score = 1 + (features * rows[..., :WIDTH]).sum(-1)
+    if rows.shape[-1] == MAXOUT_WIDTH:
+        score = score.maximum((features * rows[..., WIDTH:]).sum(-1))
+    return score.clamp(0, 1), features
 
 
 def read(state, weights, cfg):
@@ -50,12 +72,13 @@ class Sample:
         self.rows = values[rng.choice(live, size=min(len(live), 256), replace=False)] if live.size else None
 
 
-def perturb(rows, rng):
+def perturb(rows, rng, *, single=False):
     """Place a signed response across observed input differences without using any outcomes or task labels."""
     direction = np.zeros(WIDTH, dtype=np.float32)
     varying = np.flatnonzero(np.ptp(rows, axis=0) > 0)
     body = len(thermogenesis.BODY)
-    for group in (varying[varying < body], varying[varying >= body]):
+    groups = (varying,) if single else (varying[varying < body], varying[varying >= body])
+    for group in groups:
         if group.size:
             direction[rng.choice(group)] = rng.standard_normal()
     scores = rows @ direction
@@ -69,11 +92,25 @@ def perturb(rows, rng):
     return direction
 
 
+def second_response(weights, rows, seed):
+    """Prefer one varying coordinate where both inherited scores are closed, falling back to all living inputs."""
+    first, second = weights.detach().cpu().numpy().reshape(2, WIDTH)
+    closed = rows[(1 + rows @ first <= 0) & (rows @ second <= 0)]
+    rng = np.random.default_rng([seed, 4])
+    for sample in (closed, rows):
+        if len(sample) > 1:
+            # Reverse the tail so an initially zero score opens only on the positive side of the new response.
+            delta = -perturb(sample, rng, single=True)
+            if delta.any():
+                return delta
+    return None
+
+
 def recenter(weights, rows, seed):
     """Expose an otherwise invisible mutation when the parent and child share one saturated response."""
     if rows is None or weights is None or len(weights) < 2 or len(rows) < 2:
         return
-    pair = weights[:2].detach().cpu().numpy()
+    pair = weights[:2, :WIDTH].detach().cpu().numpy()
     scores = rows @ pair.T
     child = scores[:, 1]
     if np.ptp(child) == 0 or np.array_equal(pair[0], pair[1]):

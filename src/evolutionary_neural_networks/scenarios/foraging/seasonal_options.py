@@ -26,8 +26,9 @@ def _controls(parser):
         nargs="?",
         const=True,
         default=False,
-        choices=("recenter",),
-        help="Evolve movement gain. Recenter only shifts a child's bias if both responses pin to the same endpoint",
+        choices=("recenter", "maxout"),
+        help="Evolve movement gain. Recenter shifts a saturated response. Maxout also evolves a second score "
+        "in a spare focused child and uses the higher score",
     )
     parser.add_argument(
         "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
