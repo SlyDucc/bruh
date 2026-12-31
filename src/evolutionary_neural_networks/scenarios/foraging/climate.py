@@ -1,5 +1,6 @@
 """Run continuous two-body lives under prescribed weather with native material and body effects."""
 
+import math
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -67,11 +68,16 @@ class Trial:
         values = chem.energy.new_tensor([low, high])
         table[..., chem.names.index("fruit")] = values[quality]
         table[..., chem.names.index("seed")] = values[1 - quality]
-        quarters = (torch.arange(4 * self.years, device=quality.device) + 1) // 2
-        return dict(plan=table[:, quarters], interval=self.climate.period // 4)
+        quarter = self.climate.period // 4
+        interval = math.gcd(quarter, self.climate.summer_steps)
+        days = self.climate.year_steps
+        ticks = torch.arange(0, self.years * days, interval, device=quality.device)
+        phase = (ticks % days - self.climate.summer_steps).clamp_min(0) // quarter
+        index = 2 * (ticks // days) + (phase + 1) // 2
+        return dict(plan=table[:, index], interval=interval)
 
     def ecosystem(self):
-        period = self.climate.period
+        period = self.climate.year_steps
         grid = (self.side, 16, self.side)
         if self.map_mix is not None:
             if self.footholds is not None or self.lowland or self.fixed or self.separate:

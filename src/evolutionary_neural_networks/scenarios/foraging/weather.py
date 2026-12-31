@@ -35,8 +35,16 @@ class Climate:
     insulation: float = HeatExchange.insulation
     heat_per_energy: float = HeatExchange.heat_per_energy
     max_shiver: float = HeatExchange.max_shiver
+    summer_steps: int = 0
+
+    @property
+    def year_steps(self):
+        """One warm extension followed by the original seasonal cycle."""
+        return self.period + self.summer_steps
 
     def __post_init__(self):
+        if type(self.summer_steps) is not int or self.summer_steps < 0:
+            raise ValueError("Extra summer steps must be a nonnegative integer")
         if self.period < 1 or self.reach < 1 or not torch.finfo(torch.bfloat16).min <= self.low <= 20:
             raise ValueError("Expected positive period and reach and a finite winter low at most 20")
         if type(self.dynamic_shelter) is not bool:
@@ -71,12 +79,23 @@ def wind_shadows(rock: Tensor, reach: int) -> Tensor:
     return torch.stack(shadows, 1)
 
 
+def winter_windows(climate: Climate, steps: int):
+    """Yield zero-based year, peak mask and the last step before thaw for each recorded cold spell."""
+    year, tick = np.divmod(np.arange(steps) + climate.offset, climate.year_steps)
+    phase = tick - climate.summer_steps
+    for cycle in np.unique(year):
+        peak = (year == cycle) & (8 * phase >= 3 * climate.period) & (8 * phase <= 5 * climate.period)
+        if peak.any():
+            thaw = np.flatnonzero((year == cycle) & (phase == (3 * climate.period - 1) // 4))
+            yield int(cycle), peak, int(thaw[0]) if len(thaw) else None
+
+
 def season(step: Tensor, climate: Climate):
-    """Spend a quarter year at the low, with ramps on either side and a warm start and end."""
+    """Delay the first cooling ramp each year without changing either ramp or the length of peak cold."""
     time = step.to(torch.long) + climate.offset
-    year = time // climate.period
+    year = time // climate.year_steps
     # CUDA scalar division rounds the reciprocal before multiplying. One ulp can change bfloat16 air temperature.
-    tick = (time % climate.period).float()
+    tick = (time % climate.year_steps - climate.summer_steps).clamp_min(0).float()
     phase = tick * (1.0 / climate.period) if climate.reciprocal_phase else tick / climate.period
     chill = (2 - 8 * (phase - 0.5).abs()).clamp(0, 1)
     return year, chill

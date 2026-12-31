@@ -42,7 +42,8 @@ def parse_args(argv=None):
     parser.add_argument("--readout", type=float, default=0.08)
     parser.add_argument("--margin", type=float, default=1.5)
     parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
-    parser.add_argument("--period", type=int)
+    parser.add_argument("--period", type=int, help="Seasonal cycle before adding extra summer steps")
+    parser.add_argument("--summer-steps", type=int, default=0, help="Extra warm steps before cooling each year")
     parser.add_argument("--years", type=int, default=2)
     parser.add_argument("--side", type=int, default=32)
     parser.add_argument("--habitat", type=validate_habitat)
@@ -128,7 +129,7 @@ def _check(args):
         raise ValueError("Expected finite, nonnegative mutation scales and margin")
     if args.period <= 0 or args.period % 4 or not 0 < args.crops[0] < args.crops[1] < math.inf:
         raise ValueError("Use whole quarters and two positive increasing crop values")
-    validate_world((args.side, 16, args.side), args.period)
+    validate_world((args.side, 16, args.side), args.period + args.summer_steps)
     if not 0 < args.reach < args.side:
         raise ValueError("Wind reach must fit inside the map")
     if args.footholds is None and (args.lowland or args.fixed_orchard or args.separate):
@@ -214,6 +215,7 @@ def _trial(args):
         insulation=args.insulation,
         heat_per_energy=args.heat_per_energy,
         max_shiver=args.max_shiver,
+        summer_steps=args.summer_steps,
     )
     return climate.Trial(
         weather,

@@ -7,7 +7,7 @@ import numpy as np
 
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
-from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks
+from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks, winter_windows
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, MOTION_MODEL
 
@@ -132,14 +132,8 @@ def _peak_motion(data, peak, live, cover):
 def winters(data, weather):
     """Report observed movement and exposure per peak. Keep every initial body in the thaw count."""
     track = data["track"]
-    period = weather.period
-    year, phase = np.divmod(np.arange(track.shape[1]) + weather.offset, period)
     reports = []
-    for cycle in np.unique(year):
-        peak = (year == cycle) & (8 * phase >= 3 * period) & (8 * phase <= 5 * period)
-        if not peak.any():
-            continue
-        thaw = np.flatnonzero((year == cycle) & (phase == 3 * period // 4 - 1))
+    for cycle, peak, thaw in winter_windows(weather, track.shape[1]):
         window = track[:, peak]
         live = window[..., 5].astype(bool)
         protection = window[..., 16]
@@ -149,7 +143,7 @@ def winters(data, weather):
             dict(
                 year=int(cycle),
                 reached_peak=int(live[:, 0].sum()),
-                survived_thaw=int(track[:, thaw[0], :, 11].sum()) if len(thaw) else None,
+                survived_thaw=int(track[:, thaw, :, 11].sum()) if thaw is not None else None,
                 live_steps=int(live.sum()),
                 cover_steps=int(cover.sum()),
                 above_half_steps=int(((protection > 0.5) & live).sum()),
