@@ -268,7 +268,7 @@ def _replicate(state, count):
 def _decision_readouts(agent, bodies):
     # A compiled dot product can sum a shared row in a different order from the per-body rows used in selection.
     rows = {}
-    for field in ("heat_weights", "mobility_weights", "handling_weights", "conditional_weights"):
+    for field in ("heat_weights", "mobility_weights", "handling_weights", "conditional_weights", "hand_alignment"):
         value = getattr(agent, field)
         if value is not None and value.ndim == 1:
             rows[field] = value.expand(bodies, -1).contiguous()

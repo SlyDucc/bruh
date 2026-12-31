@@ -14,6 +14,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     conditional,
     credit,
     diversity,
+    hand,
     handling,
     lineage,
     mobility,
@@ -114,9 +115,12 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None):
     )
     if args.mobility_gain == "recenter":
         mobility.recenter(family.mobility, observations, key)
+    available = args.children - int(source is not None and args.fresh_archive)
     if args.heat_mutation:
-        available = args.children - int(source is not None and args.fresh_archive)
         variation.calibrate_heat(family, observations, key, mobility_draw=args.mobility_gain, children=available)
+    if family.alignment is not None:
+        reserved = int(bool(args.mobility_gain)) + int(args.heat_mutation) if observations is not None else 0
+        variation.focus_hand(family, key, args.context_mutation, children=available, reserved=reserved)
     if source is not None:
         family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
     return family, key, source
@@ -240,6 +244,17 @@ def _trial(args):
     )
 
 
+def _contact(args, agent):
+    args.reach_memory = args.reach_memory or agent.reach_memory
+    args.hand_alignment = args.hand_alignment or agent.hand_alignment is not None
+    if (args.reach_memory or args.hand_alignment) and agent.steering is None:
+        raise ValueError("Use --continuous or start with a continuous policy for --reach-memory and --hand-alignment")
+    alignment = agent.hand_alignment
+    if args.hand_alignment and alignment is None:
+        alignment = agent.weights.new_zeros(hand.WIDTH)
+    return replace(agent, reach_memory=args.reach_memory, hand_alignment=alignment)
+
+
 def _founder(args):
     agent = checkpoint.initialize(0, args.start)
     args.inventory_mask = args.inventory_mask or agent.inventory_mask
@@ -267,7 +282,7 @@ def _founder(args):
         agent = replace(agent, credit_rule=credit.initial(agent.weights, args.credit_mode))
     if args.max_active and agent.heat_weights is None:
         agent = replace(agent, heat_weights=agent.weights.new_zeros(thermogenesis.width(agent.brain.m)))
-    return agent
+    return _contact(args, agent)
 
 
 def fit(args, argv=None):

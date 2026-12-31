@@ -18,6 +18,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     partners,
     places,
     plastic_readout,
+    reach,
     sight,
     steering,
     templates,
@@ -62,6 +63,8 @@ class Agent:
     mobility_weights: Tensor | None = None
     handling_weights: Tensor | None = None
     conditional_weights: Tensor | None = None
+    reach_memory: bool = False
+    hand_alignment: Tensor | None = None
 
 
 def compact(brain, genomes):
@@ -151,6 +154,8 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
         recall=None if past is None else (agent.place_weights, past),
         delayed=delayed,
     )
+    if agent.reach_memory and decision is not None:
+        decision = decision._replace(patch=obs.spatial[..., 9:27, : memory.CUE].flatten(0, -3))
     if history is not None:
         updated["hearing"] = history
         if agent.voice.mode == "mute":
@@ -159,7 +164,16 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
         if gain is None and agent.mobility_weights is not None:
             gain, _ = mobility.read(state, agent.mobility_weights, cfg.body)
         cmd, updated["motor"] = steering.correct(
-            agent.steering, motor, obs, state.bodies.pose, cmd, carry["rng"], epsilon, alive, gain=gain
+            agent.steering,
+            motor,
+            obs,
+            state.bodies.pose,
+            cmd,
+            carry["rng"],
+            epsilon,
+            alive,
+            gain=gain,
+            alignment=agent.hand_alignment,
         )
     issued = torch.where(alive[..., None], cmd, 0.0)
     last = torch.where(alive[..., None], cmd[..., :N_ACTIONS], carry["state"][..., -N_ACTIONS:])
@@ -172,6 +186,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
     forward = carry["ret_input"]
     if decision is not None:
         carry = {**carry, "ret_input": torch.full_like(forward, -1)}
+    locate = decision is not None and decision.patch is not None
     after, food, events = resolve_step(
         state,
         cmd,
@@ -179,7 +194,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
         chem,
         config,
         rate_tick,
-        record_events=record_events or not training or "handling" in state.brain_carry,
+        record_events=record_events or not training or locate or "handling" in state.brain_carry,
         snapshot=not training,
         heat=heat,
     )
@@ -203,6 +218,10 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
         after = after.replace(brain_carry={**after.brain_carry, "places": moved})
     if decision is not None:
         bite = after.brain_carry["ret_input"]
+        sample = None
+        if locate:
+            # The hand can cross a different cell from the nominal move. Retain the pre-action reference frame.
+            sample = reach.contact(decision.patch, before.pos, before.facing, events[-1][2:5])
         experience = memory.learn(
             state.brain_carry["experience"],
             decision,
@@ -214,6 +233,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
             config.body.max_energy,
             before.alive,
             rate,
+            observed=sample,
         )
         retinal = torch.where(bite[..., :1] >= 0, bite, forward)
         after = after.replace(brain_carry={**after.brain_carry, "ret_input": retinal, "experience": experience})

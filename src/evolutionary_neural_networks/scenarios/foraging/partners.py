@@ -18,13 +18,15 @@ OPTIONAL = (
     "mobility_weights",
     "handling_weights",
     "conditional_weights",
+    "hand_alignment",
 )
 
 
 def check_checkpoint(path: Path):
     """Fail before loading if a newer policy would lose a readout in this comparison."""
     with np.load(path / "values.npz", allow_pickle=False) as saved:
-        unknown = set(saved.files) - {"weights", "active", "lifetime_rate", "voice", "inventory_mask", *OPTIONAL}
+        base = {"weights", "active", "lifetime_rate", "voice", "inventory_mask", "reach_memory"}
+        unknown = set(saved.files) - base - set(OPTIONAL)
     if unknown:
         raise ValueError(f"Unsupported --partner checkpoint arrays in {path}: {', '.join(sorted(unknown))}")
 
@@ -58,6 +60,8 @@ def pair(left, right):
         raise ValueError("--partner requires voice weights in both checkpoints")
     if left.inventory_mask != right.inventory_mask:
         raise ValueError("Partner policies need the same inventory mask")
+    if left.reach_memory != right.reach_memory:
+        raise ValueError("Partner policies need the same reach memory setting")
     if left.voice.mode != right.voice.mode:
         raise ValueError("Partner policies need the same hearing mode")
     if left.brain.config != right.brain.config or not _same(left.genome, right.genome):

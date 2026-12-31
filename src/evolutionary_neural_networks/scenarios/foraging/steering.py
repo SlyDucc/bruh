@@ -7,6 +7,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS, N_ACTIONS
+from evolutionary_neural_networks.scenarios.foraging import hand
 from evolutionary_neural_networks.sim_adapter.agents import SCALAR_INPUTS
 
 CONTROLS = 7
@@ -58,7 +59,7 @@ def _mobility(controls, gain):
     return torch.cat((controls[..., :1], planar, jump[..., None], controls[..., 4:]), -1)
 
 
-def correct(inherited, history, obs, pose, command, keys, epsilon, alive, *, gain=None):
+def correct(inherited, history, obs, pose, command, keys, epsilon, alive, *, gain=None, alignment=None):
     """Track the actual perturbation after clipping, including coupling between forward and lateral speed."""
     bias = torch.ones_like(command[..., :1])
     features = torch.cat((obs.camera, obs.scalar[..., :SCALAR_INPUTS], command, pose[..., :9], bias), -1)
@@ -74,6 +75,8 @@ def correct(inherited, history, obs, pose, command, keys, epsilon, alive, *, gai
     if gain is not None:
         # Match the eligibility trace to the motion that survives the final control.
         center, controls = _mobility(center, gain), _mobility(controls, gain)
+    if alignment is not None:
+        center, controls = hand.align(alignment, obs.scalar, pose, base, command, center, controls)
     # Effort can only affect a dig. Do not reinforce an unused motor.
     change = controls - center
     change = torch.cat((change[..., :6], change[..., 6:] * command[..., 11:12]), -1)

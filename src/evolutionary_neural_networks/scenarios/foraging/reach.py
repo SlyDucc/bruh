@@ -2,7 +2,8 @@
 
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging.actions import POSES
+from evolutionary_neural_networks.scenarios.foraging.actions import NEAR, POSES
+from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 
 # Each path cell has four physical states, an obscured reading or a body. Only a climb uses all three cells.
 STATES = 6
@@ -34,3 +35,34 @@ def record(counts, key, reached, alive):
     index = key * POSES + reached
     flat = counts.flatten(1)
     return flat.scatter_add(1, index[:, None], alive[:, None].float()).view_as(counts)
+
+
+def cell(offset, facing):
+    """Express the executed reach in the integer body frame used to sample the local patch."""
+    x, y, z = offset.reshape(-1, 3).unbind(-1)
+    axis = facing.flatten()
+    along_z = (axis & 1) != 0
+    sign = torch.where(axis < 2, 1, -1)
+    forward = sign * torch.where(along_z, z, x)
+    side = sign * torch.where(along_z, -x, z)
+    inside = (forward >= 0) & (forward <= 1) & (y.abs() <= 1) & (side.abs() <= 1)
+    index = 9 * forward + 3 * (y + 1) + side + 1
+    return torch.where(inside, index, NEAR).long()
+
+
+def observed(patch, offset, facing):
+    """Read only what this actor sensed before moving, with a zero cue for an unobserved location."""
+    index = cell(offset, facing)
+    lookup = index.clamp_max(NEAR - 1)[:, None, None].expand(-1, 1, patch.shape[-1])
+    sample = patch.gather(1, lookup).squeeze(1)
+    return torch.where((index < NEAR)[:, None], sample, 0.0)
+
+
+def _contact(patch, origin, facing, destination):
+    return observed(patch, torch.stack(destination, -1) - origin, facing)
+
+
+def contact(patch, origin, facing, destination):
+    """Fuse the integer coordinate conversion and sample into one operation on GPU."""
+    sample = cuda_kernel(_contact) if patch.is_cuda else _contact
+    return sample(patch, origin, facing, destination)
