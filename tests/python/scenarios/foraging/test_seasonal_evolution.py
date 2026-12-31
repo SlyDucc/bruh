@@ -78,6 +78,27 @@ def test_archive_parent_changes_the_children_without_changing_the_reference_or_r
         )
 
 
+def test_fresh_archive_rechecks_unmutated_donor_and_fits_original_budget():
+    parent = _parent()
+    parent = replace(parent, wind_weights=torch.zeros(wind.width(parent.brain.config.projection_width)))
+    family = lineage.Family.sample(parent, 19, 2)
+    archive = diversity.Archive()
+    key = (0, 1, 0)
+    archive.refresh(family, 1, [key, key], np.array([[10.0, 11.0], [10.0, 11.0]]))
+    donor = archive.entries[key].agent
+    args = seasonal.parse_args("--start a --out b --fresh-archive --children 2".split())
+    group, seed, source = seasonal._offspring(parent, archive, 2, np.random.default_rng(3), args)
+    assert source == dict(bins=key, generation=1, index=1)
+    expected = lineage.Family.sample(donor, seed, 3)
+    trial = climate.Trial(climate.Climate(8), habitat="wind_plain", years=1)
+    data = lineage.simulate(group, trial, 10, 2, record=True)
+    assert data["track"].shape[:2] == (2, 3)
+    for index, agent in enumerate((parent, donor, expected.member(1))):
+        alone = climate.collect(agent, trial, 10, 2, record=True, detail=False)
+        for name in ("track", "actions", "target", "edits", "heat"):
+            np.testing.assert_array_equal(data[name][:, index], alone[name])
+
+
 @pytest.mark.parametrize("option", ["--archive-start", "--validation-start", "--holdout-start"])
 def test_trainer_rejects_overlap_before_allocating_worlds(option):
     with pytest.raises(SystemExit):

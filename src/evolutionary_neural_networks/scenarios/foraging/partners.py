@@ -12,7 +12,7 @@ OPTIONAL = ("feedback", "responses", "exploration", "place_weights", "credit_rul
 def check_checkpoint(path: Path):
     """Fail before loading if a newer policy would lose a readout in this comparison."""
     with np.load(path / "values.npz", allow_pickle=False) as saved:
-        unknown = set(saved.files) - {"weights", "active", "lifetime_rate", "voice", *OPTIONAL}
+        unknown = set(saved.files) - {"weights", "active", "lifetime_rate", "voice", "inventory_mask", *OPTIONAL}
     if unknown:
         raise ValueError(f"Unsupported --partner checkpoint arrays in {path}: {', '.join(sorted(unknown))}")
 
@@ -44,6 +44,8 @@ def pair(left, right):
     """Keep the common brain and fitted values, with one row per body for the evolved weights."""
     if left.voice is None or right.voice is None:
         raise ValueError("--partner requires voice weights in both checkpoints")
+    if left.inventory_mask != right.inventory_mask:
+        raise ValueError("Partner policies need the same inventory mask")
     if left.voice.mode != right.voice.mode:
         raise ValueError("Partner policies need the same hearing mode")
     if left.brain.config != right.brain.config or not _same(left.genome, right.genome):

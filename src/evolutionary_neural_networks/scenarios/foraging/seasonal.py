@@ -31,6 +31,9 @@ def parse_args(argv=None):
     parser.add_argument(
         "--continuous", action="store_true", help="Add continuous movement and aiming to the checkpoint"
     )
+    parser.add_argument(
+        "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
+    )
     parser.add_argument("--start", type=Path, required=True, help="A joint forager with personal memory and voice")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
@@ -39,6 +42,12 @@ def parse_args(argv=None):
     parser.add_argument("--every", type=int, default=8)
     parser.add_argument("--children", type=int, default=8)
     parser.add_argument("--sigma", type=float, default=0.02)
+    parser.add_argument(
+        "--credit-mode",
+        choices=("inherit", "energy"),
+        default="inherit",
+        help="Keep the checkpoint learning rule or use current and delayed energy credit",
+    )
     parser.add_argument("--readout", type=float, default=0.08)
     parser.add_argument("--margin", type=float, default=1.5)
     parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
@@ -74,21 +83,30 @@ def parse_args(argv=None):
     )
     parser.add_argument("--max-shiver", type=float, help="Maximum extra energy spent per cold step")
     parser.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
+    _world_options(parser)
+    args = parser.parse_args(argv)
+    _weather_defaults(args)
+    if args.archive_worlds is None:
+        args.archive_worlds = 0 if args.fresh_archive else 4
+    try:
+        _check(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args
+
+
+def _world_options(parser):
     parser.add_argument("--worlds", type=int, default=12, help="Fresh paired training worlds per generation")
-    parser.add_argument("--archive-worlds", type=int, default=4, help="Shared MAP-Elites training panel, zero to omit")
+    parser.add_argument("--archive-worlds", type=int, help="Fixed MAP-Elites training panel (default 4, zero to omit)")
+    parser.add_argument(
+        "--fresh-archive", action="store_true", help="Use fresh training maps and recheck donors in one child slot"
+    )
     parser.add_argument("--validation", type=int, default=64)
     parser.add_argument("--holdout", type=int, default=128)
     parser.add_argument("--train-start", type=int, default=810000)
     parser.add_argument("--archive-start", type=int, default=840000)
     parser.add_argument("--validation-start", type=int, default=850000)
     parser.add_argument("--holdout-start", type=int, default=860000)
-    args = parser.parse_args(argv)
-    _weather_defaults(args)
-    try:
-        _check(args)
-    except ValueError as exc:
-        parser.error(str(exc))
-    return args
 
 
 def _weather_defaults(args):
@@ -121,6 +139,8 @@ def _ranges(args):
 
 
 def _check(args):
+    if args.fresh_archive and args.archive_worlds:
+        raise ValueError("Choose a fixed archive panel or --fresh-archive")
     if min(args.generations, args.every, args.children, args.years, args.worlds, args.validation, args.holdout) < 1:
         raise ValueError("Expected positive counts for generations, evaluation interval, children, years and maps")
     if min(args.archive_worlds, args.seed) < 0 or (args.margin and args.worlds < 2):
@@ -147,8 +167,8 @@ def _offspring(incumbent, archive, generation, rng, args):
         parent = donor.agent
     key = int(rng.integers(2**31))
     family = lineage.Family.sample(parent, key, args.children + 1, sigma=args.sigma, readout=args.readout)
-    if parent is not incumbent:
-        family = family.with_reference(incumbent)
+    if source is not None:
+        family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
     return family, key, source
 
 
@@ -157,7 +177,7 @@ def _generation(incumbent, archive, trial, generation, rng, args):
     first = args.train_start + (generation - 1) * args.worlds
     family, seed, source = _offspring(incumbent, archive, generation, rng, args)
     panel = (args.archive_start, args.archive_worlds) if args.archive_worlds else None
-    data = lineage.simulate(family, trial, first, args.worlds, panel=panel, record=True)
+    data = lineage.simulate(family, trial, first, args.worlds, panel=panel, record=True, stop_on_extinction=True)
     track = data["track"]
     np.testing.assert_array_equal(track[..., 14], (track[..., 9] - track[..., 3]) * track[..., 5])
     capacity = trial.ecosystem().config.body.max_energy
@@ -167,6 +187,11 @@ def _generation(incumbent, archive, trial, generation, rng, args):
     if panel:
         keys = diversity.niches(data, args.worlds)
         archive.update(family, generation, keys, reserve[args.worlds :].mean(0))
+    elif args.fresh_archive:
+        keys = diversity.fresh_niches(data)
+        archive.refresh(family, generation, keys, fresh, source["bins"] if source else None)
+        if source:
+            source["rechecked_bins"] = keys[1]
     agent = family.member(winner) if winner else incumbent
     example = {k: data[k][:1, winner] for k in ("track", "edits", "target")}
     route = seasonal_evaluation.trace({**example, "seeds": data["seeds"][:1]})
@@ -236,14 +261,18 @@ def _trial(args):
 def fit(args, argv=None):
     trial = _trial(args)
     agent = checkpoint.initialize(0, args.start)
+    args.inventory_mask = args.inventory_mask or agent.inventory_mask
+    agent = replace(agent, inventory_mask=args.inventory_mask)
     if agent.voice is None or agent.lifetime_rate is None:
         raise ValueError("Expected a joint forager with personal memory and voice")
     if args.continuous and agent.steering is None:
         agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
     if args.heat_model == "exchange-v4" and agent.wind_weights is None:
         agent = replace(agent, wind_weights=agent.weights.new_zeros(wind.width(agent.brain.config.projection_width)))
-    if agent.credit_rule is None:
-        agent = replace(agent, credit_rule=credit.initial(agent.weights))
+    if agent.credit_rule is None or (
+        args.credit_mode == "energy" and agent.credit_rule.shape[-1] != credit.ENERGY_WIDTH
+    ):
+        agent = replace(agent, credit_rule=credit.initial(agent.weights, args.credit_mode))
     rng = np.random.default_rng(args.seed)
     archive = diversity.Archive()
     args.out.mkdir(parents=True, exist_ok=False)

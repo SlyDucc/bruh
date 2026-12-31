@@ -111,13 +111,16 @@ class Family:
             wind_weights=None if self.wind is None else self.wind[index].clone(),
         )
 
-    def with_reference(self, agent):
+    def with_reference(self, agent, *, keep_parent=False):
         """Compare a different parent's offspring to the incumbent in slot zero on the same maps."""
+        if self.parent.inventory_mask != agent.inventory_mask:
+            raise ValueError("A reference policy must have the same inventory mask")
         if self.parent.brain.config != agent.brain.config:
             raise ValueError("A reference policy must have the same brain configuration")
 
         def first(rows, one):
-            return torch.cat((one[None], rows[1:]))
+            # Spend a mutation slot on the unmodified donor when its earlier score needs a fresh check.
+            return torch.cat((one[None], rows[:-1] if keep_parent else rows[1:]))
 
         def optional(rows, one):
             if (rows is None) != (one is None):
@@ -164,8 +167,18 @@ class Family:
         return agent, params
 
 
-def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=None):
-    """Evaluate all siblings on each map before moving to the next seed."""
+def _history(values, worlds, count, steps):
+    rows = values.unflatten(0, (worlds, count)).cpu().numpy()
+    if rows.shape[2] == steps:
+        return rows
+    # Zero credit and no edits after death. Keep the time axis for the same reduction order and denominator.
+    full = np.zeros((worlds, count, steps, *rows.shape[3:]), dtype=rows.dtype)
+    full[:, :, : rows.shape[2]] = rows
+    return full
+
+
+def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=None, stop_on_extinction=False):
+    """Evaluate all siblings on each map. Selection may zero-fill the suffix after the last death."""
     env = trial.ecosystem()
     pairs = world_sequence(start, worlds)
     if panel is not None:
@@ -194,7 +207,9 @@ def simulate(family, trial, start, worlds, *, detail=False, record=False, panel=
             record=record,
             **trial.nutrition(chem, ids),
         )
-        _, data = run_steps(state, params, chem, current.brain, cfg, env.steps, transition=step)
-        data = {k: t.unflatten(0, (len(seeds), count)).cpu().numpy() for k, t in data.items()}
+        _, data = run_steps(
+            state, params, chem, current.brain, cfg, env.steps, transition=step, stop_on_extinction=stop_on_extinction
+        )
+        data = {k: _history(t, len(seeds), count, env.steps) for k, t in data.items()}
         batches.append(dict(data, seeds=np.asarray(seeds)))
     return climate.merge_batches(batches, order)

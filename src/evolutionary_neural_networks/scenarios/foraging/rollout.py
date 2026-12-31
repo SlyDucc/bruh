@@ -55,6 +55,7 @@ class Agent:
     credit_rule: Tensor | None = None
     steering: Tensor | None = None
     wind_weights: Tensor | None = None
+    inventory_mask: bool = False
 
 
 def compact(brain, genomes):
@@ -90,8 +91,8 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
     links = carry.pop("local_links", None)
     motor = carry.pop("motor", None)
     trace = carry.pop("action_credit", None)
-    delayed = None if trace is None else credit.scores(trace, state.bodies, cfg.body)
     sample_wind = carry.pop("wind", None)
+    delayed = None if trace is None else credit.scores(trace, state.bodies, cfg.body, sample_wind)
     if sample_wind is not None:
         params, delayed = wind.project(agent.wind_weights, sample_wind, params, delayed)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
@@ -129,6 +130,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon):
         responses=responses,
         view=view,
         exploration_weights=agent.exploration,
+        inventory_mask=agent.inventory_mask,
         recall=None if past is None else (agent.place_weights, past),
         delayed=delayed,
     )
@@ -225,6 +227,8 @@ def advance(
             after.bodies,
             after.last_reward_delta,
             config.body,
+            state.brain_carry.get("wind"),
+            after.brain_carry.get("wind"),
         )
         after = after.replace(brain_carry={**after.brain_carry, "action_credit": learned})
     return after, food, events, cmd, inputs, decision
@@ -295,7 +299,7 @@ def begin(state, seeds, agent, chem, steps, interval):
     if agent.local_rule is not None:
         initial["local_links"] = plastic_readout.start(energy, agent.local_rule)
     if agent.credit_rule is not None:
-        initial["action_credit"] = credit.start(energy)
+        initial["action_credit"] = credit.start(energy, agent.credit_rule)
     if agent.place_weights is not None:
         initial["places"] = places.start(energy)
     if agent.voice is not None:

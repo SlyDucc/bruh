@@ -73,7 +73,7 @@ def readouts(path):
         camera_prior=(4,),
         place_weights=(places.WIDTH,),
         local_rule=(SCALAR_INPUTS + 2,),
-        credit_rule=(credit.WIDTH,),
+        credit_rule=credit.WIDTHS,
         steering=(steering.WIDTH,),
     )
     with ZipFile(path) as archive:
@@ -82,7 +82,9 @@ def readouts(path):
             raise ValueError("Duplicate or missing joint action values")
         if "wind_weights" in fields:
             widths["wind_weights"] = (_wind_width(path),)
-        unknown = fields - {"weights", "active", "lifetime_rate"} - widths.keys()
+        if "inventory_mask" in fields and _shape(archive, "inventory_mask") != ():
+            return fields, "Unsupported inventory mask shape"
+        unknown = fields - {"weights", "active", "lifetime_rate", "inventory_mask"} - widths.keys()
         if unknown:
             return fields, f"Unsupported joint policy fields {sorted(unknown)}"
         for name, sizes in widths.items():

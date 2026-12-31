@@ -21,6 +21,8 @@ from .step import step_world
 
 _BLOCK_STEPS = 2
 _MIN_REPLAY_STEPS = 64
+# Check only at block boundaries to avoid a host synchronization on each CUDA replay.
+_EXTINCTION_INTERVAL = 64
 _capture_lock = Lock()
 
 
@@ -142,7 +144,11 @@ def _capture(device: torch.device) -> _Capture:
     return _Capture(torch.cuda.Stream(device=device))
 
 
-def _replay_blocks(state: WorldState, n_steps: int, block) -> tuple[WorldState, dict]:
+def _extinct(state, steps):
+    return steps % _EXTINCTION_INTERVAL == 0 and not state.bodies.alive.any()
+
+
+def _replay_blocks(state: WorldState, n_steps: int, block, stop_on_extinction: bool) -> tuple[WorldState, dict]:
     """Warm up on real steps, then reuse their private output buffers for every complete block."""
     blocks, tail = divmod(n_steps, _BLOCK_STEPS)
     caller = torch.cuda.current_stream()
@@ -166,9 +172,12 @@ def _replay_blocks(state: WorldState, n_steps: int, block) -> tuple[WorldState, 
             for _ in range(blocks - 1):
                 graph.replay()
                 history.append(tree_map(torch.clone, metrics))
-            if tail:
-                fixed, last = block(fixed, tail)
-                history.append(last)
+                if stop_on_extinction and _extinct(fixed, len(history) * _BLOCK_STEPS):
+                    break
+            else:
+                if tail:
+                    fixed, last = block(fixed, tail)
+                    history.append(last)
             result = fixed, tree_map(lambda *xs: torch.cat(xs, dim=state.tick.ndim), *history)
             for tensor in tree_leaves(result):
                 tensor.record_stream(caller)
@@ -187,10 +196,13 @@ def run_steps(
     rate_start_tick=None,
     *,
     transition=step_world,
+    stop_on_extinction: bool = False,
 ) -> tuple[WorldState, dict]:
     """Return the final state and metrics shaped `(..., steps)` or `(..., steps, agents)`.
 
     An explicit signed 32-bit clock controls pass rates independently of each world's physical tick.
+    With `stop_on_extinction`, return the played prefix at a check with no survivors in the entire batch.
+    Use this only when later changes to the empty worlds cannot affect any result.
     """
     if n_steps <= 0:
         return state, _empty_metrics(state)
@@ -199,7 +211,7 @@ def run_steps(
     if rate_start_tick is not None:
         schedule = torch.as_tensor(rate_start_tick, device=state.tick.device).to(torch.int32, copy=True)
 
-    def block(current: WorldState, steps: int) -> tuple[WorldState, dict]:
+    def block(current: WorldState, steps: int, check=False) -> tuple[WorldState, dict]:
         history = []
         for _ in range(steps):
             current, metrics = transition(
@@ -208,11 +220,13 @@ def run_steps(
             history.append(metrics)
             if schedule is not None:
                 schedule.add_(config.physics_ticks)
+            if check and _extinct(current, len(history)):
+                break
         return current, tree_stack(history, dim=current.tick.ndim)
 
     if _can_replay(state, genomes, brain, n_steps):
         # Initial genomes have broadcast fields. Match evolved strides before the policy compiles.
         genomes = tree_map(torch.Tensor.contiguous, genomes)
         with torch.cuda.device(state.tick.device), _capture_lock:
-            return _replay_blocks(state, n_steps, block)
-    return block(state, n_steps)
+            return _replay_blocks(state, n_steps, block, stop_on_extinction)
+    return block(state, n_steps, check=stop_on_extinction)
