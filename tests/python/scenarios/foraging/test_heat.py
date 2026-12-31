@@ -41,7 +41,7 @@ def _act(state, weather, chem, cfg, verb=0):
     )
 
 
-@pytest.mark.parametrize(("model", "factor"), [("exchange-v2", 0.5), ("exchange-v1", 1.0)])
+@pytest.mark.parametrize(("model", "factor"), [("exchange-v3", 0.5), ("exchange-v2", 0.5), ("exchange-v1", 1.0)])
 def test_actual_pickup_and_placement_change_wind_on_the_same_step(model, factor):
     state, weather, chem, cfg = _winter(heat_model=model)
     state.cells.material[0, 9, 3, 10] = chem.names.index("clay")
@@ -60,6 +60,33 @@ def test_actual_pickup_and_placement_change_wind_on_the_same_step(model, factor)
     assert torch.equal(built.last_reward_delta, built.bodies.energy - carrying.bodies.energy)
     _, reversed_wind, _ = _act(built.replace(step=built.step + 80), weather, chem, cfg)
     assert reversed_wind["wind_speed"].eq(9).all()
+
+
+@pytest.mark.parametrize(("model", "local"), [("exchange-v3", -12), ("exchange-v2", 0), ("exchange-v1", 0)])
+def test_draft_under_one_roof_renews_outdoor_air_and_preserves_replays(model, local):
+    state, weather, chem, cfg = _winter(heat_model=model)
+    state.cells.material[0, 10, 4, 10] = chem.names.index("wood")
+    state.cells.temp.zero_()
+    _, heat, _ = _act(state, weather, chem, cfg)
+    assert heat["wind_speed"].eq(9).all()
+    assert heat["local_temp"].tolist() == [[local, -12]]
+
+
+def test_earlier_adapter_cannot_read_a_version_as_the_old_wind_flag(monkeypatch):
+    from evolutionary_neural_networks.sim_adapter import _buffers
+
+    state, weather, chem, cfg = _winter()
+    original = _buffers.function
+
+    def older(name, *args):
+        if name == "bruh_airflow_version":
+            raise AttributeError(name)
+        return original(name, *args)
+
+    monkeypatch.setattr(_buffers, "function", older)
+    _buffers._require_seasons.cache_clear()
+    with pytest.raises(RuntimeError, match="matching Sim adapter"):
+        _act(state, weather, chem, cfg)
 
 
 @pytest.mark.parametrize("continuous", [False, True])
@@ -89,7 +116,7 @@ def test_exchange_buffers_require_compatible_shapes_and_writable_output():
         replace(heat, readings=heat.readings[..., :-1].contiguous()),
         replace(heat, readings=torch.zeros(1, 7, 2).transpose(1, 2)),
         replace(heat, reach=2**32 + 1),
-        replace(heat, single_ray=1),
+        replace(heat, airflow=True),
     ]
     for request in bad:
         with pytest.raises(ValueError):
@@ -112,7 +139,7 @@ def test_invalid_thermal_settings_fail_before_training(option, value):
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.slow)])
-@pytest.mark.parametrize("model", ["exchange-v1", "exchange-v2"])
+@pytest.mark.parametrize("model", ["exchange-v1", "exchange-v2", "exchange-v3"])
 def test_continuous_replay_checks_the_whole_budget_and_resets_the_panel(tmp_path, device, model):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable")

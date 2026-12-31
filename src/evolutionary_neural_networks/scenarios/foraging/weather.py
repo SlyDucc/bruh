@@ -8,9 +8,14 @@ from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 from evolutionary_neural_networks.sim_adapter.chemistry import POWDER, SOLID
-from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, HeatExchange
+from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS, Airflow, HeatExchange
 
-HEAT_MODELS = ("exchange-v2", "exchange-v1", "legacy")
+_AIRFLOW = {
+    "exchange-v3": Airflow.VENTILATED,
+    "exchange-v2": Airflow.BYPASS,
+    "exchange-v1": Airflow.SINGLE_RAY,
+}
+HEAT_MODELS = (*_AIRFLOW, "legacy")
 
 
 @dataclass(frozen=True)
@@ -166,7 +171,7 @@ class Weather:
                 cfg.insulation,
                 cfg.heat_per_energy,
                 cfg.max_shiver,
-                single_ray=cfg.heat_model == "exchange-v1",
+                airflow=_AIRFLOW[cfg.heat_model],
             )
         cells = state.cells
         field, shadow = self.field(state.step, cells.material)

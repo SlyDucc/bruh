@@ -2,6 +2,7 @@
 
 import ctypes as ct
 from dataclasses import dataclass, field
+from enum import IntEnum
 from types import MappingProxyType
 
 import numpy as np
@@ -109,6 +110,14 @@ class BodyConfig:
 HEAT_FIELDS = ("lee", "end_lee", "local_temp", "generated", "loss", "shiver_cost", "wind_speed")
 
 
+class Airflow(IntEnum):
+    """Select the same wind and ventilation rules as Sim's Airflow enum."""
+
+    SINGLE_RAY = 1
+    BYPASS = 2
+    VENTILATED = 3
+
+
 @dataclass(frozen=True)
 class HeatExchange:
     """Sim writes readings in place, in HEAT_FIELDS order, for each world and agent."""
@@ -121,7 +130,7 @@ class HeatExchange:
     insulation: float = 0.25
     heat_per_energy: float = 1.0
     max_shiver: float = 0.25
-    single_ray: bool = False
+    airflow: Airflow = Airflow.VENTILATED
 
 
 POSE_WIDTH = 14
