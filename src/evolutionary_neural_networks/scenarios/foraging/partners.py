@@ -16,6 +16,8 @@ OPTIONAL = (
     "wind_weights",
     "heat_weights",
     "mobility_weights",
+    "handling_weights",
+    "conditional_weights",
 )
 
 

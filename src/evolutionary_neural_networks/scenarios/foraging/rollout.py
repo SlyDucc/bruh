@@ -12,6 +12,7 @@ from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
 from evolutionary_neural_networks.scenarios.foraging import (
     context,
     credit,
+    handling,
     memory,
     mobility,
     partners,
@@ -59,6 +60,8 @@ class Agent:
     inventory_mask: bool = False
     heat_weights: Tensor | None = None
     mobility_weights: Tensor | None = None
+    handling_weights: Tensor | None = None
+    conditional_weights: Tensor | None = None
 
 
 def compact(brain, genomes):
@@ -84,6 +87,20 @@ def _observe(state, chem, cfg, agent, filters, experience):
     return obs, sight.View(hits.flatten(0, -4), effects)
 
 
+def _scores(carry, bodies, agent, config, params):
+    trace = carry.pop("action_credit", None)
+    sample_wind = carry.pop("wind", None)
+    last_release = carry.pop("handling", None)
+    delayed = None if trace is None else credit.scores(trace, bodies, config, sample_wind)
+    if sample_wind is not None:
+        params, delayed = wind.project(agent.wind_weights, sample_wind, params, delayed)
+    if last_release is not None:
+        params, delayed = handling.project(
+            agent.handling_weights, last_release, bodies.facing, bodies.pose, params, delayed
+        )
+    return params, delayed
+
+
 def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
     """Let plastic activation and the executed command both affect the next decision."""
     alive = state.bodies.alive
@@ -93,11 +110,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
     history = carry.pop("hearing", None)
     links = carry.pop("local_links", None)
     motor = carry.pop("motor", None)
-    trace = carry.pop("action_credit", None)
-    sample_wind = carry.pop("wind", None)
-    delayed = None if trace is None else credit.scores(trace, state.bodies, cfg.body, sample_wind)
-    if sample_wind is not None:
-        params, delayed = wind.project(agent.wind_weights, sample_wind, params, delayed)
+    params, delayed = _scores(carry, state.bodies, agent, cfg.body, params)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
     if history is not None:
@@ -134,6 +147,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
         view=view,
         exploration_weights=agent.exploration,
         inventory_mask=agent.inventory_mask,
+        conditional_weights=agent.conditional_weights,
         recall=None if past is None else (agent.place_weights, past),
         delayed=delayed,
     )
@@ -165,7 +179,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
         chem,
         config,
         rate_tick,
-        record_events=record_events or not training,
+        record_events=record_events or not training or "handling" in state.brain_carry,
         snapshot=not training,
         heat=heat,
     )
@@ -177,6 +191,12 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
     if "motor" in carry:
         motor = steering.learn(carry["motor"], after.last_reward_delta, before.alive)
         after = after.replace(brain_carry={**after.brain_carry, "motor": motor})
+    if "handling" in state.brain_carry:
+        # Convert the body's own release to a displacement before it reaches memory.
+        event = events[-1]
+        offset = torch.stack(event[2:5], -1) - body.pos
+        history = handling.learn(state.brain_carry["handling"], body.pos - before.pos, event[1], offset, before.alive)
+        after = after.replace(brain_carry={**after.brain_carry, "handling": history})
     if "places" in state.brain_carry:
         past = state.brain_carry["places"]
         moved = places.learn(past, body.pos - before.pos, after.last_reward_delta, before.alive)
@@ -306,6 +326,8 @@ def begin(state, seeds, agent, chem, steps, interval):
         initial["local_links"] = plastic_readout.start(energy, agent.local_rule)
     if agent.credit_rule is not None:
         initial["action_credit"] = credit.start(energy, agent.credit_rule)
+    if agent.handling_weights is not None:
+        initial["handling"] = handling.start(energy)
     if agent.place_weights is not None:
         initial["places"] = places.start(energy)
     if agent.voice is not None:

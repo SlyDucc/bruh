@@ -1,11 +1,9 @@
 """Evolve a population of foragers with live wind, delayed credit and a behavioral archive."""
 
-import argparse
 import json
 import math
 import time
 from dataclasses import replace
-from pathlib import Path
 
 import numpy as np
 import torch
@@ -13,120 +11,28 @@ import torch
 from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
     climate,
+    conditional,
     credit,
     diversity,
+    handling,
     lineage,
     mobility,
     places,
     seasonal_evaluation,
+    seasonal_options,
     steering,
     thermogenesis,
+    variation,
     wind,
 )
-from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat, validate_world
-from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, LOSS_MODELS, Climate
+from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_world
+from evolutionary_neural_networks.scenarios.foraging.weather import LOSS_MODELS, Climate
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--continuous", action="store_true", help="Add continuous movement and aiming to the checkpoint"
-    )
-    parser.add_argument(
-        "--mobility-gain", action="store_true", help="Evolve continuous speed and stopping from body and air inputs"
-    )
-    parser.add_argument(
-        "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
-    )
-    parser.add_argument("--start", type=Path, required=True, help="A joint forager with personal memory and voice")
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    parser.add_argument("--seed", type=int, default=74005)
-    parser.add_argument("--generations", type=int, default=32)
-    parser.add_argument("--every", type=int, default=8)
-    parser.add_argument("--children", type=int, default=8)
-    parser.add_argument("--sigma", type=float, default=0.02)
-    parser.add_argument(
-        "--credit-mode",
-        choices=("inherit", "energy"),
-        default="inherit",
-        help="Keep the checkpoint learning rule or use current and delayed energy credit",
-    )
-    parser.add_argument("--readout", type=float, default=0.08)
-    parser.add_argument(
-        "--context-mutation",
-        nargs="?",
-        type=float,
-        default=0.0,
-        const=4.0,
-        help="Interleave changes in a single sensory response or action bias (off by default, scale 4 if set)",
-    )
-    parser.add_argument("--margin", type=float, default=1.5)
-    parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
-    parser.add_argument("--period", type=int, help="Seasonal cycle before adding extra summer steps")
-    parser.add_argument("--summer-steps", type=int, default=0, help="Extra steps before each weather cycle starts")
-    parser.add_argument(
-        "--daylight-period", type=int, help="Steps per regional daylight cycle, 0 for constant light (default one year)"
-    )
-    parser.add_argument("--years", type=int, default=2)
-    parser.add_argument("--side", type=int, default=32)
-    parser.add_argument("--habitat", type=validate_habitat)
-    parser.add_argument("--compacted-soil", action="store_true", help="Give the ground the hardness and mass of rock")
-    parser.add_argument(
-        "--map-mix",
-        nargs=4,
-        type=int,
-        metavar=("REGULAR", "CLIFF", "SLOPE", "STRICT"),
-        help="Relative shares of ecosystems, raised orchards, orchards with steps and fixed bare cliffs",
-    )
-    parser.add_argument(
-        "--harvest-every", type=int, default=0, help="Add two fruit midway through each interval on cliffs and slopes"
-    )
-    parser.add_argument("--harvest-jitter", type=int, default=0, help="Vary each harvest by up to this many steps")
-    parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
-    parser.add_argument(
-        "--apron-width",
-        type=int,
-        choices=(1, 2),
-        default=1,
-        help="Clear one or two rows of loose bricks below the cliff on strict maps only",
-    )
-    parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
-    parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
-    parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
-    parser.add_argument("--low", type=float, help="Winter minimum in °C, or night temperature with --high")
-    parser.add_argument(
-        "--high", type=float, help="Use a daytime peak at this many °C with nights at --low (default 20)"
-    )
-    parser.add_argument(
-        "--solar-peak",
-        type=float,
-        default=0.0,
-        help="Peak solar heating in degrees of body temperature per step in full sunlight",
-    )
-    parser.add_argument("--reach", type=int)
-    parser.add_argument("--heat-model", choices=HEAT_MODELS, default=Climate.heat_model)
-    parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
-    parser.add_argument(
-        "--insulation", type=float, default=Climate.insulation, help="Fraction of still-air conductance blocked"
-    )
-    parser.add_argument(
-        "--heat-per-energy", type=float, default=Climate.heat_per_energy, help="Body degrees per metabolic energy unit"
-    )
-    parser.add_argument("--max-shiver", type=float, help="Maximum extra energy spent per cold step")
-    parser.add_argument(
-        "--max-active", type=float, default=0.0, help="Energy per step at full voluntary heating effort"
-    )
-    food = parser.add_mutually_exclusive_group()
-    food.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
-    food.add_argument("--native-food", action="store_true", help="Keep the catalog values for fruit and seeds")
-    parser.add_argument(
-        "--crop-window", nargs=2, type=int, metavar=("MIN", "MAX"), help="Redraw food values after a random duration"
-    )
-    parser.add_argument("--place-memory", action="store_true", help="Start or inherit private memory of visited places")
-    _world_options(parser)
+    parser = seasonal_options.build(__doc__)
     args = parser.parse_args(argv)
     _weather_defaults(args)
     if args.archive_worlds is None:
@@ -136,20 +42,6 @@ def parse_args(argv=None):
     except ValueError as exc:
         parser.error(str(exc))
     return args
-
-
-def _world_options(parser):
-    parser.add_argument("--worlds", type=int, default=12, help="Fresh paired training worlds per generation")
-    parser.add_argument("--archive-worlds", type=int, help="Fixed MAP-Elites training panel (default 4, zero to omit)")
-    parser.add_argument(
-        "--fresh-archive", action="store_true", help="Use fresh training maps and recheck donors in one child slot"
-    )
-    parser.add_argument("--validation", type=int, default=64)
-    parser.add_argument("--holdout", type=int, default=128)
-    parser.add_argument("--train-start", type=int, default=810000)
-    parser.add_argument("--archive-start", type=int, default=840000)
-    parser.add_argument("--validation-start", type=int, default=850000)
-    parser.add_argument("--holdout-start", type=int, default=860000)
 
 
 def _weather_defaults(args):
@@ -182,6 +74,8 @@ def _ranges(args):
 
 
 def _check(args):
+    if args.heat_mutation and not args.max_active:
+        raise ValueError("Heat mutation requires positive --max-active")
     if args.fresh_archive and args.archive_worlds:
         raise ValueError("Choose a fixed archive panel or --fresh-archive")
     if min(args.generations, args.every, args.children, args.years, args.worlds, args.validation, args.holdout) < 1:
@@ -216,11 +110,27 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None):
         sigma=args.sigma,
         readout=args.readout,
         context_mutation=args.context_mutation,
-        observations=observations,
+        observations=observations if args.mobility_gain else None,
     )
+    if args.mobility_gain == "recenter":
+        mobility.recenter(family.mobility, observations, key)
+    if args.heat_mutation:
+        available = args.children - int(source is not None and args.fresh_archive)
+        variation.calibrate_heat(family, observations, key, mobility_draw=args.mobility_gain, children=available)
     if source is not None:
         family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
     return family, key, source
+
+
+def _training_trace(data, winner, generation, worlds):
+    """Rotate the winning policy's example across fresh maps and both bodies without consuming training draws."""
+    sweep, offset = divmod(generation - 1, worlds)
+    slots = data["track"].shape[-2]
+    # Shift each complete rotation so a terrain need not appear only on archive-donor generations.
+    world = (offset + sweep // slots) % worlds
+    slot = (world + sweep) % slots
+    example = {k: data[k][:worlds, winner] for k in ("track", "edits", "target")}
+    return seasonal_evaluation.trace({**example, "seeds": data["seeds"][:worlds]}, world, slot)
 
 
 def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None):
@@ -229,7 +139,16 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     observations = None if sample is None else sample.rows
     family, seed, source = _offspring(incumbent, archive, generation, rng, args, observations=observations)
     panel = (args.archive_start, args.archive_worlds) if args.archive_worlds else None
-    data = lineage.simulate(family, trial, first, args.worlds, panel=panel, record=True, stop_on_extinction=True)
+    data = lineage.simulate(
+        family,
+        trial,
+        first,
+        args.worlds,
+        panel=panel,
+        capture_edits=True,
+        stop_on_extinction=True,
+        capture_inputs=args.heat_mutation,
+    )
     track = data["track"]
     if sample is not None:
         sample.refresh(data.pop("mobility"), track[..., 5], args.worlds, seed)
@@ -247,8 +166,7 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         if source:
             source["rechecked_bins"] = keys[1]
     agent = family.member(winner) if winner else incumbent
-    example = {k: data[k][:1, winner] for k in ("track", "edits", "target")}
-    route = seasonal_evaluation.trace({**example, "seeds": data["seeds"][:1]})
+    route = _training_trace(data, winner, generation, args.worlds)
     means = fresh.mean(0).tolist()
     row = dict(
         generation=generation,
@@ -268,7 +186,8 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     print(
         f"generation {generation} selected {winner} reserve {means[winner]:.2f}% "
         f"cells {len(archive.entries)} time {row['seconds']:.2f}s "
-        f"seed {first} route {route['route'][-3:]} meals {route['meals'][:2]} edits {route['edits'][:2]}",
+        f"seed {route['seed']} slot {route['slot']} route {route['route'][-3:]} "
+        f"meals {route['meals'][:2]} edits {route['edits'][:2]}",
         flush=True,
     )
     return agent
@@ -327,6 +246,13 @@ def _founder(args):
         raise ValueError("Expected a joint forager with personal memory and voice")
     if args.place_memory and agent.place_weights is None:
         agent = replace(agent, place_weights=agent.weights.new_zeros(places.WIDTH))
+    args.handling_memory = args.handling_memory or agent.handling_weights is not None
+    if args.handling_memory and agent.handling_weights is None:
+        size = handling.width(agent.brain.config.projection_width)
+        agent = replace(agent, handling_weights=agent.weights.new_zeros(size))
+    args.conditional_actions = args.conditional_actions or agent.conditional_weights is not None
+    if args.conditional_actions and agent.conditional_weights is None:
+        agent = replace(agent, conditional_weights=agent.weights.new_zeros(conditional.WIDTH))
     if args.mobility_gain and agent.mobility_weights is None:
         agent = replace(agent, mobility_weights=agent.weights.new_zeros(mobility.WIDTH))
     if (args.continuous or args.mobility_gain) and agent.steering is None:
@@ -352,7 +278,7 @@ def fit(args, argv=None):
     manifest["source"] = checkpoint.fingerprints(args.start)
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     scores = []
-    sample = mobility.Sample() if args.mobility_gain else None
+    sample = mobility.Sample() if args.mobility_gain or args.heat_mutation else None
     _validate(agent, trial, 0, scores, args)
     for generation in range(1, args.generations + 1):
         agent = _generation(agent, archive, trial, generation, rng, args, sample=sample)

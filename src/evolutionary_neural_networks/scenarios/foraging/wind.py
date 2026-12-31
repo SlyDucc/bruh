@@ -4,7 +4,7 @@ import math
 
 import torch
 
-from evolutionary_neural_networks.scenarios.foraging import credit
+from evolutionary_neural_networks.scenarios.foraging import sensor
 from evolutionary_neural_networks.sim_adapter.fields import HEAT_FIELDS
 
 CHANNELS = ("forward", "right", "speed")
@@ -13,7 +13,7 @@ REFERENCE_SPEED = 9.0
 
 
 def width(projection):
-    return len(CHANNELS) * (projection + credit.MOTORS + credit.TOOLS)
+    return sensor.width(projection, len(CHANNELS))
 
 
 def observe(body, heat):
@@ -35,14 +35,4 @@ def observe(body, heat):
 
 def project(weights, sample, params, scores):
     """Keep the inherited camera and scalar layout intact when adding the three new sensory columns."""
-    channels = len(CHANNELS)
-    matrix = weights.reshape(-1, weights.shape[-1] // channels, channels)
-    change = (matrix * (sample.reshape(-1, 1, channels) / REFERENCE_SPEED)).sum(-1)
-    size = change.shape[-1] - credit.MOTORS - credit.TOOLS
-    hidden, motion, tools = change.split((size, credit.MOTORS, credit.TOOLS), -1)
-    if size:
-        bias = params["input_bias"]
-        params = {**params, "input_bias": bias + hidden.reshape_as(bias)}
-    if scores is not None:
-        motion, tools = motion + scores[0], tools + scores[1]
-    return params, (motion, tools)
+    return sensor.apply(sensor.response(weights, sample / REFERENCE_SPEED), params, scores)

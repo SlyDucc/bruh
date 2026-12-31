@@ -4,13 +4,21 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
-from evolutionary_neural_networks.scenarios.foraging import credit, mobility, steering, thermogenesis, wind
+from evolutionary_neural_networks.scenarios.foraging import (
+    conditional,
+    credit,
+    handling,
+    mobility,
+    steering,
+    thermogenesis,
+    wind,
+)
 from evolutionary_neural_networks.scenarios.foraging.actions import AIMS
 from evolutionary_neural_networks.sim_adapter.agents import SCALAR_INPUTS
 from evolutionary_neural_networks.tensors import tree_leaves
 
 
-def _blocks(layout, action, motors, air):
+def _blocks(layout, action, motors, air, release):
     """Expose the same body sensors for discrete and continuous actions, leaving recurrent state intact."""
     body = slice(CAMERA_INPUTS, CAMERA_INPUTS + SCALAR_INPUTS)
     parts = layout.split(torch.from_numpy(action))
@@ -26,18 +34,24 @@ def _blocks(layout, action, motors, air):
         controls = motors.reshape(steering.CONTROLS, steering.FEATURES)
         yield controls[:, -1:], False
         yield controls[:, body], False
-    if air is not None:
-        scores = air.reshape(-1, len(wind.CHANNELS))[layout.projected :]
+    for matrix, channels in ((air, wind.CHANNELS), (release, handling.CHANNELS)):
+        if matrix is None:
+            continue
+        scores = matrix.reshape(-1, len(channels))[layout.projected :]
         yield scores[: credit.MOTORS], False
         yield scores[credit.MOTORS :], False
 
 
-def draw(layout, action, motors, air, rng, scale, *, heating=None):
+def draw(layout, action, motors, air, rng, scale, *, heating=None, release=None, choices=None):
     """Change one block along a random output direction and a random mixture of its inputs."""
-    blocks = list(_blocks(layout, action, motors, air))
+    blocks = list(_blocks(layout, action, motors, air, release))
     if heating is not None:
         blocks.append((heating, False))
-    block, relative = blocks[rng.integers(len(blocks))]
+    index = rng.integers(len(blocks) + int(choices is not None))
+    if index == len(blocks):
+        conditional.perturb(choices, rng, scale)
+        return
+    block, relative = blocks[index]
     if block is heating:
         # The bounded heat command receives body and wind inputs plus a unit-normalized group of recurrent inputs.
         scale /= np.sqrt(len(thermogenesis.BODY) + len(wind.CHANNELS) + 1)
@@ -61,14 +75,60 @@ def interleave(family, rng, scale, observations=None):
 
     # Generate shifts on the host for deterministic draws and one transfer per matrix.
     count = len(family.action[slots])
-    tensors = family.action, family.motors, family.wind, family.heating
+    tensors = family.action, family.motors, family.wind, family.heating, family.handling, family.conditional
     shifts = [None if t is None else np.zeros((count, t.shape[-1]), dtype=np.float32) for t in tensors]
     if observations is not None:
         delta = mobility.perturb(observations, rng)
         family.mobility[1].add_(family.mobility.new_tensor(delta))
     for i in range(int(observations is not None), count):
-        action, motors, air, heating = (None if shift is None else shift[i] for shift in shifts)
-        draw(family.policy.layout, action, motors, air, rng, scale, heating=heating)
+        action, motors, air, heating, release, choices = (None if shift is None else shift[i] for shift in shifts)
+        draw(family.policy.layout, action, motors, air, rng, scale, heating=heating, release=release, choices=choices)
     for rows, shift in zip(tensors, shifts, strict=True):
         if rows is not None:
             rows[slots].copy_(rows[:1] + rows.new_tensor(shift))
+
+
+def heat_response(rows, rng):
+    """Draw a sparse heat row with the transition inside the range of recent living inputs."""
+    varying = np.flatnonzero(np.ptp(rows[:, 1:], axis=0) > 0) + 1
+    if not varying.size:
+        return None
+    count = min(varying.size, rng.integers(1, 3))
+    indices = rng.choice(varying, size=count, replace=False)
+    direction = np.zeros(mobility.WIDTH, dtype=np.float32)
+    direction[indices] = rng.standard_normal(count)
+    scores = rows @ direction
+    low, high = np.quantile(scores, (0.1, 0.9))
+    # A rare binary input can have identical deciles. Keep small numerical differences from exploding.
+    width = max(high - low, 0.25 * np.ptp(scores), 0.05 * np.linalg.norm(direction))
+    if not width:
+        return None
+    gain = 2 ** rng.uniform(-1, 1) / width
+    direction *= gain
+    direction[0] = 0.5 - gain * rng.uniform(low, high)
+    return direction
+
+
+def calibrate_heat(family, rows, seed, *, mobility_draw, children):
+    """Give one existing child a fresh heat row while retaining the parent's other inherited parameters."""
+    if children == 0 or rows is None:
+        return
+    rng = np.random.default_rng([seed, 1])
+    slot = 3 if mobility_draw else 1
+    if slot > children:
+        # With only one focused slot, give the two controls equal chances to use it.
+        if rng.integers(2):
+            return
+        slot = 1
+    response = heat_response(rows, rng)
+    if response is None:
+        return
+    inherited = (family.values, family.rates, family.rules, family.credit_rules)
+    controls = (family.action, family.motors, family.wind, family.mobility, family.handling, family.conditional)
+    for tensor in (*tree_leaves(family.brains), *inherited, *controls):
+        if tensor is not None:
+            tensor[slot].copy_(tensor[0])
+    # A clipped parent can hide arbitrarily large offsets. Replace this one row including its recurrent tail.
+    weights = family.heating[slot]
+    weights.zero_()
+    weights[: mobility.WIDTH].copy_(weights.new_tensor(response))

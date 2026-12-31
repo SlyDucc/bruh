@@ -727,10 +727,24 @@ Use `--context-mutation 2` to vary one group of inputs or outputs in alternate o
 
 Use `--mobility-gain` to let a continuous agent slow down or stop in response to body and wind signals.
 A full stop also cancels a jump. Slower movement keeps the jump height, aim and turn.
-Use `--place-memory` to let each agent remember up to 12 energy changes and their relative positions.
+Use `--mobility-gain recenter` to adjust one new response when both parent and child always stop or always move at
+full speed on the sampled inputs. The adjustment changes the child's bias. The parent keeps its weights.
 
+Use `--heat-mutation` with a positive `--max-active` to let a child try a new heating response.
+The trainer samples body and wind inputs from up to 256 live decisions on the most recent fresh training maps.
+It draws one or two varying inputs and a range of effort from this sample. The child keeps the other controls.
+The movement and heat changes share the existing child slots. Neither change uses a target action.
+
+Use `--place-memory` to let each agent remember up to 12 energy changes and their relative positions.
 The agent tracks these positions with its own horizontal displacement. It has no map of food locations.
-Both options start with zero weights when the checkpoint lacks them. A later run inherits the saved weights.
+Use `--handling-memory` to remember the site and age of the last successful release.
+The agent tracks its own displacement in three dimensions. The memory stays at the release site if the item moves.
+
+Use `--conditional-actions` to let body and nearby cell inputs affect interactions.
+The response can differ between an empty and a full hand. One set of weights changes which interaction wins.
+Another set can change the direction of that interaction without changing the movement or the interaction itself.
+
+New movement, memory and interaction inputs start with zero weights. A later run inherits the saved weights.
 The weights can change across generations. The contents of each memory start empty at birth.
 
 The trainer compares each child with the current parent on fresh maps.
@@ -745,6 +759,9 @@ Read `validation.json` to compare checkpoints with generation zero.
 The checkpoint with the highest validation score plays the holdout maps once.
 Open `runs/winter/winner` in **Training** to replay those lives.
 Use `trace.json` to check the first agent's path, meals, and edits.
+
+The examples in `history.jsonl` cycle through fresh map positions and both agents.
+Read `trace.seed` and `trace.slot` to identify each example. The `first` field gives the first map in the batch.
 The `placements` count excludes empty attempts and crops. A placement alone does not show that an agent learned to build.
 
 For each new heat recording, `seasonal/live.npz` includes the `heat` array.

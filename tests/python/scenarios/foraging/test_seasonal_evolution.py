@@ -142,7 +142,8 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path,
     scores = json.loads((out / "validation.json").read_text())
     assert result["best"] == max(scores, key=lambda s: s["reserve"])
     log = [json.loads(row) for row in (out / "history.jsonl").read_text().splitlines()]
-    assert [row["trace"]["seed"] for row in log] == [810000, 810002]
+    assert [row["first"] for row in log] == [810000, 810002]
+    assert [(row["trace"]["seed"], row["trace"]["slot"]) for row in log] == [(810000, 0), (810003, 1)]
     assert log[0]["source"] is None and log[1]["source"]["generation"] == 1
     winner = out / "winner"
     loaded = checkpoint.initialize(0, winner)
@@ -171,3 +172,29 @@ def test_training_selects_by_validation_and_records_a_viewable_holdout(tmp_path,
         assert "motion model" in joint_catalog.describe(winner)["playback_error"]
         with pytest.raises(ValueError, match="motion model changed"):
             joint.load(item, 1)
+
+
+@pytest.mark.parametrize("worlds", [1, 2, 32])
+def test_training_trace_visits_each_fresh_map_slot_pair_and_keeps_the_actual_seed(worlds):
+    shape = (worlds + 1, 2, 1, 2)
+    track = np.zeros((*shape, 17))
+    track[..., 5] = 1
+    track[:, 1, 0, :, 0] = np.arange(2 * (worlds + 1)).reshape(-1, 2)
+    data = {
+        "seeds": np.append(np.arange(100, 100 + worlds)[::-1], 999),
+        "track": track,
+        "edits": np.zeros((*shape, 5)),
+        "target": np.zeros((*shape, 4)),
+    }
+    seen = set()
+    expected = {(world, slot) for world in range(worlds) for slot in range(2)}
+    for generation in range(1, 4 * worlds + 1):
+        trace = seasonal._training_trace(data, 1, generation, worlds)
+        world, slot = divmod(trace["route"][0][0], 2)
+        assert trace["seed"] == data["seeds"][world]
+        assert trace["slot"] == slot
+        seen.add((world, slot, generation % 2))
+        if generation == 2 * worlds:
+            assert {(w, s) for w, s, _ in seen} == expected
+    if worlds % 2 == 0:
+        assert seen == {(w, s, parity) for w, s in expected for parity in range(2)}

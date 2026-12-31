@@ -1,0 +1,156 @@
+"""Declare command line options for seasonal controllers, search, terrain and weather."""
+
+import argparse
+from pathlib import Path
+
+from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
+from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, Climate
+
+
+def build(description):
+    parser = argparse.ArgumentParser(description=description)
+    _controls(parser.add_argument_group("Movement, memory and interaction"))
+    _search(parser.add_argument_group("Training and selection"))
+    _world_options(parser.add_argument_group("Maps and evaluation"))
+    _landscape(parser.add_argument_group("Terrain and crops"))
+    _weather(parser.add_argument_group("Seasons and heat"))
+    return parser
+
+
+def _controls(parser):
+    parser.add_argument(
+        "--continuous", action="store_true", help="Add continuous movement and aiming to the checkpoint"
+    )
+    parser.add_argument(
+        "--mobility-gain",
+        nargs="?",
+        const=True,
+        default=False,
+        choices=("recenter",),
+        help="Evolve movement gain. Recenter only shifts a child's bias if both responses pin to the same endpoint",
+    )
+    parser.add_argument(
+        "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
+    )
+    parser.add_argument(
+        "--heat-mutation",
+        action="store_true",
+        help="Redraw one child's heating response using a sparse sample of recent body and wind inputs",
+    )
+    parser.add_argument("--place-memory", action="store_true", help="Start or inherit private memory of visited places")
+    parser.add_argument(
+        "--handling-memory", action="store_true", help="Remember the relative position and age of the last release"
+    )
+    parser.add_argument(
+        "--conditional-actions",
+        action="store_true",
+        help="Let body and spatial signals vary each interaction and its aim",
+    )
+
+
+def _search(parser):
+    parser.add_argument("--start", type=Path, required=True, help="A joint forager with personal memory and voice")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--seed", type=int, default=74005)
+    parser.add_argument("--generations", type=int, default=32)
+    parser.add_argument("--every", type=int, default=8)
+    parser.add_argument("--children", type=int, default=8)
+    parser.add_argument("--sigma", type=float, default=0.02)
+    parser.add_argument(
+        "--credit-mode",
+        choices=("inherit", "energy"),
+        default="inherit",
+        help="Keep the checkpoint learning rule or use current and delayed energy credit",
+    )
+    parser.add_argument("--readout", type=float, default=0.08)
+    parser.add_argument(
+        "--context-mutation",
+        nargs="?",
+        type=float,
+        default=0.0,
+        const=4.0,
+        help="Interleave changes in a single sensory response or action bias (off by default, scale 4 if set)",
+    )
+    parser.add_argument("--margin", type=float, default=1.5)
+    parser.add_argument("--score-from", type=int, default=0, help="Ignore initial steps when ranking by energy reserve")
+
+
+def _landscape(parser):
+    parser.add_argument("--side", type=int, default=32)
+    parser.add_argument("--habitat", type=validate_habitat)
+    parser.add_argument("--compacted-soil", action="store_true", help="Give the ground the hardness and mass of rock")
+    parser.add_argument(
+        "--map-mix",
+        nargs=4,
+        type=int,
+        metavar=("REGULAR", "CLIFF", "SLOPE", "STRICT"),
+        help="Relative shares of ecosystems, raised orchards, orchards with steps and fixed bare cliffs",
+    )
+    parser.add_argument(
+        "--harvest-every", type=int, default=0, help="Add two fruit midway through each interval on cliffs and slopes"
+    )
+    parser.add_argument("--harvest-jitter", type=int, default=0, help="Vary each harvest by up to this many steps")
+    parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
+    parser.add_argument(
+        "--apron-width",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="Clear one or two rows of loose bricks below the cliff on strict maps only",
+    )
+    parser.add_argument("--separate", action="store_true", help="Start on opposite sides of a ridge below the orchard")
+    parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
+    parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
+    food = parser.add_mutually_exclusive_group()
+    food.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
+    food.add_argument("--native-food", action="store_true", help="Keep the catalog values for fruit and seeds")
+    parser.add_argument(
+        "--crop-window", nargs=2, type=int, metavar=("MIN", "MAX"), help="Redraw food values after a random duration"
+    )
+
+
+def _weather(parser):
+    parser.add_argument("--period", type=int, help="Seasonal cycle before adding extra summer steps")
+    parser.add_argument("--summer-steps", type=int, default=0, help="Extra steps before each weather cycle starts")
+    parser.add_argument(
+        "--daylight-period", type=int, help="Steps per regional daylight cycle, 0 for constant light (default one year)"
+    )
+    parser.add_argument("--years", type=int, default=2)
+    parser.add_argument("--low", type=float, help="Winter minimum in °C, or night temperature with --high")
+    parser.add_argument(
+        "--high", type=float, help="Use a daytime peak at this many °C with nights at --low (default 20)"
+    )
+    parser.add_argument(
+        "--solar-peak",
+        type=float,
+        default=0.0,
+        help="Peak solar heating in degrees of body temperature per step in full sunlight",
+    )
+    parser.add_argument("--reach", type=int)
+    parser.add_argument("--heat-model", choices=HEAT_MODELS, default=Climate.heat_model)
+    parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
+    parser.add_argument(
+        "--insulation", type=float, default=Climate.insulation, help="Fraction of still-air conductance blocked"
+    )
+    parser.add_argument(
+        "--heat-per-energy", type=float, default=Climate.heat_per_energy, help="Body degrees per metabolic energy unit"
+    )
+    parser.add_argument("--max-shiver", type=float, help="Maximum extra energy spent per cold step")
+    parser.add_argument(
+        "--max-active", type=float, default=0.0, help="Energy per step at full voluntary heating effort"
+    )
+
+
+def _world_options(parser):
+    parser.add_argument("--worlds", type=int, default=12, help="Fresh paired training worlds per generation")
+    parser.add_argument("--archive-worlds", type=int, help="Fixed MAP-Elites training panel (default 4, zero to omit)")
+    parser.add_argument(
+        "--fresh-archive", action="store_true", help="Use fresh training maps and recheck donors in one child slot"
+    )
+    parser.add_argument("--validation", type=int, default=64)
+    parser.add_argument("--holdout", type=int, default=128)
+    parser.add_argument("--train-start", type=int, default=810000)
+    parser.add_argument("--archive-start", type=int, default=840000)
+    parser.add_argument("--validation-start", type=int, default=850000)
+    parser.add_argument("--holdout-start", type=int, default=860000)
