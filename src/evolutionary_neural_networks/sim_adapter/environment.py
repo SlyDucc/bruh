@@ -135,8 +135,10 @@ def _feedback(
     if record_events:
         types = (torch.bool, torch.bool, torch.int32, torch.int32, torch.int32, torch.uint8, torch.uint8)
         events = tuple(buf.output("event", buf.rows, dtype) for dtype in types)
+    # Keep the four-option native call compatible with recordings from the original cell model.
+    flags = int(record_events) | (int(legacy_cells) << 1)
     if heat is not None:
-        buf.heat(heat)
+        flags |= buf.heat(heat)
     if bodies.pose is not None:
         shape = (*buf.rows, POSE_WIDTH)
         buf.add("pose", bodies.pose, shape, torch.float32)
@@ -150,10 +152,6 @@ def _feedback(
         if not bite_samples.is_contiguous():
             raise ValueError("bite_samples must be contiguous for in-place recording")
         buf.add("bite_samples", bite_samples, (*buf.rows, SPATIAL_CHANNELS), torch.float32)
-    # Keep the four-option native call compatible with recordings from the original cell model.
-    flags = int(record_events) | (int(legacy_cells) << 1) | (int(heat is not None) << 2)
-    if heat is not None and heat.effort is not None:
-        flags |= 8
     buf.call("feedback", int(ticks), actions_only, snapshot, flags)
     return after, food, cost, ((*resolved, events) if events else resolved), key
 

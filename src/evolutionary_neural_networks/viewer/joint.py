@@ -144,6 +144,19 @@ def _heating(archive, meta, index, trial, steps):
     return values
 
 
+def _solar(archive, meta, index, trial, steps):
+    if not trial.climate.solar_peak:
+        return None
+    fields = climate.SOLAR_FIELDS
+    values = _array(archive, "solar", index, meta["count"], len(fields))
+    if meta.get("solar_fields") != list(fields) or len(values) != steps:
+        raise ValueError("Invalid seasonal solar heat")
+    full, absorbed = values.unbind(-1)
+    if absorbed.min() < 0 or full.max() > trial.climate.solar_peak or (absorbed > full).any():
+        raise ValueError("Seasonal solar heat outside its range")
+    return values
+
+
 class SeasonalTrace(_BatchedEpisode):
     """Replay archived decisions with the original weather, food calendar and physics keys."""
 
@@ -169,6 +182,7 @@ class SeasonalTrace(_BatchedEpisode):
             self._frames = _array(archive, "track", index, item["seeds"], len(climate.FIELDS))
             self._heat = _heat_budget(archive, meta, index, trial, self.limit)
             self._heating = _heating(archive, meta, index, trial, self.limit)
+            self._solar = _solar(archive, meta, index, trial, self.limit)
             pairs = world_sequence(item["seed"], 1, offset=index)
             seed = pairs[0][0]
             agent = _agent(directory, seed)
@@ -205,6 +219,19 @@ class SeasonalTrace(_BatchedEpisode):
             self._checked_step(state, 0)
         self.control({"action": "pause"})
 
+    def _check_heat(self, heat, index):
+        if self._solar is not None and (
+            heat is None or not torch.equal(climate.solar_readings(heat)[0], self._solar[index])
+        ):
+            raise ValueError(f"Seasonal solar heat differs at step {index + 1}")
+        if heat is not None and (self._heat is None or not torch.equal(heat.readings[0], self._heat[index])):
+            raise ValueError(f"Seasonal heat budget differs at step {index + 1}")
+        if self._heating is not None and (
+            heat is None or heat.active_cost is None or not torch.equal(heat.active_cost[0], self._heating[index, :, 1])
+        ):
+            raise ValueError(f"Seasonal heating cost differs at step {index + 1}")
+        self._exchange = heat
+
     def _checked_step(self, state, index):
         assert self.foraging is not None
         exposed, shadow = climate.expose(state, self.weather, self.harvest)
@@ -218,13 +245,7 @@ class SeasonalTrace(_BatchedEpisode):
             exposed, cmd, None, chem, self._world_cfg, snapshot=False, legacy_cells=self._legacy_cells, heat=heat
         )
         after = adaptation.energy_feedback(state.bodies, after)
-        if heat is not None and (self._heat is None or not torch.equal(heat.readings[0], self._heat[index])):
-            raise ValueError(f"Seasonal heat budget differs at step {index + 1}")
-        if self._heating is not None and (
-            heat is None or heat.active_cost is None or not torch.equal(heat.active_cost[0], self._heating[index, :, 1])
-        ):
-            raise ValueError(f"Seasonal heating cost differs at step {index + 1}")
-        self._exchange = heat
+        self._check_heat(heat, index)
         if self._poses is not None and not torch.equal(after.bodies.pose[0], self._poses[index]):
             raise ValueError(f"Seasonal pose differs at step {index + 1}")
         actual = climate._record(exposed, after, food, shadow)[0]
@@ -251,6 +272,8 @@ class SeasonalTrace(_BatchedEpisode):
             )
             if self._heating is not None:
                 payload["foraging"]["heat"]["heating"] = self._heating[step - 1].tolist()
+            if self._solar is not None:
+                payload["foraging"]["heat"]["solar"] = self._solar[step - 1].tolist()
             if self._wind_sensor:
                 payload["foraging"]["heat"]["relative"] = wind.observe(state.bodies, heat)[0].tolist()
         return payload

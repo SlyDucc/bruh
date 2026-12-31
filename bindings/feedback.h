@@ -123,6 +123,8 @@ void training_step(const Backend& backend, const Settings& settings, Buffers buf
       clock.heat.effort = {buffers.take<float>(rows), rows};
       clock.heat.active_cost = {buffers.take<float>(rows), rows};
     }
+    if (options[3] & 16) clock.heat.solar = {buffers.take<float>(worlds), worlds};
+    if (options[3] & 32) clock.heat.solar_gain = {buffers.take<float>(rows), rows};
   }
   // The optional bite trace alone adds one buffer. Continuous commands supply a
   // complete pose pair and effort.

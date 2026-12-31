@@ -23,7 +23,7 @@ LOSS_MODELS = {"exchange-v4", "exchange-v5"}
 
 @dataclass(frozen=True)
 class Climate:
-    """One moving daylight cycle per year, with independently controllable winter weather."""
+    """Air temperature, wind, and solar forcing on a clock independent of regional daylight."""
 
     period: int
     low: float = -3.0
@@ -39,17 +39,40 @@ class Climate:
     max_shiver: float = HeatExchange.max_shiver
     summer_steps: int = 0
     max_active: float = 0.0
+    high: float | None = None
+    solar_peak: float = 0.0
+    daylight_period: int | None = None
 
     @property
     def year_steps(self):
-        """One warm extension followed by the original seasonal cycle."""
+        """An optional delay followed by one outdoor weather cycle."""
         return self.period + self.summer_steps
+
+    @property
+    def daylight_steps(self):
+        """Follow the original annual cycle unless the native daylight clock is set separately."""
+        return self.year_steps if self.daylight_period is None else self.daylight_period
+
+    def _check_weather(self):
+        if type(self.daylight_steps) is not int or not 0 <= self.daylight_steps <= np.iinfo(np.int32).max:
+            raise ValueError("Expected a nonnegative daylight period within the native clock range")
+        if not 0 <= self.solar_peak <= torch.finfo(torch.float32).max:
+            raise ValueError("Expected a finite nonnegative solar peak in body degrees per step")
+        if self.solar_peak and self.heat_model == "legacy":
+            raise ValueError("Solar heating needs body heat exchange")
+        limit = torch.finfo(torch.bfloat16).max
+        if self.high is None:
+            if not -limit <= self.low <= 20:
+                raise ValueError("Expected a finite winter low at most 20 degrees Celsius")
+        elif not -limit <= self.low <= self.high <= limit or self.high - self.low > torch.finfo(torch.float32).max:
+            raise ValueError("Expected finite temperatures in degrees Celsius with low at most high")
 
     def __post_init__(self):
         if type(self.summer_steps) is not int or self.summer_steps < 0:
             raise ValueError("Extra summer steps must be a nonnegative integer")
-        if self.period < 1 or self.reach < 1 or not torch.finfo(torch.bfloat16).min <= self.low <= 20:
-            raise ValueError("Expected positive period and reach and a finite winter low at most 20")
+        if self.period < 1 or self.reach < 1:
+            raise ValueError("Expected positive period and reach")
+        self._check_weather()
         if type(self.dynamic_shelter) is not bool:
             raise ValueError("Expected a boolean dynamic_shelter setting")
         if self.heat_model not in HEAT_MODELS:
@@ -87,7 +110,7 @@ def wind_shadows(rock: Tensor, reach: int) -> Tensor:
 
 
 def winter_windows(climate: Climate, steps: int):
-    """Yield zero-based year, peak mask and the last step before thaw for each recorded cold spell."""
+    """Yield the cycle, peak mask and last step of each weather wave, including partial cycles."""
     year, tick = np.divmod(np.arange(steps) + climate.offset, climate.year_steps)
     phase = tick - climate.summer_steps
     for cycle in np.unique(year):
@@ -98,14 +121,14 @@ def winter_windows(climate: Climate, steps: int):
 
 
 def season(step: Tensor, climate: Climate):
-    """Delay the first cooling ramp each year without changing either ramp or the length of peak cold."""
+    """Delay the first ramp each year without changing the duration of either ramp or the peak."""
     time = step.to(torch.long) + climate.offset
     year = time // climate.year_steps
     # CUDA scalar division rounds the reciprocal before multiplying. One ulp can change bfloat16 air temperature.
     tick = (time % climate.year_steps - climate.summer_steps).clamp_min(0).float()
     phase = tick * (1.0 / climate.period) if climate.reciprocal_phase else tick / climate.period
-    chill = (2 - 8 * (phase - 0.5).abs()).clamp(0, 1)
-    return year, chill
+    wave = (2 - 8 * (phase - 0.5).abs()).clamp(0, 1)
+    return year, wave
 
 
 def _temperature(material, temp, field, affected):
@@ -169,7 +192,7 @@ class Weather:
     def field(self, step, material=None):
         if self.climate.heat_model != "legacy":
             raise ValueError("Only legacy weather prescribes a temperature at every cell")
-        year, chill = season(step, self.climate)
+        year, wave = season(step, self.climate)
         if self.wind is None:
             even, odd = self.protection.unbind(1)
             shadow = torch.where((year % 2 == 0)[:, None, None], even, odd)
@@ -178,9 +201,11 @@ class Weather:
                 raise ValueError("Live wind requires the current terrain")
             shade = cuda_kernel(_live_shadow) if material.is_cuda else _live_shadow
             shadow = shade(material, self.barriers, self.wind ^ (year & 1), self.climate.reach)
-        # This prescribed atmospheric input leaves 25 percent of the cooling at the nearest lee cell.
-        drop = (20 - self.climate.low) * chill.view(-1, *([1] * (shadow.ndim - 1)))
-        return 20 - drop * (1 - 0.75 * shadow), shadow
+        # Legacy recordings prescribe temperatures directly, retaining 25 percent of the change in the nearest lee.
+        cfg = self.climate
+        base, peak = (20, cfg.low) if cfg.high is None else (cfg.low, cfg.high)
+        drop = (base - peak) * wave.view(-1, *([1] * (shadow.ndim - 1)))
+        return base - drop * (1 - 0.75 * shadow), shadow
 
     def apply(self, state):
         """Leave stored heat in the sensed frame until Sim advances the material and body temperatures."""
@@ -188,9 +213,10 @@ class Weather:
         if cfg.heat_model != "legacy":
             if self.wind is None:
                 raise ValueError("Heat exchange requires wind directions")
-            year, chill = season(state.step, cfg)
+            year, wave = season(state.step, cfg)
+            outdoor = 20 - (20 - cfg.low) * wave if cfg.high is None else cfg.low + (cfg.high - cfg.low) * wave
             return state, HeatExchange(
-                20 - (20 - cfg.low) * chill,
+                outdoor,
                 (self.wind ^ (year & 1)).int(),
                 state.bodies.energy.new_empty((*state.bodies.energy.shape, len(HEAT_FIELDS))),
                 cfg.reach,
@@ -202,6 +228,8 @@ class Weather:
                 loss_response=cfg.heat_model in LOSS_MODELS,
                 simultaneous=cfg.heat_model == "exchange-v5",
                 max_active=cfg.max_active,
+                solar=cfg.solar_peak * wave if cfg.solar_peak else None,
+                solar_gain=torch.empty_like(state.bodies.energy) if cfg.solar_peak else None,
             )
         cells = state.cells
         field, shadow = self.field(state.step, cells.material)

@@ -158,6 +158,29 @@ def winters(data, weather):
     return reports
 
 
+def _heatwaves(data, weather, cfg):
+    """Summarize core temperatures and absorbed sunlight while agents experience the daytime peak."""
+    track = data["track"]
+    reports = []
+    for cycle, peak, cooldown in winter_windows(weather, track.shape[1]):
+        window = track[:, peak]
+        live = window[..., 5].astype(bool)
+        temperature = window[..., 12][live]
+        report = dict(
+            year=cycle,
+            reached_peak=int(live[:, 0].sum()),
+            survived_cooldown=int(track[:, cooldown, :, 11].sum()) if cooldown is not None else None,
+            live_steps=int(live.sum()),
+            overheated_steps=int((temperature > cfg.temp_comfort_hi).sum()),
+            max_core_c=float(temperature.max()) if temperature.size else None,
+        )
+        if "solar" in data:
+            gained = data["solar"][:, peak][..., 1][live]
+            report["mean_solar_degrees"] = float(gained.mean()) if gained.size else None
+        reports.append(report)
+    return reports
+
+
 def _metrics(data, cfg, score_from):
     outcome = summary(data, cfg)
     if "heat" in data:
@@ -167,6 +190,8 @@ def _metrics(data, cfg, score_from):
         outcome["net_heat_loss_degrees"] = float(heat["loss"].sum(axis=1).mean())
     if "heating" in data:
         outcome["active_energy"] = float(data["heating"][..., 1].sum(axis=1).mean())
+    if "solar" in data:
+        outcome["solar_gain_degrees"] = float(data["solar"][..., 1].sum(axis=1).mean())
     outcome["selection_reserve"] = outcome["reserve"]
     if score_from:
         outcome["selection_reserve"] = float(reserve(data["track"], cfg.max_energy, score_from).mean())
@@ -181,7 +206,9 @@ def results(data, trial, score_from=0):
     game = trial.ecosystem()
     cfg = game.config.body
     outcome = _metrics(data, cfg, score_from)
-    if "heat" in data:
+    if trial.climate.high is not None:
+        outcome["heatwaves"] = _heatwaves(data, trial.climate, cfg)
+    elif "heat" in data:
         outcome["winters"] = winters(data, trial.climate)
     if isinstance(game, climate.MixedTerrain):
         kinds = np.array([game.kind(seed) for seed in data["seeds"]])
@@ -221,6 +248,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0):
         manifest["heat_fields"] = HEAT_FIELDS
     if "heating" in data:
         manifest["heating_fields"] = thermogenesis.FIELDS
+    if "solar" in data:
+        manifest["solar_fields"] = climate.SOLAR_FIELDS
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / "trace.json").write_text(json.dumps(route, indent=2) + "\n")
     return dict(generation=generation, **outcome)

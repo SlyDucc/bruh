@@ -136,6 +136,8 @@ class HeatExchange:
     max_active: float = 0.0
     effort: Tensor | None = None
     active_cost: Tensor | None = None
+    solar: Tensor | None = None
+    solar_gain: Tensor | None = None
 
 
 POSE_WIDTH = 14
