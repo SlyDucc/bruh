@@ -46,6 +46,8 @@ class EnvironmentMix:
     region_side: int = REGION_SIDE
     region_biomes: tuple[str, ...] | None = None
     extra_food_density: float = 0.0
+    subsoil_saturation: float | None = None
+    subsoil_width: int | None = None
 
     @classmethod
     def from_options(
@@ -54,6 +56,9 @@ class EnvironmentMix:
         region_side: int = REGION_SIDE,
         region_biomes: str = "",
         extra_food_density: float = 0.0,
+        *,
+        subsoil_saturation: float | None = None,
+        subsoil_width: int | None = None,
     ) -> EnvironmentMix:
         """Build a checked mix from the Stage 1 flag values; raise `ValueError` on a bad name, side, or density."""
         density = float(extra_food_density)
@@ -61,7 +66,7 @@ class EnvironmentMix:
             raise ValueError(f"extra_food_density must be finite and 0 or more, got {extra_food_density}")
         biomes = tuple(part.strip() for part in region_biomes.split(",") if part.strip()) or None
         region_biome_names(biomes, int(region_side))
-        return cls(parse_mix(environment), int(region_side), biomes, density)
+        return cls(parse_mix(environment), int(region_side), biomes, density, subsoil_saturation, subsoil_width)
 
     def build(self, grid: Config, chem: Chemistry, seed: int) -> Cells:
         """Build world `seed`: its type comes from `environment_for_seed`, with optional extra dry-ground food."""
@@ -74,4 +79,6 @@ class EnvironmentMix:
             region_side=self.region_side,
             region_biomes=self.region_biomes,
             extra_food_density=self.extra_food_density,
+            subsoil_saturation=self.subsoil_saturation,
+            subsoil_width=self.subsoil_width,
         )

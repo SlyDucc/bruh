@@ -19,6 +19,8 @@ def build_environment_cells(
     region_side: int | None = None,
     region_biomes: tuple[str, ...] | None = None,
     extra_food_density: float = 0.0,
+    subsoil_saturation: float | None = None,
+    subsoil_width: int | None = None,
 ) -> Cells:
     """Build one seeded world from the environments available to Stage 1."""
     if name not in ENVIRONMENTS:
@@ -31,6 +33,8 @@ def build_environment_cells(
         region_side=region_side,
         region_biomes=region_biomes,
         extra_food_density=extra_food_density,
+        subsoil_saturation=subsoil_saturation,
+        subsoil_width=subsoil_width,
     ).cells
 
 

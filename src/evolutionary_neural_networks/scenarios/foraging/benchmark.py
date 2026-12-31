@@ -93,13 +93,26 @@ class Ecosystem:
     grid: tuple[int, int, int] = field(default=CONFIG.grid.shape, kw_only=True)
     season_steps: int = field(default=0, kw_only=True)
     compacted_soil: bool = field(default=False, kw_only=True)
+    subsoil_saturation: float | None = field(default=None, kw_only=True)
+    subsoil_width: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         validate_world(self.grid, self.season_steps)
         object.__setattr__(self, "grid", tuple(self.grid))
         object.__setattr__(self, "habitat", validate_habitat(self.habitat))
+        if self.subsoil_saturation is not None or self.subsoil_width is not None:
+            self._validate_subsoil()
         if self.spawn not in SPAWN_LAYOUTS:
             raise ValueError(f"Unknown spawn layout {self.spawn!r}")
+
+    def _validate_subsoil(self):
+        if self.subsoil_saturation is None or not 0 <= self.subsoil_saturation <= 1:
+            raise ValueError("Expected subsoil saturation in [0, 1]")
+        if self.grid[1] < 6 or set(parse_mix(self.habitat)) - {"wind_plain", "flat_forage", "flat_distractors"}:
+            raise ValueError("Subsoil requires a level plain at least six cells high")
+        size = self.subsoil_width
+        if size is not None and (type(size) is not int or not 1 <= size <= min(self.grid[::2]) - 2):
+            raise ValueError("Subsoil width must fit both interior axes")
 
     @classmethod
     def from_options(cls, args, steps, interval, density):
@@ -130,7 +143,12 @@ class Ecosystem:
                 hardness=updated(chem.hardness, soil, chem.hardness[rock]),
                 mass=updated(chem.mass, soil, chem.mass[rock]),
             )
-        mix = EnvironmentMix.from_options(self.habitat, extra_food_density=self.density)
+        mix = EnvironmentMix.from_options(
+            self.habitat,
+            extra_food_density=self.density,
+            subsoil_saturation=self.subsoil_saturation,
+            subsoil_width=self.subsoil_width,
+        )
         return chem, ForagingEvaluator(chem, cfg, self.steps, mix, self.spawn)
 
     def worlds(self, agent: Agent, pairs, *, layouts=None):
@@ -267,6 +285,10 @@ def write_recording(
         arrays[recording.GRID] = np.asarray(env.grid, dtype=np.int32)
     if env.season_steps:
         arrays[recording.SEASON_STEPS] = env.season_steps
+    if env.subsoil_saturation is not None:
+        arrays[recording.SUBSOIL_SATURATION] = env.subsoil_saturation
+    if env.subsoil_width is not None:
+        arrays[recording.SUBSOIL_WIDTH] = env.subsoil_width
     if layouts is not None:
         arrays[recording.LAYOUT_SHA256] = np.stack(layouts)
     if voice is not None:

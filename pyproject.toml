@@ -41,7 +41,7 @@ wheel.packages = ["src/evolutionary_neural_networks"]
 sdist.exclude = ["build", "vendor", ".venv", ".cache", "experiments/results"]
 
 [tool.scikit-build.cmake.define]
-SIM_REVISION = "0a02497c6eef65d8ed693745c2042702138c8e78"
+SIM_REVISION = "25f91290784c7429c74fc4253683f8f44e7fd112"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

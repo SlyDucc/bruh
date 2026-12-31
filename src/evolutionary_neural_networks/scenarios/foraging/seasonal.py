@@ -235,6 +235,8 @@ def _trial(args):
         fixed=args.fixed_orchard,
         separate=args.separate,
         compacted_soil=args.compacted_soil,
+        subsoil_saturation=args.subsoil_saturation,
+        subsoil_width=args.subsoil_width,
     )
 
 
