@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2027-01-01T19:57:00Z"
+  at: "2027-01-01T20:32:36Z"
 stale_after: "2027-06-30"
 ---
 
@@ -790,6 +790,16 @@ The trainer uses new maps for each generation and each evaluation.
   --continual --continuous --generations 40 --children 6 --worlds 24 \
   --validation 32 --holdout 96 --every 8 --wiring-edits 4
 ```
+
+Read `online.jsonl` for the reserve of the policy that entered each map.
+Each row gives the generation, phase, map seed, and one score for both partners together.
+The agents learn on every live step. Maps in the same batch start from the same inherited weights.
+The shared weights change after the batch.
+
+Use `incoming_reserve` in `history.jsonl` to compare training batches before selection.
+The field `online_reserve` gives the mean across all `online_maps` so far, including validation.
+Read `online_final.online_reserve` in `summary.json` for the mean after the last test.
+The stream describes the changing policy. Use `online_final.selection_reserve` for the last test alone.
 
 The highest score after the `--margin` adjustment nominates a challenger if it beats the current parent.
 The challenger takes one child slot for the next four generations. Both policies keep learning.

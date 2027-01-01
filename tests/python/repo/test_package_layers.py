@@ -171,6 +171,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.foraging.seasonal": 4,
     f"{ROOT_PKG}.scenarios.foraging.diversity": 4,
     f"{ROOT_PKG}.scenarios.foraging.confirmation": 4,
+    f"{ROOT_PKG}.scenarios.foraging.online": 4,
     f"{ROOT_PKG}.scenarios.foraging.lineage": 4,
     f"{ROOT_PKG}.scenarios.foraging.plastic_readout": 2,
     f"{ROOT_PKG}.scenarios.foraging.train": 4,

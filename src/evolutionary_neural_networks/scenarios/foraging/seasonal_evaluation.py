@@ -221,11 +221,14 @@ def results(data, trial, score_from=0):
     return outcome
 
 
-def record(directory, agent, generation, trial, first, count, *, score_from=0, learning=None):
+def record(directory, agent, generation, trial, first, count, *, score_from=0, learning=None, report_maps=None):
     """Evaluate the serialized policy on separate maps and save a recording for the standard viewer."""
     checkpoint.save(directory, agent, generation)
     loaded = checkpoint.initialize(0, directory)
     data = climate.collect(loaded, trial, first, count, detail=False, record=True, learning=learning)
+    if report_maps is not None:
+        capacity = trial.ecosystem().config.body.max_energy
+        report_maps(data["seeds"], reserve(data["track"], capacity, score_from))
     outcome = results(data, trial, score_from)
     route = trace(data)
     folder = directory / "seasonal"

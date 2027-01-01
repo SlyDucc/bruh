@@ -12,7 +12,6 @@ from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
     climate,
     conditional,
-    confirmation,
     continual,
     credit,
     diversity,
@@ -20,6 +19,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     handling,
     lineage,
     mobility,
+    online,
     places,
     seasonal_evaluation,
     seasonal_options,
@@ -158,10 +158,11 @@ def _training_trace(data, winner, generation, worlds):
     return seasonal_evaluation.trace({**example, "seeds": data["seeds"][:worlds]}, world, slot)
 
 
-def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None, contest=None):
+def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None, stream=None):
     start = time.monotonic()
     first = args.train_start + (generation - 1) * args.worlds
     observations = None if sample is None else sample.rows
+    contest = stream.contest if stream is not None else None
     family, seed, source = _offspring(
         incumbent, archive, generation, rng, args, observations=observations, contest=contest
     )
@@ -187,8 +188,9 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     reserve = seasonal_evaluation.reserve(track, capacity, args.score_from)
     fresh = reserve[: args.worlds]
     winner, margins = diversity.paired_winner(fresh, args.margin)
-    if contest is not None:
-        winner, decision = contest.decide(family, generation, fresh, winner)
+    assessment = {}
+    if stream is not None:
+        winner, assessment = stream.assess(family, generation, data["seeds"][: args.worlds], fresh, winner)
     if panel:
         keys = diversity.niches(data, args.worlds)
         archive.update(family, generation, keys, reserve[args.worlds :].mean(0))
@@ -212,16 +214,16 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         trace=route,
         capacity=capacity_metrics(family.brains, incumbent.brain.config.hidden_max, selected=winner),
         seconds=time.monotonic() - start,
+        **assessment,
     )
-    if contest is not None:
-        row["confirmation"] = decision
     if learning is not None:
-        agent = _retain(agent, archive, learning, row, int(track[..., 5].sum()), contest=contest)
+        agent = online.retain(agent, archive, learning, row, int(track[..., 5].sum()), contest=contest)
         row["seconds"] = time.monotonic() - start
     with (args.out / "history.jsonl").open("a") as output:
         print(json.dumps(row), file=output)
+    incoming = f"incoming {means[0]:.2f}% " if stream is not None else ""
     print(
-        f"generation {generation} selected {winner} reserve {means[winner]:.2f}% "
+        f"generation {generation} {incoming}selected {winner} reserve {means[winner]:.2f}% "
         f"cells {len(archive.entries)} time {row['seconds']:.2f}s "
         f"seed {route['seed']} slot {route['slot']} route {route['route'][-3:]} "
         f"meals {route['meals'][:2]} edits {route['edits'][:2]}",
@@ -230,35 +232,12 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     return agent
 
 
-def _retain(agent, archive, learning, row, steps, *, contest=None):
-    change = learning.finish()
-    if change.steps != steps:
-        raise ValueError("Online update count differs from live transitions")
-    if contest is not None:
-        contest.learn(change)
-    change.archive(archive, row.get("generation"), row.get("source"))
-    selected = change.for_policy(row.get("winner", 0))
-    row["learning"] = selected.report()
-    return selected.agent(agent)
-
-
-def _online_record(agent, archive, path, generation, trial, first, count, start, *, contest=None):
-    learning = continual.Batch()
-    stats = seasonal_evaluation.record(
-        path, agent, generation, trial, first, count, score_from=start, learning=learning
-    )
-    steps = round(stats["steps"] * count * trial.ecosystem().config.max_agents)
-    agent = _retain(agent, archive, learning, stats, steps, contest=contest)
-    checkpoint.save(path / "after", agent, generation)
-    return agent, stats
-
-
-def _validate(agent, archive, trial, generation, scores, args, *, contest=None):
+def _validate(agent, archive, trial, generation, scores, args, *, stream=None):
     path = args.out / f"g{generation:04d}"
-    if args.continual:
+    if stream is not None:
         first = args.validation_start + len(scores) * args.validation
-        agent, stats = _online_record(
-            agent, archive, path, generation, trial, first, args.validation, args.score_from, contest=contest
+        agent, stats = stream.evaluate(
+            agent, archive, path, generation, trial, first, args.validation, phase="validation"
         )
     else:
         stats = seasonal_evaluation.record(
@@ -370,26 +349,16 @@ def fit(args, argv=None):
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     scores = []
     sample = mobility.Sample() if args.mobility_gain or args.heat_mutation else None
-    contest = None
-    if args.confirmation_batches:
-        contest = confirmation.Contest(args.confirmation_batches, args.confirmation_margin)
-    agent = _validate(agent, archive, trial, 0, scores, args, contest=contest)
+    stream = online.Stream(args) if args.continual else None
+    agent = _validate(agent, archive, trial, 0, scores, args, stream=stream)
     for generation in range(1, args.generations + 1):
-        agent = _generation(agent, archive, trial, generation, rng, args, sample=sample, contest=contest)
+        agent = _generation(agent, archive, trial, generation, rng, args, sample=sample, stream=stream)
         if generation % args.every == 0 or generation == args.generations:
-            agent = _validate(agent, archive, trial, generation, scores, args, contest=contest)
-    if args.continual:
+            agent = _validate(agent, archive, trial, generation, scores, args, stream=stream)
+    if stream is not None:
         # Every evaluation changes the starting weights of the next batch. Keep the end of the stream.
-        _, final = _online_record(
-            agent,
-            archive,
-            args.out / "final",
-            args.generations,
-            trial,
-            args.holdout_start,
-            args.holdout,
-            args.score_from,
-            contest=contest,
+        _, final = stream.evaluate(
+            agent, archive, args.out / "final", args.generations, trial, args.holdout_start, args.holdout, phase="final"
         )
         result = dict(online_final=final, checkpoint="final/after", archive=archive.describe())
         (args.out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")

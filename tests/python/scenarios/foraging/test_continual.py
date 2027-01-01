@@ -16,6 +16,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     diversity,
     fit,
     lineage,
+    online,
     policy,
     seasonal,
     steering,
@@ -126,7 +127,7 @@ def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inh
         history = continual.History(delta, torch.zeros_like(delta), torch.arange(1, n + 1))
         batch.add(SimpleNamespace(brain_carry={"continual": history, "motor": motor}))
     row = {}
-    updated = seasonal._retain(agent, archive, batch, row, 24)
+    updated = online.retain(agent, archive, batch, row, 24)
     assert row["learning"]["bodies"] == 8 and row["learning"]["steps"] == 24
     assert updated.policy.layout.split(updated.weights).motor[0, 0] == 0.5
     assert updated.steering[0] == -0.5 / 8
@@ -276,5 +277,29 @@ def test_online_evaluation_carries_weights_forward_and_never_rewinds(tmp_path, m
     assert capacity["hidden_selected"] == int(last.genome["node_mask"][: last.brain.h_max].sum())
     assert capacity["synapses_selected"] == int(last.genome["conn_mask"].sum())
     assert info["online_final"]["learning"]["steps"] == 32
+    _check_map_scores(out, args, rows, info["online_final"])
     with pytest.raises(SystemExit):
         seasonal.parse_args([*argv, "--holdout-start", str(args.validation_start + 5)])
+
+
+def _check_map_scores(out, args, history, final):
+    log = [json.loads(line) for line in (out / "online.jsonl").read_text().splitlines()]
+    assert len({event["seed"] for event in log}) == len(log) == 12
+    assert [r["phase"] for r in log[::2]] == ["validation", "training"] * 2 + ["validation", "final"]
+    for i, row in enumerate(history):
+        events = log[4 * i + 2 : 4 * i + 4]
+        assert [r["seed"] for r in events] == [args.train_start + 2 * i, args.train_start + 2 * i + 1]
+        assert np.mean([r["reserve"] for r in events]) == row["mean"][0] == row["incoming_reserve"]
+        assert row["online_maps"] == 4 * (i + 1)
+        assert row["online_reserve"] == pytest.approx(np.mean([r["reserve"] for r in log[: row["online_maps"]]]))
+    for event in log:
+        if event["phase"] == "training":
+            continue
+        label = "final" if event["phase"] == "final" else f"g{event['generation']:04d}"
+        with np.load(out / label / "seasonal/live.npz") as data:
+            track = data["track"][data["seeds"] == event["seed"]]
+        assert len(track) == 1
+        energy = track[..., 9] * track[..., 11]
+        assert event["reserve"] == pytest.approx(energy.mean(dtype=np.float64) * 100 / 150)
+    assert final["online_maps"] == 12
+    assert final["online_reserve"] == pytest.approx(np.mean([r["reserve"] for r in log]))
