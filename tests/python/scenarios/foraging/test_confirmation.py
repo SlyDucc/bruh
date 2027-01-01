@@ -157,7 +157,7 @@ def test_cli_reserves_the_only_child_and_learns_from_validation_while_confirming
 
     def changes(batch):
         update = finish(batch)
-        expected.append(update)
+        expected.append(update.scaled((len(expected) + 1) ** -0.5))
         return update
 
     monkeypatch.setattr(lineage, "simulate", observe)
@@ -177,13 +177,15 @@ def test_cli_reserves_the_only_child_and_learns_from_validation_while_confirming
 
 def test_confirmation_is_optional_and_rejects_invalid_configuration():
     regular = _args()
-    assert regular.confirmation_batches == 0
+    assert regular.confirmation_batches == 0 and regular.consolidation == "constant"
     active = _args("--continual")
     assert active.confirmation_batches == 4 and active.confirmation_margin == 2
-    previous = _args("--continual", "--confirmation-batches", "0")
-    assert previous.confirmation_batches == 0
+    assert active.consolidation == "inverse-sqrt"
+    previous = _args("--continual", "--confirmation-batches", "0", "--consolidation", "constant")
+    assert previous.confirmation_batches == 0 and previous.consolidation == "constant"
     for invalid in (
         "--confirmation-batches 3",
+        "--consolidation inverse-sqrt",
         "--continual --confirmation-batches 1",
         "--continual --confirmation-batches -1",
         "--continual --confirmation-margin nan",

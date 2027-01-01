@@ -812,14 +812,24 @@ Use `--confirmation-batches` to change the count and `--confirmation-margin` to 
 
 Each policy uses the average update across all agents, including agents that died and policies that lost.
 Only columns with the same meaning across brains share changes.
-Use `--confirmation-batches 0` to repeat the earlier training method.
+
+Each body uses its full update during its life.
+With `--consolidation inverse-sqrt`, the default for continual runs, the trainer scales the average change between batches.
+It divides the new map count by the total map count through this batch.
+The square root of that ratio gives the fraction of the change that each policy inherits.
+For example, after 192 maps, the next 24 maps contribute a third of their average update.
+
+Read `learning.fraction` and `learning.total_maps` to check each update.
+This count includes earlier runs with a saved map count. The field `online_reserve` covers the current run only.
+Use `--consolidation constant` for the full average update after every batch.
+Add `--confirmation-batches 0` to repeat the earlier training method.
 
 Read `confirmation.event` in `history.jsonl` to distinguish a nomination from a promotion.
 Check `learning.steps` for the total number of live steps across all policies.
 Validation and holdout scores have no role in promotion.
 Open `runs/continual/final` to inspect the last evaluation. Start the next run from `runs/continual/final/after`.
 
-Keep `stream.json` with the two weight files in the `after` directory.
+Keep `stream.json` with the two weight files in the `after` directory. It stores the map count and next seed.
 The next continual run starts its default ranges after the largest seed in the stream.
 For older checkpoints without this file, choose new map ranges with `--train-start`, `--validation-start`,
 and `--holdout-start`. Explicit ranges override the saved position and can repeat earlier maps.

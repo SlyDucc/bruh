@@ -114,6 +114,11 @@ def brain_defaults(args):
 
 def learning_options(parser):
     parser.add_argument(
+        "--consolidation",
+        choices=("constant", "inverse-sqrt"),
+        help="Carry the full average or scale by the square root of the new map share (continual default inverse-sqrt)",
+    )
+    parser.add_argument(
         "--confirmation-batches",
         type=int,
         help="Compare one nominee on this many later training batches before promotion (continual default 4, 0 skips)",
@@ -127,10 +132,12 @@ def learning_options(parser):
 
 
 def learning_defaults(args):
+    if args.consolidation is None:
+        args.consolidation = "inverse-sqrt" if args.continual else "constant"
     if args.confirmation_batches is None:
         args.confirmation_batches = 4 if args.continual else 0
-    if not args.continual and args.confirmation_batches:
-        raise ValueError("Confirmation requires --continual")
+    if not args.continual and (args.confirmation_batches or args.consolidation != "constant"):
+        raise ValueError("Confirmation and consolidation require --continual")
     if args.confirmation_batches < 0 or args.confirmation_batches == 1:
         raise ValueError("Use zero or at least two confirmation batches")
     if not math.isfinite(args.confirmation_margin) or args.confirmation_margin < 0:

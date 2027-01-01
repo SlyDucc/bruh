@@ -1,6 +1,7 @@
 """Measure the incoming policy once per fresh map before using that batch to choose its successor."""
 
 import json
+import math
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -10,16 +11,23 @@ import numpy as np
 from evolutionary_neural_networks.scenarios.foraging import checkpoint, confirmation, continual, seasonal_evaluation
 
 
+def _cursor(path):
+    if not path.is_file():
+        return 0, 0
+    state = json.loads(path.read_text())
+    if not isinstance(state, dict):
+        raise ValueError("Invalid map history in the continual checkpoint")
+    first, maps = state.get("next_seed"), state.get("maps", 0)
+    if type(first) is not int or not 0 <= first <= 2**32 or type(maps) is not int or maps < 0:
+        raise ValueError("Invalid next seed or map count in the continual checkpoint")
+    return first, maps
+
+
 def seed_defaults(args, panels):
     """Continue above all maps seen by the saved policy unless a caller specifies its own seed ranges."""
-    cursor = args.start / "stream.json"
     first = 0
-    if args.continual and cursor.is_file():
-        state = json.loads(cursor.read_text())
-        first = state.get("next_seed") if isinstance(state, dict) else None
-        if type(first) is not int or not 0 <= first <= 2**32:
-            raise ValueError("Invalid next map seed in the continual checkpoint")
     if args.continual:
+        first, args.previous_maps = _cursor(args.start / "stream.json")
         args.next_seed = first
     if args.train_start is None:
         args.train_start = first or 810000
@@ -56,23 +64,25 @@ class Scores:
         return dict(online_maps=self.maps, online_reserve=self.total / self.maps if self.maps else None)
 
 
-def retain(agent, archive, learning, row, steps, *, contest=None):
-    change = learning.finish()
-    if change.steps != steps:
-        raise ValueError("Online update count differs from live transitions")
-    if contest is not None:
-        contest.learn(change)
-    for key, entry in archive.entries.items():
-        archive.entries[key] = replace(entry, agent=change.agent(entry.agent))
-    row["learning"] = change.report()
-    return change.agent(agent)
+def update_fraction(mode, new_maps, total):
+    """Count maps once even if a larger family supplied more private updates on each one."""
+    if not 0 < new_maps <= total:
+        raise ValueError("Each update needs a batch of fresh maps")
+    if mode == "constant":
+        return 1.0
+    if mode == "inverse-sqrt":
+        return math.sqrt(new_maps / total)
+    raise ValueError("Unknown consolidation schedule")
 
 
 class Stream:
     """Share the same learning and measurement state across training and evaluation batches."""
 
     def __init__(self, args):
-        self.scores = Scores(args.out / "online.jsonl", next_seed=getattr(args, "next_seed", 0))
+        self.scores = Scores(args.out / "online.jsonl", next_seed=args.next_seed)
+        self.previous_maps = args.previous_maps
+        self.applied = 0
+        self.consolidation = args.consolidation
         self.score_from = args.score_from
         self.contest = None
         if args.confirmation_batches:
@@ -86,6 +96,20 @@ class Stream:
             return proposal, stats
         winner, stats["confirmation"] = self.contest.decide(family, generation, reserve, proposal)
         return winner, stats
+
+    def retain(self, agent, archive, learning, row, steps):
+        total = self.previous_maps + self.scores.maps
+        fraction = update_fraction(self.consolidation, self.scores.maps - self.applied, total)
+        change = learning.finish().scaled(fraction)
+        if change.steps != steps:
+            raise ValueError("Online update count differs from live transitions")
+        if self.contest is not None:
+            self.contest.learn(change)
+        for key, entry in archive.entries.items():
+            archive.entries[key] = replace(entry, agent=change.agent(entry.agent))
+        self.applied = self.scores.maps
+        row["learning"] = dict(fraction=fraction, total_maps=total, **change.report())
+        return change.agent(agent)
 
     def evaluate(self, agent, archive, path, generation, trial, first, count, *, phase):
         learning = continual.Batch()
@@ -102,8 +126,8 @@ class Stream:
         )
         stats.update(self.scores.report())
         steps = round(stats["steps"] * count * trial.ecosystem().config.max_agents)
-        agent = retain(agent, archive, learning, stats, steps, contest=self.contest)
+        agent = self.retain(agent, archive, learning, stats, steps)
         checkpoint.save(path / "after", agent, generation)
-        cursor = dict(next_seed=self.scores.next_seed)
+        cursor = dict(next_seed=self.scores.next_seed, maps=self.previous_maps + self.scores.maps)
         (path / "after" / "stream.json").write_text(json.dumps(cursor) + "\n")
         return agent, stats

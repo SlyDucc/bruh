@@ -113,7 +113,7 @@ def test_chosen_action_score_follows_signed_energy_even_after_an_unrelated_trace
         torch.testing.assert_close(score.sign(), change.sign(), atol=0, rtol=0)
 
 
-def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inherited_weights():
+def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inherited_weights(tmp_path):
     agent = _agent()
     archive = diversity.Archive({(0,): diversity.Elite(agent, 1, 1, 20.0)})
     batch = continual.Batch()
@@ -127,15 +127,37 @@ def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inh
         history = continual.History(delta, torch.zeros_like(delta), torch.arange(1, n + 1))
         batch.add(SimpleNamespace(brain_carry={"continual": history, "motor": motor}))
     row = {}
-    updated = online.retain(agent, archive, batch, row, 24)
+    args = seasonal.parse_args(["--start", "s", "--out", str(tmp_path), "--continual"])
+    stream = online.Stream(args)
+    stream.scores.record(1, "training", [11, 12, 13, 14], [10, 15, 30, 20])
+    updated = stream.retain(agent, archive, batch, row, 24)
     assert row["learning"]["bodies"] == 8 and row["learning"]["steps"] == 24
     assert updated.policy.layout.split(updated.weights).motor[0, 0] == 0.5
     assert updated.steering[0] == -0.5 / 8
     assert torch.equal(updated.weights, archive.entries[(0,)].agent.weights)
     assert torch.equal(updated.steering, archive.entries[(0,)].agent.steering)
     assert not agent.weights.any() and not agent.steering.any()
+    with pytest.raises(ValueError, match="fresh maps"):
+        stream.retain(agent, archive, batch, row, 24)
     with pytest.raises(ValueError, match="No lives"):
         batch.finish()
+
+
+def test_inherited_fraction_keeps_all_transition_counts_and_leaves_the_private_change_intact():
+    action = torch.tensor([-3.0, 4.0])
+    motor = torch.tensor([1.0, -0.5])
+    update = continual.Change(action, motor, 61, 8)
+    shared = update.scaled(0.5)
+    assert torch.equal(shared.action, torch.tensor([-1.5, 2.0]))
+    assert torch.equal(shared.steering, torch.tensor([0.5, -0.25]))
+    assert (shared.steps, shared.bodies) == (61, 8)
+    assert update.scaled(1.0) is update
+    assert torch.equal(update.action, torch.tensor([-3.0, 4.0]))
+    assert torch.equal(update.steering, torch.tensor([1.0, -0.5]))
+    assert replace(update, steering=None).scaled(0.25).steering is None
+    for fraction in (0, -1, 1.1, float("nan")):
+        with pytest.raises(ValueError, match="positive fraction"):
+            update.scaled(fraction)
 
 
 def test_next_decision_uses_the_last_live_update_even_while_recording(monkeypatch):
@@ -340,5 +362,11 @@ def test_continuing_from_post_evaluation_weights_uses_new_maps_in_all_phases(tmp
         seeds = {event["seed"] for event in events}
         assert len(seeds) == len(events) == 8
         assert seeds.isdisjoint(earlier)
-        assert json.loads((start / "stream.json").read_text())["next_seed"] == max(seeds) + 1
+        cursor = json.loads((start / "stream.json").read_text())
+        assert cursor == {"next_seed": max(seeds) + 1, "maps": len(earlier) + 8}
+        validation = json.loads((out / "validation.json").read_text())
+        first = validation[0]["learning"]
+        assert first["total_maps"] == len(earlier) + 2
+        assert first["fraction"] == pytest.approx((2 / (len(earlier) + 2)) ** 0.5)
+        assert info["online_final"]["learning"]["fraction"] == pytest.approx((2 / (len(earlier) + 8)) ** 0.5)
         earlier.update(seeds)

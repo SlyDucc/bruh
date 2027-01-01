@@ -1,7 +1,6 @@
 """Score fresh maps once for the entering policy even when a challenger wins the selection."""
 
 import json
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,7 +9,8 @@ from evolutionary_neural_networks.scenarios.foraging import online, seasonal
 
 
 def test_a_promoted_child_cannot_supply_the_reported_incoming_reserve(tmp_path):
-    stream = online.Stream(SimpleNamespace(out=tmp_path, score_from=0, confirmation_batches=0))
+    args = seasonal.parse_args(["--start", "s", "--out", str(tmp_path), "--continual", "--confirmation-batches", "0"])
+    stream = online.Stream(args)
     stream.scores.record(0, "validation", [90], [30])
     values = np.array([[10.0, 100.0], [20.0, 90.0], [0.0, 80.0]])
     selected, stats = stream.assess(None, 1, [14, 16, 15], values, 1)
@@ -46,3 +46,13 @@ def test_seed_cursor_respects_explicit_ranges_and_the_end_of_the_seed_space(tmp_
     source.write_text(json.dumps({"next_seed": -1}))
     with pytest.raises(SystemExit):
         seasonal.parse_args([*argv, "--continual"])
+
+
+def test_unequal_batches_use_the_number_of_maps_including_the_current_batch():
+    assert online.update_fraction("inverse-sqrt", 192, 192) == 1
+    assert online.update_fraction("inverse-sqrt", 24, 216) == 1 / 3
+    assert online.update_fraction("inverse-sqrt", 576, 5376) == pytest.approx((576 / 5376) ** 0.5)
+    assert online.update_fraction("constant", 24, 216) == 1
+    for count in (0, -1, 217):
+        with pytest.raises(ValueError, match="fresh maps"):
+            online.update_fraction("inverse-sqrt", count, 216)

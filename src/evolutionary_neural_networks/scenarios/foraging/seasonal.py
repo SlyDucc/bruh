@@ -168,7 +168,7 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         incumbent, archive, generation, rng, args, observations=observations, contest=contest
     )
     panel = (args.archive_start, args.archive_worlds) if args.archive_worlds else None
-    learning = continual.Batch() if args.continual else None
+    learning = continual.Batch() if stream is not None else None
     data = lineage.simulate(
         family,
         trial,
@@ -217,8 +217,8 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         seconds=time.monotonic() - start,
         **assessment,
     )
-    if learning is not None:
-        agent = online.retain(agent, archive, learning, row, int(track[..., 5].sum()), contest=contest)
+    if stream is not None:
+        agent = stream.retain(agent, archive, learning, row, int(track[..., 5].sum()))
         row["seconds"] = time.monotonic() - start
     with (args.out / "history.jsonl").open("a") as output:
         print(json.dumps(row), file=output)
