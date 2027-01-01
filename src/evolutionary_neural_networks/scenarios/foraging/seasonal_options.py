@@ -198,6 +198,12 @@ def _landscape(parser):
     parser.add_argument("--harvest-jitter", type=int, default=0, help="Vary each harvest by up to this many steps")
     parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
     parser.add_argument(
+        "--tall-ledge-fraction",
+        type=_probability,
+        default=0.0,
+        help="Probability of a three-cell ledge on each strict map or terrace. Other maps keep their original terrain.",
+    )
+    parser.add_argument(
         "--apron-width",
         type=int,
         choices=(1, 2),

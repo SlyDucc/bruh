@@ -14,7 +14,7 @@ from evolutionary_neural_networks.scenarios.environments import (
 )
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
-from evolutionary_neural_networks.scenarios.foraging.terraces import TOP, Terraces, check_apron
+from evolutionary_neural_networks.scenarios.foraging.terraces import Terraces, check_apron, check_tall_fraction
 from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, with_plant_energy
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.generation import sample_spawns
@@ -126,11 +126,13 @@ class MixedTerrain(Ecosystem):
     weights: tuple[int, ...] = (10, 5, 3, 2)
     allow_place: bool = True
     apron_width: int = 1
+    tall_ledge_fraction: float = 0.0
 
     def __post_init__(self):
         super().__post_init__()
         object.__setattr__(self, "weights", cycle(self.weights))
         check_apron(self.apron_width, self.weights[3] > 0)
+        check_tall_fraction(self.tall_ledge_fraction, self.weights[3] > 0)
         if self.grid[0] != self.grid[2] or self.grid[0] < 12 or self.grid[1] < 10:
             raise ValueError("The orchard mix uses square worlds at least 12 cells wide and 10 cells tall")
         if self.habitat != "ecosystem" or self.density:
@@ -171,6 +173,7 @@ class MixedTerrain(Ecosystem):
             fixed=True,
             separate=True,
             apron_width=self.apron_width,
+            tall_ledge_fraction=self.tall_ledge_fraction,
             allow_place=self.allow_place,
         )
 
@@ -187,9 +190,8 @@ class MixedTerrain(Ecosystem):
         """Return the original orchard footprint and the height above its rim for each replay."""
         material = cells.material
         count, side, _, _ = material.shape
-        top = torch.full((count,), TOP, dtype=torch.int32, device=material.device)
         if self.kind(seeds[0]) == "strict":
-            return self.strict().plateau(cells, chem), top
+            return self.strict().plateau(cells, chem, seeds)
         mask = np.zeros((count, side, side), dtype=bool)
         for i, seed in enumerate(seeds):
             if self.kind(seed) != "ecosystem":

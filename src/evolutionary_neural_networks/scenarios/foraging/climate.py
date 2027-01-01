@@ -56,6 +56,7 @@ class Trial:
     subsoil_saturation: float | None = None
     subsoil_width: int | None = None
     hidden_cost: float = 0.0
+    tall_ledge_fraction: float = 0.0
 
     def __post_init__(self):
         if type(self.hidden_cost) not in (float, int) or not math.isfinite(self.hidden_cost) or self.hidden_cost < 0:
@@ -106,6 +107,7 @@ class Trial:
                 grid=grid,
                 season_steps=self.climate.daylight_steps,
                 weights=self.map_mix,
+                tall_ledge_fraction=self.tall_ledge_fraction,
                 apron_width=self.apron_width,
                 allow_place=self.allow_place,
             )
@@ -119,12 +121,15 @@ class Trial:
                 grid=grid,
                 season_steps=self.climate.daylight_steps,
                 footholds=self.footholds,
+                tall_ledge_fraction=self.tall_ledge_fraction,
                 apron_width=self.apron_width,
                 lowland=self.lowland,
                 fixed=self.fixed,
                 allow_place=self.allow_place,
                 separate=self.separate,
             )
+        if self.tall_ledge_fraction:
+            raise ValueError("Tall ledges require strict maps or a terrace orchard")
         if self.lowland or self.fixed or self.separate or not self.allow_place or self.apron_width != 1:
             raise ValueError("Orchard settings require a foothold count")
         return Ecosystem(
@@ -330,9 +335,7 @@ def simulate(
         end, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
         if learning is not None:
             learning.add(end)
-        if record and isinstance(env, Terraces):
-            data["plateau"] = env.plateau(state.cells, chem)
-        if record and isinstance(env, MixedTerrain):
+        if record and isinstance(env, (Terraces, MixedTerrain)):
             data["plateau"], data["plateau_y"] = env.plateau(state.cells, chem, ids)
         if detail:
             data.update(terrain=state.cells.material, shadow=weather.protection)
