@@ -38,6 +38,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     _weather_defaults(args)
     if args.continual:
+        if args.mut_add_neuron is None:
+            args.mut_add_neuron = seasonal_options.CONTINUAL_ADD_NEURON
         args.credit_mode = "energy"
         args.fresh_archive = True
     if args.archive_worlds is None:
@@ -80,6 +82,8 @@ def _ranges(args):
 
 
 def _check(args):
+    if args.mut_add_neuron is not None and not 0 <= args.mut_add_neuron <= 1:
+        raise ValueError("--mut-add-neuron must be between 0 and 1")
     if args.world_streams < 1:
         raise ValueError("Use at least one world stream")
     if args.heat_mutation and not args.max_active:
@@ -116,6 +120,7 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None):
         key,
         args.children + 1,
         sigma=args.sigma,
+        mut_add_neuron=args.mut_add_neuron,
         readout=args.readout,
         context_mutation=args.context_mutation,
         observations=observations if args.mobility_gain else None,
