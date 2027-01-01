@@ -12,6 +12,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
     climate,
     conditional,
+    continual,
     credit,
     diversity,
     hand,
@@ -36,6 +37,9 @@ def parse_args(argv=None):
     parser = seasonal_options.build(__doc__)
     args = parser.parse_args(argv)
     _weather_defaults(args)
+    if args.continual:
+        args.credit_mode = "energy"
+        args.fresh_archive = True
     if args.archive_worlds is None:
         args.archive_worlds = 0 if args.fresh_archive else 4
     try:
@@ -63,10 +67,11 @@ def _weather_defaults(args):
 
 
 def _ranges(args):
+    panels = 1 + math.ceil(args.generations / args.every) if args.continual else 1
     sizes = (
         (args.train_start, args.worlds * args.generations),
         (args.archive_start, args.archive_worlds),
-        (args.validation_start, args.validation),
+        (args.validation_start, args.validation * panels),
         (args.holdout_start, args.holdout),
     )
     used = sorted((start, start + size) for start, size in sizes if size)
@@ -145,6 +150,7 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     observations = None if sample is None else sample.rows
     family, seed, source = _offspring(incumbent, archive, generation, rng, args, observations=observations)
     panel = (args.archive_start, args.archive_worlds) if args.archive_worlds else None
+    learning = continual.Batch() if args.continual else None
     data = lineage.simulate(
         family,
         trial,
@@ -154,6 +160,7 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         capture_edits=True,
         stop_on_extinction=True,
         capture_inputs=args.heat_mutation,
+        learning=learning,
     )
     track = data["track"]
     if sample is not None:
@@ -187,6 +194,9 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         capacity=capacity_metrics(family.brains, incumbent.brain.config.hidden_max),
         seconds=time.monotonic() - start,
     )
+    if learning is not None:
+        agent = _retain(agent, archive, learning, row, int(track[..., 5].sum()))
+        row["seconds"] = time.monotonic() - start
     with (args.out / "history.jsonl").open("a") as output:
         print(json.dumps(row), file=output)
     print(
@@ -199,14 +209,40 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     return agent
 
 
-def _validate(agent, trial, generation, scores, args):
-    path = args.out / f"g{generation:04d}"
+def _retain(agent, archive, learning, row, steps):
+    change = learning.finish()
+    if change.steps != steps:
+        raise ValueError("Online update count differs from live transitions")
+    row["learning"] = change.report()
+    for key, entry in archive.entries.items():
+        archive.entries[key] = replace(entry, agent=change.agent(entry.agent))
+    return change.agent(agent)
+
+
+def _online_record(agent, archive, path, generation, trial, first, count, start):
+    learning = continual.Batch()
     stats = seasonal_evaluation.record(
-        path, agent, generation, trial, args.validation_start, args.validation, score_from=args.score_from
+        path, agent, generation, trial, first, count, score_from=start, learning=learning
     )
+    steps = round(stats["steps"] * count * trial.ecosystem().config.max_agents)
+    agent = _retain(agent, archive, learning, stats, steps)
+    checkpoint.save(path / "after", agent, generation)
+    return agent, stats
+
+
+def _validate(agent, archive, trial, generation, scores, args):
+    path = args.out / f"g{generation:04d}"
+    if args.continual:
+        first = args.validation_start + len(scores) * args.validation
+        agent, stats = _online_record(agent, archive, path, generation, trial, first, args.validation, args.score_from)
+    else:
+        stats = seasonal_evaluation.record(
+            path, agent, generation, trial, args.validation_start, args.validation, score_from=args.score_from
+        )
     scores.append(stats)
     (args.out / "validation.json").write_text(json.dumps(scores, indent=2) + "\n")
     print("validation", json.dumps(stats), flush=True)
+    return agent
 
 
 def _trial(args):
@@ -308,11 +344,27 @@ def fit(args, argv=None):
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     scores = []
     sample = mobility.Sample() if args.mobility_gain or args.heat_mutation else None
-    _validate(agent, trial, 0, scores, args)
+    agent = _validate(agent, archive, trial, 0, scores, args)
     for generation in range(1, args.generations + 1):
         agent = _generation(agent, archive, trial, generation, rng, args, sample=sample)
         if generation % args.every == 0 or generation == args.generations:
-            _validate(agent, trial, generation, scores, args)
+            agent = _validate(agent, archive, trial, generation, scores, args)
+    if args.continual:
+        # Every evaluation changes the starting weights of the next batch. Keep the end of the stream.
+        _, final = _online_record(
+            agent,
+            archive,
+            args.out / "final",
+            args.generations,
+            trial,
+            args.holdout_start,
+            args.holdout,
+            args.score_from,
+        )
+        result = dict(online_final=final, checkpoint="final/after", archive=archive.describe())
+        (args.out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
+        print("online_final", json.dumps(final), flush=True)
+        return result
     best = max(scores, key=lambda row: row["selection_reserve"])
     generation = best["generation"]
     selected = checkpoint.initialize(0, args.out / f"g{generation:04d}")

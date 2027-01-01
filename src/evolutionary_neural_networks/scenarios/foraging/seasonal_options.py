@@ -62,6 +62,11 @@ def _search(parser):
     parser.add_argument("--seed", type=int, default=74005)
     parser.add_argument("--generations", type=int, default=32)
     parser.add_argument("--every", type=int, default=8)
+    parser.add_argument(
+        "--continual",
+        action="store_true",
+        help="Use energy credit and carry action and steering updates from all lives, including evaluation",
+    )
     parser.add_argument("--children", type=int, default=8)
     parser.add_argument("--sigma", type=float, default=0.02)
     parser.add_argument(

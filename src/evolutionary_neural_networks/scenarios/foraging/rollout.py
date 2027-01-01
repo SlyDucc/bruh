@@ -11,6 +11,7 @@ from evolutionary_neural_networks.brains.growing.synapses_list import list_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, camera_bank
 from evolutionary_neural_networks.scenarios.foraging import (
     context,
+    continual,
     credit,
     handling,
     memory,
@@ -113,6 +114,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
     history = carry.pop("hearing", None)
     links = carry.pop("local_links", None)
     motor = carry.pop("motor", None)
+    learning = carry.pop("continual", None)
     params, delayed = _scores(carry, state.bodies, agent, cfg.body, params)
     obs, view = _observe(state, chem, cfg, agent, camera_bank(params, carry), experience)
     body, hearing = cfg.body, None
@@ -139,7 +141,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
         carry,
         updated,
         association,
-        agent.weights,
+        agent.weights if learning is None else agent.weights + continual.expand(learning.delta, agent.policy.layout),
         epsilon,
         experience,
         state.bodies.energy,
@@ -277,6 +279,8 @@ def advance(
             after.brain_carry.get("wind"),
         )
         after = after.replace(brain_carry={**after.brain_carry, "action_credit": learned})
+    if "continual" in state.brain_carry:
+        after = continual.learn(state, after, inputs, agent)
     return after, food, events, cmd, inputs, decision
 
 

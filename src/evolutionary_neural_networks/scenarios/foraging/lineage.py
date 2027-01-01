@@ -10,7 +10,7 @@ from torch import Tensor
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.scenarios.foraging import climate, mobility, rollout, search, variation
+from evolutionary_neural_networks.scenarios.foraging import climate, continual, mobility, rollout, search, variation
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome, world_sequence
@@ -245,6 +245,7 @@ def simulate(
     stop_on_extinction=False,
     capture_inputs=False,
     capture_edits=False,
+    learning=None,
 ):
     """Evaluate all siblings on each map. Selection may zero-fill the suffix after the last death."""
     env = trial.ecosystem()
@@ -263,6 +264,8 @@ def simulate(
         state, _ = rollout.begin(initial, seeds, family.parent, chem, env.steps, 0)
         state = climate._replicate(state, count)
         current, params = family.broadcast(len(seeds), cfg.max_agents)
+        if learning is not None:
+            state = continual.begin(state, current)
         ids = np.repeat(seeds, count)
         weather = Weather.prepare(trial.climate, state.cells, chem, ids)
         step = partial(
@@ -277,9 +280,11 @@ def simulate(
             capture_mobility=capture_inputs or current.mobility_weights is not None,
             **trial.nutrition(chem, ids),
         )
-        _, data = run_steps(
+        end, data = run_steps(
             state, params, chem, current.brain, cfg, env.steps, transition=step, stop_on_extinction=stop_on_extinction
         )
+        if learning is not None:
+            learning.add(end)
         data = {k: _history(t, len(seeds), count, env.steps) for k, t in data.items()}
         batches.append(dict(data, seeds=np.asarray(seeds)))
     return climate.merge_batches(batches, order)

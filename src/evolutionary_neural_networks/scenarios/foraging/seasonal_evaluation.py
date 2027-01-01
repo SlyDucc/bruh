@@ -221,11 +221,11 @@ def results(data, trial, score_from=0):
     return outcome
 
 
-def record(directory, agent, generation, trial, first, count, *, score_from=0):
+def record(directory, agent, generation, trial, first, count, *, score_from=0, learning=None):
     """Evaluate the serialized policy on separate maps and save a recording for the standard viewer."""
     checkpoint.save(directory, agent, generation)
     loaded = checkpoint.initialize(0, directory)
-    data = climate.collect(loaded, trial, first, count, detail=False, record=True)
+    data = climate.collect(loaded, trial, first, count, detail=False, record=True, learning=learning)
     outcome = results(data, trial, score_from)
     route = trace(data)
     folder = directory / "seasonal"
@@ -242,6 +242,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0):
         source=checkpoint.fingerprints(directory),
         summary=outcome,
     )
+    if learning is not None:
+        manifest["online"] = True
     if loaded.steering is not None:
         manifest["motion_model"] = MOTION_MODEL
     if "heat" in data:
