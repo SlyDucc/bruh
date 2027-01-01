@@ -86,5 +86,4 @@ class Contest:
     def learn(self, change):
         # Validation also supplies updates between generations. Its scores never enter the comparison.
         if self.pending is not None:
-            update = change.for_policy(self.pending.slot)
-            self.pending.agent = update.agent(self.pending.agent)
+            self.pending.agent = change.agent(self.pending.agent)

@@ -353,7 +353,7 @@ def simulate_many(
         outcomes = run_batches([item[-1] for item in group])
         for (i, order, seeds, request), (end, data) in zip(group, outcomes, strict=True):
             if learning is not None:
-                learning.add(end, policies=len(family.action))
+                learning.add(end)
             history = {k: _history(t, len(seeds), len(family.action), request.n_steps) for k, t in data.items()}
             results[i].append(dict(history, seeds=np.asarray(seeds)))
             orders[i] = order

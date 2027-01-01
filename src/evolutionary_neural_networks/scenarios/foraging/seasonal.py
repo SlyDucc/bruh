@@ -168,7 +168,7 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         incumbent, archive, generation, rng, args, observations=observations, contest=contest
     )
     panel = (args.archive_start, args.archive_worlds) if args.archive_worlds else None
-    learning = continual.Batch(args.personal_share) if args.continual else None
+    learning = continual.Batch() if args.continual else None
     data = lineage.simulate(
         family,
         trial,

@@ -810,10 +810,9 @@ Its mean advantage must also exceed two standard errors across the later maps.
 The trainer makes this decision once, after all four batches. An unfinished comparison keeps the current parent.
 Use `--confirmation-batches` to change the count and `--confirmation-margin` to change the number of standard errors.
 
-By default, each policy gives half the weight to its own updates and half to the average across all agents.
-This average includes agents that died and policies that lost.
+Each policy uses the average update across all agents, including agents that died and policies that lost.
 Only columns with the same meaning across brains share changes.
-Use `--personal-share 0 --confirmation-batches 0` to repeat the earlier training method.
+Use `--confirmation-batches 0` to repeat the earlier training method.
 
 Read `confirmation.event` in `history.jsonl` to distinguish a nomination from a promotion.
 Check `learning.steps` for the total number of live steps across all policies.

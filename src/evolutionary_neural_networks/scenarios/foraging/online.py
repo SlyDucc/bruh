@@ -1,7 +1,7 @@
 """Measure the incoming policy once per fresh map before using that batch to choose its successor."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 
@@ -62,10 +62,10 @@ def retain(agent, archive, learning, row, steps, *, contest=None):
         raise ValueError("Online update count differs from live transitions")
     if contest is not None:
         contest.learn(change)
-    change.archive(archive, row.get("generation"), row.get("source"))
-    selected = change.for_policy(row.get("winner", 0))
-    row["learning"] = selected.report()
-    return selected.agent(agent)
+    for key, entry in archive.entries.items():
+        archive.entries[key] = replace(entry, agent=change.agent(entry.agent))
+    row["learning"] = change.report()
+    return change.agent(agent)
 
 
 class Stream:

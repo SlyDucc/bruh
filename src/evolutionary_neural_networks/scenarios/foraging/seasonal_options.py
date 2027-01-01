@@ -124,26 +124,17 @@ def learning_options(parser):
         default=2.0,
         help="Standard errors to subtract from the paired confirmation gain (default 2)",
     )
-    parser.add_argument(
-        "--personal-share",
-        type=_probability,
-        help="Mix each policy's own update with the all-life average (continual default 0.5, 0 uses only the average)",
-    )
 
 
 def learning_defaults(args):
     if args.confirmation_batches is None:
         args.confirmation_batches = 4 if args.continual else 0
-    if args.personal_share is None:
-        args.personal_share = 0.5 if args.continual else 0.0
-    if not args.continual and (args.confirmation_batches or args.personal_share):
-        raise ValueError("Confirmation and personal updates require --continual")
+    if not args.continual and args.confirmation_batches:
+        raise ValueError("Confirmation requires --continual")
     if args.confirmation_batches < 0 or args.confirmation_batches == 1:
         raise ValueError("Use zero or at least two confirmation batches")
     if not math.isfinite(args.confirmation_margin) or args.confirmation_margin < 0:
         raise ValueError("Use a finite nonnegative confirmation margin")
-    if not 0 <= args.personal_share < 1:
-        raise ValueError("Keep --personal-share below one to include every life")
 
 
 def _search(parser):
