@@ -1,11 +1,13 @@
 """Run continuous two-body lives under prescribed weather with native material and body effects."""
 
+import math
 from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
 import torch
 
+from evolutionary_neural_networks.brains.io import N_ACTIONS
 from evolutionary_neural_networks.scenarios.foraging import (
     continual,
     crop_calendar,
@@ -53,8 +55,11 @@ class Trial:
     crop_window: tuple[int, int] | None = None
     subsoil_saturation: float | None = None
     subsoil_width: int | None = None
+    hidden_cost: float = 0.0
 
     def __post_init__(self):
+        if type(self.hidden_cost) not in (float, int) or not math.isfinite(self.hidden_cost) or self.hidden_cost < 0:
+            raise ValueError("Expected a finite nonnegative hidden neuron cost")
         crop_calendar.validate(self.crop_range, self.crop_window)
         if type(self.compacted_soil) is not bool:
             raise ValueError("Expected a boolean compacted soil setting")
@@ -70,6 +75,13 @@ class Trial:
             raise ValueError("Harvest jitter must be less than half a harvest interval")
         if every and (self.map_mix is None or not any(self.map_mix[1:3])):
             raise ValueError("Harvests require a map mix with cliffs or slopes")
+
+    def upkeep(self, genome):
+        """Count inherited recurrent neurons once per life, excluding output nodes and unused capacity."""
+        if not self.hidden_cost:
+            return None
+        hidden = genome["node_mask"][..., :-N_ACTIONS] > 0.5
+        return hidden.sum(-1, dtype=torch.float32) * self.hidden_cost
 
     def harvest(self, game, cells, chem, seeds):
         if self.harvest_every:
@@ -213,6 +225,7 @@ def _step(
     plan=None,
     interval=0,
     record=False,
+    upkeep=None,
     capture_mobility=False,
     capture_edits=False,
 ):
@@ -238,6 +251,7 @@ def _step(
         policy=policy,
         heat=heat,
         gain=gain,
+        upkeep=upkeep,
     )
     data = {"track": _record(exposed, after, food, shadow)}
     if inputs is not None:
@@ -301,9 +315,11 @@ def simulate(
             state = continual.begin(state, current)
         ids = np.repeat(seeds, count)
         weather = Weather.prepare(trial.climate, state.cells, chem, ids)
+        params = single_grouped(current.genome, cfg.max_agents, len(ids))
         transition = partial(
             _step,
             agent=current,
+            upkeep=trial.upkeep(params),
             weather=weather,
             harvest=trial.harvest(env, state.cells, chem, ids),
             epsilon=trial.explore,
@@ -311,7 +327,6 @@ def simulate(
             record=record,
             **trial.nutrition(chem, ids),
         )
-        params = single_grouped(current.genome, cfg.max_agents, len(ids))
         end, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
         if learning is not None:
             learning.add(end)

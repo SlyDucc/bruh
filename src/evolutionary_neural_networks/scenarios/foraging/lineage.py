@@ -46,10 +46,12 @@ def _dense(agent):
     return replace(policy, active=all_nodes, layout=layout)
 
 
-def _mutate_brains(agent, seed, count, sigma, mut_add_neuron):
+def _mutate_brains(agent, seed, count, sigma, mut_add_neuron, mut_del_neuron):
     config = agent.brain.config
     if mut_add_neuron is not None:
         config = replace(config, mut_add_neuron=mut_add_neuron)
+    if mut_del_neuron is not None:
+        config = replace(config, mut_del_neuron=mut_del_neuron)
     key = randomness.key(seed, device=agent.weights.device)
     return init_population_from_genome(agent.genome, count, key, growing_mutator(config), sigma)
 
@@ -100,13 +102,14 @@ class Family:
         context_mutation=0.0,
         observations=None,
         mut_add_neuron=None,
+        mut_del_neuron=None,
     ):
         """Keep the parent in slot zero and optionally interleave focused changes with ordinary mutations."""
         if agent.lifetime_rate is None or agent.voice is None:
             raise ValueError("Expected a foraging policy with personal learning")
         rng = np.random.default_rng(seed)
         device = agent.weights.device
-        brains = _mutate_brains(agent, seed, count, sigma, mut_add_neuron)
+        brains = _mutate_brains(agent, seed, count, sigma, mut_add_neuron, mut_del_neuron)
         policy = _dense(agent)
         scale = readout * np.exp(rng.uniform(-1, 1, count))
 
@@ -283,6 +286,7 @@ def _requests(family, trials, *, detail, record, capture_inputs, capture_edits, 
             step = partial(
                 climate._step,
                 agent=current,
+                upkeep=trial.upkeep(params),
                 weather=Weather.prepare(trial.climate, state.cells, chem, ids),
                 harvest=trial.harvest(env, state.cells, chem, ids),
                 epsilon=trial.explore,

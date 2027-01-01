@@ -37,9 +37,8 @@ def parse_args(argv=None):
     parser = seasonal_options.build(__doc__)
     args = parser.parse_args(argv)
     _weather_defaults(args)
+    seasonal_options.brain_defaults(args)
     if args.continual:
-        if args.mut_add_neuron is None:
-            args.mut_add_neuron = seasonal_options.CONTINUAL_ADD_NEURON
         args.credit_mode = "energy"
         args.fresh_archive = True
     if args.archive_worlds is None:
@@ -82,8 +81,6 @@ def _ranges(args):
 
 
 def _check(args):
-    if args.mut_add_neuron is not None and not 0 <= args.mut_add_neuron <= 1:
-        raise ValueError("--mut-add-neuron must be between 0 and 1")
     if args.world_streams < 1:
         raise ValueError("Use at least one world stream")
     if args.heat_mutation and not args.max_active:
@@ -121,6 +118,7 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None):
         args.children + 1,
         sigma=args.sigma,
         mut_add_neuron=args.mut_add_neuron,
+        mut_del_neuron=args.mut_del_neuron,
         readout=args.readout,
         context_mutation=args.context_mutation,
         observations=observations if args.mobility_gain else None,
@@ -199,7 +197,7 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         margins=margins.tolist(),
         archive=archive.describe(),
         trace=route,
-        capacity=capacity_metrics(family.brains, incumbent.brain.config.hidden_max),
+        capacity=capacity_metrics(family.brains, incumbent.brain.config.hidden_max, selected=winner),
         seconds=time.monotonic() - start,
     )
     if learning is not None:
@@ -273,6 +271,7 @@ def _trial(args):
         weather,
         args.years,
         side=args.side,
+        hidden_cost=args.hidden_cost,
         habitat=args.habitat,
         crop_range=None if args.native_food else tuple(args.crops),
         crop_window=None if args.crop_window is None else tuple(args.crop_window),

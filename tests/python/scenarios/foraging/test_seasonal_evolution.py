@@ -37,19 +37,23 @@ def test_continual_growth_changes_full_brain_mutations_without_altering_the_pare
     parent = _parent()
     config = parent.brain.config
     base = "--start a --out b --children 6 --context-mutation".split()
-    assert seasonal.parse_args(base).mut_add_neuron is None
+    inherited = seasonal.parse_args(base)
+    assert inherited.mut_add_neuron is None and inherited.mut_del_neuron is None
+    assert seasonal._trial(inherited).hidden_cost == 0
     args = seasonal.parse_args([*base, "--continual"])
-    assert args.mut_add_neuron == 0.40
+    assert args.mut_add_neuron == args.mut_del_neuron == 0.40
+    assert seasonal._trial(args).hidden_cost == 0.0025
 
     def sample(options):
         group, seed, _ = seasonal._offspring(parent, diversity.Archive(), 1, np.random.default_rng(3), options)
         return group, seed
 
     ordinary, seed = sample(args)
-    expected = lineage.Family.sample(parent, seed, 7, context_mutation=4, mut_add_neuron=0.40)
+    expected = lineage.Family.sample(parent, seed, 7, context_mutation=4, mut_add_neuron=0.40, mut_del_neuron=0.40)
     assert torch.equal(ordinary.brains["node_mask"], expected.brains["node_mask"])
     closed, _ = sample(seasonal.parse_args([*base, "--continual", "--mut-add-neuron", "0"]))
-    opened, _ = sample(seasonal.parse_args([*base, "--continual", "--mut-add-neuron", "1"]))
+    override = seasonal.parse_args([*base, "--continual", "--mut-add-neuron", "1", "--mut-del-neuron", "0"])
+    opened, _ = sample(override)
     assert parent.brain.config == config
     assert torch.equal(closed.action, opened.action)
     for key, before in parent.genome.items():
@@ -61,9 +65,10 @@ def test_continual_growth_changes_full_brain_mutations_without_altering_the_pare
 
 
 @pytest.mark.parametrize("rate", ["-0.1", "1.1", "nan", "inf"])
-def test_seasonal_rejects_invalid_neuron_addition_probabilities(rate):
+@pytest.mark.parametrize("flag", ["--mut-add-neuron", "--mut-del-neuron"])
+def test_seasonal_rejects_invalid_neuron_mutation_probabilities(flag, rate):
     with pytest.raises(SystemExit):
-        seasonal.parse_args(["--start", "a", "--out", "b", "--mut-add-neuron", rate])
+        seasonal.parse_args(["--start", "a", "--out", "b", flag, rate])
 
 
 def test_paired_margin_rejects_a_lucky_outlier_and_prefers_consistent_improvement():

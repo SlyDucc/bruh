@@ -183,14 +183,23 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
     return issued, inputs, updated, decision
 
 
-def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate, record_events, heat):
+def pay_upkeep(state, upkeep):
+    """Charge living bodies after deciding, before Sim settles meals, heating and starvation."""
+    if upkeep is None:
+        return state
+    body = state.bodies
+    energy = torch.where(body.alive, body.energy - upkeep, body.energy)
+    return state.replace(bodies=body.replace(energy=energy))
+
+
+def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rate, record_events, heat, upkeep=None):
     # Sim overwrites this buffer only on consumption. Keep an unambiguous miss even for a bite straight ahead.
     forward = carry["ret_input"]
     if decision is not None:
         carry = {**carry, "ret_input": torch.full_like(forward, -1)}
     locate = decision is not None and decision.patch is not None
     after, food, events = resolve_step(
-        state,
+        pay_upkeep(state, upkeep),
         cmd,
         carry,
         chem,
@@ -258,13 +267,14 @@ def advance(
     record_events=False,
     heat=None,
     gain=None,
+    upkeep=None,
 ):
     """Use the same physical transition when collecting features, recording and comparing continuations."""
     if plan is not None:
         chem = adaptation.active_chemistry(chem, plan, state.step, interval)
     cmd, inputs, carry, decision = decide(state, params, chem, agent, config, policy, epsilon, gain=gain)
     after, food, events = _resolve(
-        state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate, record_events, heat
+        state, cmd, carry, decision, chem, config, rate_tick, training, agent.lifetime_rate, record_events, heat, upkeep
     )
     if agent.credit_rule is not None:
         learned = credit.learn(

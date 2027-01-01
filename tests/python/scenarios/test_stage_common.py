@@ -43,6 +43,11 @@ def test_capacity_metrics_count_only_the_hidden_neurons():
     metrics = stage_common.capacity_metrics(genomes, h_max=3, n_out=2)
     assert (metrics["hidden_mean"], metrics["hidden_max"], metrics["hidden_near_cap_frac"]) == (1.5, 3.0, 0.5)
     assert metrics["synapses_max"] == 35
+    assert "hidden_selected" not in metrics and "synapses_selected" not in metrics
+    first = stage_common.capacity_metrics(genomes, h_max=3, n_out=2, selected=0)
+    second = stage_common.capacity_metrics(genomes, h_max=3, n_out=2, selected=1)
+    assert first == dict(metrics, hidden_selected=3, synapses_selected=35)
+    assert second == dict(metrics, hidden_selected=0, synapses_selected=8)
 
 
 def test_a_brain_is_near_its_cap_at_nine_tenths():
