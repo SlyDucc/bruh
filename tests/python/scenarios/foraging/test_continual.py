@@ -14,10 +14,12 @@ from evolutionary_neural_networks.scenarios.foraging import (
     continual,
     credit,
     diversity,
+    fit,
     lineage,
     seasonal,
     steering,
 )
+from evolutionary_neural_networks.scenarios.foraging.actions import AIMS, KINDS, MOVES, SIGNALS
 from evolutionary_neural_networks.scenarios.foraging.policy import LOCAL, Layout
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
 
@@ -82,6 +84,31 @@ def test_repeated_costs_and_gains():
     expected = (-16.0 / 150) * agent.credit_rule[0].sigmoid() / 3
     torch.testing.assert_close(motor[6, 0], expected)
     torch.testing.assert_close(tool[0, 0], expected)
+
+
+def test_chosen_action_score_follows_signed_energy_even_after_an_unrelated_trace():
+    choices = torch.cartesian_prod(
+        torch.arange(2 * len(MOVES)), torch.arange(1 + (KINDS - 1) * len(AIMS)), torch.arange(len(SIGNALS))
+    )
+    rng = torch.Generator().manual_seed(1237)
+    layout = Layout(256, continual.COMMON.shared + 27)
+    for commands in choices.split(64):
+        commands = commands.repeat_interleave(3, dim=0)
+        n = len(commands)
+        inputs = torch.randn(n, layout.projected + layout.shared + LOCAL + 3, generator=rng)
+        inputs[:, ::7] = 0
+        inputs[:, layout.projected + layout.shared - 1] = 1
+        inputs[:, -3:] = commands
+        rate = torch.randn(n, credit.ENERGY_WIDTH, generator=rng)
+        trace = torch.randn(n, continual.COMMON.size, generator=rng)
+        before = continual.History(torch.zeros_like(trace), trace, torch.ones(n, dtype=torch.int32))
+        change = torch.tensor([-55.0, 0.0, 72.0]).repeat(n // 3)
+        after = continual._learn(before, inputs, layout, rate, change, torch.ones(n, dtype=torch.bool), 150)
+        effective = continual.expand(after.delta, layout)
+        score = (fit.design(inputs, layout) * effective).sum(-1)
+        target = rate[:, 0].sigmoid() * (change / 150)
+        torch.testing.assert_close(score, target, atol=1e-6, rtol=1e-5)
+        torch.testing.assert_close(score.sign(), change.sign(), atol=0, rtol=0)
 
 
 def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inherited_weights():
