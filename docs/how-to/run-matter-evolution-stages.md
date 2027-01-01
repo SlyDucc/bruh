@@ -819,7 +819,11 @@ Read `confirmation.event` in `history.jsonl` to distinguish a nomination from a 
 Check `learning.steps` for the total number of live steps across all policies.
 Validation and holdout scores have no role in promotion.
 Open `runs/continual/final` to inspect the last evaluation. Start the next run from `runs/continual/final/after`.
-Choose new map ranges with `--train-start`, `--validation-start`, and `--holdout-start`.
+
+Keep `stream.json` with the two weight files in the `after` directory.
+The next continual run starts its default ranges after the largest seed in the stream.
+For older checkpoints without this file, choose new map ranges with `--train-start`, `--validation-start`,
+and `--holdout-start`. Explicit ranges override the saved position and can repeat earlier maps.
 
 ### Train a pair to reach an orchard
 

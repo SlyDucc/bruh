@@ -71,6 +71,7 @@ def _weather_defaults(args):
 
 def _ranges(args):
     panels = 1 + math.ceil(args.generations / args.every) if args.continual else 1
+    online.seed_defaults(args, panels)
     sizes = (
         (args.train_start, args.worlds * args.generations),
         (args.archive_start, args.archive_worlds),

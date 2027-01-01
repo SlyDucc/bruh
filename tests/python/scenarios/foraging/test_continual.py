@@ -303,3 +303,42 @@ def _check_map_scores(out, args, history, final):
         assert event["reserve"] == pytest.approx(energy.mean(dtype=np.float64) * 100 / 150)
     assert final["online_maps"] == 12
     assert final["online_reserve"] == pytest.approx(np.mean([r["reserve"] for r in log]))
+
+
+def test_continuing_from_post_evaluation_weights_uses_new_maps_in_all_phases(tmp_path):
+    start = tmp_path / "first"
+    checkpoint.save(start, _agent(), 0)
+    earlier = set()
+    for index in range(2):
+        out = tmp_path / f"run-{index}"
+        args = seasonal.parse_args(
+            [
+                "--start",
+                str(start),
+                "--out",
+                str(out),
+                "--continual",
+                "--period",
+                "8",
+                "--years",
+                "1",
+                "--worlds",
+                "2",
+                "--children",
+                "1",
+                "--generations",
+                "1",
+                "--validation",
+                "2",
+                "--holdout",
+                "2",
+            ]
+        )
+        info = seasonal.fit(args, [])
+        start = out / info["checkpoint"]
+        events = [json.loads(line) for line in (out / "online.jsonl").read_text().splitlines()]
+        seeds = {event["seed"] for event in events}
+        assert len(seeds) == len(events) == 8
+        assert seeds.isdisjoint(earlier)
+        assert json.loads((start / "stream.json").read_text())["next_seed"] == max(seeds) + 1
+        earlier.update(seeds)

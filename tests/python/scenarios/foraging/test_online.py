@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.scenarios.foraging import online
+from evolutionary_neural_networks.scenarios.foraging import online, seasonal
 
 
 def test_a_promoted_child_cannot_supply_the_reported_incoming_reserve(tmp_path):
@@ -28,3 +28,21 @@ def test_invalid_score_vectors_leave_the_log_unchanged(tmp_path):
             scores.record(0, "training", [4], invalid)
     assert not scores.path.exists()
     assert scores.report() == {"online_maps": 0, "online_reserve": None}
+
+
+def test_seed_cursor_respects_explicit_ranges_and_the_end_of_the_seed_space(tmp_path):
+    source = tmp_path / "stream.json"
+    source.write_text(json.dumps({"next_seed": 2**32}))
+    argv = ["--start", str(tmp_path), "--out", "out"]
+    assert seasonal.parse_args(argv).train_start == 810000
+    with pytest.raises(SystemExit):
+        seasonal.parse_args([*argv, "--continual"])
+    args = seasonal.parse_args(
+        [*argv, "--continual", "--train-start", "123", "--validation-start", "550", "--holdout-start", "980"]
+    )
+    stream = online.Stream(args)
+    assert (args.train_start, args.validation_start, args.holdout_start) == (123, 550, 980)
+    assert stream.scores.next_seed == 2**32
+    source.write_text(json.dumps({"next_seed": -1}))
+    with pytest.raises(SystemExit):
+        seasonal.parse_args([*argv, "--continual"])
