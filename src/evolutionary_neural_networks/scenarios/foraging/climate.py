@@ -17,7 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     search,
     thermogenesis,
 )
-from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
+from evolutionary_neural_networks.scenarios.foraging.benchmark import CONFIG, Ecosystem
 from evolutionary_neural_networks.scenarios.foraging.harvest import Harvest
 from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import MixedTerrain
 from evolutionary_neural_networks.scenarios.foraging.terraces import Terraces
@@ -57,6 +57,7 @@ class Trial:
     subsoil_width: int | None = None
     hidden_cost: float = 0.0
     tall_ledge_fraction: float = 0.0
+    inventory_size: int = CONFIG.body.inventory_size
 
     def __post_init__(self):
         if type(self.hidden_cost) not in (float, int) or not math.isfinite(self.hidden_cost) or self.hidden_cost < 0:
@@ -107,6 +108,7 @@ class Trial:
                 grid=grid,
                 season_steps=self.climate.daylight_steps,
                 weights=self.map_mix,
+                inventory_size=self.inventory_size,
                 tall_ledge_fraction=self.tall_ledge_fraction,
                 apron_width=self.apron_width,
                 allow_place=self.allow_place,
@@ -121,6 +123,7 @@ class Trial:
                 grid=grid,
                 season_steps=self.climate.daylight_steps,
                 footholds=self.footholds,
+                inventory_size=self.inventory_size,
                 tall_ledge_fraction=self.tall_ledge_fraction,
                 apron_width=self.apron_width,
                 lowland=self.lowland,
@@ -141,6 +144,7 @@ class Trial:
             grid=grid,
             season_steps=self.climate.daylight_steps,
             compacted_soil=self.compacted_soil,
+            inventory_size=self.inventory_size,
             subsoil_saturation=self.subsoil_saturation,
             subsoil_width=self.subsoil_width,
         )

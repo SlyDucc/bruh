@@ -14,6 +14,7 @@ FOOD_INTERVAL = "food_interval"
 PLANT_ENERGY_KEY = "plant_energy"
 FRUIT_DECAY = "fruit_decays_to_seed"
 SIGNAL_CHANNELS = "signal_channels"
+INVENTORY_SIZE = "inventory_size"
 HABITAT = "habitat"
 SPAWN = "spawn"
 LAYOUT_SHA256 = "layout_sha256"
@@ -28,6 +29,7 @@ METADATA_KEYS = frozenset(
         PLANT_ENERGY_KEY,
         FRUIT_DECAY,
         SIGNAL_CHANNELS,
+        INVENTORY_SIZE,
         HABITAT,
         SPAWN,
         LAYOUT_SHA256,
@@ -37,6 +39,12 @@ METADATA_KEYS = frozenset(
         SUBSOIL_WIDTH,
     )
 )
+
+
+def validate_inventory(size, agents):
+    """Keep Sim's per-world inventory indices within the signed integer range."""
+    if type(size) is not int or not 1 <= size <= np.iinfo(np.int32).max // agents:
+        raise ValueError("Expected a positive inventory_size that fits all agents in a world")
 
 
 def write_recording(directory: Path, actions, *, density: float, interval: int):

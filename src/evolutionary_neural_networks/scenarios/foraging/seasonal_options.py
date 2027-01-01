@@ -4,7 +4,7 @@ import argparse
 import math
 from pathlib import Path
 
-from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
+from evolutionary_neural_networks.scenarios.foraging.benchmark import CONFIG, validate_habitat
 from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, Climate
 
 CONTINUAL_ADD_NEURON = 0.40
@@ -23,6 +23,9 @@ def build(description):
 
 
 def _controls(parser):
+    parser.add_argument(
+        "--inventory-size", type=int, default=CONFIG.body.inventory_size, help="Number of items each body can carry"
+    )
     parser.add_argument(
         "--continuous", action="store_true", help="Add continuous movement and aiming to the checkpoint"
     )
