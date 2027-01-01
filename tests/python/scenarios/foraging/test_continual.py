@@ -16,6 +16,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     diversity,
     fit,
     lineage,
+    online,
     policy,
     seasonal,
     steering,
@@ -112,7 +113,7 @@ def test_chosen_action_score_follows_signed_energy_even_after_an_unrelated_trace
         torch.testing.assert_close(score.sign(), change.sign(), atol=0, rtol=0)
 
 
-def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inherited_weights():
+def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inherited_weights(tmp_path):
     agent = _agent()
     archive = diversity.Archive({(0,): diversity.Elite(agent, 1, 1, 20.0)})
     batch = continual.Batch()
@@ -126,15 +127,37 @@ def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inh
         history = continual.History(delta, torch.zeros_like(delta), torch.arange(1, n + 1))
         batch.add(SimpleNamespace(brain_carry={"continual": history, "motor": motor}))
     row = {}
-    updated = seasonal._retain(agent, archive, batch, row, 24)
+    args = seasonal.parse_args(["--start", "s", "--out", str(tmp_path), "--continual"])
+    stream = online.Stream(args)
+    stream.scores.record(1, "training", [11, 12, 13, 14], [10, 15, 30, 20])
+    updated = stream.retain(agent, archive, batch, row, 24)
     assert row["learning"]["bodies"] == 8 and row["learning"]["steps"] == 24
     assert updated.policy.layout.split(updated.weights).motor[0, 0] == 0.5
     assert updated.steering[0] == -0.5 / 8
     assert torch.equal(updated.weights, archive.entries[(0,)].agent.weights)
     assert torch.equal(updated.steering, archive.entries[(0,)].agent.steering)
     assert not agent.weights.any() and not agent.steering.any()
+    with pytest.raises(ValueError, match="fresh maps"):
+        stream.retain(agent, archive, batch, row, 24)
     with pytest.raises(ValueError, match="No lives"):
         batch.finish()
+
+
+def test_inherited_fraction_keeps_all_transition_counts_and_leaves_the_private_change_intact():
+    action = torch.tensor([-3.0, 4.0])
+    motor = torch.tensor([1.0, -0.5])
+    update = continual.Change(action, motor, 61, 8)
+    shared = update.scaled(0.5)
+    assert torch.equal(shared.action, torch.tensor([-1.5, 2.0]))
+    assert torch.equal(shared.steering, torch.tensor([0.5, -0.25]))
+    assert (shared.steps, shared.bodies) == (61, 8)
+    assert update.scaled(1.0) is update
+    assert torch.equal(update.action, torch.tensor([-3.0, 4.0]))
+    assert torch.equal(update.steering, torch.tensor([1.0, -0.5]))
+    assert replace(update, steering=None).scaled(0.25).steering is None
+    for fraction in (0, -1, 1.1, float("nan")):
+        with pytest.raises(ValueError, match="positive fraction"):
+            update.scaled(fraction)
 
 
 def test_next_decision_uses_the_last_live_update_even_while_recording(monkeypatch):
@@ -276,5 +299,74 @@ def test_online_evaluation_carries_weights_forward_and_never_rewinds(tmp_path, m
     assert capacity["hidden_selected"] == int(last.genome["node_mask"][: last.brain.h_max].sum())
     assert capacity["synapses_selected"] == int(last.genome["conn_mask"].sum())
     assert info["online_final"]["learning"]["steps"] == 32
+    _check_map_scores(out, args, rows, info["online_final"])
     with pytest.raises(SystemExit):
         seasonal.parse_args([*argv, "--holdout-start", str(args.validation_start + 5)])
+
+
+def _check_map_scores(out, args, history, final):
+    log = [json.loads(line) for line in (out / "online.jsonl").read_text().splitlines()]
+    assert len({event["seed"] for event in log}) == len(log) == 12
+    assert [r["phase"] for r in log[::2]] == ["validation", "training"] * 2 + ["validation", "final"]
+    for i, row in enumerate(history):
+        events = log[4 * i + 2 : 4 * i + 4]
+        assert [r["seed"] for r in events] == [args.train_start + 2 * i, args.train_start + 2 * i + 1]
+        assert np.mean([r["reserve"] for r in events]) == row["mean"][0] == row["incoming_reserve"]
+        assert row["online_maps"] == 4 * (i + 1)
+        assert row["online_reserve"] == pytest.approx(np.mean([r["reserve"] for r in log[: row["online_maps"]]]))
+    for event in log:
+        if event["phase"] == "training":
+            continue
+        label = "final" if event["phase"] == "final" else f"g{event['generation']:04d}"
+        with np.load(out / label / "seasonal/live.npz") as data:
+            track = data["track"][data["seeds"] == event["seed"]]
+        assert len(track) == 1
+        energy = track[..., 9] * track[..., 11]
+        assert event["reserve"] == pytest.approx(energy.mean(dtype=np.float64) * 100 / 150)
+    assert final["online_maps"] == 12
+    assert final["online_reserve"] == pytest.approx(np.mean([r["reserve"] for r in log]))
+
+
+def test_continuing_from_post_evaluation_weights_uses_new_maps_in_all_phases(tmp_path):
+    start = tmp_path / "first"
+    checkpoint.save(start, _agent(), 0)
+    earlier = set()
+    for index in range(2):
+        out = tmp_path / f"run-{index}"
+        args = seasonal.parse_args(
+            [
+                "--start",
+                str(start),
+                "--out",
+                str(out),
+                "--continual",
+                "--period",
+                "8",
+                "--years",
+                "1",
+                "--worlds",
+                "2",
+                "--children",
+                "1",
+                "--generations",
+                "1",
+                "--validation",
+                "2",
+                "--holdout",
+                "2",
+            ]
+        )
+        info = seasonal.fit(args, [])
+        start = out / info["checkpoint"]
+        events = [json.loads(line) for line in (out / "online.jsonl").read_text().splitlines()]
+        seeds = {event["seed"] for event in events}
+        assert len(seeds) == len(events) == 8
+        assert seeds.isdisjoint(earlier)
+        cursor = json.loads((start / "stream.json").read_text())
+        assert cursor == {"next_seed": max(seeds) + 1, "maps": len(earlier) + 8}
+        validation = json.loads((out / "validation.json").read_text())
+        first = validation[0]["learning"]
+        assert first["total_maps"] == len(earlier) + 2
+        assert first["fraction"] == pytest.approx((2 / (len(earlier) + 2)) ** 0.5)
+        assert info["online_final"]["learning"]["fraction"] == pytest.approx((2 / (len(earlier) + 8)) ** 0.5)
+        earlier.update(seeds)

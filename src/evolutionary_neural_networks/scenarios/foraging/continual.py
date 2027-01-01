@@ -91,6 +91,15 @@ class Change:
     steps: int
     bodies: int
 
+    def scaled(self, fraction):
+        """Keep full private learning in each life while varying how much the next batch inherits."""
+        if not 0 < fraction <= 1:
+            raise ValueError("Expected a positive fraction at most one")
+        if fraction == 1:
+            return self
+        motor = None if self.steering is None else self.steering * fraction
+        return replace(self, action=self.action * fraction, steering=motor)
+
     def agent(self, agent):
         action = expand(self.action[None], agent.policy.layout)[0]
         motor = agent.steering if self.steering is None else agent.steering + self.steering

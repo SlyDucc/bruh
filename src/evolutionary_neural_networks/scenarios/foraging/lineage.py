@@ -175,8 +175,10 @@ class Family:
             hand_alignment=None if self.alignment is None else self.alignment[index].clone(),
         )
 
-    def with_reference(self, agent, *, keep_parent=False):
-        """Compare a different parent's offspring to the incumbent in slot zero on the same maps."""
+    def with_reference(self, agent, *, keep_parent=False, slot=0):
+        """Insert the incumbent at zero or replace one mutation with a continuing challenger."""
+        if not 0 <= slot < len(self.action) or (slot and keep_parent):
+            raise ValueError("A reference needs an existing slot. Only slot zero can shift the parent.")
         if self.parent.inventory_mask != agent.inventory_mask:
             raise ValueError("A reference policy must have the same inventory mask")
         if self.parent.reach_memory != agent.reach_memory:
@@ -184,23 +186,25 @@ class Family:
         if self.parent.brain.config != agent.brain.config:
             raise ValueError("A reference policy must have the same brain configuration")
 
-        def first(rows, one):
+        def insert(rows, one):
             # Spend a mutation slot on the unmodified donor when its earlier score needs a fresh check.
-            return torch.cat((one[None], rows[:-1] if keep_parent else rows[1:]))
+            if keep_parent:
+                return torch.cat((one[None], rows[:-1]))
+            return torch.cat((rows[:slot], one[None], rows[slot + 1 :]))
 
         def optional(rows, one):
             if (rows is None) != (one is None):
                 raise ValueError("The reference policy and its challengers need matching learning rules")
-            return None if rows is None else first(rows, one)
+            return None if rows is None else insert(rows, one)
 
         movement, reference = mobility.match(self.mobility, agent.mobility_weights)
         return replace(
             self,
-            parent=agent,
-            brains=tree_map(first, self.brains, agent.genome),
-            action=first(self.action, align(agent, self.policy)),
-            values=first(self.values, self.values.new_tensor(search.parameters(agent))),
-            rates=first(self.rates, self.rates.new_tensor(agent.lifetime_rate)),
+            parent=self.parent if slot else agent,
+            brains=tree_map(insert, self.brains, agent.genome),
+            action=insert(self.action, align(agent, self.policy)),
+            values=insert(self.values, self.values.new_tensor(search.parameters(agent))),
+            rates=insert(self.rates, self.rates.new_tensor(agent.lifetime_rate)),
             rules=optional(self.rules, agent.local_rule),
             credit_rules=optional(self.credit_rules, agent.credit_rule),
             motors=optional(self.motors, agent.steering),

@@ -1,6 +1,7 @@
 """Declare command line options for seasonal controllers, search, terrain and weather."""
 
 import argparse
+import math
 from pathlib import Path
 
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
@@ -111,6 +112,38 @@ def brain_defaults(args):
             args.mut_del_neuron = CONTINUAL_DEL_NEURON
 
 
+def learning_options(parser):
+    parser.add_argument(
+        "--consolidation",
+        choices=("constant", "inverse-sqrt"),
+        help="Carry the full average or scale by the square root of the new map share (continual default inverse-sqrt)",
+    )
+    parser.add_argument(
+        "--confirmation-batches",
+        type=int,
+        help="Compare one nominee on this many later training batches before promotion (continual default 4, 0 skips)",
+    )
+    parser.add_argument(
+        "--confirmation-margin",
+        type=float,
+        default=2.0,
+        help="Standard errors to subtract from the paired confirmation gain (default 2)",
+    )
+
+
+def learning_defaults(args):
+    if args.consolidation is None:
+        args.consolidation = "inverse-sqrt" if args.continual else "constant"
+    if args.confirmation_batches is None:
+        args.confirmation_batches = 4 if args.continual else 0
+    if not args.continual and (args.confirmation_batches or args.consolidation != "constant"):
+        raise ValueError("Confirmation and consolidation require --continual")
+    if args.confirmation_batches < 0 or args.confirmation_batches == 1:
+        raise ValueError("Use zero or at least two confirmation batches")
+    if not math.isfinite(args.confirmation_margin) or args.confirmation_margin < 0:
+        raise ValueError("Use a finite nonnegative confirmation margin")
+
+
 def _search(parser):
     parser.add_argument("--start", type=Path, required=True, help="A joint forager with personal memory and voice")
     parser.add_argument("--out", type=Path, required=True)
@@ -124,6 +157,7 @@ def _search(parser):
         help="Use energy credit and carry action and steering updates from all lives, including evaluation",
     )
     parser.add_argument("--children", type=int, default=8)
+    learning_options(parser)
     parser.add_argument("--sigma", type=float, default=0.02)
     brain_options(parser)
     parser.add_argument(
@@ -227,7 +261,7 @@ def _world_options(parser):
     )
     parser.add_argument("--validation", type=int, default=64)
     parser.add_argument("--holdout", type=int, default=128)
-    parser.add_argument("--train-start", type=int, default=810000)
+    parser.add_argument("--train-start", type=int)
     parser.add_argument("--archive-start", type=int, default=840000)
-    parser.add_argument("--validation-start", type=int, default=850000)
-    parser.add_argument("--holdout-start", type=int, default=860000)
+    parser.add_argument("--validation-start", type=int)
+    parser.add_argument("--holdout-start", type=int)
