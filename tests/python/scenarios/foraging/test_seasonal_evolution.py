@@ -33,6 +33,39 @@ def _parent():
     )
 
 
+def test_continual_growth_changes_full_brain_mutations_without_altering_the_parent():
+    parent = _parent()
+    config = parent.brain.config
+    base = "--start a --out b --children 6 --context-mutation".split()
+    assert seasonal.parse_args(base).mut_add_neuron is None
+    args = seasonal.parse_args([*base, "--continual"])
+    assert args.mut_add_neuron == 0.40
+
+    def sample(options):
+        group, seed, _ = seasonal._offspring(parent, diversity.Archive(), 1, np.random.default_rng(3), options)
+        return group, seed
+
+    ordinary, seed = sample(args)
+    expected = lineage.Family.sample(parent, seed, 7, context_mutation=4, mut_add_neuron=0.40)
+    assert torch.equal(ordinary.brains["node_mask"], expected.brains["node_mask"])
+    closed, _ = sample(seasonal.parse_args([*base, "--continual", "--mut-add-neuron", "0"]))
+    opened, _ = sample(seasonal.parse_args([*base, "--continual", "--mut-add-neuron", "1"]))
+    assert parent.brain.config == config
+    assert torch.equal(closed.action, opened.action)
+    for key, before in parent.genome.items():
+        assert torch.equal(opened.brains[key][0], before)
+        assert torch.equal(opened.brains[key][1::2], before.expand_as(opened.brains[key][1::2]))
+    counts = closed.brains["node_mask"].sum(-1)
+    assert (counts <= counts[0]).all()
+    assert (opened.brains["node_mask"][2::2].sum(-1) > counts[0]).any()
+
+
+@pytest.mark.parametrize("rate", ["-0.1", "1.1", "nan", "inf"])
+def test_seasonal_rejects_invalid_neuron_addition_probabilities(rate):
+    with pytest.raises(SystemExit):
+        seasonal.parse_args(["--start", "a", "--out", "b", "--mut-add-neuron", rate])
+
+
 def test_paired_margin_rejects_a_lucky_outlier_and_prefers_consistent_improvement():
     reserve = np.array([[12, 12, 13], [25, 25, 26], [35, 62, 36]], dtype=float)
     assert diversity.paired_winner(reserve, 0)[0] == 1

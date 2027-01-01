@@ -6,6 +6,8 @@ from pathlib import Path
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_habitat
 from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, Climate
 
+CONTINUAL_ADD_NEURON = 0.40
+
 
 def build(description):
     parser = argparse.ArgumentParser(description=description)
@@ -69,6 +71,12 @@ def _search(parser):
     )
     parser.add_argument("--children", type=int, default=8)
     parser.add_argument("--sigma", type=float, default=0.02)
+    parser.add_argument(
+        "--mut-add-neuron",
+        type=float,
+        help=f"Chance to add one hidden neuron per full brain mutation ({CONTINUAL_ADD_NEURON:g} with --continual, "
+        "otherwise use the checkpoint rate)",
+    )
     parser.add_argument(
         "--credit-mode",
         choices=("inherit", "energy"),

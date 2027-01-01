@@ -46,6 +46,14 @@ def _dense(agent):
     return replace(policy, active=all_nodes, layout=layout)
 
 
+def _mutate_brains(agent, seed, count, sigma, mut_add_neuron):
+    config = agent.brain.config
+    if mut_add_neuron is not None:
+        config = replace(config, mut_add_neuron=mut_add_neuron)
+    key = randomness.key(seed, device=agent.weights.device)
+    return init_population_from_genome(agent.genome, count, key, growing_mutator(config), sigma)
+
+
 def _newborns(center, scale, count, rng):
     noise = rng.normal(size=(count, len(center)))
     noise[0] = 0
@@ -81,15 +89,24 @@ class Family:
     alignment: Tensor | None = None
 
     @classmethod
-    def sample(cls, agent, seed, count, *, sigma=0.02, readout=0.08, context_mutation=0.0, observations=None):
+    def sample(
+        cls,
+        agent,
+        seed,
+        count,
+        *,
+        sigma=0.02,
+        readout=0.08,
+        context_mutation=0.0,
+        observations=None,
+        mut_add_neuron=None,
+    ):
         """Keep the parent in slot zero and optionally interleave focused changes with ordinary mutations."""
         if agent.lifetime_rate is None or agent.voice is None:
             raise ValueError("Expected a foraging policy with personal learning")
         rng = np.random.default_rng(seed)
         device = agent.weights.device
-        mutate = growing_mutator(agent.brain.config)
-        key = randomness.key(seed, device=device)
-        brains = init_population_from_genome(agent.genome, count, key, mutate, sigma)
+        brains = _mutate_brains(agent, seed, count, sigma, mut_add_neuron)
         policy = _dense(agent)
         scale = readout * np.exp(rng.uniform(-1, 1, count))
 
