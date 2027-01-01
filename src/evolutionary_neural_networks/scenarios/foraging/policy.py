@@ -19,6 +19,7 @@ from evolutionary_neural_networks.scenarios.foraging.actions import (
     Actions,
     select,
 )
+from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 
 # Three spatial color products and their squares supplement six sensed channels at each possible target.
 TILE = 12 * 4 + 3
@@ -45,6 +46,11 @@ class Readouts(NamedTuple):
     responses: Tensor | None
     hearing: tuple | None
     view: sight.View | None
+    exploration: Tensor | None
+    recall: tuple | None
+    delayed: tuple | None
+    inventory: Tensor | None
+    response: tuple | None
 
 
 @dataclass(frozen=True)
@@ -116,30 +122,38 @@ def selected_cells(cells, indices, choice):
     return cells.gather(1, ids[..., None].expand(-1, -1, TILE)).flatten(1)
 
 
-def _adjust(values, obs, previous, geometry, experience, energy, capacity, readouts):
-    """Combine lifetime estimates with inherited action scores before choosing any part of the command."""
-    cells, indices, routes, motion = geometry
-    feedback, responses, hearing, view = readouts
+def _forecast(obs, geometry, experience, energy, capacity, readouts):
+    if experience is None:
+        return None, None
+    cells, indices, routes, _ = geometry
+    responses, hearing = readouts.responses, readouts.hearing
     held = obs.scalar[..., 9:14] if responses is not None else None
     prices = context.prices(responses, obs.scalar, experience.activity, hearing)
     prediction = associations.predict(
         experience, cells, indices, routes, energy, capacity, inventory=held, valuation=prices
     )
+    return prediction, prices
+
+
+def _adjust(values, obs, previous, geometry, activity, readouts, prediction, prices):
+    """Combine lifetime estimates with inherited action scores before choosing any part of the command."""
+    feedback, responses = readouts.feedback, readouts.responses
+    hearing, view = readouts.hearing, readouts.view
     movement = values.motion
     interactions = values.interaction + prediction.effect
     if feedback is not None:
         correction, tools = refinement.scores(
-            feedback, obs.scalar, previous, motion, prediction.poses, experience.activity[:, :3]
+            feedback, obs.scalar, previous, geometry.motion, prediction.poses, activity[:, :3]
         )
         movement = movement + correction
         interactions = interactions + tools
     changes = None
     if responses is not None and hearing is not None:
         heard = hearing[1][..., -3]
-        changes = context.scores(responses, obs, experience.activity, prediction, geometry, heard, view, prices)
+        changes = context.scores(responses, obs, activity, prediction, geometry, heard, view, prices)
         movement = movement + changes.movement
         interactions = interactions + changes.interaction
-    return Scores(movement, interactions, values.signal), prediction, changes
+    return Scores(movement, interactions, values.signal), changes
 
 
 @dataclass(frozen=True)
@@ -185,42 +199,59 @@ class Policy:
         conditional_weights=None,
     ):
         """Consult the same recurrent features for steering, jumping, signaling and each interaction."""
+        # The target features and predicted effect feed the next learning step. Fusing them with scoring
+        # can change their rounding even when the chosen command stays the same.
+        cells = tiles(obs.spatial, obs.scalar[..., 0], memory).flatten(0, -3)
+        grounded = (obs.scalar[..., 3] > 0.5).long().flatten()
+        indices = self.actions.targets[grounded]
+        geometry = context.Geometry(cells, indices, self.actions.routes[grounded], self.actions.motion)
+        inventory = obs.scalar[..., 8].flatten() if inventory_mask else None
+        response = conditional.project(conditional_weights, obs)
+        readouts = Readouts(
+            feedback, responses, hearing, view, exploration_weights, recall, delayed, inventory, response
+        )
+        prediction, prices = _forecast(obs, geometry, experience, energy, capacity, readouts)
+        activity = None if experience is None else experience.activity
+        batched = weights.is_cuda and weights.ndim == 2 and not torch.compiler.is_compiling()
+        pick = cuda_kernel(Policy._pick) if batched else Policy._pick
+        return pick(self, obs, old, updated, memory, weights, epsilon, geometry, readouts, activity, prediction, prices)
+
+    def _pick(self, obs, old, updated, memory, weights, epsilon, geometry, readouts, activity, prediction, prices):
+        cells, indices, _, _ = geometry
+        hearing = readouts.hearing
         previous = old["state"][..., -N_ACTIONS:]
         state = updated["state"].index_select(-1, self.active)
         reward = obs.reward_delta[..., None] / 40
         bias = torch.ones_like(reward)
         inputs = torch.cat((obs.camera, obs.scalar, state, previous, reward, memory, bias), -1)
-        cells = tiles(obs.spatial, obs.scalar[..., 0], memory).flatten(0, -3)
-        grounded = (obs.scalar[..., 3] > 0.5).long().flatten()
-        indices = self.actions.targets[grounded]
         values = _individual_scores(inputs.flatten(0, -2), cells, indices, weights, self.layout)
         keys = old["rng"].reshape(-1, 2)
-        prediction = changes = rates = None
-        if experience is not None:
-            geometry = context.Geometry(cells, indices, self.actions.routes[grounded], self.actions.motion)
-            readouts = Readouts(feedback, responses, hearing, view)
-            values, prediction, changes = _adjust(
-                values, obs, previous, geometry, experience, energy, capacity, readouts
-            )
+        changes = rates = None
+        if prediction is not None:
+            values, changes = _adjust(values, obs, previous, geometry, activity, readouts, prediction, prices)
         if hearing is not None:
             voice, history, vectors = hearing
             correction, signal = voice.scores(
                 obs, previous, history, vectors, self.actions.motion, values.signal, changes=changes
             )
             values = Scores(values.motion + correction, values.interaction, signal)
-            if exploration_weights is not None:
-                rates = exploration.project(exploration_weights, obs.scalar, experience.activity, history[..., -3])
-        if recall is not None:
-            adjustment = places.project(*recall, obs.scalar, self.actions.motion)
+            if readouts.exploration is not None:
+                rates = exploration.project(readouts.exploration, obs.scalar, activity, history[..., -3])
+        if readouts.recall is not None:
+            adjustment = places.project(*readouts.recall, obs.scalar, self.actions.motion)
             values = Scores(values.motion + adjustment, values.interaction, values.signal)
-        if delayed is not None:
-            travel, tool = delayed
+        if readouts.delayed is not None:
+            travel, tool = readouts.delayed
             values = Scores(values.motion + travel, values.interaction + tool[:, None], values.signal)
         # A population explores calls through weight changes. Random calls would also give away the sender's location.
-        inventory = obs.scalar[..., 8].flatten() if inventory_mask else None
-        response = conditional.project(conditional_weights, obs)
         chosen = select(
-            *values, keys, epsilon, explore_signal=hearing is None, rates=rates, inventory=inventory, response=response
+            *values,
+            keys,
+            epsilon,
+            explore_signal=hearing is None,
+            rates=rates,
+            inventory=readouts.inventory,
+            response=readouts.response,
         )
         local = selected_cells(cells, indices, chosen)
         decision = associations.selected(prediction, local, chosen) if prediction is not None else None

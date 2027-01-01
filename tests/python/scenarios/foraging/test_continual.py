@@ -16,6 +16,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     diversity,
     fit,
     lineage,
+    policy,
     seasonal,
     steering,
 )
@@ -162,6 +163,34 @@ def test_next_decision_uses_the_last_live_update_even_while_recording(monkeypatc
     update = batch.finish()
     assert update.steps == data["track"][..., 5].sum()
     torch.testing.assert_close(update.action, changes[-1].mean(0))
+
+
+@pytest.mark.slow
+def test_cuda_decisions_preserve_the_command_and_learning_inputs(monkeypatch):
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    compile_kernel = policy.cuda_kernel
+    compared = []
+
+    def checked(function):
+        fused = compile_kernel(function)
+
+        def compare(*args):
+            result = fused(*args)
+            torch.testing.assert_close(result, function(*args), rtol=0, atol=0)
+            compared.append(result[0].shape[:-1])
+            return result
+
+        return compare
+
+    monkeypatch.setattr(policy, "cuda_kernel", checked)
+    with torch.no_grad(), torch.device("cuda"):
+        family = lineage.Family.sample(_agent(), 35, 3)
+        batch = continual.Batch()
+        trial = climate.Trial(climate.Climate(8), years=1, explore=0.3)
+        data = lineage.simulate(family, trial, 73, 2, record=True, learning=batch)
+        assert batch.finish().steps == data["track"][..., 5].sum()
+    assert compared == [(6, 2)] * 8
 
 
 def test_parallel_lives_match_individual_updates_including_both_agents():
