@@ -98,8 +98,9 @@ def brain_options(parser):
 def check_wiring(args):
     if min(args.initial_fan_in, args.wiring_edits) < 0:
         raise ValueError("Use nonnegative fan-in and wiring edits")
-    if args.wiring_edits and args.children < 2 + int(args.fresh_archive):
-        raise ValueError("Reserve two children for wiring edits in addition to any donor reference")
+    donor = args.fresh_archive and not args.incumbent_parent
+    if args.wiring_edits and args.children < 2 + int(donor or bool(args.confirmation_batches)):
+        raise ValueError("Reserve two children for wiring edits in addition to any donor reference or confirmation")
 
 
 def brain_defaults(args):
@@ -157,6 +158,11 @@ def _search(parser):
         help="Use energy credit and carry action and steering updates from all lives, including evaluation",
     )
     parser.add_argument("--children", type=int, default=8)
+    parser.add_argument(
+        "--incumbent-parent",
+        action="store_true",
+        help="Mutate the incumbent every generation. Keep archive records without drawing or rechecking donors.",
+    )
     learning_options(parser)
     parser.add_argument("--sigma", type=float, default=0.02)
     brain_options(parser)
