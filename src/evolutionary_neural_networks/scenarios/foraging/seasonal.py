@@ -26,6 +26,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     thermogenesis,
     variation,
     wind,
+    wiring,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_world
 from evolutionary_neural_networks.scenarios.foraging.weather import LOSS_MODELS, Climate
@@ -81,6 +82,7 @@ def _ranges(args):
 
 
 def _check(args):
+    seasonal_options.check_wiring(args)
     if args.world_streams < 1:
         raise ValueError("Use at least one world stream")
     if args.heat_mutation and not args.max_active:
@@ -135,6 +137,7 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None):
         variation.focus_hand(family, key, args.context_mutation, children=available, reserved=reserved)
     if source is not None:
         family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
+    wiring.challenge(family, args.wiring_edits, key)
     return family, key, source
 
 
@@ -337,7 +340,7 @@ def _founder(args):
         agent = replace(agent, credit_rule=credit.initial(agent.weights, args.credit_mode))
     if args.max_active and agent.heat_weights is None:
         agent = replace(agent, heat_weights=agent.weights.new_zeros(thermogenesis.width(agent.brain.m)))
-    return _contact(args, agent)
+    return wiring.expand(_contact(args, agent), args.initial_fan_in, args.seed)
 
 
 def fit(args, argv=None):

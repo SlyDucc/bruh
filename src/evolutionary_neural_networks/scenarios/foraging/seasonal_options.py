@@ -67,6 +67,18 @@ def _probability(text):
 
 
 def brain_options(parser):
+    parser.add_argument(
+        "--initial-fan-in",
+        type=int,
+        default=0,
+        help="Fill active nodes to at least this many projected inputs once at startup (default keeps the checkpoint)",
+    )
+    parser.add_argument(
+        "--wiring-edits",
+        type=int,
+        default=0,
+        help="Reserve the last two children for up to this many link additions or removals alone (default disabled)",
+    )
     for flag, verb, rate in (("add", "add", CONTINUAL_ADD_NEURON), ("del", "remove", CONTINUAL_DEL_NEURON)):
         parser.add_argument(
             f"--mut-{flag}-neuron",
@@ -80,6 +92,13 @@ def brain_options(parser):
         help=f"Energy per active recurrent hidden neuron per live step ({CONTINUAL_HIDDEN_COST:g} in continual runs, "
         "otherwise zero)",
     )
+
+
+def check_wiring(args):
+    if min(args.initial_fan_in, args.wiring_edits) < 0:
+        raise ValueError("Use nonnegative fan-in and wiring edits")
+    if args.wiring_edits and args.children < 2 + int(args.fresh_archive):
+        raise ValueError("Reserve two children for wiring edits in addition to any donor reference")
 
 
 def brain_defaults(args):

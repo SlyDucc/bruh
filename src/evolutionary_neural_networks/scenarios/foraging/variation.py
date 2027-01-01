@@ -109,7 +109,8 @@ def heat_response(rows, rng):
     return direction
 
 
-def _isolate(family, slot):
+def isolate(family, slot):
+    """Restore the incumbent's entire policy before a focused mutation."""
     inherited = (family.values, family.rates, family.rules, family.credit_rules)
     controls = (
         family.action,
@@ -133,7 +134,7 @@ def calibrate_maxout(family, rows, seed, *, children, reserved):
     delta = mobility.second_response(family.mobility[0], rows, seed)
     if delta is None:
         return False
-    _isolate(family, slot)
+    isolate(family, slot)
     second = family.mobility[slot, mobility.WIDTH :]
     second.add_(second.new_tensor(delta))
     return True
@@ -144,7 +145,7 @@ def focus_hand(family, seed, scale, *, children, reserved):
     slot = children - int(children % 2 == 0)
     if family.alignment is None or not scale or slot < 1 + 2 * reserved:
         return
-    _isolate(family, slot)
+    isolate(family, slot)
     row = family.alignment[slot]
     rng = np.random.default_rng([seed, 3])
     index = int(rng.integers(len(row)))
@@ -165,7 +166,7 @@ def calibrate_heat(family, rows, seed, *, mobility_draw, children):
     response = heat_response(rows, rng)
     if response is None:
         return
-    _isolate(family, slot)
+    isolate(family, slot)
     # A clipped parent can hide arbitrarily large offsets. Replace this one row including its recurrent tail.
     weights = family.heating[slot]
     weights.zero_()
