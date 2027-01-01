@@ -46,31 +46,36 @@ def expand(delta, layout):
     return torch.cat((delta.new_zeros((n, layout.projected)), insert(motor, MOTOR), insert(tool, VERBS)), -1)
 
 
-def _learn(history, inputs, layout, rule, modulation, alive):
+def _learn(history, inputs, layout, rule, reward, alive, capacity):
     # Use the actual chosen motion, verb and target, including exploration. Normalization bounds the
     # score change on the current observation even when a nearby cell has many active features.
-    raw = inputs.reshape(len(modulation), -1)
+    raw = inputs.reshape(reward.numel(), -1)
     senses = raw[:, layout.projected : layout.projected + SENSES]
     tail = raw[:, -(AUX + LOCAL + 3) :]
     x = fit.design(torch.cat((senses, tail), -1), COMMON)
     scaled = x / x.square().sum(-1, keepdim=True).clamp_min(1)
     rate, retention = rule[..., :2].sigmoid().unbind(-1)
-    trace = credit.DISCOUNT * retention[..., None] * history.eligibility + scaled
+    # When a feature is active again, replace its trace. Accumulating it would give later repeats
+    # of the same action more influence than earlier ones (test_repeated_costs_and_gains).
+    faded = credit.DISCOUNT * retention[..., None] * history.eligibility
+    trace = torch.where(x != 0, scaled, faded)
     live = alive.flatten()
     trace = torch.where(live[:, None], trace, history.eligibility)
-    change = torch.where(live, rate * modulation, 0.0)
+    # A better-than-expected loss still costs energy. The forecast stays private to action credit.
+    change = torch.where(live, rate * (reward.flatten() / capacity), 0.0)
     return History(history.delta + change[:, None] * trace, trace, history.count + live)
 
 
-def learn(previous, current, inputs, agent):
+def learn(previous, current, inputs, agent, capacity):
     update = cuda_kernel(_learn) if inputs.is_cuda else _learn
     result = update(
         previous.brain_carry["continual"],
         inputs,
         agent.policy.layout,
         agent.credit_rule,
-        current.brain_carry["action_credit"].modulation,
+        current.last_reward_delta,
         previous.bodies.alive,
+        capacity,
     )
     return current.replace(brain_carry={**current.brain_carry, "continual": result})
 

@@ -42,8 +42,8 @@ def test_eligibility_learns_the_chosen_action_even_before_death_and_stops_afterw
     inputs[..., -3:] = torch.tensor([2, 3, 0])
     inputs[..., layout.projected + continual.SENSES] = 123
     rule = torch.zeros(2, credit.ENERGY_WIDTH)
-    modulation = torch.tensor([0.5, -0.5])
-    first = continual._learn(prior, inputs, layout, rule, modulation, torch.tensor([[True, True]]))
+    rewards = torch.tensor([[75.0, -75.0]])
+    first = continual._learn(prior, inputs, layout, rule, rewards, torch.tensor([[True, True]]), 150)
     assert first.count.tolist() == [1, 1]
     left, right = continual.expand(first.delta, layout)
     torch.testing.assert_close(left, -right)
@@ -51,10 +51,37 @@ def test_eligibility_learns_the_chosen_action_even_before_death_and_stops_afterw
     assert not value.any() and motor[2, 0] > 0 and tool[0, 0] > 0
     assert not motor[:, continual.SENSES : continual.SENSES + 3].any()
     assert not tool[:, continual.SENSES : continual.SENSES + 3].any()
-    second = continual._learn(first, inputs, layout, rule, modulation, torch.tensor([[False, True]]))
+    second = continual._learn(first, inputs, layout, rule, rewards, torch.tensor([[False, True]]), 150)
     assert second.count.tolist() == [1, 2]
     assert torch.equal(second.delta[0], first.delta[0])
     assert not torch.equal(second.delta[1], first.delta[1])
+
+
+def test_repeated_costs_and_gains():
+    # Opposite energy changes on identical features should cancel, regardless of the private forecast.
+    agent = _agent()
+    layout = agent.policy.layout
+    before = SimpleNamespace(bodies=SimpleNamespace(alive=torch.tensor([[True, True]])))
+    delta = torch.zeros((2, continual.COMMON.size))
+    history = continual.History(delta, torch.zeros_like(delta), torch.zeros(2, dtype=torch.int32))
+    inputs = torch.zeros((1, 2, layout.projected + layout.shared + LOCAL + 3))
+    inputs[..., layout.projected] = 1
+    inputs[..., -3:] = torch.tensor([6, 1, 0])
+    for values in ((-8, -8), (8, -8)):
+        before.brain_carry = {"continual": history}
+        after = SimpleNamespace(
+            last_reward_delta=torch.tensor([values], dtype=torch.float32),
+            brain_carry={"action_credit": SimpleNamespace(modulation=torch.ones(2))},
+            replace=lambda **kwargs: SimpleNamespace(**kwargs),
+        )
+        result = continual.learn(before, after, inputs, agent, 150)
+        history = result.brain_carry["continual"]
+    assert history.count.tolist() == [2, 2]
+    assert not history.delta[0].any()
+    _, motor, tool = continual.COMMON.split(history.delta[1])
+    expected = (-16.0 / 150) * agent.credit_rule[0].sigmoid() / 3
+    torch.testing.assert_close(motor[6, 0], expected)
+    torch.testing.assert_close(tool[0, 0], expected)
 
 
 def test_unselected_lives_change_incumbent_and_archive_without_copying_their_inherited_weights():
@@ -91,8 +118,8 @@ def test_next_decision_uses_the_last_live_update_even_while_recording(monkeypatc
         reads.append(weights.clone())
         return choose(policy, obs, old, updated, memory, weights, *args, **kwargs)
 
-    def record(before, after, inputs, current):
-        state = learn(before, after, inputs, current)
+    def record(before, after, inputs, current, capacity):
+        state = learn(before, after, inputs, current, capacity)
         changes.append(state.brain_carry["continual"].delta.clone())
         return state
 

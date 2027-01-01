@@ -280,7 +280,7 @@ def advance(
         )
         after = after.replace(brain_carry={**after.brain_carry, "action_credit": learned})
     if "continual" in state.brain_carry:
-        after = continual.learn(state, after, inputs, agent)
+        after = continual.learn(state, after, inputs, agent, config.body.max_energy)
     return after, food, events, cmd, inputs, decision
 
 
