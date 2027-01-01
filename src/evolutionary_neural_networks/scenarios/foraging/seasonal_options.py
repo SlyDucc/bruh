@@ -157,6 +157,12 @@ def _weather(parser):
 
 
 def _world_options(parser):
+    parser.add_argument(
+        "--world-streams",
+        type=int,
+        default=1,
+        help="Overlap independent training batches on CUDA. Extra streams use more memory.",
+    )
     parser.add_argument("--worlds", type=int, default=12, help="Fresh paired training worlds per generation")
     parser.add_argument("--archive-worlds", type=int, help="Fixed MAP-Elites training panel (default 4, zero to omit)")
     parser.add_argument(

@@ -11,10 +11,12 @@ from evolutionary_neural_networks.scenarios.foraging import (
     benchmark,
     checkpoint,
     climate,
+    continual,
     credit,
     diversity,
     lineage,
     search,
+    seasonal,
     seasonal_evaluation,
     steering,
     thermogenesis,
@@ -73,12 +75,12 @@ def test_extinct_siblings_preserve_selection_and_the_fatal_step(monkeypatch, fam
     trial = climate.Trial(clock, years=1, side=12, habitat="wind_plain", explore=1)
     played = []
 
-    def observed(*args, **kwargs):
-        final, data = rollout.run_steps(*args, **kwargs)
-        played.append(data["track"].shape[1])
-        return final, data
+    def observed(requests):
+        results = rollout.run_batches(requests)
+        played.extend(data["track"].shape[1] for _, data in results)
+        return results
 
-    monkeypatch.setattr(lineage, "run_steps", observed)
+    monkeypatch.setattr(lineage, "run_batches", observed)
     with torch.device(family.action.device), torch.no_grad():
         full = lineage.simulate(family, trial, 28, 2, panel=(70, 1), record=True)
         shorter = lineage.simulate(family, trial, 28, 2, panel=(70, 1), record=True, stop_on_extinction=True)
@@ -99,13 +101,15 @@ def test_extinct_siblings_preserve_selection_and_the_fatal_step(monkeypatch, fam
 def test_one_remaining_panel_body_keeps_the_batch_and_its_odd_tail(monkeypatch, family):
     trial = climate.Trial(climate.Climate(_period(family, monkeypatch), low=20), years=1, side=12, habitat="wind_plain")
 
-    def survivor(state, *args, **kwargs):
+    def survivor(requests):
+        (request,) = requests
+        state = request.state
         alive = torch.zeros_like(state.bodies.alive)
         alive[-1, -1] = True
         state = state.replace(bodies=state.bodies.replace(alive=alive))
-        return rollout.run_steps(state, *args, **kwargs)
+        return rollout.run_batches([replace(request, state=state)])
 
-    monkeypatch.setattr(lineage, "run_steps", survivor)
+    monkeypatch.setattr(lineage, "run_batches", survivor)
     with torch.device(family.action.device), torch.no_grad():
         full = lineage.simulate(family, trial, 28, 2, panel=(70, 1), record=True)
         actual = lineage.simulate(family, trial, 28, 2, panel=(70, 1), record=True, stop_on_extinction=True)
@@ -149,10 +153,58 @@ def test_selection_keeps_edits_and_inputs_without_the_viewer_history(family):
     settings = dict(panel=(29, 2), stop_on_extinction=True, capture_inputs=True)
     with torch.device(family.action.device), torch.no_grad():
         full = lineage.simulate(family, trial, 63, 2, record=True, **settings)
-        selected = lineage.simulate(family, trial, 63, 2, capture_edits=True, **settings)
+        selected = lineage.simulate(family, trial, 63, 2, capture_edits=True, streams=2, **settings)
     assert selected.keys() == {"seeds", "track", "target", "edits", "mobility"}
     assert {"actions", "heat", "heating", "pose", "solar"}.issubset(full)
     for key, values in selected.items():
         assert values.shape == full[key].shape and values.dtype == full[key].dtype
         assert values.tobytes() == full[key].tobytes(), key
     assert _decisions(full, 1) == _decisions(selected, 1)
+
+
+def test_independent_batches_keep_private_updates_and_finish_on_their_own_clock(family, monkeypatch):
+    body = replace(benchmark.CONFIG.body, temp_comfort_lo=18.0, max_health=3.0, temp_harm_rate=0.7)
+    monkeypatch.setattr(benchmark, "CONFIG", replace(benchmark.CONFIG, body=body))
+    period = _period(family, monkeypatch)
+    cold = climate.Climate(period, low=-30, offset=3, max_shiver=0.5, max_active=0.25)
+    warm = climate.Climate(period + 2, low=20, max_active=0.25)
+    trials = [
+        lineage.TrialBatch(climate.Trial(cold, years=1, side=12, habitat="wind_plain", explore=1), 28, 2, (70, 1)),
+        lineage.TrialBatch(climate.Trial(warm, years=1, side=12, habitat="wind_plain", explore=1), 91, 2),
+    ]
+    streams = []
+    advance = rollout._advance
+
+    def check_independence(replays):
+        streams.append(len({r.stream for r in replays}))
+        return advance(replays)
+
+    monkeypatch.setattr(rollout, "_advance", check_independence)
+    with torch.device(family.action.device), torch.no_grad():
+        parent = replace(family.parent, credit_rule=credit.initial(family.parent.weights, "energy"))
+        policies = lineage.Family.sample(parent, 19, 2)
+        learning = continual.Batch()
+        options = dict(stop_on_extinction=True, record=True, learning=learning)
+        serial = lineage.simulate_many(policies, trials, **options)
+        reference = learning.finish()
+        concurrent = lineage.simulate_many(policies, trials, streams=2, **options)
+        actual = learning.finish()
+    if family.action.is_cuda and rollout._can_compile_cuda():
+        assert streams == [1, 1, 2]
+    assert not concurrent[0]["track"][:, :, -1, :, 5].any()
+    assert concurrent[1]["track"][:, :, -1, :, 5].any()
+    assert reference.steps == actual.steps == sum(result["track"][..., 5].sum() for result in concurrent)
+    assert reference.bodies == actual.bodies == 20
+    assert torch.equal(actual.action, reference.action)
+    assert torch.equal(actual.steering, reference.steering)
+    for expected, found in zip(serial, concurrent, strict=True):
+        assert expected.keys() == found.keys()
+        for name, values in expected.items():
+            np.testing.assert_array_equal(values, found[name], err_msg=name)
+
+
+def test_stream_count_must_be_positive(family):
+    with pytest.raises(ValueError, match="at least one world stream"):
+        lineage.simulate_many(family, [], streams=0)
+    with pytest.raises(SystemExit):
+        seasonal.parse_args("--start a --out b --world-streams 0".split())

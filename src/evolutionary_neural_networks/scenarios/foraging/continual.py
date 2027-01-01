@@ -67,7 +67,9 @@ def _learn(history, inputs, layout, rule, reward, alive, capacity):
 
 
 def learn(previous, current, inputs, agent, capacity):
-    update = cuda_kernel(_learn) if inputs.is_cuda else _learn
+    # Switching from a fixed to a variable batch can change the reduction order of the first update.
+    # See test_independent_batches_keep_private_updates_and_finish_on_their_own_clock.
+    update = cuda_kernel(_learn, dynamic=True) if inputs.is_cuda else _learn
     result = update(
         previous.brain_carry["continual"],
         inputs,
