@@ -80,6 +80,8 @@ def _ranges(args):
 
 
 def _check(args):
+    if args.world_streams < 1:
+        raise ValueError("Use at least one world stream")
     if args.heat_mutation and not args.max_active:
         raise ValueError("Heat mutation requires positive --max-active")
     if args.fresh_archive and args.archive_worlds:
@@ -157,6 +159,7 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
         first,
         args.worlds,
         panel=panel,
+        streams=args.world_streams,
         capture_edits=True,
         stop_on_extinction=True,
         capture_inputs=args.heat_mutation,

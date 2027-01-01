@@ -3,6 +3,7 @@
 import os
 import sysconfig
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import cache
 from importlib.util import find_spec
@@ -52,9 +53,9 @@ def _compile(function, **kwargs):
 
 
 @cache
-def cuda_kernel(function, *, fullgraph=True):
+def cuda_kernel(function, *, fullgraph=True, dynamic=None):
     """Fuse a tensor-only operation during the warm steps before CUDA graph capture."""
-    return _compile(function, fullgraph=fullgraph) if _can_compile_cuda() else function
+    return _compile(function, fullgraph=fullgraph, dynamic=dynamic) if _can_compile_cuda() else function
 
 
 @cache
@@ -140,7 +141,8 @@ class _Capture:
 
 
 @cache
-def _capture(device: torch.device) -> _Capture:
+def _capture(device: torch.device, index: int) -> _Capture:
+    """Cache an independent stream and pool at each position in the group."""
     return _Capture(torch.cuda.Stream(device=device))
 
 
@@ -158,42 +160,145 @@ def _extinct(state, steps, limit):
     return steps < limit and steps % _EXTINCTION_INTERVAL == 0 and not state.bodies.alive.any()
 
 
-def _replay_blocks(state: WorldState, n_steps: int, block, stop_on_extinction: bool) -> tuple[WorldState, dict]:
-    """Warm up on real steps, then reuse their private output buffers for every complete block."""
-    blocks, tail = divmod(n_steps, _BLOCK_STEPS)
-    caller = torch.cuda.current_stream()
-    capture = _capture(state.tick.device)
-    stream = capture.stream
-    stream.wait_stream(caller)
-    try:
-        with torch.cuda.stream(stream):
-            fixed, first = block(state, _BLOCK_STEPS)
-            graph = torch.cuda.CUDAGraph()
-            pool = capture.previous.pool() if capture.previous is not None else None
-            graph.capture_begin(pool=pool, capture_error_mode="thread_local")
-            try:
-                after, metrics = block(fixed, _BLOCK_STEPS)
-                tree_map(torch.Tensor.copy_, fixed, after)
-            finally:
-                graph.capture_end()
-            capture.previous = graph
+@dataclass(frozen=True)
+class Rollout:
+    """One independent world batch, with its own step clock, termination decision and brain state."""
 
-            history = [first]
-            for _ in range(blocks - 1):
-                graph.replay()
-                history.append(tree_map(torch.clone, metrics))
-                if stop_on_extinction and _extinct(fixed, len(history) * _BLOCK_STEPS, n_steps):
+    state: WorldState
+    genomes: dict | torch.Tensor
+    chem: Chemistry
+    brain: object
+    config: WorldConfig
+    n_steps: int
+    rate_start_tick: int | torch.Tensor | None = None
+    transition: Callable = step_world
+    stop_on_extinction: bool = False
+
+    def can_replay(self):
+        return _can_replay(self.state, self.genomes, self.brain, self.n_steps)
+
+    def block(self, genomes):
+        schedule = None
+        if self.rate_start_tick is not None:
+            schedule = torch.as_tensor(self.rate_start_tick, device=self.state.tick.device).to(torch.int32, copy=True)
+
+        def play(current, steps, check=False):
+            history = []
+            for _ in range(steps):
+                current, metrics = self.transition(
+                    current, genomes, self.chem, self.brain, self.config, rate_tick=schedule, policy=rollout_actions
+                )
+                history.append(metrics)
+                if schedule is not None:
+                    schedule.add_(self.config.physics_ticks)
+                if check and _extinct(current, len(history), steps):
                     break
-            else:
-                if tail:
-                    fixed, last = block(fixed, tail)
-                    history.append(last)
-            result = fixed, tree_map(lambda *xs: torch.cat(xs, dim=state.tick.ndim), *history)
-            for tensor in tree_leaves(result):
-                tensor.record_stream(caller)
-            return result
-    finally:
-        caller.wait_stream(stream)
+            return current, tree_stack(history, dim=current.tick.ndim)
+
+        return play
+
+
+class _Replay:
+    """Use real steps to warm up and keep the inputs and graph alive on their own stream."""
+
+    def __init__(self, request, capture):
+        self.stream = capture.stream
+        self.request = request
+        # Initial genomes have broadcast fields. Match evolved strides before the policy compiles.
+        self.block = request.block(tree_map(torch.Tensor.contiguous, request.genomes))
+        self.fixed, first = self.block(request.state, _BLOCK_STEPS)
+        self.history = [first]
+        self.graph = torch.cuda.CUDAGraph()
+        pool = capture.previous.pool() if capture.previous is not None else None
+        self.graph.capture_begin(pool=pool, capture_error_mode="thread_local")
+        try:
+            after, self.metrics = self.block(self.fixed, _BLOCK_STEPS)
+            tree_map(torch.Tensor.copy_, self.fixed, after)
+        finally:
+            self.graph.capture_end()
+        capture.previous = self.graph
+
+    def enqueue(self):
+        # Submit each independent stream's work before checking for survivors on any of them.
+        for _ in range(len(self.history), self.request.n_steps // _BLOCK_STEPS):
+            self.graph.replay()
+            self.history.append(tree_map(torch.clone, self.metrics))
+            if len(self.history) * _BLOCK_STEPS % _EXTINCTION_INTERVAL == 0:
+                break
+
+    def complete(self):
+        steps = len(self.history) * _BLOCK_STEPS
+        if self.request.stop_on_extinction and _extinct(self.fixed, steps, self.request.n_steps):
+            return True
+        remaining = self.request.n_steps - steps
+        if remaining >= _BLOCK_STEPS:
+            return False
+        if remaining:
+            self.fixed, last = self.block(self.fixed, remaining)
+            self.history.append(last)
+        return True
+
+    def result(self, caller):
+        data = tree_map(lambda *xs: torch.cat(xs, dim=self.fixed.tick.ndim), *self.history)
+        for tensor in tree_leaves((self.fixed, data)):
+            tensor.record_stream(caller)
+        return self.fixed, data
+
+
+def _advance(replays):
+    active = replays
+    while active:
+        for replay in active:
+            with torch.cuda.stream(replay.stream):
+                replay.enqueue()
+        pending = []
+        for replay in active:
+            with torch.cuda.stream(replay.stream):
+                if not replay.complete():
+                    pending.append(replay)
+        active = pending
+
+
+def _replay_batches(requests: list[Rollout]):
+    device = requests[0].state.tick.device
+    with torch.cuda.device(device), _capture_lock:
+        caller = torch.cuda.current_stream()
+        # Reusing one graph pool across concurrent replays would let them overwrite each other's buffers.
+        captures = [_capture(device, i) for i in range(len(requests))]
+        replays = []
+        try:
+            for request, capture in zip(requests, captures, strict=True):
+                capture.stream.wait_stream(caller)
+                with torch.cuda.stream(capture.stream):
+                    replays.append(_Replay(request, capture))
+            _advance(replays)
+            results = []
+            for replay in replays:
+                with torch.cuda.stream(replay.stream):
+                    results.append(replay.result(caller))
+            return results
+        finally:
+            for capture in captures:
+                caller.wait_stream(capture.stream)
+
+
+def _single(request: Rollout):
+    if request.n_steps <= 0:
+        return request.state, _empty_metrics(request.state)
+    if request.can_replay():
+        return _replay_batches([request])[0]
+    play = request.block(request.genomes)
+    check = request.stop_on_extinction and _can_poll(request.state)
+    return play(request.state, request.n_steps, check=check)
+
+
+def run_batches(requests: list[Rollout]):
+    """Run independent batches in input order. Overlap eligible CUDA graphs on the same device."""
+    if len(requests) > 1:
+        device = requests[0].state.tick.device
+        if all(r.state.tick.device == device and r.can_replay() for r in requests):
+            return _replay_batches(requests)
+    return [_single(r) for r in requests]
 
 
 def run_steps(
@@ -215,29 +320,5 @@ def run_steps(
     Use this only when later changes to the empty worlds cannot affect any result.
     An enclosing compilation or CUDA graph capture keeps the full horizon.
     """
-    if n_steps <= 0:
-        return state, _empty_metrics(state)
-
-    schedule = None
-    if rate_start_tick is not None:
-        schedule = torch.as_tensor(rate_start_tick, device=state.tick.device).to(torch.int32, copy=True)
-
-    def block(current: WorldState, steps: int, check=False) -> tuple[WorldState, dict]:
-        history = []
-        for _ in range(steps):
-            current, metrics = transition(
-                current, genomes, chem, brain, config, rate_tick=schedule, policy=rollout_actions
-            )
-            history.append(metrics)
-            if schedule is not None:
-                schedule.add_(config.physics_ticks)
-            if check and _extinct(current, len(history), steps):
-                break
-        return current, tree_stack(history, dim=current.tick.ndim)
-
-    if _can_replay(state, genomes, brain, n_steps):
-        # Initial genomes have broadcast fields. Match evolved strides before the policy compiles.
-        genomes = tree_map(torch.Tensor.contiguous, genomes)
-        with torch.cuda.device(state.tick.device), _capture_lock:
-            return _replay_blocks(state, n_steps, block, stop_on_extinction)
-    return block(state, n_steps, check=stop_on_extinction and _can_poll(state))
+    request = Rollout(state, genomes, chem, brain, config, n_steps, rate_start_tick, transition, stop_on_extinction)
+    return _single(request)

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from functools import partial
+from itertools import batched
 
 import numpy as np
 import torch
@@ -14,7 +15,7 @@ from evolutionary_neural_networks.scenarios.foraging import climate, continual, 
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome, world_sequence
-from evolutionary_neural_networks.scenarios.world import run_steps
+from evolutionary_neural_networks.scenarios.world.rollout import Rollout, run_batches
 from evolutionary_neural_networks.tensors import tree_map
 
 
@@ -233,6 +234,107 @@ def _history(values, worlds, count, steps):
     return full
 
 
+@dataclass(frozen=True)
+class TrialBatch:
+    """Pair a trial with fresh map seeds and an optional comparison panel."""
+
+    trial: climate.Trial
+    start: int
+    worlds: int
+    panel: tuple[int, int] | None = None
+
+
+def _requests(family, trials, *, detail, record, capture_inputs, capture_edits, stop_on_extinction, learning):
+    count = len(family.action)
+    for index, batch in enumerate(trials):
+        trial = batch.trial
+        env = trial.ecosystem()
+        pairs = world_sequence(batch.start, batch.worlds)
+        if batch.panel is not None:
+            pairs.extend(world_sequence(*batch.panel))
+        order = None
+        if isinstance(env, climate.MixedTerrain):
+            order = [seed for seed, _ in pairs]
+            pairs = env.grouped(pairs)
+        for initial, seeds, chem, cfg in env.worlds(family.parent, pairs):
+            state, _ = rollout.begin(initial, seeds, family.parent, chem, env.steps, 0)
+            state = climate._replicate(state, count)
+            current, params = family.broadcast(len(seeds), cfg.max_agents)
+            if learning is not None:
+                state = continual.begin(state, current)
+            ids = np.repeat(seeds, count)
+            step = partial(
+                climate._step,
+                agent=current,
+                weather=Weather.prepare(trial.climate, state.cells, chem, ids),
+                harvest=trial.harvest(env, state.cells, chem, ids),
+                epsilon=trial.explore,
+                detail=detail,
+                record=record,
+                capture_edits=capture_edits,
+                capture_mobility=capture_inputs or current.mobility_weights is not None,
+                **trial.nutrition(chem, ids),
+            )
+            request = Rollout(
+                state,
+                params,
+                chem,
+                current.brain,
+                cfg,
+                env.steps,
+                transition=step,
+                stop_on_extinction=stop_on_extinction,
+            )
+            yield index, order, seeds, request
+
+
+def simulate_many(
+    family,
+    trials,
+    *,
+    streams=1,
+    detail=False,
+    record=False,
+    stop_on_extinction=False,
+    capture_inputs=False,
+    capture_edits=False,
+    learning=None,
+):
+    """Run TrialBatch entries from one inherited family, combining learning in request order.
+
+    Each active body learns within its life. CUDA can process up to `streams` independent groups
+    together, including groups with different clocks or terrain. Each gets its own graph pool.
+    """
+    if streams < 1:
+        raise ValueError("Use at least one world stream")
+    if family.action.is_cuda:
+        family = family.compact()
+    else:
+        streams = 1
+    trials = list(trials)
+    results = [[] for _ in trials]
+    orders = [None] * len(trials)
+    requests = _requests(
+        family,
+        trials,
+        detail=detail,
+        record=record,
+        stop_on_extinction=stop_on_extinction,
+        capture_inputs=capture_inputs,
+        capture_edits=capture_edits,
+        learning=learning,
+    )
+    for group in batched(requests, streams):
+        outcomes = run_batches([item[-1] for item in group])
+        for (i, order, seeds, request), (end, data) in zip(group, outcomes, strict=True):
+            if learning is not None:
+                learning.add(end)
+            history = {k: _history(t, len(seeds), len(family.action), request.n_steps) for k, t in data.items()}
+            results[i].append(dict(history, seeds=np.asarray(seeds)))
+            orders[i] = order
+    return [climate.merge_batches(parts, order) for parts, order in zip(results, orders, strict=True)]
+
+
 def simulate(
     family,
     trial,
@@ -246,45 +348,17 @@ def simulate(
     capture_inputs=False,
     capture_edits=False,
     learning=None,
+    streams=1,
 ):
     """Evaluate all siblings on each map. Selection may zero-fill the suffix after the last death."""
-    env = trial.ecosystem()
-    pairs = world_sequence(start, worlds)
-    if panel is not None:
-        pairs.extend(world_sequence(*panel))
-    order = None
-    if isinstance(env, climate.MixedTerrain):
-        order = [seed for seed, _ in pairs]
-        pairs = env.grouped(pairs)
-    count = len(family.action)
-    if family.action.is_cuda:
-        family = family.compact()
-    batches = []
-    for initial, seeds, chem, cfg in env.worlds(family.parent, pairs):
-        state, _ = rollout.begin(initial, seeds, family.parent, chem, env.steps, 0)
-        state = climate._replicate(state, count)
-        current, params = family.broadcast(len(seeds), cfg.max_agents)
-        if learning is not None:
-            state = continual.begin(state, current)
-        ids = np.repeat(seeds, count)
-        weather = Weather.prepare(trial.climate, state.cells, chem, ids)
-        step = partial(
-            climate._step,
-            agent=current,
-            weather=weather,
-            harvest=trial.harvest(env, state.cells, chem, ids),
-            epsilon=trial.explore,
-            detail=detail,
-            record=record,
-            capture_edits=capture_edits,
-            capture_mobility=capture_inputs or current.mobility_weights is not None,
-            **trial.nutrition(chem, ids),
-        )
-        end, data = run_steps(
-            state, params, chem, current.brain, cfg, env.steps, transition=step, stop_on_extinction=stop_on_extinction
-        )
-        if learning is not None:
-            learning.add(end)
-        data = {k: _history(t, len(seeds), count, env.steps) for k, t in data.items()}
-        batches.append(dict(data, seeds=np.asarray(seeds)))
-    return climate.merge_batches(batches, order)
+    return simulate_many(
+        family,
+        [TrialBatch(trial, start, worlds, panel)],
+        streams=streams,
+        detail=detail,
+        record=record,
+        stop_on_extinction=stop_on_extinction,
+        capture_inputs=capture_inputs,
+        capture_edits=capture_edits,
+        learning=learning,
+    )[0]

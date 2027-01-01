@@ -12,7 +12,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.stage_common import grouped, random_population
 from evolutionary_neural_networks.scenarios.world import WorldConfig, init_world, run_steps, step_world
-from evolutionary_neural_networks.scenarios.world.rollout import rollout_actions
+from evolutionary_neural_networks.scenarios.world.rollout import Rollout, rollout_actions, run_batches
 from evolutionary_neural_networks.sim_adapter.cells import Config
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
 from evolutionary_neural_networks.sim_adapter.native import cuda_available
@@ -177,3 +177,24 @@ def test_gpu_repeated_rollouts_reuse_device_memory(gate5) -> None:
         torch.cuda.synchronize()
         reserved.append(torch.cuda.memory_reserved())
     assert not all(a < b for a, b in zip(reserved, reserved[1:], strict=False)), reserved
+
+
+def test_concurrent_replays_keep_independent_clocks_and_caller_buffers(gate5) -> None:
+    """Different clocks must preserve the state of each sibling, including the last partial block."""
+    states, genomes, chem, brain, cfg = gate5
+    device = states.tick.device
+    start = torch.arange(len(states.tick), dtype=torch.int32, device=device)
+    inputs = states, genomes, start
+    original = tree_map(torch.clone, inputs)
+    jobs = [Rollout(states, genomes, chem, brain, cfg, 65, start), Rollout(states, genomes, chem, brain, cfg, 68, 19)]
+    reference = [
+        run_steps(states, genomes, chem, brain, cfg, j.n_steps, rate_start_tick=j.rate_start_tick) for j in jobs
+    ]
+    caller = torch.cuda.Stream()
+    caller.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(caller):
+        first = run_batches(jobs)
+        second = run_batches(list(reversed(jobs)))
+        _assert_same_tree(first, reference, "first paired rollout")
+        _assert_same_tree(second, list(reversed(reference)), "reused streams")
+        _assert_same_tree(inputs, original, "caller-owned inputs")
