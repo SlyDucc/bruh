@@ -114,7 +114,7 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None, 
     parent, source = incumbent, None
     checking = contest is not None and contest.pending is not None
     donor_room = not checking or args.children > 1 + 2 * bool(args.wiring_edits)
-    if generation % 2 == 0 and archive.entries and donor_room:
+    if not args.incumbent_parent and generation % 2 == 0 and archive.entries and donor_room:
         donor, bins = archive.parent(rng)
         source = dict(bins=bins, generation=donor.generation, index=donor.index)
         parent = donor.agent

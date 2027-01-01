@@ -65,6 +65,27 @@ def test_deleting_one_hidden_neuron_leaves_archive_and_reference_intact():
     assert torch.equal(group.action, untouched.action)
 
 
+def test_incumbent_parent_gives_the_donor_slot_to_another_mutation():
+    parent = _grow(_parent()).member(1)
+    archive = diversity.Archive()
+    archive.refresh(_grow(parent), 1, [(0, 0), (0, 0)], np.array([[1.0, 2.0]]))
+    flags = "--start a --out b --continual --children 3 --mut-add-neuron 0 --mut-del-neuron 1"
+    args = seasonal.parse_args([*flags.split(), "--incumbent-parent"])
+    assert args.fresh_archive and not args.archive_worlds
+    for generation in (1, 2):
+        group, _, source = seasonal._offspring(parent, archive, generation, np.random.default_rng(3), args)
+        assert source is None
+        assert _trial(1).upkeep(group.brains).tolist() == [1, 0, 0, 0]
+    assert _trial(1).upkeep(archive.entries[(0, 0)].agent.genome).item() == 2
+
+
+def test_wiring_only_children_can_replace_the_donor_but_cannot_replace_a_pending_nominee():
+    flags = "--start a --out b --continual --children 2 --wiring-edits 1 --incumbent-parent".split()
+    with pytest.raises(SystemExit):
+        seasonal.parse_args(flags)
+    assert seasonal.parse_args([*flags, "--confirmation-batches", "0"]).children == 2
+
+
 @pytest.mark.parametrize("invalid", ["-0.01", "nan", "inf"])
 def test_invalid_hidden_cost_cannot_start_a_run(invalid):
     with pytest.raises(SystemExit):
