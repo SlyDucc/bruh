@@ -121,7 +121,9 @@ def select(
     values, interaction, signal, keys, epsilon, *, explore_signal=True, rates=None, inventory=None, response=None
 ):
     """Maximize the joint score, including reachable targets, before independently exploring each choice."""
-    draws = randomness.uniform(randomness.fold_in(keys, 8707), (7,)).unbind(-1)
+    # Pass the same offset as a tensor so the compiled graph need not construct a ctypes integer.
+    offset = keys.new_full(keys.shape[:-1], 8707)
+    draws = randomness.uniform(randomness.fold_in(keys, offset), (7,)).unbind(-1)
     if response is not None:
         interaction = interaction + response[0][:, None]
     if inventory is None:

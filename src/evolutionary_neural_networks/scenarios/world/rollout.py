@@ -52,9 +52,9 @@ def _compile(function, **kwargs):
 
 
 @cache
-def cuda_kernel(function):
+def cuda_kernel(function, *, fullgraph=True):
     """Fuse a tensor-only operation during the warm steps before CUDA graph capture."""
-    return _compile(function, fullgraph=True) if _can_compile_cuda() else function
+    return _compile(function, fullgraph=fullgraph) if _can_compile_cuda() else function
 
 
 @cache
