@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 import numpy as np
+import torch
 
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.foraging.benchmark import Ecosystem
@@ -15,7 +16,7 @@ FLOOR = 3
 TOP = FLOOR + 2
 
 
-def _ridge(material, chem, base, upper, first):
+def _ridge(material, chem, base, upper, first, top):
     # A partner can support a jump. Separate the starts to make that shortcut harder.
     along = int(np.ptp(np.argwhere(base)[:, 1]) > 0)
     size = base.shape[along]
@@ -25,7 +26,7 @@ def _ridge(material, chem, base, upper, first):
     cut -= int(start == cut)
     ridge = (coord == cut) & ~upper & (material[:, FLOOR, :] != chem.names.index("bedrock"))
     x, z = np.nonzero(ridge)
-    material[x, 1 : TOP + 1, z] = chem.names.index("rock")
+    material[x, 1 : top + 1, z] = chem.names.index("rock")
     return (coord < cut) != (start < cut)
 
 
@@ -34,6 +35,13 @@ def check_apron(width, strict):
         raise ValueError("Choose an apron width of one or two cells")
     if width == 2 and not strict:
         raise ValueError("The wide apron needs strict maps or a fixed, separated orchard with zero footholds")
+
+
+def check_tall_fraction(fraction, enabled):
+    if type(fraction) not in (float, int) or not 0 <= fraction <= 1:
+        raise ValueError("Use a tall ledge fraction between zero and one")
+    if fraction and not enabled:
+        raise ValueError("Tall ledges require strict maps or a terrace orchard")
 
 
 def _widen(material, chem, base, opposite, vacant):
@@ -57,15 +65,16 @@ def _widen(material, chem, base, opposite, vacant):
     floor[tuple(sites[:count].T)] = brick
 
 
-def orchard(grid, chem, seed, footholds, lowland, fixed, separate=False, *, apron_width=1):
+def orchard(grid, chem, seed, footholds, lowland, fixed, separate=False, *, apron_width=1, ledge_height=2):
     """Keep starts and loose bricks identical as the number of existing steps changes."""
     check_apron(apron_width, fixed and separate and not footholds)
-    cells, first, meta = build_step_up_cells(grid, chem, seed)
+    cells, first, meta = build_step_up_cells(grid, chem, seed, ledge_height=ledge_height)
     rng = np.random.default_rng([seed, 5719])
     material = cells.material.numpy()
     base = meta["apron_mask"]
     upper = meta["plateau_mask"]
-    opposite = _ridge(material, chem, base, upper, first) if separate else None
+    top = meta["top_y"]
+    opposite = _ridge(material, chem, base, upper, first, top) if separate else None
     free = ~base & (material[:, FLOOR, :] == chem.names.index("air"))
     free[first[0, 0], first[0, 2]] = False
     sites = rng.permutation(np.argwhere(free))
@@ -92,7 +101,7 @@ def orchard(grid, chem, seed, footholds, lowland, fixed, separate=False, *, apro
             for sign in (-1, 1):
                 rim |= np.roll(base, sign, axis)
         x, z = np.nonzero(upper & ~rim)
-        material[x, TOP - 1, z] = chem.names.index("soil")
+        material[x, top - 1, z] = chem.names.index("soil")
     return cells, spawn, meta
 
 
@@ -114,6 +123,7 @@ class _OrchardEvaluator(ForagingEvaluator):
                 game.fixed,
                 game.separate,
                 apron_width=game.apron_width,
+                ledge_height=game.ledge_height(seed),
             )
             for seed in seeds
         ]
@@ -123,7 +133,7 @@ class _OrchardEvaluator(ForagingEvaluator):
 
 @dataclass(frozen=True)
 class Terraces(Ecosystem):
-    """Add optional initial steps and lowland crops to a two-cell cliff."""
+    """Add optional initial steps and lowland crops to rotated cliffs of either height."""
 
     footholds: int = 0
     lowland: int = 0
@@ -131,10 +141,12 @@ class Terraces(Ecosystem):
     allow_place: bool = True
     separate: bool = False
     apron_width: int = 1
+    tall_ledge_fraction: float = 0.0
 
     def __post_init__(self):
         super().__post_init__()
         check_apron(self.apron_width, self.fixed and self.separate and not self.footholds)
+        check_tall_fraction(self.tall_ledge_fraction, True)
         nx, _, nz = self.grid
         if nx != nz or nx < 12 or not 0 <= self.footholds <= nx - 2 - self.separate:
             raise ValueError("Use a square orchard at least 12 cells wide with at most one step per interior column")
@@ -152,10 +164,20 @@ class Terraces(Ecosystem):
         cfg = super().config
         return replace(cfg, body=replace(cfg.body, allow_place=self.allow_place))
 
-    def plateau(self, cells, chem):
+    def ledge_height(self, seed):
+        # A separate stream keeps terrain assignment independent of the mix cycle and spawn draws.
+        if not self.tall_ledge_fraction:
+            return 2
+        return 2 + int(np.random.default_rng([int(seed), 5921]).random() < self.tall_ledge_fraction)
+
+    def plateau(self, cells, chem, seeds):
         """Exclude the separating ridge and the shell from the original high ground."""
+        material = cells.material
+        heights = [FLOOR + self.ledge_height(seed) for seed in seeds]
+        top = torch.tensor(heights, dtype=torch.int32, device=material.device)
+        world = torch.arange(len(seeds), device=material.device)
         rock = chem.names.index("rock")
-        return (cells.material[:, :, FLOOR, :] == rock) & (cells.material[:, :, TOP, :] != rock)
+        return (material[:, :, FLOOR, :] == rock) & (material[world, :, top, :] != rock), top
 
     def _environment(self, cfg):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)

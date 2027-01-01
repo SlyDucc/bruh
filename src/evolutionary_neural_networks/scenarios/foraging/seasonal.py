@@ -276,6 +276,7 @@ def _trial(args):
         crop_window=None if args.crop_window is None else tuple(args.crop_window),
         footholds=args.footholds,
         apron_width=args.apron_width,
+        tall_ledge_fraction=args.tall_ledge_fraction,
         map_mix=tuple(args.map_mix) if args.map_mix is not None else None,
         harvest_every=args.harvest_every,
         harvest_jitter=args.harvest_jitter,
