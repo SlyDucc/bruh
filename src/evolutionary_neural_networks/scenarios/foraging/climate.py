@@ -7,6 +7,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.scenarios.foraging import (
+    continual,
     crop_calendar,
     mobility,
     partners,
@@ -275,7 +276,9 @@ def _decision_readouts(agent, bodies):
     return replace(agent, **rows) if rows else agent
 
 
-def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=None, record=False, grouped=False):
+def simulate(
+    agent, trial, start, worlds, *, variants=None, detail=True, steps=None, record=False, grouped=False, learning=None
+):
     """Give each candidate the same initial cells, wind, keys and two starting positions in every world."""
     env = trial.ecosystem()
     count = 1 if variants is None else len(variants)
@@ -294,6 +297,8 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
             current = search.policy(current, vector)
             state = _replicate(state, count)
         current = _decision_readouts(current, state.bodies.alive.numel())
+        if learning is not None:
+            state = continual.begin(state, current)
         ids = np.repeat(seeds, count)
         weather = Weather.prepare(trial.climate, state.cells, chem, ids)
         transition = partial(
@@ -307,7 +312,9 @@ def simulate(agent, trial, start, worlds, *, variants=None, detail=True, steps=N
             **trial.nutrition(chem, ids),
         )
         params = single_grouped(current.genome, cfg.max_agents, len(ids))
-        _, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
+        end, data = run_steps(state, params, chem, current.brain, cfg, n_steps, transition=transition)
+        if learning is not None:
+            learning.add(end)
         if record and isinstance(env, Terraces):
             data["plateau"] = env.plateau(state.cells, chem)
         if record and isinstance(env, MixedTerrain):
