@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-31T02:45:00Z"
+  at: "2027-01-01T19:57:00Z"
 stale_after: "2027-06-30"
 ---
 
@@ -756,7 +756,7 @@ Use `--archive-worlds 0` without `--fresh-archive` to omit the archive.
 Use `--score-from 240` to start the average after 240 steps. The agents still learn and spend energy from birth.
 
 Read `validation.json` to compare checkpoints with generation zero.
-The checkpoint with the highest validation score plays the holdout maps once.
+By default, the checkpoint with the highest validation score plays the holdout maps once.
 Open `runs/winter/winner` in **Training** to replay those lives.
 Use `trace.json` to check the first agent's path, meals, and edits.
 
@@ -777,6 +777,39 @@ With solar heating, `solar` gives the input in full light and the absorbed heat 
 Read `solar_fields` for the field names and `solar_gain_degrees` for the mean total absorbed per agent.
 Add the solar gain to `generated_degrees` and subtract `net_heat_loss_degrees` for the change in body temperature.
 These totals exclude rounding.
+
+### Keep learning across seasonal maps
+
+Use `--continual` to keep action and steering changes from all lives, including evaluation.
+Each live step uses the change in energy after costs. Each new agent starts with empty private memory.
+The trainer uses new maps for each generation and each evaluation.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --start runs/pairs/g0096 --out runs/continual \
+  --continual --continuous --generations 40 --children 6 --worlds 24 \
+  --validation 32 --holdout 96 --every 8 --wiring-edits 4
+```
+
+The highest score after the `--margin` adjustment nominates a challenger if it beats the current parent.
+The challenger takes one child slot for the next four generations. Both policies keep learning.
+Each map gives one difference in reserve between the two policies. The nomination maps contribute no confirmation scores.
+
+The challenger must win more than half of the later batches.
+Its mean advantage must also exceed two standard errors across the later maps.
+The trainer makes this decision once, after all four batches. An unfinished comparison keeps the current parent.
+Use `--confirmation-batches` to change the count and `--confirmation-margin` to change the number of standard errors.
+
+By default, each policy gives half the weight to its own updates and half to the average across all agents.
+This average includes agents that died and policies that lost.
+Only columns with the same meaning across brains share changes.
+Use `--personal-share 0 --confirmation-batches 0` to repeat the earlier training method.
+
+Read `confirmation.event` in `history.jsonl` to distinguish a nomination from a promotion.
+Check `learning.steps` for the total number of live steps across all policies.
+Validation and holdout scores have no role in promotion.
+Open `runs/continual/final` to inspect the last evaluation. Start the next run from `runs/continual/final/after`.
+Choose new map ranges with `--train-start`, `--validation-start`, and `--holdout-start`.
 
 ### Train a pair to reach an orchard
 

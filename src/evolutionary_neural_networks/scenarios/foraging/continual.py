@@ -84,12 +84,16 @@ def learn(previous, current, inputs, agent, capacity):
 
 @dataclass
 class Change:
-    """A shared offset in stable columns, independent of the parent or archived donor used for mutation."""
+    """The shared offset and, when requested, the matching update for each participating policy."""
 
     action: Tensor
     steering: Tensor | None
     steps: int
     bodies: int
+    members: tuple["Change", ...] = ()
+
+    def for_policy(self, index):
+        return self.members[index] if self.members else self
 
     def agent(self, agent):
         action = expand(self.action[None], agent.policy.layout)[0]
@@ -97,9 +101,27 @@ class Change:
         return replace(agent, weights=agent.weights + action, steering=motor)
 
     def family(self, family):
-        action = expand(self.action[None], family.policy.layout)
-        motors = family.motors if self.steering is None else family.motors + self.steering
+        if self.members and len(family.action) != len(self.members):
+            raise ValueError("The learning batch and family need the same policies")
+        changes = self.members or (self,)
+        action = expand(torch.stack([c.action for c in changes]), family.policy.layout)
+        motors = family.motors
+        if self.steering is not None:
+            steering = [c.steering for c in changes if c.steering is not None]
+            if len(steering) != len(changes):
+                raise ValueError("Inconsistent steering layouts")
+            motors = motors + torch.stack(steering)
         return replace(family, action=family.action + action, motors=motors)
+
+    def archive(self, archive, generation=None, source=None):
+        """Use the shared contribution for absent elites and the correct slot for a rechecked donor."""
+        for key, entry in archive.entries.items():
+            update = self
+            if generation == entry.generation:
+                update = self.for_policy(entry.index)
+            elif source and (entry.generation, entry.index) == (source["generation"], source["index"]):
+                update = self.for_policy(1)
+            archive.entries[key] = replace(entry, agent=update.agent(entry.agent))
 
     def report(self):
         return dict(
@@ -113,14 +135,33 @@ class Change:
 class Batch:
     """Combine independent updates once per parallel batch, without retaining or replaying trajectories."""
 
-    def __init__(self):
+    def __init__(self, personal_share=0.0):
+        if not 0 <= personal_share < 1:
+            raise ValueError("Personal share must leave a positive contribution from all lives")
+        self.personal_share = personal_share
         self.parts = []
 
-    def add(self, end):
+    def add(self, end, *, policies=1):
         history = end.brain_carry["continual"]
         motor = end.brain_carry.get("motor")
-        steering = None if motor is None else motor.weights.reshape(len(history.count), -1).sum(0)
-        self.parts.append((history.delta.sum(0), steering, history.count.sum(), len(history.count)))
+        n = len(history.count)
+
+        def totals(rows):
+            if not self.personal_share or policies == 1:
+                return rows.reshape(n, -1).sum(0, keepdim=True)
+            # Family.broadcast orders bodies by world, policy, then partner. Keep both partners together.
+            slots = end.bodies.energy.shape[-1]
+            return rows.reshape(n // (policies * slots), policies, slots, -1).sum((0, 2))
+
+        steering = None if motor is None else totals(motor.weights)
+        self.parts.append((totals(history.delta), steering, history.count.sum(), n))
+
+    def _mix(self, sums, bodies):
+        # Each life has a positive weight. A policy's own trajectories carry more information about
+        # how its particular inherited controller responds to the common sensory features.
+        pooled = sums.sum(0) / bodies
+        individual = sums / (bodies // len(sums))
+        return pooled, torch.lerp(pooled, individual, self.personal_share)
 
     def finish(self):
         if not self.parts:
@@ -129,10 +170,17 @@ class Batch:
         n = sum(bodies)
         if any(s is None for s in steering) != all(s is None for s in steering):
             raise ValueError("Inconsistent steering layouts")
+        if any(len(a) != len(action[0]) for a in action):
+            raise ValueError("Inconsistent policy counts")
         # Average the sums of per-step changes over all starting bodies, retaining the terminal transition
         # even if no member of that candidate survives selection.
-        weights = torch.stack(action).sum(0) / n
-        motor = None if steering[0] is None else torch.stack(steering).sum(0) / n
-        result = Change(weights, motor, int(torch.stack(steps).sum()), n)
+        weights = torch.stack(action).sum(0)
+        motor = None if steering[0] is None else torch.stack(steering).sum(0)
+        count = int(torch.stack(steps).sum())
         self.parts.clear()
-        return result
+        if len(weights) == 1:
+            return Change(weights[0] / n, None if motor is None else motor[0] / n, count, n)
+        shared, personal = self._mix(weights, n)
+        common, motors = (None, [None] * len(weights)) if motor is None else self._mix(motor, n)
+        members = tuple(Change(a, m, count, n) for a, m in zip(personal, motors, strict=True))
+        return Change(shared, common, count, n, members)
