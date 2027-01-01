@@ -277,6 +277,7 @@ def _trial(args):
         footholds=args.footholds,
         apron_width=args.apron_width,
         tall_ledge_fraction=args.tall_ledge_fraction,
+        inventory_size=args.inventory_size,
         map_mix=tuple(args.map_mix) if args.map_mix is not None else None,
         harvest_every=args.harvest_every,
         harvest_jitter=args.harvest_jitter,

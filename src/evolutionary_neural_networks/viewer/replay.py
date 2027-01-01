@@ -17,8 +17,14 @@ from evolutionary_neural_networks.scenarios.environments import (
 )
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
 from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, holdout_pairs
-from evolutionary_neural_networks.scenarios.foraging.benchmark import layout_digest
-from evolutionary_neural_networks.scenarios.foraging.recording import RECORDING, SIGNAL_CHANNELS, recorded_food
+from evolutionary_neural_networks.scenarios.foraging.benchmark import CONFIG, layout_digest
+from evolutionary_neural_networks.scenarios.foraging.recording import (
+    INVENTORY_SIZE,
+    RECORDING,
+    SIGNAL_CHANNELS,
+    recorded_food,
+    validate_inventory,
+)
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios.stage_common import train_worlds, with_plant_energy
@@ -295,7 +301,10 @@ class Replay(_Episode[WorldState]):
 def _recorded_environment(archive, world_count):
     habitat, spawn, digests = recording_layout(archive, world_count)
     worlds, interval, plant, decay = recorded_food(archive, habitat)
-    return worlds, spawn, digests, interval, plant, decay, *recording_region(archive)
+    slots = np.asarray(archive.get(INVENTORY_SIZE, CONFIG.body.inventory_size))
+    if slots.ndim:
+        raise ValueError("Expected an inventory_size scalar")
+    return worlds, spawn, digests, interval, plant, decay, *recording_region(archive), slots.item()
 
 
 def _recorded_world(path, index):
@@ -327,13 +336,14 @@ class RecordedForaging(_Episode[environment.Frame]):
 
     def __init__(self, item, index):
         seed, key, settings, channels, commands = _recorded_world(Path(item["id"]) / RECORDING, index)
-        worlds, spawn, digests, interval, plant, decay, grid, season_steps = settings
+        worlds, spawn, digests, interval, plant, decay, grid, season_steps, slots = settings
         count = commands.shape[1]
+        validate_inventory(slots, count)
         config = MatterSimConfig(*grid, num_agents=count, seed=seed, physics_ticks=stage1_defaults.PHYSICS_TICKS)
         super().__init__(config, chem=compile_catalog(fruit_decays_to_seed=decay))
         self._world_cfg = replace(
             self._world_cfg,
-            body=replace(self._world_cfg.body, signal_channels=channels),
+            body=replace(self._world_cfg.body, signal_channels=channels, inventory_size=slots),
             season_ticks=season_steps * config.physics_ticks,
         )
         self.foraging = _Foraging(self._chem, count, seed, len(commands), interval, plant)

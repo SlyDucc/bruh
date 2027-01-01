@@ -92,12 +92,14 @@ class Ecosystem:
     spawn: str = field(default="spread", kw_only=True)
     grid: tuple[int, int, int] = field(default=CONFIG.grid.shape, kw_only=True)
     season_steps: int = field(default=0, kw_only=True)
+    inventory_size: int = field(default=CONFIG.body.inventory_size, kw_only=True)
     compacted_soil: bool = field(default=False, kw_only=True)
     subsoil_saturation: float | None = field(default=None, kw_only=True)
     subsoil_width: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         validate_world(self.grid, self.season_steps)
+        recording.validate_inventory(self.inventory_size, CONFIG.max_agents)
         object.__setattr__(self, "grid", tuple(self.grid))
         object.__setattr__(self, "habitat", validate_habitat(self.habitat))
         if self.subsoil_saturation is not None or self.subsoil_width is not None:
@@ -132,7 +134,10 @@ class Ecosystem:
 
     @property
     def config(self):
-        return replace(CONFIG, grid=Config(*self.grid), season_ticks=self.season_steps * CONFIG.physics_ticks)
+        body = replace(CONFIG.body, inventory_size=self.inventory_size)
+        return replace(
+            CONFIG, body=body, grid=Config(*self.grid), season_ticks=self.season_steps * CONFIG.physics_ticks
+        )
 
     def _environment(self, cfg):
         chem = with_plant_energy(compile_catalog(), PLANT_ENERGY)
@@ -285,6 +290,8 @@ def write_recording(
         arrays[recording.GRID] = np.asarray(env.grid, dtype=np.int32)
     if env.season_steps:
         arrays[recording.SEASON_STEPS] = env.season_steps
+    if env.inventory_size != CONFIG.body.inventory_size:
+        arrays[recording.INVENTORY_SIZE] = env.inventory_size
     if env.subsoil_saturation is not None:
         arrays[recording.SUBSOIL_SATURATION] = env.subsoil_saturation
     if env.subsoil_width is not None:

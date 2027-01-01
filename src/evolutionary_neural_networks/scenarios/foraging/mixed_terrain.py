@@ -172,6 +172,7 @@ class MixedTerrain(Ecosystem):
             season_steps=self.season_steps,
             fixed=True,
             separate=True,
+            inventory_size=self.inventory_size,
             apron_width=self.apron_width,
             tall_ledge_fraction=self.tall_ledge_fraction,
             allow_place=self.allow_place,
