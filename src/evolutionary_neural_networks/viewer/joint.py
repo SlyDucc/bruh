@@ -187,6 +187,7 @@ class SeasonalTrace(_BatchedEpisode):
             seed = pairs[0][0]
             agent = _agent(directory, seed)
             self._wind_sensor = agent.wind_weights is not None
+            self._upkeep = trial.upkeep(agent.genome)
             width = N_ACTIONS + int(agent.steering is not None)
             self._poses = None
             if agent.steering is not None:
@@ -241,8 +242,9 @@ class SeasonalTrace(_BatchedEpisode):
         if heat is not None and self._heating is not None:
             requested = self._heating[None, index, :, 0].contiguous()
             heat = replace(heat, effort=requested, active_cost=torch.empty_like(requested))
+        charged = rollout.pay_upkeep(exposed, self._upkeep)
         after, food, _ = resolve_step(
-            exposed, cmd, None, chem, self._world_cfg, snapshot=False, legacy_cells=self._legacy_cells, heat=heat
+            charged, cmd, None, chem, self._world_cfg, snapshot=False, legacy_cells=self._legacy_cells, heat=heat
         )
         after = adaptation.energy_feedback(state.bodies, after)
         self._check_heat(heat, index)

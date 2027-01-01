@@ -272,6 +272,9 @@ def test_online_evaluation_carries_weights_forward_and_never_rewinds(tmp_path, m
         assert metadata["online"] and metadata["seed"] == args.validation_start + 2 * i
     rows = [json.loads(line) for line in (out / "history.jsonl").read_text().splitlines()]
     assert all(row["learning"]["steps"] == 64 for row in rows)
+    capacity = rows[-1]["capacity"]
+    assert capacity["hidden_selected"] == int(last.genome["node_mask"][: last.brain.h_max].sum())
+    assert capacity["synapses_selected"] == int(last.genome["conn_mask"].sum())
     assert info["online_final"]["learning"]["steps"] == 32
     with pytest.raises(SystemExit):
         seasonal.parse_args([*argv, "--holdout-start", str(args.validation_start + 5)])

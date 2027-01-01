@@ -177,12 +177,12 @@ def causal_ratio(numerator: float, denominator: float) -> float:
     return numerator / denominator if denominator > 0 else (float("inf") if numerator > 0 else 0.0)
 
 
-def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
-    """Return hidden-neuron and synapse means, maxima, and near-cap fraction."""
-    return capacity_from_counts(genomes, h_max, *network_size(genomes, n_out=n_out))
+def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS, *, selected: int | None = None) -> dict:
+    """Return population statistics and optionally the selected genome's active counts."""
+    return capacity_from_counts(genomes, h_max, *network_size(genomes, n_out=n_out), selected=selected)
 
 
-def capacity_from_counts(genomes, h_max: int, conns, hidden) -> dict:
+def capacity_from_counts(genomes, h_max: int, conns, hidden, *, selected: int | None = None) -> dict:
     """Build the generation row from the active counts for the chosen wiring layout."""
     hidden_arr = as_numpy(hidden, dtype=np.float64)
     conns_arr = as_numpy(conns, dtype=np.float64)
@@ -193,6 +193,9 @@ def capacity_from_counts(genomes, h_max: int, conns, hidden) -> dict:
         "synapses_mean": float(conns_arr.mean()),
         "synapses_max": float(conns_arr.max()),
     }
+    if selected is not None:
+        metrics["hidden_selected"] = int(hidden_arr[selected])
+        metrics["synapses_selected"] = int(conns_arr[selected])
     if isinstance(genomes, dict) and "ret_mask" in genomes:
         ret_arr = as_numpy(genomes["ret_mask"].sum(axis=-1), dtype=np.float64)
         metrics["retina_mean"] = float(ret_arr.mean())

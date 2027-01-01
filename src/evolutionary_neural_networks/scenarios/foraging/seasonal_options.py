@@ -7,6 +7,8 @@ from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_h
 from evolutionary_neural_networks.scenarios.foraging.weather import HEAT_MODELS, Climate
 
 CONTINUAL_ADD_NEURON = 0.40
+CONTINUAL_DEL_NEURON = 0.40
+CONTINUAL_HIDDEN_COST = 0.0025
 
 
 def build(description):
@@ -57,6 +59,39 @@ def _controls(parser):
     )
 
 
+def _probability(text):
+    value = float(text)
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError("expected a probability between 0 and 1")
+    return value
+
+
+def brain_options(parser):
+    for flag, verb, rate in (("add", "add", CONTINUAL_ADD_NEURON), ("del", "remove", CONTINUAL_DEL_NEURON)):
+        parser.add_argument(
+            f"--mut-{flag}-neuron",
+            type=_probability,
+            help=f"Chance to {verb} one hidden neuron per full brain mutation ({rate:g} in continual runs, "
+            "otherwise use the checkpoint rate)",
+        )
+    parser.add_argument(
+        "--hidden-cost",
+        type=float,
+        help=f"Energy per active recurrent hidden neuron per live step ({CONTINUAL_HIDDEN_COST:g} in continual runs, "
+        "otherwise zero)",
+    )
+
+
+def brain_defaults(args):
+    if args.hidden_cost is None:
+        args.hidden_cost = CONTINUAL_HIDDEN_COST if args.continual else 0.0
+    if args.continual:
+        if args.mut_add_neuron is None:
+            args.mut_add_neuron = CONTINUAL_ADD_NEURON
+        if args.mut_del_neuron is None:
+            args.mut_del_neuron = CONTINUAL_DEL_NEURON
+
+
 def _search(parser):
     parser.add_argument("--start", type=Path, required=True, help="A joint forager with personal memory and voice")
     parser.add_argument("--out", type=Path, required=True)
@@ -71,12 +106,7 @@ def _search(parser):
     )
     parser.add_argument("--children", type=int, default=8)
     parser.add_argument("--sigma", type=float, default=0.02)
-    parser.add_argument(
-        "--mut-add-neuron",
-        type=float,
-        help=f"Chance to add one hidden neuron per full brain mutation ({CONTINUAL_ADD_NEURON:g} with --continual, "
-        "otherwise use the checkpoint rate)",
-    )
+    brain_options(parser)
     parser.add_argument(
         "--credit-mode",
         choices=("inherit", "energy"),
