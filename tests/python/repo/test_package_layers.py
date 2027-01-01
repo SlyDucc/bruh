@@ -139,6 +139,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.foraging.thermogenesis": 2,
     f"{ROOT_PKG}.scenarios.foraging.mobility": 2,
     f"{ROOT_PKG}.scenarios.foraging.variation": 2,
+    f"{ROOT_PKG}.scenarios.foraging.wiring": 2,
     f"{ROOT_PKG}.scenarios.foraging.reach": 1,
     f"{ROOT_PKG}.scenarios.foraging.voice": 1,
     f"{ROOT_PKG}.scenarios.foraging.partners": 2,
