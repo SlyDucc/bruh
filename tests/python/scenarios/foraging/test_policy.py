@@ -58,6 +58,24 @@ def test_greedy_and_explored_actions_agree_with_training_features():
             torch.testing.assert_close(actual, total.flatten(1).amax(1))
 
 
+def test_per_body_readouts_match_scoring_each_agent_alone():
+    layout = Layout(3, 9)
+    rand = torch.Generator().manual_seed(31)
+    table = Actions.create("cpu")
+    for count in (1, 7):
+        weights = torch.randn(count, layout.size, generator=rand)
+        shared = torch.randn(count, layout.shared, generator=rand)
+        spatial = torch.randn(count, 54, 10, generator=rand)
+        cells = tiles(spatial, shared[:, 0].sigmoid(), shared[:, 1:4])
+        indices = table.targets[torch.arange(count) % 2]
+        together = scores(shared, cells, indices, layout.split(weights))
+        for i in range(count):
+            row = slice(i, i + 1)
+            alone = scores(shared[row], cells[row], indices[row], layout.split(weights[i]))
+            for batch, single in zip(together, alone, strict=True):
+                torch.testing.assert_close(batch[row], single, rtol=1e-5, atol=1e-5)
+
+
 def test_target_can_change_move_and_interaction_together():
     layout = Layout(1, 1)
     table = Actions.create("cpu")

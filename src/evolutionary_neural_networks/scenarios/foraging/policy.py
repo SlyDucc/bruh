@@ -67,8 +67,8 @@ class Layout:
         return self.projected + MOTOR * self.shared + VERBS * self.tool
 
     def split(self, weights):
-        value, motor, tool = weights.split([self.projected, MOTOR * self.shared, VERBS * self.tool])
-        return Weights(value, motor.view(MOTOR, self.shared), tool.view(VERBS, self.tool))
+        value, motor, tool = weights.split([self.projected, MOTOR * self.shared, VERBS * self.tool], dim=-1)
+        return Weights(value, motor.unflatten(-1, (MOTOR, self.shared)), tool.unflatten(-1, (VERBS, self.tool)))
 
 
 def tiles(spatial, energy, memory):
@@ -83,35 +83,31 @@ def tiles(spatial, energy, memory):
 
 def _target_scores(weights, cells, indices):
     # Project each sensed cell once. Each motion and direction can then look up its candidate cells.
-    scores = cells @ weights.reshape(VERBS, POSES, TILE).transpose(0, 1).reshape(-1, TILE).T
+    matrix = weights.unflatten(-1, (POSES, TILE)).transpose(-3, -2).flatten(-3, -2)
+    scores = cells @ matrix.transpose(-1, -2)
     scores = scores.view(-1, NEAR + 1, POSES, VERBS)
     lookup = indices.reshape(len(scores), -1, POSES, 1).expand(-1, -1, -1, VERBS)
     return scores.gather(1, lookup).sum(2).view(len(scores), 2 * len(MOVES), len(AIMS), VERBS)
 
 
+def _project_rows(shared, matrix):
+    """Apply a shared readout or each body's own readout without specializing on the population size."""
+    if matrix.ndim == 2:
+        return shared @ matrix.T
+    return torch.bmm(shared[:, None, :], matrix.transpose(-1, -2)).squeeze(1)
+
+
 def scores(shared, cells, indices, weights):
     """Factor the action values without dropping the dependence of interaction on motion."""
-    motor = shared @ weights.motor.T
+    motor = _project_rows(shared, weights.motor)
     move, jump, vocal = motor.split((len(MOVES), 1, len(SIGNALS) - 1), -1)
     motion = torch.cat((move, move + jump), -1)
     signal = torch.cat((torch.zeros_like(jump), vocal), -1)
     context, direction, local = weights.tool.split((shared.shape[-1], len(AIMS), LOCAL), -1)
     target = _target_scores(local, cells, indices).transpose(-2, -1)
-    aimed = target + direction + (shared @ context.T)[:, None, :, None]
+    aimed = target + direction.unsqueeze(-3) + _project_rows(shared, context)[:, None, :, None]
     interaction = torch.cat((torch.zeros_like(motion[..., None]), aimed.flatten(-2)), -1)
     return Scores(motion, interaction, signal)
-
-
-def _individual_scores(shared, cells, indices, weights, layout):
-    """Apply one inherited readout per living body in a mixed population."""
-    if weights.ndim == 1:
-        return scores(shared, cells, indices, layout.split(weights))
-
-    def one(row, seen, index, values):
-        result = scores(row[None], seen[None], index[None], layout.split(values))
-        return Scores(*(field[0] for field in result))
-
-    return torch.vmap(one)(shared, cells, indices, weights)
 
 
 def selected_cells(cells, indices, choice):
@@ -213,7 +209,8 @@ class Policy:
         prediction, prices = _forecast(obs, geometry, experience, energy, capacity, readouts)
         activity = None if experience is None else experience.activity
         batched = weights.is_cuda and weights.ndim == 2 and not torch.compiler.is_compiling()
-        pick = cuda_kernel(Policy._pick) if batched else Policy._pick
+        # New layouts can exhaust the compiler cache. Allow eager decisions in that case.
+        pick = cuda_kernel(Policy._pick, fullgraph=False) if batched else Policy._pick
         return pick(self, obs, old, updated, memory, weights, epsilon, geometry, readouts, activity, prediction, prices)
 
     def _pick(self, obs, old, updated, memory, weights, epsilon, geometry, readouts, activity, prediction, prices):
@@ -224,7 +221,7 @@ class Policy:
         reward = obs.reward_delta[..., None] / 40
         bias = torch.ones_like(reward)
         inputs = torch.cat((obs.camera, obs.scalar, state, previous, reward, memory, bias), -1)
-        values = _individual_scores(inputs.flatten(0, -2), cells, indices, weights, self.layout)
+        values = scores(inputs.flatten(0, -2), cells, indices, self.layout.split(weights))
         keys = old["rng"].reshape(-1, 2)
         changes = rates = None
         if prediction is not None:

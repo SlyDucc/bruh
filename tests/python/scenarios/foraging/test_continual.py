@@ -172,8 +172,8 @@ def test_cuda_decisions_preserve_the_command_and_learning_inputs(monkeypatch):
     compile_kernel = policy.cuda_kernel
     compared = []
 
-    def checked(function):
-        fused = compile_kernel(function)
+    def checked(function, **options):
+        fused = compile_kernel(function, **options)
 
         def compare(*args):
             result = fused(*args)
