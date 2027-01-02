@@ -94,6 +94,14 @@ struct Hit {
   float gain = 1.f;
 };
 
+// The camera sees flames. Keeping contact colors stable lets a body still recognize the material it holds.
+SIM_HD inline Hit with_flame(Hit hit) {
+  hit.red = 0.25f * hit.red + 0.75f;
+  hit.green = 0.25f * hit.green + 90.f / 255.f;
+  hit.blue *= 0.25f;
+  return hit;
+}
+
 inline constexpr float kMiss = 1.e20f;
 
 SIM_HD inline float sphere_entry(Relative c, Relative ray, float norm2) {
@@ -180,8 +188,7 @@ SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye
                                             time * ray.u - u, time * ray.r - r, time)
                                 : 1.f;
     Hit hit{rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, proximity, site, gain};
-    if (scene.cells.burn[site]) senses::flame(hit.red, hit.green, hit.blue);
-    return hit;
+    return scene.cells.burn[site] ? with_flame(hit) : hit;
   }
 }
 

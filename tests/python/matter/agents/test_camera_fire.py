@@ -1,4 +1,4 @@
-"""Check whether burning fuel looks the same through sight, inventory and meal feedback."""
+"""Check visible flames without confusing material identity in inventory or meal feedback."""
 
 import pytest
 import torch
@@ -31,7 +31,7 @@ def _camera(cells, bodies, chem):
 
 
 @pytest.mark.parametrize("continuous", [False, True])
-def test_visible_flame_changes_rgb_and_grid_but_preserves_depth_and_hides_remaining_time(chem, continuous):
+def test_visible_flame_changes_rgb_and_grid_but_preserves_depth_and_material_senses(chem, continuous):
     cells, bodies = _scene(chem)
     if continuous:
         bodies = bodies.continuous()
@@ -45,12 +45,11 @@ def test_visible_flame_changes_rgb_and_grid_but_preserves_depth_and_hides_remain
     cells.burn[SITE] = 1
     assert torch.equal(bright, _camera(cells, bodies, chem))
     spatial, _, aim = sense_all(cells, bodies, chem, CFG)
-    flame = torch.tensor([255, 120, 0]) / 255
-    torch.testing.assert_close(aim[0, :3], 0.25 * dry[0, :3] + 0.75 * flame)
-    torch.testing.assert_close(aim[..., 3:], dry[..., 3:])
+    assert torch.equal(aim, dry)
     assert torch.equal(aim, spatial[:, NEAR_AHEAD])
     torch.testing.assert_close(_rays(cells, bodies, chem, 6)[:, 13, :3], aim[:, :3])
-    colors = torch.stack((dry[0, :3], aim[0, :3]))
+    flame = torch.tensor([255, 120, 0]) / 255
+    colors = torch.stack((dry[0, :3], 0.25 * dry[0, :3] + 0.75 * flame))
     cues = (colors / colors.amax(-1, keepdim=True))[None]
     _, hits = camera_query(cells, bodies, chem, CFG, torch.eye(8, 5)[None], cues, grid=True)
     assert not hits[..., 0, :].any()
@@ -69,7 +68,7 @@ def test_burning_fuel_hidden_by_rock_cannot_change_the_image(chem):
 
 
 @pytest.mark.parametrize("held", [False, True])
-def test_bite_matches_a_burning_item_in_the_hand_or_on_the_ground(chem, held):
+def test_burning_item_keeps_material_color_in_the_hand_on_the_ground_and_after_a_bite(chem, held):
     cells, bodies = _scene(chem, "fruit")
     cells.material[:, EYE[1] - 1, :] = chem.names.index("soil")
     cells.burn[SITE] = 10
@@ -86,7 +85,7 @@ def test_bite_matches_a_burning_item_in_the_hand_or_on_the_ground(chem, held):
     assert result.food_eaten.item() > 0
     expected = scalar[0, 9:12] if held else aim[0, :3]
     torch.testing.assert_close(samples[0, :3], expected)
-    assert not torch.equal(expected, chem.color[chem.names.index("fruit")].float() / 255)
+    torch.testing.assert_close(expected, chem.color[chem.names.index("fruit")].float() / 255)
 
 
 def test_burning_camera_matches_cuda(chem):

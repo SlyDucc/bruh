@@ -12,20 +12,10 @@ inline constexpr int kTiles = kSpatialCells / 2;
 inline constexpr int kAimTile = 22;
 inline constexpr int kBaseScalars = 16;
 
-// Blend the flame with the surface so different fuels keep some of their original color.
-SIM_HD inline void flame(float& red, float& green, float& blue) {
-  red = 0.25f * red + 0.75f;
-  green = 0.25f * green + 90.f / 255.f;
-  blue *= 0.25f;
-}
-
-SIM_HD inline void material_features(const ReadScene& scene, int material, uint8_t moisture, bool burning,
-                                     float* values) {
+SIM_HD inline void material_features(const ReadScene& scene, int material, uint8_t moisture, float* values) {
   constexpr float kScale = 1.f / 255.f;
   const float lightness = scene.env.chem.multiply_add(-0.35f, moisture * kScale, 1.f);
-  const auto* rgb = scene.env.tables.color + scene.color_offset + material * 3;
-  for (int i = 0; i < 3; ++i) values[i] = (rgb[i] * kScale) * lightness;
-  if (burning) flame(values[0], values[1], values[2]);
+  for (int i = 0; i < 3; ++i) values[i] = (scene.env.tables.color[scene.color_offset + material * 3 + i] * kScale) * lightness;
   values[3] = scene.env.chem.state[material] * (1.f / 3.f);
   values[4] = log_density(scene.env.chem.density[material]);
 }
@@ -97,7 +87,7 @@ SIM_HD inline Reading read_spatial(const ReadScene& scene, const Frame& frame, P
   auto* values = reading.values;
   if (sight) {
     const int material = scene.env.chem.id(cells.material[site]);
-    material_features(scene, material, cells.moisture ? cells.moisture[site] : 0, cells.burn[site], values);
+    material_features(scene, material, cells.moisture ? cells.moisture[site] : 0, values);
     if (material != scene.env.chem.air) {
       ++counts.non_air;
       for (int c = 0; c < 3; ++c) reading.non_air_rgb[c] = values[c];
@@ -161,7 +151,7 @@ SIM_HD inline void cast_ray(const ReadScene& scene, const Frame& frame, int tile
     const int material = scene.env.chem.id(cells.material[site]);
     const bool present = occupied(scene, target);
     if (scene.env.chem.empty[material] && !present) continue;
-    material_features(scene, material, cells.moisture ? cells.moisture[site] : 0, cells.burn[site], out);
+    material_features(scene, material, cells.moisture ? cells.moisture[site] : 0, out);
     out[5] = temperature(cells.temp[site]);
     out[6] = from_bf16(cells.light[site]);
     // Keep the original integer distance buckets for proximity.
@@ -267,7 +257,7 @@ SIM_HD inline void sense_scalars(const ReadScene& scene, int agent, float* scala
   }
   scalar[8] = count * (1.f / cfg.inventory_size);
   if (count) {
-    material_features(scene, scene.env.chem.id(bodies.inv_mat[top]), 0, bodies.inv_burn[top], scalar + 9);
+    material_features(scene, scene.env.chem.id(bodies.inv_mat[top]), 0, scalar + 9);
     scalar[14] = temperature(bodies.inv_temp[top]);
   } else {
     for (int c = 9; c <= 14; ++c) scalar[c] = 0.f;
@@ -287,8 +277,7 @@ struct Projection {
 
   SIM_HD ReadScene scene_at(int world) const {
     const size_t offset = perception.world_colors ? static_cast<size_t>(world) * env.chem.kinds * 3 : 0;
-    return {env, frame.cells.world(env.grid, world), frame.bodies.world(world, env.agents, env.body),
-            perception, offset};
+    return {env, frame.cells.world(env.grid, world), frame.bodies.world(world, env.agents, env.body), perception, offset};
   }
 
   SIM_HD void project(int world, int i) const {

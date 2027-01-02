@@ -3,8 +3,8 @@
 // backing store keeps SCALE pixels per cell so vector marks (the selection
 // outline, agent facing ticks) stay sub-cell instead of filling a cell.
 // Colors come from the server palette and from the --s0..--s7 design tokens.
-import { materialAt, overlaySnapshotT, topAt } from "./decode.js";
-import { overlayColor } from "./view3d/color.js";
+import { burningAt, materialAt, overlaySnapshotT, topAt } from "./decode.js";
+import { flameColor, overlayColor } from "./view3d/color.js";
 import { BODY_RADIUS, HALF_SEGMENT, bodyCenter, gaze } from "./view3d/capsule.js";
 
 export { overlayColor } from "./view3d/color.js";
@@ -19,9 +19,11 @@ function blend(base, tint) {
   ];
 }
 
-function materialColor(info, matId) {
+function materialColor(info, matId, snap, x, y, z) {
   const colors = (info.palette && info.palette.colors) || [];
-  return colors[matId] || [0, 0, 0];
+  const base = colors[matId] || [0, 0, 0];
+  const index = (z * snap.shape[1] + y) * snap.shape[0] + x;
+  return burningAt(snap.burning, index) ? flameColor(...base) : base;
 }
 
 function cssVar(opts, name) {
@@ -111,7 +113,7 @@ export function drawSideView(canvas, snap, info, opts) {
   for (let y = 0; y < sizeY; y++) {
     const row = sizeY - 1 - y; // canvas row 0 is the top (y = Y - 1)
     for (let x = 0; x < sizeX; x++) {
-      let rgb = materialColor(info, materialAt(snap, x, y, z));
+      let rgb = materialColor(info, materialAt(snap, x, y, z), snap, x, y, z);
       const tint = overlayTint(opts, snap, opts.overlay, x, y, z);
       if (tint) rgb = blend(rgb, tint);
       const o = (row * sizeX + x) * 4;
@@ -173,7 +175,7 @@ export function drawTopView(canvas, snap, info, opts) {
     for (let x = 0; x < sizeX; x++) {
       const top = topAt(snap, x, z);
       const factor = 0.45 + 0.55 * (top.topY / heightDenom);
-      let rgb = materialColor(info, top.material).map((c) => Math.round(c * factor));
+      let rgb = materialColor(info, top.material, snap, x, top.topY, z).map((c) => Math.round(c * factor));
       const tint = overlayTint(opts, snap, opts.overlay, x, top.topY, z);
       if (tint) rgb = blend(rgb, tint);
       const o = (z * sizeX + x) * 4;

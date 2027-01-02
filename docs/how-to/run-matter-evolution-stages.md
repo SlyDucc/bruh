@@ -915,6 +915,11 @@ To keep the same probability of caves, set `--max-years` equal to `--years`.
 Use `--embers 4` to start up to four existing pieces of wood burning on each map.
 The default is zero. Each agent can pick up a burning log and place it near fuel.
 Sim models the spread of fire and the change in air temperature.
+
+Burning material looks orange in the camera and in the viewer.
+The near sensors, held items and meal feedback keep the color of the material.
+The color gives no information about the remaining burn time.
+
 The `burning_wood` report counts pickups, placements and time next to burning wood.
 Check the replay to see if a new log caught fire or a body stayed warm.
 
