@@ -179,7 +179,9 @@ SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye
     const float gain = textures ? face_gain(textures + kind * kFaceBytes, eye, cross_f, cross_r, time * ray.f - f,
                                             time * ray.u - u, time * ray.r - r, time)
                                 : 1.f;
-    return {rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, proximity, site, gain};
+    Hit hit{rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, proximity, site, gain};
+    if (scene.cells.burn[site]) senses::flame(hit.red, hit.green, hit.blue);
+    return hit;
   }
 }
 

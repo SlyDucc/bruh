@@ -27,7 +27,7 @@ struct BiteTrace {
     for (int j = 0; j < env.body.inventory_size; ++j) {
       const size_t slot = first + j;
       if (input.bodies.inv_has[slot] && !output.inv_has[slot]) {
-        material_features(scene, eaten, 0, sample.values);
+        material_features(scene, eaten, 0, input.bodies.inv_burn[slot], sample.values);
         sample.values[5] = temperature(input.bodies.inv_temp[slot]);
         return sample.write(out);
       }
@@ -43,7 +43,8 @@ struct BiteTrace {
     // An earlier actor can replace this voxel. Sim's consumption marker
     // identifies the item in either case.
     const bool same = scene.cells.material[site] == eaten;
-    material_features(scene, eaten, same && scene.cells.moisture ? scene.cells.moisture[site] : 0, sample.values);
+    const auto wet = same && scene.cells.moisture ? scene.cells.moisture[site] : 0;
+    material_features(scene, eaten, wet, same && scene.cells.burn[site], sample.values);
     if (same) sample.values[5] = temperature(scene.cells.temp[site]);
     sample.values[6] = sim::from_bf16(scene.cells.light[site]);
     Counts counts;
