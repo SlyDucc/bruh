@@ -730,6 +730,11 @@ A full stop also cancels a jump. Slower movement keeps the jump height, aim and 
 Use `--mobility-gain recenter` to adjust one new response when both parent and child always stop or always move at
 full speed on the sampled inputs. The adjustment changes the child's bias. The parent keeps its weights.
 
+Use `--mobility-gain maxout` for two movement scores. The higher score sets the speed, between zero and one.
+Use `--mobility-gain sampled` to check the second score on recent inputs before you test the child.
+If the speed stays the same on every input, the trainer tries new responses to a varying body or wind signal.
+The trainer uses the same child slot. It keeps the other controls and the parent's weights.
+
 Use `--heat-mutation` with a positive `--max-active` to let a child try a new heating response.
 The trainer samples body and wind inputs from up to 256 live decisions on the most recent fresh training maps.
 It draws one or two varying inputs and a range of effort from this sample. The child keeps the other controls.

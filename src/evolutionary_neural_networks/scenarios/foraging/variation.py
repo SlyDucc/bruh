@@ -126,14 +126,21 @@ def isolate(family, slot):
             tensor[slot].copy_(tensor[0])
 
 
-def calibrate_maxout(family, rows, seed, *, children, reserved):
-    """Use the next free focused child for the second movement score when the sample varies."""
+def calibrate_maxout(family, rows, seed, *, children, reserved, sampled=False):
+    """Try a movement response without consuming the draws for any of the other children."""
     slot = 1 + 2 * reserved
     if slot > children or rows is None:
         return False
     delta = mobility.second_response(family.mobility[0], rows, seed)
     if delta is None:
         return False
+    if sampled:
+        pair = mobility.sampled_pair(family.mobility[0], rows, seed, delta)
+        if pair is None:
+            return False
+        isolate(family, slot)
+        family.mobility[slot].copy_(family.mobility.new_tensor(pair))
+        return True
     isolate(family, slot)
     second = family.mobility[slot, mobility.WIDTH :]
     second.add_(second.new_tensor(delta))

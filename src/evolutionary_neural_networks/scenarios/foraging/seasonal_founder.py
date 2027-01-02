@@ -31,11 +31,11 @@ def _contact(args, agent):
 
 def _movement(args, agent):
     weights = agent.mobility_weights
-    if weights is not None and len(weights) == mobility.MAXOUT_WIDTH:
+    if weights is not None and len(weights) == mobility.MAXOUT_WIDTH and args.mobility_gain != "sampled":
         args.mobility_gain = "maxout"
     if args.mobility_gain and weights is None:
         weights = agent.weights.new_zeros(mobility.WIDTH)
-    if args.mobility_gain == "maxout":
+    if args.mobility_gain in mobility.PAIRED_MODES:
         weights = mobility.maxout(weights)
     if (args.continuous or args.mobility_gain) and agent.steering is None:
         agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))

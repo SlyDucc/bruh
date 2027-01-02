@@ -126,14 +126,16 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None, 
         context_mutation=args.context_mutation,
         observations=observations if args.mobility_gain else None,
     )
-    if args.mobility_gain in ("recenter", "maxout"):
+    if args.mobility_gain in ("recenter", *mobility.PAIRED_MODES):
         mobility.recenter(family.mobility, observations, key)
     available = args.children - int(source is not None and args.fresh_archive)
     if args.heat_mutation:
         variation.calibrate_heat(family, observations, key, mobility_draw=args.mobility_gain, children=available)
     reserved = int(bool(args.mobility_gain)) + int(args.heat_mutation) if observations is not None else 0
-    if args.mobility_gain == "maxout":
-        reserved += variation.calibrate_maxout(family, observations, key, children=available, reserved=reserved)
+    if args.mobility_gain in mobility.PAIRED_MODES:
+        reserved += variation.calibrate_maxout(
+            family, observations, key, children=available, reserved=reserved, sampled=args.mobility_gain == "sampled"
+        )
     if family.alignment is not None:
         variation.focus_hand(family, key, args.context_mutation, children=available, reserved=reserved)
     variation.vary_aim(family, key, args.aim_mutations)

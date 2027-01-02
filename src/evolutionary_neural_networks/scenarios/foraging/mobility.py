@@ -9,6 +9,7 @@ from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 WIDTH = len(thermogenesis.BODY) + len(wind.CHANNELS)
 MAXOUT_WIDTH = 2 * WIDTH
 WIDTHS = (WIDTH, MAXOUT_WIDTH)
+PAIRED_MODES = ("maxout", "sampled")
 
 
 def maxout(weights):
@@ -104,6 +105,56 @@ def second_response(weights, rows, seed):
             if delta.any():
                 return delta
     return None
+
+
+def _gains(pair, rows):
+    first, second = pair @ rows.T
+    return np.maximum(1 + first, second).clip(0, 1)
+
+
+def _threshold(rows, index, rng):
+    """Split distinct readings so repeated observations of one value stay on the same side."""
+    values = np.sort(rows[:, index])
+    cuts = np.flatnonzero(np.diff(values) > 0)
+    left = rng.choice(cuts)
+    a, b = float(values[left]), float(values[left + 1])
+    width = max(b - a, 0.05 * float(np.ptp(values)), 1e-4)
+    score = np.zeros(WIDTH, dtype=np.float32)
+    score[index] = rng.choice((-1, 1)) / width
+    score[0] = 0.5 - score[index] * (a + b) / 2
+    return score
+
+
+def sampled_pair(weights, rows, seed, delta):
+    """Keep an effective draw or replace a masked one using only recent movement inputs."""
+    pair = weights.detach().cpu().numpy().reshape(2, WIDTH)
+    current = _gains(pair, rows)
+    proposal = pair.copy()
+    proposal[1] += delta
+    if np.any(_gains(proposal, rows) != current):
+        return proposal.ravel()
+    rng = np.random.default_rng([seed, 7])
+    varying = np.flatnonzero(np.ptp(rows[:, 1:], axis=0)) + 1
+    if not varying.size:
+        return None
+    target = rng.uniform(0.02, 0.2)
+    best, error = None, np.inf
+    # Only the first row adds a unit offset before clipping (test_maxout_matches_legacy_reference_and_pair_by_body).
+    offsets = (1, 0)
+    for index in rng.choice(varying, size=8):
+        candidate = pair.copy()
+        row = int(rng.integers(2))
+        candidate[row] = _threshold(rows, index, rng)
+        candidate[row, 0] -= offsets[row]
+        # Either inherited row can mask the entire other row after clipping. Also try a neutral partner.
+        for reset in (False, True):
+            if reset:
+                candidate[1 - row].fill(0)
+                candidate[1 - row, 0] = -offsets[1 - row]
+            change = np.abs(_gains(candidate, rows) - current).mean()
+            if change > 0 and abs(change - target) < error:
+                best, error = candidate.copy().ravel(), abs(change - target)
+    return best
 
 
 def recenter(weights, rows, seed):

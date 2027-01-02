@@ -40,9 +40,10 @@ def _controls(parser):
         nargs="?",
         const=True,
         default=False,
-        choices=("recenter", "maxout"),
+        choices=("recenter", "maxout", "sampled"),
         help="Evolve movement gain. Recenter shifts a saturated response. Maxout also evolves a second score "
-        "in a spare focused child and uses the higher score",
+        "in a spare focused child and uses the higher score. Sampled retries a draw that leaves every sampled "
+        "movement gain unchanged",
     )
     parser.add_argument(
         "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
