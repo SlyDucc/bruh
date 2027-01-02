@@ -175,6 +175,8 @@ def test_two_year_stream_retains_feedback_and_replays_new_terrain(tmp_path):
         str(out),
         "--period",
         "8",
+        "--wind-turn-steps",
+        "2",
         "--years",
         "1",
         "--max-years",
@@ -213,6 +215,15 @@ def test_two_year_stream_retains_feedback_and_replays_new_terrain(tmp_path):
     assert torch.equal(resumed.credit_rule, final.credit_rule)
     assert torch.equal(resumed.handling_weights, final.handling_weights)
     for path, steps in (("g0000", 8), ("final", 16)):
+        folder = out / path / "seasonal"
+        meta = json.loads((folder / "manifest.json").read_text())
+        assert meta["settings"]["climate"]["wind_turn_steps"] == 2
+        assert meta["neighbor_faces"] == ["-x", "+x", "-z", "+z", "above", "below", "two_above"]
+        with np.load(folder / "live.npz") as tape:
+            assert tape["neighbors"].shape == (2, steps, 2, 7)
+        for winter in meta["summary"]["winters"]:
+            counts = winter["enclosure"]
+            assert sum(counts["open_top_steps"] + counts["roofed_steps"]) == winter["live_steps"]
         replay = joint.load(joint_catalog.describe(out / path), 0)
         replay.reset_state()
         for _ in range(steps):

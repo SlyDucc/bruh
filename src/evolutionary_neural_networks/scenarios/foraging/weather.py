@@ -42,6 +42,7 @@ class Climate:
     high: float | None = None
     solar_peak: float = 0.0
     daylight_period: int | None = None
+    wind_turn_steps: int = 0
 
     @property
     def year_steps(self):
@@ -54,6 +55,10 @@ class Climate:
         return self.year_steps if self.daylight_period is None else self.daylight_period
 
     def _check_weather(self):
+        if type(self.wind_turn_steps) is not int or self.wind_turn_steps < 0:
+            raise ValueError("Use a nonnegative integer for the steps between wind turns")
+        if self.wind_turn_steps and not self.dynamic_shelter:
+            raise ValueError("Changing wind direction requires live shelter geometry")
         if type(self.daylight_steps) is not int or not 0 <= self.daylight_steps <= np.iinfo(np.int32).max:
             raise ValueError("Expected a nonnegative daylight period within the native clock range")
         if not 0 <= self.solar_peak <= torch.finfo(torch.float32).max:
@@ -172,6 +177,7 @@ class Weather:
     affected: tuple[int, ...]
     wind: Tensor | None = None
     barriers: Tensor | None = None
+    turns: tuple[Tensor, Tensor] | None = None
 
     @classmethod
     def prepare(cls, climate, cells, chem, seeds):
@@ -183,11 +189,29 @@ class Weather:
         index = torch.as_tensor(np.stack((winds, winds ^ 1), 1), device=rock.device)
         protection = shadow[torch.arange(len(seeds), device=rock.device)[:, None], index]
         affected = tuple(chem.names.index(k) for k in ("air", "plant", "seed", "fruit"))
+        turns = None
+        if climate.wind_turn_steps:
+            # Independent streams keep the initial wind and the terrain paired across weather settings.
+            draws = [np.random.default_rng([int(seed), 7052]).integers([climate.wind_turn_steps, 2]) for seed in seeds]
+            phase, sense = torch.as_tensor(np.array(draws), device=rock.device).unbind(1)
+            turns = phase, 2 * sense - 1
         if climate.heat_model != "legacy":
-            return cls(climate, protection, (), index[:, 0])
+            return cls(climate, protection, (), index[:, 0], turns=turns)
         if not climate.dynamic_shelter:
             return cls(climate, protection, affected)
-        return cls(climate, protection, affected, index[:, 0], windbreaks(chem))
+        return cls(climate, protection, affected, index[:, 0], windbreaks(chem), turns)
+
+    def direction(self, step, year):
+        """Use the original annual reversal or follow a world-specific sequence of quarter turns."""
+        if self.wind is None:
+            raise ValueError("Live wind requires initial directions")
+        if self.turns is None:
+            return self.wind ^ (year & 1)
+        phase, sense = self.turns
+        elapsed = (step.long() + self.climate.offset + phase) // self.climate.wind_turn_steps
+        # Sim orders opposite directions together (+x, -x, +z, -z). Rotate in compass order.
+        heading = (self.wind >> 1) + 2 * (self.wind & 1) + sense * elapsed
+        return 2 * (heading & 1) + ((heading >> 1) & 1)
 
     def field(self, step, material=None):
         if self.climate.heat_model != "legacy":
@@ -200,7 +224,7 @@ class Weather:
             if material is None:
                 raise ValueError("Live wind requires the current terrain")
             shade = cuda_kernel(_live_shadow) if material.is_cuda else _live_shadow
-            shadow = shade(material, self.barriers, self.wind ^ (year & 1), self.climate.reach)
+            shadow = shade(material, self.barriers, self.direction(step, year), self.climate.reach)
         # Legacy recordings prescribe temperatures directly, retaining 25 percent of the change in the nearest lee.
         cfg = self.climate
         base, peak = (20, cfg.low) if cfg.high is None else (cfg.low, cfg.high)
@@ -211,13 +235,11 @@ class Weather:
         """Leave stored heat in the sensed frame until Sim advances the material and body temperatures."""
         cfg = self.climate
         if cfg.heat_model != "legacy":
-            if self.wind is None:
-                raise ValueError("Heat exchange requires wind directions")
             year, wave = season(state.step, cfg)
             outdoor = 20 - (20 - cfg.low) * wave if cfg.high is None else cfg.low + (cfg.high - cfg.low) * wave
             return state, HeatExchange(
                 outdoor,
-                (self.wind ^ (year & 1)).int(),
+                self.direction(state.step, year).int(),
                 state.bodies.energy.new_empty((*state.bodies.energy.shape, len(HEAT_FIELDS))),
                 cfg.reach,
                 cfg.wind_speed,

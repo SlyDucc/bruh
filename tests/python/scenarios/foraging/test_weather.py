@@ -41,10 +41,45 @@ def test_winter_uses_the_world_clock_and_changes_wind_in_a_new_year():
     assert weather.field(torch.tensor([80]))[0].eq(20).all()
 
 
-@pytest.mark.parametrize("values", [dict(period=0), dict(period=1, low=float("nan")), dict(period=1, reach=0)])
+@pytest.mark.parametrize(
+    "values",
+    [
+        dict(period=0),
+        dict(period=1, low=float("nan")),
+        dict(period=1, reach=0),
+        dict(period=8, wind_turn_steps=True),
+        dict(period=8, wind_turn_steps=1.5),
+        dict(period=8, heat_model="legacy", dynamic_shelter=False, wind_turn_steps=2),
+    ],
+)
 def test_invalid_weather_is_rejected(values):
     with pytest.raises(ValueError):
         Climate(**values)
+
+
+def test_turning_wind_follows_each_maps_clock_across_years_and_repeated_candidates():
+    clock = Climate(16, offset=5, wind_turn_steps=3)
+    trial = climate.Trial(clock)
+    state, _, chem, _ = next(trial.ecosystem().worlds(checkpoint.initialize(11), world_sequence(7, 3)))
+    weather = Weather.prepare(clock, state.cells, chem, [7, 8, 7])
+    reverse = Weather.prepare(replace(clock, reverse=True), state.cells, chem, [7, 8, 7])
+    alone = Weather.prepare(replace(clock, offset=0), state.cells, chem, [7, 8, 7])
+    rows = []
+    for tick in range(24):
+        now = state.replace(step=state.step + tick)
+        _, heat = weather.apply(now)
+        _, other = reverse.apply(now)
+        _, shifted = alone.apply(now.replace(step=now.step + clock.offset))
+        assert torch.equal(heat.direction ^ 1, other.direction)
+        assert torch.equal(heat.direction, shifted.direction)
+        assert torch.equal(heat.outdoor, shifted.outdoor)
+        rows.append(heat.direction)
+    headings = torch.stack(rows)
+    assert torch.equal(headings[:, 0], headings[:, 2])
+    assert torch.equal(headings[:12], headings[12:])
+    assert torch.equal(headings[6:], headings[:-6] ^ 1)
+    assert torch.all((headings[3:] >> 1) != (headings[:-3] >> 1))
+    assert torch.all(headings[:12].sort(0).values == torch.arange(4).repeat_interleave(3)[:, None])
 
 
 def test_opposing_weather_preserves_the_actual_ridges_and_other_materials():

@@ -266,6 +266,8 @@ def _weather(parser):
     parser.add_argument(
         "--outcrop-cover", type=_probability, help="Initial fraction of rock shelves retained in survival (default 0.8)"
     )
+    parser.add_argument("--caves", action="store_true", help="Use hollow outcrops with an open entrance in survival")
+    parser.add_argument("--embers", type=int, default=0, help="Start up to this many existing logs burning per plain")
     parser.add_argument("--low", type=float, help="Winter minimum in °C, or night temperature with --high")
     parser.add_argument(
         "--high", type=float, help="Use a daytime peak at this many °C with nights at --low (default 20)"
@@ -279,6 +281,9 @@ def _weather(parser):
     parser.add_argument("--reach", type=int)
     parser.add_argument("--heat-model", choices=HEAT_MODELS, default=Climate.heat_model)
     parser.add_argument("--wind-speed", type=float, default=Climate.wind_speed, help="Outdoor wind speed in m/s")
+    parser.add_argument(
+        "--wind-turn-steps", type=int, default=0, help="Steps per quarter turn of the wind (0 for annual reversal)"
+    )
     parser.add_argument(
         "--insulation", type=float, default=Climate.insulation, help="Fraction of still-air conductance blocked"
     )

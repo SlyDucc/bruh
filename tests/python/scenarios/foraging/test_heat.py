@@ -132,6 +132,7 @@ def test_exchange_buffers_require_compatible_shapes_and_writable_output():
     ("option", "value"),
     [
         ("--wind-speed", "-1"),
+        ("--wind-turn-steps", "-1"),
         ("--max-shiver", "inf"),
         ("--insulation", "1.1"),
         ("--heat-per-energy", "nan"),
@@ -144,11 +145,14 @@ def test_invalid_thermal_settings_fail_before_training(option, value):
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.slow)])
-@pytest.mark.parametrize("model", ["exchange-v1", "exchange-v2", "exchange-v3", "exchange-v4"])
+@pytest.mark.parametrize("model", ["exchange-v1", "exchange-v2", "exchange-v3", "exchange-v4", "exchange-v5"])
 def test_continuous_replay_checks_the_whole_budget_and_resets_the_panel(tmp_path, device, model):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable")
-    weather = Climate(16, low=-23, wind_speed=7, insulation=0.6, max_shiver=0.5, heat_model=model)
+    turns = 3 if model == "exchange-v5" else 0
+    weather = Climate(
+        16, low=-23, wind_speed=7, insulation=0.6, max_shiver=0.5, heat_model=model, wind_turn_steps=turns
+    )
     trial = climate.Trial(weather, years=2)
     path = tmp_path / "winner"
     with torch.no_grad(), torch.device(device):
@@ -161,13 +165,16 @@ def test_continuous_replay_checks_the_whole_budget_and_resets_the_panel(tmp_path
     file = path / "seasonal/live.npz"
     with np.load(file) as saved:
         data = dict(saved)
+    directions = set()
     for tick in range(replay.limit):
         replay.step_once()
         heat = json.loads(replay.state(-1)[1])["foraging"]["heat"]
         assert heat["wind_speed"] == 7 and heat["insulation"] == 0.6
+        directions.add(heat["direction"])
         assert heat["bodies"][0] == dict(zip(HEAT_FIELDS, data["heat"][1, tick, 0], strict=True))
         if tick == 8:
             assert heat["outdoor"] == -23
+    assert len(directions) == (4 if turns else 2)
     replay.reset_state()
     assert "heat" not in json.loads(replay.state(-1)[1])["foraging"]
     data["heat"][1, 0, 0, -1] += 1

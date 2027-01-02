@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import numpy as np
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, survival, thermogenesis
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, enclosure, survival, thermogenesis
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
 from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks, winter_windows
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
@@ -133,6 +133,7 @@ def winters(data, weather):
     """Report observed movement and exposure per peak. Keep every initial body in the thaw count."""
     track = data["track"]
     reports = []
+    catalog = compile_catalog(device="cpu") if "neighbors" in data else None
     for cycle, peak, thaw in winter_windows(weather, track.shape[1]):
         window = track[:, peak]
         live = window[..., 5].astype(bool)
@@ -155,6 +156,8 @@ def winters(data, weather):
         if "heating" in data:
             efforts = data["heating"][:, peak][..., 0][live]
             reports[-1]["mean_effort"] = float(efforts.mean()) if efforts.size else None
+        if catalog is not None:
+            reports[-1]["enclosure"] = enclosure.measure(data["neighbors"][:, peak], window, catalog)
     return reports
 
 
@@ -206,6 +209,8 @@ def results(data, trial, score_from=0):
     game = trial.ecosystem()
     cfg = game.config.body
     outcome = _metrics(data, cfg, score_from)
+    if "carried_embers" in data:
+        outcome["burning_wood"] = enclosure.fire(data)
     if trial.survival:
         outcome.update(
             years=trial.years,
@@ -248,6 +253,7 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0, l
         seed=first,
         count=count,
         fields=climate.FIELDS,
+        neighbor_faces=enclosure.FACES,
         edits=climate.EDIT_FIELDS,
         materials=compile_catalog(device="cpu").names,
         source=checkpoint.fingerprints(directory),
