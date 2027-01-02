@@ -744,6 +744,15 @@ Use `--conditional-actions` to let body and nearby cell inputs affect interactio
 The response can differ between an empty and a full hand. One set of weights changes which interaction wins.
 Another set can change the direction of that interaction without changing the movement or the interaction itself.
 
+Use `--aim-mutations 2` to give two children a new set of direction scores for one random interaction each.
+This option turns on `--conditional-actions`. Each child keeps the response to its senses and the difference
+between an empty and a full hand. The mutation can change which direction wins even if the parent has
+a strong preference for one direction.
+
+These children use slots 4 and 6 in the existing group. More mutations use the next even slots in order.
+Leave room at the end for two wiring changes if you use `--wiring-edits` and for a donor if you use
+`--fresh-archive` without `--incumbent-parent`. The default is zero aim mutations.
+
 New movement, memory and interaction inputs start with zero weights. A later run inherits the saved weights.
 The weights can change across generations. The contents of each memory start empty at birth.
 

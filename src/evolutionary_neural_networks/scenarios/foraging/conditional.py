@@ -36,6 +36,15 @@ def project(weights, obs):
     return read(weights, obs.scalar, obs.spatial)
 
 
+def redraw_aim(weights, direction, verb, sample):
+    """Replace one verb's fixed directional preference, keeping its sensory and inventory responses."""
+    # Reranking cannot change the verb or motion (test_direction_changes_do_not_bid_for_the_verb_or_its_motion).
+    start = FEATURES + KINDS + verb * len(AIMS)
+    endpoints = weights.reshape(2, -1)[:, start : start + len(AIMS)]
+    inherited = direction + endpoints.mean(0)
+    endpoints.add_(sample - inherited)
+
+
 def perturb(shift, rng, scale):
     """Vary an offset or its sensory response in one inventory state without selecting a favored interaction."""
     if scale == 0:

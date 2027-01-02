@@ -53,6 +53,12 @@ def _controls(parser):
         help="Redraw one child's heating response using a sparse sample of recent body and wind inputs",
     )
     parser.add_argument(
+        "--aim-mutations",
+        type=int,
+        default=0,
+        help="Use this many existing children to redraw one random verb's directional preferences per child",
+    )
+    parser.add_argument(
         "--reach-memory", action="store_true", help="Use the visible cue at the actual continuous hand contact"
     )
     parser.add_argument(
@@ -110,6 +116,10 @@ def check_wiring(args):
     donor = args.fresh_archive and not args.incumbent_parent
     if args.wiring_edits and args.children < 2 + int(donor or bool(args.confirmation_batches)):
         raise ValueError("Reserve two children for wiring edits in addition to any donor reference or confirmation")
+    if args.aim_mutations:
+        last = args.children - 2 * bool(args.wiring_edits) - int(donor)
+        if args.aim_mutations < 0 or 2 + 2 * args.aim_mutations > last:
+            raise ValueError("Use a nonnegative aim mutation count that fits the free even child slots from four")
 
 
 def brain_defaults(args):

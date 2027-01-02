@@ -31,6 +31,7 @@ from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
 def parse_args(argv=None):
     parser = seasonal_options.build(__doc__)
     args = parser.parse_args(argv)
+    args.conditional_actions |= bool(args.aim_mutations)
     survival.defaults(args)
     _weather_defaults(args)
     seasonal_options.brain_defaults(args)
@@ -135,6 +136,7 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None, 
         reserved += variation.calibrate_maxout(family, observations, key, children=available, reserved=reserved)
     if family.alignment is not None:
         variation.focus_hand(family, key, args.context_mutation, children=available, reserved=reserved)
+    variation.vary_aim(family, key, args.aim_mutations)
     if source is not None:
         family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
     wiring.challenge(family, args.wiring_edits, key)

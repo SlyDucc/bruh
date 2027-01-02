@@ -140,6 +140,22 @@ def calibrate_maxout(family, rows, seed, *, children, reserved):
     return True
 
 
+def vary_aim(family, seed, count):
+    """Offer alternatives to a saturated aim without disturbing the other choices in that child."""
+    if not count:
+        return
+    rng = np.random.default_rng([seed, 6])
+    layout = family.policy.layout
+    directions = layout.split(family.action[0]).tool[:, layout.shared : layout.shared + len(AIMS)]
+    # Leave odd slots for focused responses and slot two for a pending confirmation.
+    for index in range(count):
+        slot = 4 + 2 * index
+        isolate(family, slot)
+        verb = int(rng.integers(len(directions)))
+        sample = rng.standard_normal(len(AIMS)) * 2 ** rng.uniform(-2, 2)
+        conditional.redraw_aim(family.conditional[slot], directions[verb], verb, directions.new_tensor(sample))
+
+
 def focus_hand(family, seed, scale, *, children, reserved):
     """Use a free focused slot for one verb without displacing heat, mobility or an archive reference."""
     slot = children - int(children % 2 == 0)
