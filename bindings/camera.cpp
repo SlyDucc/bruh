@@ -31,7 +31,7 @@ static void encode_rows(const Sensor& sensor, int rows) {
       Match matches[kCues]{};
       if (visible) {
         for (int i = 0; i < kRays; ++i) {
-          const auto hit = trace(scene, eye, view, sensor.directions + 3 * (sector * kRays + i));
+          const auto hit = trace(scene, eye, view, sensor.directions + 3 * (sector * kRays + i), sensor.textures);
           if (sensor.pixels) store_pixel(sensor.image(row), sector, i, hit);
           sample<Query>(peaks, matches, sensor, row, hit, i);
         }

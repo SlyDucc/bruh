@@ -317,7 +317,7 @@ def test_snapshot_wire_contract_matches_decode_js() -> None:
 def test_palette_wire_contract_matches_frontend() -> None:
     chem = compile_catalog()
     palette = palette_info(chem)
-    assert set(palette.keys()) == {"names", "colors", "states", "empty"}
+    assert set(palette.keys()) == {"names", "colors", "states", "empty", "textures"}
     assert len(STATE_NAMES) == 4
     combined_js = "\n".join(path.read_text() for path in sorted((WEB / "matter").rglob("*.js")))
     for key in palette:

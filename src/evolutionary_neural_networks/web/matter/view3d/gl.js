@@ -1,6 +1,23 @@
 // WebGL2 program and buffer setup for view3d: shader compile and link,
 // static mesh buffers, and the dynamic instanced buffers. Pure GL calls
 // through the passed context; imported by view3d.js.
+import { decodeBase64Bytes } from "../decode.js";
+
+export function uploadFaces(gl, texture, palette) {
+  const atlas = palette && palette.textures;
+  const side = atlas?.side ?? 1;
+  const data = atlas ? decodeBase64Bytes(atlas.data) : new Uint8Array([255]);
+  const layers = atlas ? palette.names.length : 1;
+  const target = gl.TEXTURE_2D_ARRAY;
+  gl.bindTexture(target, texture);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage3D(target, 0, gl.R8, side, side, layers, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
+  gl.generateMipmap(target);
+}
 
 export function createProgram(gl, vertSrc, fragSrc) {
   function compile(type, src) {

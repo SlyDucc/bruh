@@ -113,8 +113,14 @@ It returns top layout, cell size, tick length, physics ticks, agent count, and s
 It returns max steps per tick and max tps.
 It returns overlays, state names, and the material palette.
 In training mode it also returns `stages`, with the name and the choices of each stage for a new run.
+
 Matter overlays are `temp`, `light`, `odor`, and `sound`.
 Matter state names are `solid`, `powder`, `liquid`, and `gas`.
+
+`palette.textures.data` contains base64 bytes for a square grayscale tile per material in palette order.
+Each tile contains `side × side` bytes in row order. Both `side` and `neutral` are fields of `palette.textures`.
+Divide a byte by `neutral` to get the brightness multiplier for the material color.
+The 3D viewer hides the patterns when a field overlay is active.
 
 `GET /api/status` returns status, paused, step, and tick.
 It returns epoch, seed, steps per tick, and max tps.

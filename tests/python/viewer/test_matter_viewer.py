@@ -151,7 +151,7 @@ def test_info_schema() -> None:
     assert info["layout"] == "zyx" and info["top_layout"] == "zx"
     assert info["overlays"] == list(render.OVERLAY_NAMES)
     assert info["state_names"] == list(render.STATE_NAMES)
-    assert set(info["palette"]) == {"names", "colors", "states", "empty"}
+    assert set(info["palette"]) == {"names", "colors", "states", "empty", "textures"}
     assert sim._thread.is_alive() is False
 
 

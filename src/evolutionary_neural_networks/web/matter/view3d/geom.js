@@ -2,7 +2,8 @@
 // neighbor face culling, instance packing, camera math, and a DDA voxel
 // picker. This module touches no DOM and no WebGL, so it can be checked
 // without a browser. Instances use one shared stride of 10 floats:
-// [px, py, pz, sx, sy, sz, r, g, b, a] (position, scale, color, alpha).
+// [px, py, pz, sx, sy, sz, r, g, b, a]. Unit voxels store a texture
+// layer in sx. Capsules use the scale fields for their gaze vector.
 import { dequantize, materialAt } from "../decode.js";
 import { overlayColor } from "./color.js";
 import { cross, dot, normalize, sub } from "./math.js";
@@ -219,7 +220,7 @@ function _packVisibleCell(ctx, index, x, y, z) {
   const [r, g, b] = _packCellColor(ctx, x, y, z);
   const target = ctx.opaque ? ctx.box.opaque : ctx.box.translucent;
   const count = ctx.opaque ? ctx.opaqueCount : ctx.translucentCount;
-  putInstance(target, count, x, y, z, 1, 1, 1, r / 255, g / 255, b / 255, ctx.table.alpha[ctx.matId]);
+  putInstance(target, count, x, y, z, ctx.matId, 1, 1, r / 255, g / 255, b / 255, ctx.table.alpha[ctx.matId]);
   if (ctx.opaque) ctx.opaqueCount += 1; else ctx.translucentCount += 1;
 }
 

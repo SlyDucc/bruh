@@ -263,7 +263,8 @@ def test_grid_separates_horizontal_and_vertical_color_changes_without_filter_pea
     wall[:] = chem.names.index("fruit")
 
     def read():
-        features = camera_features(cells, bodies, chem, BodyConfig(), filters, grid=True)
+        # Isolate the red/green boundary from contrast within either material.
+        features = camera_features(cells, bodies, chem, BodyConfig(), filters, grid=True, textures=False)
         assert not features[:, :96].any()
         return features[0, 96:].view(8, 8, 4)
 

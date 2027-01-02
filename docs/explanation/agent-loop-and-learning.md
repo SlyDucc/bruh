@@ -176,7 +176,7 @@ The middle pixel looks straight ahead. Each axis spans 180 degrees.
 Each ray stops at the first occupied cell, the first material that is not empty, or the edge of the world.
 The local patch and the `vision_range` setting do not limit these rays.
 
-The camera sees color and distance. It receives no material names or food labels.
+The camera sees color, texture and distance. The brain receives no material names or food labels.
 
 Eight filters in the genome score each hit.
 Each filter has three color weights, one weight for inverse distance, and a bias.
@@ -208,6 +208,17 @@ For each pair, the camera takes the largest absolute change in red, green, blue,
 If either ray misses, only the proximity change counts. The camera gives misses zero proximity.
 A hit at distance `d` has proximity `(1 + round(254 / (1 + d))) / 255`.
 An empty tile gives four zeros. The grid adds no material labels or extra rays.
+
+The grid samples the same 16 × 16 patterns as the 3D viewer.
+Each ray reads the pattern where it first enters a block.
+For more distant blocks, the camera averages groups of 2 × 2, 4 × 4 or 8 × 8 pixels to limit false edges.
+At 29 cells and beyond, the grid uses the material color with moisture.
+
+Patterns change brightness in the grid.
+The 96 filter values and the color queries still use the material color with moisture.
+The pattern stays with the material when a task changes its color or energy value.
+This gives agents a second way to distinguish materials in tasks that randomize colors.
+Use `textures=False` with `camera_features` or `camera_query` to compare the grid with flat colors.
 
 The optional `camera_query` call also compares two colors per body with the same visible hits.
 For each color, divide its RGB channels by the largest channel. Three zeros turn off that cue.
