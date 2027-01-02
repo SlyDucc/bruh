@@ -16,8 +16,10 @@ from evolutionary_neural_networks.scenarios.foraging import (
     diversity,
     fit,
     lineage,
+    memory,
     online,
     policy,
+    rollout,
     seasonal,
     steering,
 )
@@ -212,8 +214,31 @@ def test_cuda_decisions_preserve_the_command_and_learning_inputs(monkeypatch):
         batch = continual.Batch()
         trial = climate.Trial(climate.Climate(8), years=1, explore=0.3)
         data = lineage.simulate(family, trial, 73, 2, record=True, learning=batch)
-        assert batch.finish().steps == data["track"][..., 5].sum()
-    assert compared == [(6, 2)] * 8
+        change = batch.finish()
+        assert change.steps == data["track"][..., 5].sum()
+        assert compared == [(6, 2)] * 8
+
+        monkeypatch.setattr(policy, "cuda_kernel", compile_kernel)
+        monkeypatch.setattr(lineage, "can_share_projection", lambda *_: False)
+        monkeypatch.setattr(rollout, "kernel_for", lambda _, fn: fn)
+        monkeypatch.setattr(memory, "kernel_for", lambda _, fn: fn)
+        monkeypatch.setattr(continual, "apply", lambda w, d, layout: w + continual.expand(d, layout))
+        reference = lineage.simulate(family, trial, 73, 2, record=True, learning=batch)
+        expected = batch.finish()
+        for key in data:
+            np.testing.assert_array_equal(data[key], reference[key])
+        torch.testing.assert_close(change.action, expected.action, rtol=0, atol=0)
+        torch.testing.assert_close(change.steering, expected.steering, rtol=0, atol=0)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")
+@pytest.mark.parametrize("rows", [216, 864])
+def test_cuda_updates_preserve_every_column_in_full_and_partial_batches(rows):
+    layout = Layout(256, continual.COMMON.shared + 77)
+    rng = torch.Generator(device="cuda").manual_seed(29)
+    weights = torch.randn(rows, layout.size, device="cuda", generator=rng)
+    delta = torch.randn(rows, continual.COMMON.size, device="cuda", generator=rng)
+    assert torch.equal(continual.apply(weights, delta, layout), weights + continual.expand(delta, layout))
 
 
 def test_parallel_lives_match_individual_updates_including_both_agents():

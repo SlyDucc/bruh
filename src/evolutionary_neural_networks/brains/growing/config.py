@@ -191,14 +191,16 @@ def _source_mask(
     return torch.cat((spatial, scalars, nodes), dim=-1)
 
 
-def _valid_pair_mask(params: dict, n_spatial: int = 54, *, nodes: torch.Tensor | None = None) -> torch.Tensor:
+def _valid_pair_mask(
+    params: dict, n_spatial: int = 54, *, nodes: torch.Tensor | None = None, projected: bool | None = None
+) -> torch.Tensor:
     """Keep plastic links with active endpoints, using the current node state when supplied."""
     if nodes is None:
         nodes = params["node_mask"] > 0.5
     sources = _source_mask(
         nodes,
         params["conn_mask"].shape[-1],
-        projected="input_w" in params,
+        projected="input_w" in params if projected is None else projected,
         ret_mask=params.get("ret_mask"),
         n_spatial=n_spatial,
     )

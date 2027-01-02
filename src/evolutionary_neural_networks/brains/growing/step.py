@@ -237,7 +237,7 @@ def _recurrent_step(brain, genome: dict, pre, groups, state_prev, w, horm: dict,
     else:
         pre_s = None
         drive = w @ pre
-    if "input_w" not in genome and brain.config.residual_layers:
+    if not brain.config.projection_width and brain.config.residual_layers:
         drive = drive * node_mask
         gates = _layer_gates(genome)
         for layer in range(gates.shape[0]):

@@ -9,13 +9,14 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks import randomness
+from evolutionary_neural_networks.brains.growing.shared import SharedProjection
 from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.scenarios.foraging import climate, continual, mobility, rollout, search, variation
 from evolutionary_neural_networks.scenarios.foraging.policy import Policy
 from evolutionary_neural_networks.scenarios.foraging.weather import Weather
 from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome, world_sequence
-from evolutionary_neural_networks.scenarios.world.rollout import Rollout, run_batches
+from evolutionary_neural_networks.scenarios.world.rollout import Rollout, can_share_projection, run_batches
 from evolutionary_neural_networks.tensors import tree_map
 
 
@@ -221,12 +222,17 @@ class Family:
         brain, genomes = rollout.compact(self.parent.brain, self.brains)
         return replace(self, parent=replace(self.parent, brain=brain), brains=genomes)
 
-    def broadcast(self, worlds, slots):
+    def broadcast(self, worlds, slots, *, share_projection=False):
         """Assign both partners the same inherited parameters and independent private state."""
         count = len(self.action)
         index = torch.arange(count, device=self.action.device).repeat(worlds)
         bodies = index.repeat_interleave(slots)
-        params = tree_map(lambda x: x.index_select(0, bodies).unflatten(0, (-1, slots)), self.brains)
+        shared, brains = (
+            SharedProjection.separate(self.brains, worlds * slots) if share_projection else (None, self.brains)
+        )
+        params = tree_map(lambda x: x.index_select(0, bodies).unflatten(0, (-1, slots)), brains)
+        if shared is not None:
+            params["shared_projection"] = shared
         agent = search.policy(self.parent, self.values[bodies])
         rule = None if self.rules is None else self.rules[bodies]
         credit = None if self.credit_rules is None else self.credit_rules[bodies]
@@ -283,7 +289,8 @@ def _requests(family, trials, *, detail, record, capture_inputs, capture_edits, 
         for initial, seeds, chem, cfg in env.worlds(family.parent, pairs):
             state, _ = rollout.begin(initial, seeds, family.parent, chem, env.steps, 0)
             state = climate._replicate(state, count)
-            current, params = family.broadcast(len(seeds), cfg.max_agents)
+            share = can_share_projection(family.parent.brain, family.action.device)
+            current, params = family.broadcast(len(seeds), cfg.max_agents, share_projection=share)
             if learning is not None:
                 state = continual.begin(state, current)
             ids = np.repeat(seeds, count)
