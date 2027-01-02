@@ -276,7 +276,7 @@ def _weather(parser):
     )
     parser.add_argument("--max-shiver", type=float, help="Maximum extra energy spent per cold step")
     parser.add_argument(
-        "--max-active", type=float, default=0.0, help="Energy per step at full voluntary heating effort"
+        "--max-active", type=float, help="Energy at full voluntary heating effort (0.2 in survival, else 0)"
     )
 
 

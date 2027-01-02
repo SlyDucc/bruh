@@ -839,6 +839,9 @@ and `--holdout-start`. Explicit ranges override the saved position and can repea
 Use `--survival` to favor longer lives on fresh maps.
 Start with a pair that can forage. The example gives each pair two 320-step years at first.
 
+It uses a mild winter of −18 °C. The survival default is −25 °C.
+Voluntary heating can cost 0.2 energy per step, and shivering can cost another 0.25.
+
 ```bash
 .venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
   --device cuda --start runs/pairs/g0096 --out runs/long-lives \

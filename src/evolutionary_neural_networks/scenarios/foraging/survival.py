@@ -5,6 +5,8 @@ from dataclasses import replace
 
 
 def defaults(args):
+    if args.max_active is None:
+        args.max_active = 0.2 if args.survival else 0.0
     if args.harvest_every is None:
         args.harvest_every = 16 if args.survival else 0
     if args.crops is None:
@@ -12,6 +14,10 @@ def defaults(args):
         args.crops = (20.0, 80.0)
     if args.survival:
         args.continual = args.place_memory = args.handling_memory = True
+        if args.low is None:
+            args.low = -25.0
+        if args.max_shiver is None:
+            args.max_shiver = 0.25
         if args.outcrop_cover is None:
             args.outcrop_cover = 0.8
         if args.max_years is None:

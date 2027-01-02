@@ -9,6 +9,7 @@ import torch
 
 from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
+    confirmation,
     credit,
     diversity,
     handling,
@@ -19,6 +20,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
 )
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
 from evolutionary_neural_networks.scenarios.stage_common import world_sequence
+from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
 from evolutionary_neural_networks.viewer import joint, joint_catalog
 
 ARGS = "--start a --out b --survival --side 16 --period 32 --harvest-every 4 --outcrop-cover 1".split()
@@ -26,6 +28,15 @@ ARGS = "--start a --out b --survival --side 16 --period 32 --harvest-every 4 --o
 
 def _opening(trial):
     return next(trial.ecosystem().worlds(checkpoint.initialize(42), world_sequence(452, 3)))
+
+
+def test_survival_starts_with_voluntary_heat_and_respects_overrides():
+    ordinary = seasonal.parse_args(ARGS[:4])
+    assert (ordinary.low, ordinary.max_active, ordinary.max_shiver) == (-30, 0.0, 0.5)
+    survival_args = seasonal.parse_args(ARGS)
+    assert (survival_args.low, survival_args.max_active, survival_args.max_shiver) == (-25, 0.2, 0.25)
+    override = seasonal.parse_args([*ARGS, "--low", "-18", "--max-active", "0", "--max-shiver", "0.4"])
+    assert (override.low, override.max_active, override.max_shiver) == (-18, 0, 0.4)
 
 
 def test_shelves_thin_without_moving_native_food_and_warm_harvest_uses_free_ground():
@@ -51,7 +62,7 @@ def test_shelves_thin_without_moving_native_food_and_warm_harvest_uses_free_grou
         assert not added[:, :, :3].any() and not added[:, :, 4:].any()
 
 
-def test_leaf_scores_elapsed_life_in_both_screen_and_confirmation_even_at_lower_reserve(tmp_path):
+def test_screen_and_confirmation_prefer_longer_lives_even_at_lower_reserve(tmp_path):
     args = seasonal.parse_args([*ARGS, "--worlds", "2", "--confirmation-batches", "2", "--out", str(tmp_path)])
     track = np.zeros((2, 2, 8, 2, 17))
     track[:, 0, :4, :, 11] = 1
@@ -84,10 +95,15 @@ def test_leaf_scores_elapsed_life_in_both_screen_and_confirmation_even_at_lower_
 def test_horizon_advances_only_after_survival_and_retires_old_contests():
     args = seasonal.parse_args(ARGS)
     trial, stream, archive = seasonal._trial(args), online.Stream(args), diversity.Archive()
+    agent = checkpoint.initialize(22)
+    archive.entries[(0,)] = diversity.Elite(agent, 7, 1, 55)
+    stream.contest.pending = confirmation.Nominee(agent, 7, 1, 1)
     assert survival.advance(trial, {"survival": 0.39}, args, archive, stream) is trial
+    assert archive.entries and stream.contest.pending is not None
     for years, cover in zip((4, 8, 16, 16), (2 / 3, 1 / 3, 0, 0), strict=True):
         trial = survival.advance(trial, {"survival": 0.4}, args, archive, stream)
         assert trial.years == years and trial.outcrop_cover == pytest.approx(cover)
+        assert not archive.entries and stream.contest.pending is None
 
 
 @pytest.mark.parametrize("option", ["--max-years 1", "--advance-at 0", "--score-from 3", "--habitat forest"])
@@ -96,7 +112,18 @@ def test_invalid_progressions_fail_before_training(option):
         seasonal.parse_args([*ARGS, *option.split()])
 
 
-def test_private_events_decay_and_follow_displacement_without_access_to_other_bodies():
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.slow)])
+def test_private_events_decay_and_follow_displacement_without_access_to_other_bodies(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    with torch.no_grad(), torch.device(device):
+        _check_memory(device)
+
+
+def _check_memory(device):
+    remember, read = handling._remember, handling.features
+    if device == "cuda":
+        remember, read = cuda_kernel(remember), cuda_kernel(read)
     energy = torch.zeros((1, 2))
     history = handling.start(energy, extended=True)
     moved = torch.tensor([[[0, 0, 1], [0, 0, -1]]])
@@ -104,16 +131,16 @@ def test_private_events_decay_and_follow_displacement_without_access_to_other_bo
     released = torch.tensor([[True, False]])
     gain = torch.tensor([[12.0, -1.0]])
     calmer = torch.tensor([[0.0, 3.0]])
-    first = handling._remember(history, moved, released, moved, alive, gain, energy, calmer)
-    later = handling._remember(first, moved, ~alive, moved, alive, energy, energy, energy)
-    features = handling.features(later, torch.zeros_like(energy), None)
+    first = remember(history, moved, released, moved, alive, gain, energy, calmer)
+    later = remember(first, moved, ~alive, moved, alive, energy, energy, energy)
+    features = read(later, torch.zeros_like(energy), None)
     assert features.shape == (1, 2, handling.EXTENDED)
     assert features[0, 0, :3].tolist() == [0, 0, 0]
     assert features[0, 0, 5:8].tolist() == [0, 0, -1]
     assert features[0, 1, -6:-3].tolist() == [0, 0, 1]
     assert not features[0, 0, 11:].any() and not features[0, 1, :-6].any()
     assert later[0, 0, 8] < first[0, 0, 8]
-    assert torch.equal(later, handling._remember(later, moved, alive, moved, ~alive, gain, gain, gain))
+    assert torch.equal(later, remember(later, moved, alive, moved, ~alive, gain, gain, gain))
 
 
 def test_slow_trace_preserves_immediate_credit_and_keeps_a_distant_choice():
