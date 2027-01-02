@@ -40,9 +40,10 @@ def _controls(parser):
         nargs="?",
         const=True,
         default=False,
-        choices=("recenter", "maxout"),
+        choices=("recenter", "maxout", "sampled"),
         help="Evolve movement gain. Recenter shifts a saturated response. Maxout also evolves a second score "
-        "in a spare focused child and uses the higher score",
+        "in a spare focused child and uses the higher score. Sampled retries a draw that leaves every sampled "
+        "movement gain unchanged",
     )
     parser.add_argument(
         "--inventory-mask", action="store_true", help="Skip empty-handed placements and pickups with a full inventory"
@@ -51,6 +52,12 @@ def _controls(parser):
         "--heat-mutation",
         action="store_true",
         help="Redraw one child's heating response using a sparse sample of recent body and wind inputs",
+    )
+    parser.add_argument(
+        "--aim-mutations",
+        type=int,
+        default=0,
+        help="Use this many existing children to redraw one random verb's directional preferences per child",
     )
     parser.add_argument(
         "--reach-memory", action="store_true", help="Use the visible cue at the actual continuous hand contact"
@@ -110,6 +117,10 @@ def check_wiring(args):
     donor = args.fresh_archive and not args.incumbent_parent
     if args.wiring_edits and args.children < 2 + int(donor or bool(args.confirmation_batches)):
         raise ValueError("Reserve two children for wiring edits in addition to any donor reference or confirmation")
+    if args.aim_mutations:
+        last = args.children - 2 * bool(args.wiring_edits) - int(donor)
+        if args.aim_mutations < 0 or 2 + 2 * args.aim_mutations > last:
+            raise ValueError("Use a nonnegative aim mutation count that fits the free even child slots from four")
 
 
 def brain_defaults(args):
@@ -166,6 +177,11 @@ def _search(parser):
         action="store_true",
         help="Use energy credit and carry action and steering updates from all lives, including evaluation",
     )
+    parser.add_argument(
+        "--survival",
+        action="store_true",
+        help="Learn on every map, rank by lifespan and extend successful lives on the wind plain",
+    )
     parser.add_argument("--children", type=int, default=8)
     parser.add_argument(
         "--incumbent-parent",
@@ -208,7 +224,7 @@ def _landscape(parser):
         help="Relative shares of ecosystems, raised orchards, orchards with steps and fixed bare cliffs",
     )
     parser.add_argument(
-        "--harvest-every", type=int, default=0, help="Add two fruit midway through each interval on cliffs and slopes"
+        "--harvest-every", type=int, help="Fruit interval on raised orchards or warm plains (16 in survival, else 0)"
     )
     parser.add_argument("--harvest-jitter", type=int, default=0, help="Vary each harvest by up to this many steps")
     parser.add_argument("--footholds", type=int, help="Orchard steps present at birth. Zero leaves a bare cliff.")
@@ -229,7 +245,7 @@ def _landscape(parser):
     parser.add_argument("--lowland", type=int, default=0, help="Seeds on the lower floor of the seasonal orchard")
     parser.add_argument("--fixed-orchard", action="store_true", help="Use the Stage 4 fruit and terrain controls")
     food = parser.add_mutually_exclusive_group()
-    food.add_argument("--crops", nargs=2, type=float, default=(20.0, 80.0))
+    food.add_argument("--crops", nargs=2, type=float, help="Vary crop energy between these values (default 20 and 80)")
     food.add_argument("--native-food", action="store_true", help="Keep the catalog values for fruit and seeds")
     parser.add_argument(
         "--crop-window", nargs=2, type=int, metavar=("MIN", "MAX"), help="Redraw food values after a random duration"
@@ -243,6 +259,13 @@ def _weather(parser):
         "--daylight-period", type=int, help="Steps per regional daylight cycle, 0 for constant light (default one year)"
     )
     parser.add_argument("--years", type=int, default=2)
+    parser.add_argument("--max-years", type=int, help="Last horizon for --survival (default at least 16)")
+    parser.add_argument(
+        "--advance-at", type=_probability, help="Fraction surviving a fresh validation to extend lives (default 0.4)"
+    )
+    parser.add_argument(
+        "--outcrop-cover", type=_probability, help="Initial fraction of rock shelves retained in survival (default 0.8)"
+    )
     parser.add_argument("--low", type=float, help="Winter minimum in °C, or night temperature with --high")
     parser.add_argument(
         "--high", type=float, help="Use a daytime peak at this many °C with nights at --low (default 20)"
@@ -264,7 +287,7 @@ def _weather(parser):
     )
     parser.add_argument("--max-shiver", type=float, help="Maximum extra energy spent per cold step")
     parser.add_argument(
-        "--max-active", type=float, default=0.0, help="Energy per step at full voluntary heating effort"
+        "--max-active", type=float, help="Energy at full voluntary heating effort (0.2 in survival, else 0)"
     )
 
 

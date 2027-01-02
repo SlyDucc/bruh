@@ -348,3 +348,48 @@ def test_second_draw_uses_closed_variation_and_skips_constant_samples_and_reserv
         assert not variation.calibrate_maxout(family, sample, 9, children=5, reserved=2)
     assert not variation.calibrate_maxout(family, rows, 9, children=4, reserved=2)
     assert torch.equal(family.mobility, original)
+
+
+@pytest.mark.parametrize("bias", [-100, 100])
+def test_sampled_mode_changes_clipped_gains_without_touching_siblings(tmp_path, bias):
+    weights = torch.zeros(mobility.MAXOUT_WIDTH)
+    weights[:: mobility.WIDTH] = bias
+    source = tmp_path / "start"
+    checkpoint.save(source, replace(_parent(), mobility_weights=weights), 0)
+    rows = np.zeros((256, mobility.WIDTH), dtype=np.float32)
+    rows[:, 0] = 1
+    rows[:20, 1] = 1
+
+    def draw(mode):
+        flags = "--out b --max-active .2 --heat-mutation --context-mutation 1.8 --mobility-gain".split()
+        args = seasonal.parse_args(["--start", str(source), *flags, mode])
+        parent = seasonal._founder(args)
+        assert args.mobility_gain == mode
+        return seasonal._offspring(parent, None, 1, np.random.default_rng(49), args, observations=rows)[0]
+
+    old, new = draw("maxout"), draw("sampled")
+    slot = 5
+    baseline = mobility._gains(weights.numpy().reshape(2, -1), rows)
+    np.testing.assert_array_equal(mobility._gains(old.mobility[slot].numpy().reshape(2, -1), rows), baseline)
+    result = mobility._gains(new.mobility[slot].numpy().reshape(2, -1), rows)
+    assert np.any(result != baseline)
+    assert np.isfinite(result).all()
+    keep = torch.arange(len(new.mobility)) != slot
+    assert torch.equal(old.mobility[keep], new.mobility[keep])
+    assert torch.equal(new.mobility, draw("sampled").mobility)
+    for key in ("action", "values", "motors", "wind", "heating", "rates"):
+        assert torch.equal(getattr(old, key), getattr(new, key))
+
+
+def test_sampled_mode_keeps_a_visible_second_score():
+    weights = torch.zeros(mobility.MAXOUT_WIDTH)
+    weights[0] = -2
+    rows = np.zeros((2, mobility.WIDTH), np.float32)
+    rows[:, 0] = 1
+    rows[1, 2] = 1
+    delta = np.zeros(mobility.WIDTH, np.float32)
+    delta[2] = 0.7
+    assert mobility.sampled_pair(weights, rows[:1], 7, delta) is None
+    np.testing.assert_array_equal(
+        mobility.sampled_pair(weights, rows, 7, delta), np.r_[weights[: mobility.WIDTH], delta]
+    )

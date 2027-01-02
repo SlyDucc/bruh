@@ -72,12 +72,13 @@ class Archive:
             if key not in self.entries or score > self.entries[key].reserve:
                 self.entries[key] = Elite(family.member(index), generation, index, score)
 
-    def refresh(self, family, generation, keys, reserve, donor=None):
+    def refresh(self, family, generation, keys, reserve, donor=None, *, fitness=None):
         """Reassign the donor by its new behavior and retain its evidence across disjoint training batches."""
         # Slot zero already gets every generation. Comparing each sibling only to that slot keeps a weak
         # set of siblings from boosting their parent's rank. Each world contributes one win, half a tie or zero.
         prior = self.entries.pop(donor) if donor is not None else None
-        ranks = (0.5 + 0.5 * np.sign(reserve - reserve[:, :1])).mean(0)
+        values = reserve if fitness is None else fitness
+        ranks = (0.5 + 0.5 * np.sign(values - values[:, :1])).mean(0)
         means = reserve.mean(0)
         for index, key in enumerate(keys[1:], start=1):
             old = prior if index == 1 else None

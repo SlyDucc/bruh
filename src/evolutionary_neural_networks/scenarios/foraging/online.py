@@ -44,7 +44,7 @@ class Scores:
     total: float = 0.0
     next_seed: int = 0
 
-    def record(self, generation, phase, seeds, reserve, *, environment=None):
+    def record(self, generation, phase, seeds, reserve, *, environment=None, lifespan=None, years=None):
         """Give each map one vote regardless of the number of competitors, partners or steps."""
         values = np.asarray(reserve, dtype=np.float64)
         if values.shape != (len(seeds),) or not np.isfinite(values).all():
@@ -52,8 +52,15 @@ class Scores:
         batch = dict(generation=generation, phase=phase)
         if environment is not None:
             batch["environment"] = environment
+        if lifespan is not None:
+            lifespan = np.asarray(lifespan)
+            if lifespan.shape != values.shape or not np.isfinite(lifespan).all():
+                raise ValueError("Expected one finite lifespan for each fresh map")
+            batch["years"] = years
         with self.path.open("a") as log:
-            for seed, score in zip(seeds, values, strict=True):
+            for index, (seed, score) in enumerate(zip(seeds, values, strict=True)):
+                if lifespan is not None:
+                    batch["lifespan_pct"] = float(lifespan[index])
                 print(json.dumps(dict(batch, seed=int(seed), reserve=float(score))), file=log)
         self.maps += len(values)
         self.total += float(values.sum())
@@ -88,13 +95,15 @@ class Stream:
         if args.confirmation_batches:
             self.contest = confirmation.Contest(args.confirmation_batches, args.confirmation_margin)
 
-    def assess(self, family, generation, seeds, reserve, proposal):
+    def assess(self, family, generation, seeds, reserve, proposal, *, lifespan=None, years=None):
         # A winner selected on these maps would bias the reported gain. Score the incoming parent.
-        self.scores.record(generation, "training", seeds, reserve[:, 0])
+        incoming = None if lifespan is None else lifespan[:, 0]
+        self.scores.record(generation, "training", seeds, reserve[:, 0], lifespan=incoming, years=years)
         stats = dict(incoming_reserve=float(reserve[:, 0].mean()), **self.scores.report())
         if self.contest is None:
             return proposal, stats
-        winner, stats["confirmation"] = self.contest.decide(family, generation, reserve, proposal)
+        fitness = reserve if lifespan is None else lifespan
+        winner, stats["confirmation"] = self.contest.decide(family, generation, fitness, proposal)
         return winner, stats
 
     def retain(self, agent, archive, learning, row, steps):

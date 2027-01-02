@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2027-01-01T20:32:36Z"
+  at: "2027-01-02T08:03:42Z"
 stale_after: "2027-06-30"
 ---
 
@@ -730,6 +730,11 @@ A full stop also cancels a jump. Slower movement keeps the jump height, aim and 
 Use `--mobility-gain recenter` to adjust one new response when both parent and child always stop or always move at
 full speed on the sampled inputs. The adjustment changes the child's bias. The parent keeps its weights.
 
+Use `--mobility-gain maxout` for two movement scores. The higher score sets the speed, between zero and one.
+Use `--mobility-gain sampled` to check the second score on recent inputs before you test the child.
+If the speed stays the same on every input, the trainer tries new responses to a varying body or wind signal.
+The trainer uses the same child slot. It keeps the other controls and the parent's weights.
+
 Use `--heat-mutation` with a positive `--max-active` to let a child try a new heating response.
 The trainer samples body and wind inputs from up to 256 live decisions on the most recent fresh training maps.
 It draws one or two varying inputs and a range of effort from this sample. The child keeps the other controls.
@@ -743,6 +748,15 @@ The agent tracks its own displacement in three dimensions. The memory stays at t
 Use `--conditional-actions` to let body and nearby cell inputs affect interactions.
 The response can differ between an empty and a full hand. One set of weights changes which interaction wins.
 Another set can change the direction of that interaction without changing the movement or the interaction itself.
+
+Use `--aim-mutations 2` to give two children a new set of direction scores for one random interaction each.
+This option turns on `--conditional-actions`. Each child keeps the response to its senses and the difference
+between an empty and a full hand. The mutation can change which direction wins even if the parent has
+a strong preference for one direction.
+
+These children use slots 4 and 6 in the existing group. More mutations use the next even slots in order.
+Leave room at the end for two wiring changes if you use `--wiring-edits` and for a donor if you use
+`--fresh-archive` without `--incumbent-parent`. The default is zero aim mutations.
 
 New movement, memory and interaction inputs start with zero weights. A later run inherits the saved weights.
 The weights can change across generations. The contents of each memory start empty at birth.
@@ -833,6 +847,51 @@ Keep `stream.json` with the two weight files in the `after` directory. It stores
 The next continual run starts its default ranges after the largest seed in the stream.
 For older checkpoints without this file, choose new map ranges with `--train-start`, `--validation-start`,
 and `--holdout-start`. Explicit ranges override the saved position and can repeat earlier maps.
+
+### Extend lives on the wind plain
+
+Use `--survival` to favor longer lives on fresh maps.
+Start with a pair that can forage. The example gives each pair two 320-step years at first.
+
+It uses a mild winter of −18 °C. The survival default is −25 °C.
+Voluntary heating can cost 0.2 energy per step, and shivering can cost another 0.25.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --start runs/pairs/g0096 --out runs/long-lives \
+  --survival --continuous --inventory-mask --inventory-size 2 --conditional-actions \
+  --mobility-gain maxout --context-mutation 1.8 --heat-mutation --max-active 0.2 --max-shiver 0.25 \
+  --side 20 --compacted-soil --subsoil-saturation 0.9 --low -18 --period 320 \
+  --years 2 --max-years 16 --advance-at 0.4 --outcrop-cover 0.8 --harvest-every 16 --harvest-jitter 6 \
+  --generations 120 --every 20 --worlds 20 --children 8 --validation 64 --holdout 160
+```
+
+The ground has scattered rock shelves with open sides. Each shelf has an 80% chance to appear by default.
+
+The plain uses the catalog values for seeds and fruit. Plants still cost one energy unit to eat.
+Each harvest adds up to two fruit to free sites on soil. These sites stay in place for the full life.
+
+The extra harvest stops at peak cold. Existing food can still grow, fall, or decay.
+Use `--harvest-every 0` for native growth alone.
+
+Each body remembers its last release and where it gained energy, warmed up, or felt the wind drop.
+New memory inputs start with zero weights. Evolution can change their effect on the brain and actions.
+A second trace lets an energy change affect earlier actions for longer.
+The agent learns from energy after each step minus energy before it. A placement gives no bonus.
+
+The trainer uses continual learning. Selection and confirmation use `lifespan_pct` in place of reserve.
+For each map, the trainer averages the percentage of scheduled steps each agent lived through.
+Read `survival` in `validation.json` for the fraction of individual agents still alive at the end.
+Compare these values at the same `years` and `outcrop_cover`.
+
+After a training interval, the default requirement is 40% survival on new validation maps.
+When a cohort meets it, the next generation gets twice as many years, up to `--max-years`.
+The default sequence is 2, 4, 8, and 16 years. Each increase lowers the shelf probability by a third of its initial value.
+
+The trainer keeps the learned weights and clears the archive and any pending comparison.
+An agent keeps its body, inventory, private memory, and terrain across winters.
+Open `final` in the viewer to check whether a survivor used its own blocks and left cover to find food.
+The placement count alone cannot show this.
 
 ### Train a pair to reach an orchard
 

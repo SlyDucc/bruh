@@ -24,7 +24,7 @@ class History(NamedTuple):
 
 def begin(state, agent):
     """Allocate private updates after replication so each map, candidate and body has its own history."""
-    if agent.credit_rule is None or agent.credit_rule.shape[-1] != credit.ENERGY_WIDTH:
+    if agent.credit_rule is None or agent.credit_rule.shape[-1] not in credit.ENERGY_WIDTHS:
         raise ValueError("Continual updates require energy credit")
     energy = state.bodies.energy
     delta = energy.new_zeros((energy.numel(), COMMON.size))

@@ -7,7 +7,6 @@ from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.scenarios.foraging import (
     conditional,
     credit,
-    handling,
     mobility,
     steering,
     thermogenesis,
@@ -34,10 +33,11 @@ def _blocks(layout, action, motors, air, release):
         controls = motors.reshape(steering.CONTROLS, steering.FEATURES)
         yield controls[:, -1:], False
         yield controls[:, body], False
-    for matrix, channels in ((air, wind.CHANNELS), (release, handling.CHANNELS)):
+    for matrix in (air, release):
         if matrix is None:
             continue
-        scores = matrix.reshape(-1, len(channels))[layout.projected :]
+        rows = layout.projected + credit.MOTORS + credit.TOOLS
+        scores = matrix.reshape(rows, -1)[layout.projected :]
         yield scores[: credit.MOTORS], False
         yield scores[credit.MOTORS :], False
 
@@ -126,18 +126,41 @@ def isolate(family, slot):
             tensor[slot].copy_(tensor[0])
 
 
-def calibrate_maxout(family, rows, seed, *, children, reserved):
-    """Use the next free focused child for the second movement score when the sample varies."""
+def calibrate_maxout(family, rows, seed, *, children, reserved, sampled=False):
+    """Try a movement response without consuming the draws for any of the other children."""
     slot = 1 + 2 * reserved
     if slot > children or rows is None:
         return False
     delta = mobility.second_response(family.mobility[0], rows, seed)
     if delta is None:
         return False
+    if sampled:
+        pair = mobility.sampled_pair(family.mobility[0], rows, seed, delta)
+        if pair is None:
+            return False
+        isolate(family, slot)
+        family.mobility[slot].copy_(family.mobility.new_tensor(pair))
+        return True
     isolate(family, slot)
     second = family.mobility[slot, mobility.WIDTH :]
     second.add_(second.new_tensor(delta))
     return True
+
+
+def vary_aim(family, seed, count):
+    """Offer alternatives to a saturated aim without disturbing the other choices in that child."""
+    if not count:
+        return
+    rng = np.random.default_rng([seed, 6])
+    layout = family.policy.layout
+    directions = layout.split(family.action[0]).tool[:, layout.shared : layout.shared + len(AIMS)]
+    # Leave odd slots for focused responses and slot two for a pending confirmation.
+    for index in range(count):
+        slot = 4 + 2 * index
+        isolate(family, slot)
+        verb = int(rng.integers(len(directions)))
+        sample = rng.standard_normal(len(AIMS)) * 2 ** rng.uniform(-2, 2)
+        conditional.redraw_aim(family.conditional[slot], directions[verb], verb, directions.new_tensor(sample))
 
 
 def focus_hand(family, seed, scale, *, children, reserved):

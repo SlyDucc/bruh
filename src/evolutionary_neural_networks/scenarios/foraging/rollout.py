@@ -222,10 +222,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
         motor = kernel_for(body.energy, steering.learn)(carry["motor"], after.last_reward_delta, before.alive)
         after = after.replace(brain_carry={**after.brain_carry, "motor": motor})
     if "handling" in state.brain_carry:
-        # Convert the body's own release to a displacement before it reaches memory.
-        event = events[-1]
-        offset = torch.stack(event[2:5], -1) - body.pos
-        history = handling.learn(state.brain_carry["handling"], body.pos - before.pos, event[1], offset, before.alive)
+        history = handling.remember(state, after, events[-1])
         after = after.replace(brain_carry={**after.brain_carry, "handling": history})
     if "places" in state.brain_carry:
         past = state.brain_carry["places"]
@@ -365,7 +362,8 @@ def begin(state, seeds, agent, chem, steps, interval):
     if agent.credit_rule is not None:
         initial["action_credit"] = credit.start(energy, agent.credit_rule)
     if agent.handling_weights is not None:
-        initial["handling"] = handling.start(energy)
+        extended = agent.handling_weights.shape[-1] == handling.widths(agent.brain.config.projection_width)[1]
+        initial["handling"] = handling.start(energy, extended=extended)
     if agent.place_weights is not None:
         initial["places"] = places.start(energy)
     if agent.voice is not None:

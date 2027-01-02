@@ -3,7 +3,6 @@
 import json
 import math
 import time
-from dataclasses import replace
 
 import numpy as np
 import torch
@@ -11,25 +10,19 @@ import torch
 from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
     climate,
-    conditional,
     continual,
-    credit,
     diversity,
-    hand,
-    handling,
     lineage,
     mobility,
     online,
-    places,
     seasonal_evaluation,
     seasonal_options,
-    steering,
-    thermogenesis,
+    survival,
     variation,
-    wind,
     wiring,
 )
 from evolutionary_neural_networks.scenarios.foraging.benchmark import validate_world
+from evolutionary_neural_networks.scenarios.foraging.seasonal_founder import founder as _founder
 from evolutionary_neural_networks.scenarios.foraging.weather import LOSS_MODELS, Climate
 from evolutionary_neural_networks.scenarios.runner.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
@@ -38,6 +31,8 @@ from evolutionary_neural_networks.scenarios.stage_common import capacity_metrics
 def parse_args(argv=None):
     parser = seasonal_options.build(__doc__)
     args = parser.parse_args(argv)
+    args.conditional_actions |= bool(args.aim_mutations)
+    survival.defaults(args)
     _weather_defaults(args)
     seasonal_options.brain_defaults(args)
     if args.continual:
@@ -84,6 +79,7 @@ def _ranges(args):
 
 
 def _check(args):
+    survival.check(args)
     seasonal_options.learning_defaults(args)
     seasonal_options.check_wiring(args)
     if args.world_streams < 1:
@@ -130,16 +126,19 @@ def _offspring(incumbent, archive, generation, rng, args, *, observations=None, 
         context_mutation=args.context_mutation,
         observations=observations if args.mobility_gain else None,
     )
-    if args.mobility_gain in ("recenter", "maxout"):
+    if args.mobility_gain in ("recenter", *mobility.PAIRED_MODES):
         mobility.recenter(family.mobility, observations, key)
     available = args.children - int(source is not None and args.fresh_archive)
     if args.heat_mutation:
         variation.calibrate_heat(family, observations, key, mobility_draw=args.mobility_gain, children=available)
     reserved = int(bool(args.mobility_gain)) + int(args.heat_mutation) if observations is not None else 0
-    if args.mobility_gain == "maxout":
-        reserved += variation.calibrate_maxout(family, observations, key, children=available, reserved=reserved)
+    if args.mobility_gain in mobility.PAIRED_MODES:
+        reserved += variation.calibrate_maxout(
+            family, observations, key, children=available, reserved=reserved, sampled=args.mobility_gain == "sampled"
+        )
     if family.alignment is not None:
         variation.focus_hand(family, key, args.context_mutation, children=available, reserved=reserved)
+    variation.vary_aim(family, key, args.aim_mutations)
     if source is not None:
         family = family.with_reference(incumbent, keep_parent=args.fresh_archive)
     wiring.challenge(family, args.wiring_edits, key)
@@ -157,6 +156,24 @@ def _training_trace(data, winner, generation, worlds):
     slot = (world + sweep) % slots
     example = {k: data[k][:worlds, winner] for k in ("track", "edits", "target")}
     return seasonal_evaluation.trace({**example, "seeds": data["seeds"][:worlds]}, world, slot)
+
+
+def _selection(data, trial, args, family, generation, stream):
+    track = data["track"]
+    capacity = trial.ecosystem().config.body.max_energy
+    reserve = seasonal_evaluation.reserve(track, capacity, args.score_from)
+    fresh = reserve[: args.worlds]
+    lives = survival.lifespan(track) if trial.survival else None
+    fitness = fresh if lives is None else lives
+    winner, margins = diversity.paired_winner(fitness, args.margin)
+    assessment = {}
+    if stream is not None:
+        winner, assessment = stream.assess(
+            family, generation, data["seeds"][: args.worlds], fresh, winner, lifespan=lives, years=trial.years
+        )
+    if lives is not None:
+        assessment.update(objective="lifespan_pct", years=trial.years, lifespan_pct=lives.mean(0).tolist())
+    return winner, margins, reserve, fitness, assessment
 
 
 def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None, stream=None):
@@ -185,19 +202,14 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     if sample is not None:
         sample.refresh(data.pop("mobility"), track[..., 5], args.worlds, seed)
     np.testing.assert_array_equal(track[..., 14], (track[..., 9] - track[..., 3]) * track[..., 5])
-    capacity = trial.ecosystem().config.body.max_energy
-    reserve = seasonal_evaluation.reserve(track, capacity, args.score_from)
+    winner, margins, reserve, fitness, assessment = _selection(data, trial, args, family, generation, stream)
     fresh = reserve[: args.worlds]
-    winner, margins = diversity.paired_winner(fresh, args.margin)
-    assessment = {}
-    if stream is not None:
-        winner, assessment = stream.assess(family, generation, data["seeds"][: args.worlds], fresh, winner)
     if panel:
         keys = diversity.niches(data, args.worlds)
         archive.update(family, generation, keys, reserve[args.worlds :].mean(0))
     elif args.fresh_archive:
         keys = diversity.fresh_niches(data)
-        archive.refresh(family, generation, keys, fresh, source["bins"] if source else None)
+        archive.refresh(family, generation, keys, fresh, source["bins"] if source else None, fitness=fitness)
         if source:
             source["rechecked_bins"] = keys[1]
     agent = family.member(winner) if winner else incumbent
@@ -223,6 +235,8 @@ def _generation(incumbent, archive, trial, generation, rng, args, *, sample=None
     with (args.out / "history.jsonl").open("a") as output:
         print(json.dumps(row), file=output)
     incoming = f"incoming {means[0]:.2f}% " if stream is not None else ""
+    if trial.survival:
+        incoming = f"year cap {trial.years} lifespan {fitness[:, winner].mean():.2f}% "
     print(
         f"generation {generation} {incoming}selected {winner} reserve {means[winner]:.2f}% "
         f"cells {len(archive.entries)} time {row['seconds']:.2f}s "
@@ -287,58 +301,9 @@ def _trial(args):
         compacted_soil=args.compacted_soil,
         subsoil_saturation=args.subsoil_saturation,
         subsoil_width=args.subsoil_width,
+        survival=args.survival,
+        outcrop_cover=args.outcrop_cover or 0.0,
     )
-
-
-def _contact(args, agent):
-    args.reach_memory = args.reach_memory or agent.reach_memory
-    args.hand_alignment = args.hand_alignment or agent.hand_alignment is not None
-    if (args.reach_memory or args.hand_alignment) and agent.steering is None:
-        raise ValueError("Use --continuous or start with a continuous policy for --reach-memory and --hand-alignment")
-    alignment = agent.hand_alignment
-    if args.hand_alignment and alignment is None:
-        alignment = agent.weights.new_zeros(hand.WIDTH)
-    return replace(agent, reach_memory=args.reach_memory, hand_alignment=alignment)
-
-
-def _movement(args, agent):
-    weights = agent.mobility_weights
-    if weights is not None and len(weights) == mobility.MAXOUT_WIDTH:
-        args.mobility_gain = "maxout"
-    if args.mobility_gain and weights is None:
-        weights = agent.weights.new_zeros(mobility.WIDTH)
-    if args.mobility_gain == "maxout":
-        weights = mobility.maxout(weights)
-    if (args.continuous or args.mobility_gain) and agent.steering is None:
-        agent = replace(agent, steering=agent.weights.new_zeros(steering.WIDTH))
-    return replace(agent, mobility_weights=weights)
-
-
-def _founder(args):
-    agent = checkpoint.with_camera_grid(checkpoint.initialize(0, args.start), args.camera_grid)
-    args.inventory_mask = args.inventory_mask or agent.inventory_mask
-    agent = replace(agent, inventory_mask=args.inventory_mask)
-    if agent.voice is None or agent.lifetime_rate is None:
-        raise ValueError("Expected a joint forager with personal memory and voice")
-    if args.place_memory and agent.place_weights is None:
-        agent = replace(agent, place_weights=agent.weights.new_zeros(places.WIDTH))
-    args.handling_memory = args.handling_memory or agent.handling_weights is not None
-    if args.handling_memory and agent.handling_weights is None:
-        size = handling.width(agent.brain.config.projection_width)
-        agent = replace(agent, handling_weights=agent.weights.new_zeros(size))
-    args.conditional_actions = args.conditional_actions or agent.conditional_weights is not None
-    if args.conditional_actions and agent.conditional_weights is None:
-        agent = replace(agent, conditional_weights=agent.weights.new_zeros(conditional.WIDTH))
-    agent = _movement(args, agent)
-    if args.heat_model in LOSS_MODELS and agent.wind_weights is None:
-        agent = replace(agent, wind_weights=agent.weights.new_zeros(wind.width(agent.brain.config.projection_width)))
-    if agent.credit_rule is None or (
-        args.credit_mode == "energy" and agent.credit_rule.shape[-1] != credit.ENERGY_WIDTH
-    ):
-        agent = replace(agent, credit_rule=credit.initial(agent.weights, args.credit_mode))
-    if args.max_active and agent.heat_weights is None:
-        agent = replace(agent, heat_weights=agent.weights.new_zeros(thermogenesis.width(agent.brain.m)))
-    return wiring.expand(_contact(args, agent), args.initial_fan_in, args.seed)
 
 
 def fit(args, argv=None):
@@ -355,6 +320,8 @@ def fit(args, argv=None):
     stream = online.Stream(args) if args.continual else None
     agent = _validate(agent, archive, trial, 0, scores, args, stream=stream)
     for generation in range(1, args.generations + 1):
+        if generation > 1 and (generation - 1) % args.every == 0:
+            trial = survival.advance(trial, scores[-1], args, archive, stream)
         agent = _generation(agent, archive, trial, generation, rng, args, sample=sample, stream=stream)
         if generation % args.every == 0 or generation == args.generations:
             agent = _validate(agent, archive, trial, generation, scores, args, stream=stream)

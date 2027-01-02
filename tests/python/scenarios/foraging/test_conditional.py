@@ -12,6 +12,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
     checkpoint,
     climate,
     conditional,
+    diversity,
     lineage,
     partners,
     search,
@@ -173,6 +174,73 @@ def test_focused_draws_can_touch_every_output_in_each_state():
             assert (shift.reshape(2, -1) != 0).any(1).sum() == 1
         seen |= shift != 0
     assert seen.all()
+
+
+def test_redraw_can_overcome_a_large_direction_gap_and_keeps_inventory_and_sensory_effects():
+    count = 30
+    obs = _senses(count)
+    weights = torch.randn(conditional.WIDTH, generator=torch.Generator().manual_seed(231))
+    base = torch.linspace(-25, 25, len(AIMS))
+    before, aim = conditional.project(weights, obs)
+    rows = weights.view(2, -1)[:, conditional.FEATURES + KINDS : conditional.FEATURES + KINDS + len(AIMS)]
+    inherited = rows.mean(0).clone()
+    sample = torch.arange(len(AIMS)).neg().float()
+    conditional.redraw_aim(weights, base, 0, sample)
+    after, changed = conditional.project(weights, obs)
+    assert torch.equal(before, after)
+    assert torch.equal(aim[:, len(AIMS) :], changed[:, len(AIMS) :])
+    torch.testing.assert_close(base + rows.mean(0), sample)
+    actual = changed[:, : len(AIMS)] - aim[:, : len(AIMS)]
+    torch.testing.assert_close(actual, (sample - base - inherited).expand_as(actual))
+
+
+def test_aim_children_draw_one_verb_each_and_leave_other_siblings_untouched(tmp_path):
+    old = tmp_path / "old"
+    checkpoint.save(old, _parent(), 0)
+    flags = ["--start", str(old), "--out", str(tmp_path / "next"), "--children", "8", "--wiring-edits", "2"]
+    args = seasonal.parse_args([*flags, "--aim-mutations", "2"])
+    parent = seasonal._founder(args)
+    assert not parent.conditional_weights.any()
+    group = lineage.Family.sample(parent, 182, 9, context_mutation=1.8)
+    original = group.conditional.clone()
+    action = group.action.clone()
+    seen = set()
+    for seed in range(24):
+        variation.vary_aim(group, seed, 2)
+        for i in (4, 6):
+            assert torch.equal(group.action[i], group.action[0])
+            delta = (group.conditional[i] - group.conditional[0]).reshape(2, -1)
+            part = delta[:, conditional.FEATURES + KINDS : conditional.FEATURES + conditional.OUTPUTS]
+            assert delta.count_nonzero() == part.count_nonzero()
+            verbs = torch.where(part[0].reshape(-1, len(AIMS)).any(-1))[0].tolist()
+            assert len(verbs) == 1
+            seen.update(verbs)
+    assert seen == set(range(KINDS - 1))
+    for i in (0, 1, 2, 3, 5, 7, 8):
+        assert torch.equal(group.action[i], action[i])
+        assert torch.equal(group.conditional[i], original[i])
+    for bad in ("-1", "3"):
+        with pytest.raises(SystemExit):
+            seasonal.parse_args([*flags, "--aim-mutations", bad])
+
+
+def test_aim_mutations_preserve_wiring_slots_and_repeat_for_the_same_seed(tmp_path):
+    old = tmp_path / "old"
+    checkpoint.save(old, _parent(), 0)
+    argv = ["--start", str(old), "--out", str(tmp_path / "next"), "--children", "8", "--wiring-edits", "2"]
+    args = seasonal.parse_args([*argv, "--aim-mutations", "2"])
+    parent = seasonal._founder(args)
+    archive = diversity.Archive()
+    sample, _, _ = seasonal._offspring(parent, archive, 1, np.random.default_rng(5), args)
+    repeat, _, _ = seasonal._offspring(parent, archive, 1, np.random.default_rng(5), args)
+    assert torch.equal(sample.conditional, repeat.conditional)
+    assert not sample.conditional[[0, 7, 8]].any()
+    for i in (4, 6):
+        assert sample.conditional[i].any()
+        assert torch.equal(sample.action[i], sample.action[0])
+        assert all(torch.equal(t[i], t[0]) for t in sample.brains.values())
+    with pytest.raises(SystemExit):
+        seasonal.parse_args([*argv, "--aim-mutations", "2", "--fresh-archive"])
 
 
 def test_zero_scale_and_duplicate_readouts():
