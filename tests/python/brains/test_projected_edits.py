@@ -30,9 +30,9 @@ def test_first_memory_preserves_a_noise_free_recurrent_policy():
     assert child["node_mask"].tolist() == [1, 1]
     assert child["conn_mask"][0].sum() == 3
     assert torch.equal(child["w0"][0], parent["w0"][1])
-    half = parent["input_w"][:, brain.n_in + 1] / 2
+    half = parent["input_w"][:, brain.state_start + 1] / 2
     assert half.any()
-    assert torch.equal(child["input_w"][:, brain.n_in : brain.n_in + 2], half[:, None].expand(-1, 2))
+    assert torch.equal(child["input_w"][:, brain.state_start : brain.state_start + 2], half[:, None].expand(-1, 2))
     assert torch.equal(child["input_w"][:, -96:], parent["input_w"][:, -96:])
 
     a = b = brain.initialize_carry(KEY, None)
@@ -51,7 +51,7 @@ def test_delete_then_reuse_a_slot_beyond_projection_width():
     brain = GrowingBrain(config)
     parent = brain.init(KEY, None, None)
     slot = 143
-    column = brain.n_in + slot
+    column = brain.state_start + slot
     parent["node_mask"][slot] = 1
     parent["conn_mask"][slot] = 1
     parent["w0"][slot] = 2
@@ -78,7 +78,7 @@ def test_delete_then_reuse_a_slot_beyond_projection_width():
         assert torch.equal(child[name][slot], deleted[name][0])
     for name in ("hormone_rec_gain", "stdp_f", "rule_offset"):
         assert not child[name][..., slot].any()
-    assert torch.equal(child["input_w"][:, column], deleted["input_w"][:, brain.n_in] / 2)
+    assert torch.equal(child["input_w"][:, column], deleted["input_w"][:, brain.state_start] / 2)
     assert torch.equal(child["layer_w"], parent["layer_w"])
     torch.testing.assert_close(add_neuron(KEY, child, 1.0, n_out=1), child)
 
@@ -157,7 +157,7 @@ def test_batch_adds_a_live_memory_even_if_a_new_output_has_only_zero_weights():
     config = matter_brain_config(hidden_max=1, n_outputs=1, projection_width=4, init_conns=1)
     brain = GrowingBrain(config)
     parent = brain.init(KEY, None, None)
-    parent["input_w"][:, brain.n_in + 1] = 0
+    parent["input_w"][:, brain.state_start + 1] = 0
     parent["w0"].zero_()
     parents = {name: value.expand(2, *value.shape) for name, value in parent.items()}
     rates = torch.tensor([0.0, 1.0])
@@ -165,5 +165,5 @@ def test_batch_adds_a_live_memory_even_if_a_new_output_has_only_zero_weights():
     torch.testing.assert_close({name: value[0] for name, value in children.items()}, parent)
     assert children["node_mask"][1, 0] == 1
     assert (children["w0"][1, 0] * children["conn_mask"][1, 0]).any()
-    assert children["input_w"][1, :, brain.n_in].any()
-    assert not children["input_w"][1, :, brain.n_in + 1].any()
+    assert children["input_w"][1, :, brain.state_start].any()
+    assert not children["input_w"][1, :, brain.state_start + 1].any()

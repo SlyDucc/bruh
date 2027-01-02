@@ -70,7 +70,7 @@ def test_dead_bodies_keep_their_memory_and_new_camera_weights_affect_the_actual_
     genome["camera_filters"].zero_()
     genome["log_noise"].fill_(-torch.inf)
     state.brain_carry["camera_shift"][0, :, 4] = 1.0
-    features = observe_world(state, chem, WORLD, camera_bank(genome, state.brain_carry))
+    features = observe_world(state, chem, WORLD, camera_bank(genome, state.brain_carry), grid=brain.config.camera_grid)
     assert features.camera[0].any() and not features.camera[1].any()
     expected, memory = brain_actions(brain, WORLD.body, genome, state.brain_carry, features, state.bodies.alive)
     after, _, actual, _ = advance_world(state, genome, chem, brain, WORLD, snapshot=False)

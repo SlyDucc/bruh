@@ -82,12 +82,13 @@ def compact(brain, genomes):
 
 
 def _observe(state, chem, cfg, agent, filters, experience):
+    grid = agent.brain.config.camera_grid
     if agent.responses is None or agent.responses.shape[-1] not in context.CAMERA:
-        return observe_world(state, chem, cfg, filters), None
+        return observe_world(state, chem, cfg, filters, grid=grid), None
     colors, effects = templates.retrieve(experience, agent.camera_prior)
     cues = colors.view(*state.bodies.alive.shape, *colors.shape[1:])
-    peaks, hits = camera_query(state.cells, state.bodies, chem, cfg.body, filters, cues)
-    obs = observe_world(state, chem, cfg).replace(camera=peaks)
+    features, hits = camera_query(state.cells, state.bodies, chem, cfg.body, filters, cues, grid=grid)
+    obs = observe_world(state, chem, cfg).with_camera(features)
     return obs, sight.View(hits.flatten(0, -4), effects)
 
 

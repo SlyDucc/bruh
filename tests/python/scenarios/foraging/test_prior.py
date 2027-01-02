@@ -78,9 +78,9 @@ def test_reloaded_color_reaches_the_camera_of_each_body_at_birth(tmp_path, monke
     observed = []
     query = rollout.camera_query
 
-    def record(*args):
+    def record(*args, **kwargs):
         observed.append(args[-1].clone())
-        return query(*args)
+        return query(*args, **kwargs)
 
     monkeypatch.setattr(rollout, "camera_query", record)
     pairs = train_worlds(94, 0, 3, 0, evolve.TRAIN_SEED_MOD)

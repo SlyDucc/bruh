@@ -71,7 +71,8 @@ Older checkpoints keep their original layout. Comparison brains use their own ar
 | `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | Chance per child to delete one retina channel |
 | `residual_layers` | `GROW_HIDDEN_LAYERS` | 1 | 0 | Number of square hidden matrices the batch can hold |
 | `projection_width` | `GROW_PROJECTION_WIDTH` | 256 | 0 | Input projection width. Zero keeps the direct readout |
-| `camera` | `GROW_CAMERA` | `True` | `False` | Add 96 forward camera values to the input projection |
+| `camera` | `GROW_CAMERA` | `True` | `False` | Add 96 filter peak values from the forward camera |
+| `camera_grid` | `GROW_CAMERA_GRID` | `True` | `False` | Add 256 edge, contrast, and depth values from the same camera |
 | `td_value` | `GROW_TD_VALUE` | `False` | `False` | Learn from the error in a prediction of future reward |
 | `plastic_layers` | `GROW_PLASTIC_LAYERS` | `False` | `False` | Learn camera, projection and hidden weights during a life |
 

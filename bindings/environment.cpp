@@ -70,8 +70,9 @@ struct Request {
 
   void camera() { encode_camera(false); }
   void camera_query() { encode_camera(true); }
+  void camera_grid() { encode_camera(options[0] != 0, true); }
 
-  void encode_camera(bool query) {
+  void encode_camera(bool query, bool grid = false) {
     using namespace bruh::camera;
     const size_t rows = static_cast<size_t>(spec.worlds) * spec.agents;
     if (rows > std::numeric_limits<int>::max()) throw std::invalid_argument("too many camera rows");
@@ -80,7 +81,8 @@ struct Request {
     Sensor sensor{{env, frame, p},
                   buffers.take<float>(kSide * kSide * 3),
                   buffers.take<float>(rows * kFilters * 5),
-                  buffers.take<float>(rows * kFeatures)};
+                  buffers.take<float>(rows * (grid ? kFeatures + kGridFeatures : kFeatures))};
+    if (grid) sensor.pixels = buffers.take<Pixel>(rows * kSide * kSide);
     if (query) {
       sensor.cues = buffers.take<float>(rows * kCues * 3);
       sensor.matches = buffers.take<float>(rows * kSectors * kCues * 4);
@@ -178,4 +180,5 @@ BRUH_CALL(step)
 BRUH_CALL(observe)
 BRUH_CALL(camera)
 BRUH_CALL(camera_query)
+BRUH_CALL(camera_grid)
 BRUH_CALL(ticks)

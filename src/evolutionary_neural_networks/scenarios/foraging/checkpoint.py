@@ -1,6 +1,7 @@
 """Keep a growing genome and its fitted joint action values together for transfer and playback."""
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,7 @@ import torch
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.config import add_camera_grid
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.foraging import (
     conditional,
@@ -191,6 +193,17 @@ def initialize(seed, source: Path | None = None):
         reach_memory=reach_memory,
         hand_alignment=hand_alignment,
     )
+
+
+def with_camera_grid(agent: Agent, enabled: bool) -> Agent:
+    """Widen a training founder without changing the layout used to replay its source checkpoint."""
+    config = agent.brain.config
+    if config.camera_grid == enabled:
+        return agent
+    if not enabled:
+        raise ValueError("--no-camera-grid cannot remove the grid from a saved brain")
+    brain = GrowingBrain(replace(config, camera_grid=True))
+    return replace(agent, brain=brain, genome=add_camera_grid(agent.genome))
 
 
 def _settings(agent):

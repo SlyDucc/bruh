@@ -20,7 +20,10 @@ def test_residual_layer_config_round_trip_and_legacy_default():
     del saved["GROW_HIDDEN_LAYERS"]
     del saved["GROW_PROJECTION_WIDTH"]
     del saved["GROW_CAMERA"]
-    assert BrainConfig.from_dict(saved) == replace(config, residual_layers=0, projection_width=0, camera=False)
+    del saved["GROW_CAMERA_GRID"]
+    assert BrainConfig.from_dict(saved) == replace(
+        config, residual_layers=0, projection_width=0, camera=False, camera_grid=False
+    )
     with pytest.raises(ValueError):
         replace(config, residual_layers=-1)
     with pytest.raises(TypeError):

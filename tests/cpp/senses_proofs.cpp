@@ -1,11 +1,11 @@
-// Prove ownership and bounds of the spatial and scalar outputs.
+// Prove ownership and bounds of the spatial, scalar and camera outputs.
 #include <z3++.h>
 
 #include <iostream>
 #include <stdexcept>
 #include <string>
 
-#include "senses/projection.h"
+#include "senses/camera_grid.h"
 
 namespace {
 
@@ -47,12 +47,31 @@ void observe(z3::context& ctx) {
   prove("last scalar index", k >= 0, width - 1 == z3::ite(k == 0, ctx.int_val(15), bruh::senses::kBaseScalars + k + 1));
 }
 
+void camera(z3::context& ctx) {
+  using namespace bruh::camera;
+  const auto sector = ctx.int_const("sector"), ray = ctx.int_const("ray");
+  const auto index = ray / kWidth * kSide + sector * kWidth + ray % kWidth;
+  prove("unique pixel writer", sector >= 0 && sector < kSectors && ray >= 0 && ray < kRays,
+        index >= 0 && index < kSide * kSide && index % kSide / kWidth == sector &&
+            index / kSide * kWidth + index % kWidth == ray);
+  const auto tile = ctx.int_const("camera_tile"), i = ctx.int_const("sample");
+  const auto valid = tile >= 0 && tile < kGrid * kGrid && i >= 0 && i < kTile * kTile;
+  const auto x = tile % kGrid * kSpan + i % kTile, y = tile / kGrid * kSpan + i / kTile;
+  prove("tile and edge samples", valid,
+        x >= 0 && x < kSide && y >= 0 && y < kSide && z3::implies(i % kTile < kSpan, x + 1 < kSide) &&
+            z3::implies(i / kTile < kSpan, y + 1 < kSide));
+  const auto feature = kFeatures + 4 * tile + i % 4;
+  prove("grid follows filter peaks", valid,
+        feature >= kFeatures && feature < kFeatures + kGridFeatures && (feature - kFeatures) / 4 == tile);
+}
+
 }  // namespace
 
 int main() {
   try {
     z3::context ctx;
     observe(ctx);
+    camera(ctx);
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

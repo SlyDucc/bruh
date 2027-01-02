@@ -24,6 +24,12 @@ def build(description):
 
 def _controls(parser):
     parser.add_argument(
+        "--camera-grid",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Add 256 spatial inputs to the projection. Use --no-camera-grid to continue a peaks-only checkpoint",
+    )
+    parser.add_argument(
         "--inventory-size", type=int, default=CONFIG.body.inventory_size, help="Number of items each body can carry"
     )
     parser.add_argument(

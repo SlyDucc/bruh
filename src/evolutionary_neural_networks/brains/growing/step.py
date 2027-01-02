@@ -172,10 +172,15 @@ def _layer_gates(genome):
     return torch.where(active_layers(genome), genome["layer_gate"], 0.0)
 
 
-def _sensory_inputs(brain, genome, x, state_prev, camera, carry, signal):
+def _sensory_inputs(brain, genome, x, state_prev, obs, carry, signal):
     """Track the strongest contributing input for each projected feature's plasticity rule."""
+    camera = obs.camera
     sees_camera = camera is not None
     parts = [x, state_prev]
+    if brain.config.camera_grid:
+        # Keep the recurrent slots and their associated filter columns together at the end of the projection.
+        grid = obs.camera_grid if sees_camera else None
+        parts.insert(0, grid if grid is not None else x.new_zeros(brain.config.grid_inputs))
     if brain.config.camera:
         if camera is None:
             camera = x.new_zeros(CAMERA_INPUTS)

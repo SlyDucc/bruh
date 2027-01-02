@@ -120,7 +120,7 @@ def test_camera_uses_the_same_disguised_scene_as_the_local_retina(chem, mode):
     genomes["camera_filters"].zero_()
     genomes["camera_filters"][:, 0, 0] = 1.0
     genomes["input_w"].zero_()
-    genomes["input_w"][:, 0, 201 + 32] = 1.0
+    genomes["input_w"][:, 0, -96 + 32] = 1.0
     genomes["layer_w"].copy_(torch.eye(brain.n_nodes))
     carry = tree_map(lambda x: x[None], brain.initialize_carry(rng.key(1), None))
     args = (

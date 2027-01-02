@@ -193,7 +193,21 @@ Each winner contributes strength, strength times yaw, strength times pitch, and 
 Strength is the hyperbolic tangent of the score. Yaw and pitch use 90 degrees as one unit.
 Positive yaw points right and positive pitch points up. A filter with no winner contributes four zeros.
 
-The brain receives 3 × 8 × 4 = 96 values. The sensor computes them without storing a full image per body.
+The filters give the brain 3 × 8 × 4 = 96 values. The motor and value readouts keep these same inputs.
+
+New projected brains also receive an 8 × 8 grid from the same rays. Each tile spans 17 × 17 rays.
+Adjacent tiles share one boundary row or column. The camera stores four bytes per ray until it finishes the grid.
+The grid has 256 values in row order, starting at the top left. Each tile supplies four values.
+
+1. Mean change between adjacent columns.
+2. Mean change between adjacent rows.
+3. Brightness range across visible hits, with brightness equal to `(red + 2 × green + blue) / 4`.
+4. Mean proximity of visible hits.
+
+For each pair, the camera takes the largest absolute change in red, green, blue, or proximity.
+If either ray misses, only the proximity change counts. The camera gives misses zero proximity.
+A hit at distance `d` has proximity `(1 + round(254 / (1 + d))) / 255`.
+An empty tile gives four zeros. The grid adds no material labels or extra rays.
 
 The optional `camera_query` call also compares two colors per body with the same visible hits.
 For each color, divide its RGB channels by the largest channel. Three zeros turn off that cue.
@@ -213,22 +227,23 @@ These 108 local visual values and 16 scalar readings give the brain 124 local in
 With the retina off, the brain reads all 540 spatial values and the 16 scalar readings.
 
 The default growing brain has one hidden layer of 256 neurons.
-The input projection reads 297 values in this order.
+The input projection reads 553 values in this order.
 
 | Columns, starting at 0 | Values |
 | :--- | :--- |
-| 0 to 107 | Local retina |
-| 108 to 123 | Scalar readings |
-| 124 to 187 | Previous memory values. Inactive slots contribute zero. |
-| 188 to 200 | Previous action outputs |
-| 201 to 296 | [Forward camera](#forward-camera) |
+| 0 to 255 | [Forward camera grid](#forward-camera) |
+| 256 to 363 | Local retina |
+| 364 to 379 | Scalar readings |
+| 380 to 443 | Previous memory values. Inactive slots contribute zero. |
+| 444 to 456 | Previous action outputs |
+| 457 to 552 | [Forward camera filter peaks](#forward-camera) |
 
 The hidden layer transforms the 256 projected features before the readout.
 Only the 77 memory and action values return to the projection on the next step.
 
 | Matrix | Default shape | Role |
 | :--- | :--- | :--- |
-| Projection `input_w` | 256 × 297 | Computes `h = tanh(input_w @ inputs + input_bias)` |
+| Projection `input_w` | 256 × 553 | Computes `h = tanh(input_w @ inputs + input_bias)` |
 | Bias `input_bias` | 256 | Sets one offset per feature. Each offset starts at zero. |
 | Hidden layer `layer_w[0]` | 256 × 256 | Computes `h = tanh(layer_w[0] @ h)` with the initial gate open |
 | Readout `w` | 77 × 256 | Maps the features to the drive for each memory slot and output |

@@ -134,7 +134,7 @@ def test_first_extra_layer_preserves_the_single_projection(tmp_path):
     for name in genome.keys() - {"layer_w", "layer_gate", "layer_count"}:
         assert torch.equal(grown[name], genome[name])
     with pytest.raises(ValueError, match="projection_width"):
-        upgrade_genome_io(loaded, config, replace(config, projection_width=0, camera=False), KEY)
+        upgrade_genome_io(loaded, config, replace(config, projection_width=0, camera=False, camera_grid=False), KEY)
 
 
 def _population(brain):
@@ -175,8 +175,8 @@ def test_mixed_depth_population_replays_and_widens_past_projection_width(tmp_pat
     assert grown["layer_gate"][:, 1].tolist() == [0.0, 1.0]
     assert not grown["layer_gate"][:, 2].any()
     nodes = torch.tensor([0, 1, 18, 19])
-    camera = after.n_in + after.m + torch.arange(96)
-    cols = torch.cat((torch.arange(before.n_in), after.n_in + nodes, camera))
+    camera = after.state_start + after.m + torch.arange(96)
+    cols = torch.cat((torch.arange(before.state_start), after.state_start + nodes, camera))
     assert torch.equal(grown["camera_filters"], batch["camera_filters"])
     assert torch.equal(grown["input_w"][:, :, cols], batch["input_w"])
     assert grown["input_w"].count_nonzero() == batch["input_w"].count_nonzero()

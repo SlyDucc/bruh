@@ -175,17 +175,20 @@ def _embed_dense(name, old_arr, out, old: GrowingBrain, new: GrowingBrain):
     if name != "input_w" and old_arr.shape != (old.m, old.n_nodes):
         raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
     rows = _node_blocks(old.h_max, new.h_max, old.n_out)
-    old_o = old.n_in + old.h_max
-    new_o = new.n_in + new.h_max
+    old_grid, new_grid = old.config.grid_inputs, new.config.grid_inputs
+    old_i, new_i = old.state_start, new.state_start
+    old_o = old_i + old.h_max
+    new_o = new_i + new.h_max
     columns = (
-        (slice(0, old.n_in), slice(0, old.n_in)),
-        (slice(old.n_in, old_o), slice(new.n_in, new.n_in + old.h_max)),
+        (slice(0, old_grid), slice(0, old_grid)),
+        (slice(old_grid, old_i), slice(new_grid, new_grid + old.n_in)),
+        (slice(old_i, old_o), slice(new_i, new_i + old.h_max)),
         (slice(old_o, old_o + old.n_out), slice(new_o, new_o + old.n_out)),
     )
     if name == "input_w":
         rows = ((slice(None), slice(None)),)
         if old.config.camera:
-            columns += ((slice(old.n_in + old.m, None), slice(new.n_in + new.m, None)),)
+            columns += ((slice(old_i + old.m, None), slice(new_i + new.m, None)),)
     elif projected:
         columns = ((slice(None), slice(None)),)
     for src_r, dst_r in rows:
@@ -269,6 +272,8 @@ def _upgrade_brains(genome, old_cfg, new_cfg):
         raise ValueError("cannot change projection_width during an upgrade")
     if old_cfg.camera and not new_cfg.camera:
         raise ValueError("cannot remove camera columns during an upgrade")
+    if old_cfg.camera_grid and not new_cfg.camera_grid:
+        raise ValueError("cannot remove camera grid columns during an upgrade")
     if new_cfg.residual_layers < old_cfg.residual_layers:
         raise ValueError("residual_layers shrinks")
     check_layers(genome, old_cfg)

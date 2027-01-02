@@ -10,7 +10,7 @@ import torch
 
 from evolutionary_neural_networks import randomness
 from evolutionary_neural_networks.brains.growing.temporal import td_off
-from evolutionary_neural_networks.brains.io import CAMERA_FILTERS, CAMERA_INPUTS, N_ACTIONS, BrainConfig
+from evolutionary_neural_networks.brains.io import CAMERA_FILTERS, CAMERA_INPUTS, GRID_INPUTS, N_ACTIONS, BrainConfig
 
 NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
 GROW_SAMPLE_FLOOR = 0.05  # added to |activity| when drawing candidates, so quiet nodes can still be picked
@@ -58,6 +58,8 @@ def input_groups(config, *, device=None) -> torch.Tensor:
         width = c_ret if config.retina else config.spatial_channels
         near = min(_NEAR_CELLS, config.spatial_cells)
         sizes = [(_NEAR, near * width), (_FAR, (config.spatial_cells - near) * width)]
+    if config.camera_grid:
+        sizes.insert(0, (_FAR, config.grid_inputs))
     sizes += [(_BODY, config.scalar_inputs), (_NEURON, config.hidden_max + config.n_outputs)]
     if config.camera:
         sizes.append((_FAR, CAMERA_INPUTS))
@@ -76,6 +78,11 @@ def initial_camera_filters(key, batch=()):
     """Start with different color and depth preferences and zero bias."""
     weights = randomness.normal(randomness.fold_in(key, 305), (*batch, CAMERA_FILTERS, 4)) * 0.5
     return torch.nn.functional.pad(weights, (0, 1))
+
+
+def add_camera_grid(genomes: dict) -> dict:
+    """Give an existing camera new spatial inputs with zero initial influence on the policy."""
+    return {**genomes, "input_w": torch.nn.functional.pad(genomes["input_w"], (GRID_INPUTS, 0))}
 
 
 def feedback_start(genome: dict) -> int:
@@ -280,6 +287,7 @@ def config_for_genome(config: BrainConfig, params: dict) -> BrainConfig:
         residual_layers=layer_capacity(params),
         projection_width=params["input_w"].shape[-2] if "input_w" in params else 0,
         camera="camera_filters" in params,
+        camera_grid=config.camera_grid and "camera_filters" in params,
         td_value="td_w0" in params,
     )
 
