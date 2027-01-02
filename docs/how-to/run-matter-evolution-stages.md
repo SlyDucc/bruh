@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2027-01-01T20:32:36Z"
+  at: "2027-01-02T08:03:42Z"
 stale_after: "2027-06-30"
 ---
 
@@ -833,6 +833,48 @@ Keep `stream.json` with the two weight files in the `after` directory. It stores
 The next continual run starts its default ranges after the largest seed in the stream.
 For older checkpoints without this file, choose new map ranges with `--train-start`, `--validation-start`,
 and `--holdout-start`. Explicit ranges override the saved position and can repeat earlier maps.
+
+### Extend lives on the wind plain
+
+Use `--survival` to favor longer lives on fresh maps.
+Start with a pair that can forage. The example gives each pair two 320-step years at first.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.scenarios.foraging.seasonal \
+  --device cuda --start runs/pairs/g0096 --out runs/long-lives \
+  --survival --continuous --inventory-mask --inventory-size 2 --conditional-actions \
+  --mobility-gain maxout --context-mutation 1.8 --heat-mutation --max-active 0.2 --max-shiver 0.25 \
+  --side 20 --compacted-soil --subsoil-saturation 0.9 --low -18 --period 320 \
+  --years 2 --max-years 16 --advance-at 0.4 --outcrop-cover 0.8 --harvest-every 16 --harvest-jitter 6 \
+  --generations 120 --every 20 --worlds 20 --children 8 --validation 64 --holdout 160
+```
+
+The ground has scattered rock shelves with open sides. Each shelf has an 80% chance to appear by default.
+
+The plain uses the catalog values for seeds and fruit. Plants still cost one energy unit to eat.
+Each harvest adds up to two fruit to free sites on soil. These sites stay in place for the full life.
+
+The extra harvest stops at peak cold. Existing food can still grow, fall, or decay.
+Use `--harvest-every 0` for native growth alone.
+
+Each body remembers its last release and where it gained energy, warmed up, or felt the wind drop.
+New memory inputs start with zero weights. Evolution can change their effect on the brain and actions.
+A second trace lets an energy change affect earlier actions for longer.
+The agent learns from energy after each step minus energy before it. A placement gives no bonus.
+
+The trainer uses continual learning. Selection and confirmation use `lifespan_pct` in place of reserve.
+For each map, the trainer averages the percentage of scheduled steps each agent lived through.
+Read `survival` in `validation.json` for the fraction of individual agents still alive at the end.
+Compare these values at the same `years` and `outcrop_cover`.
+
+After a training interval, the default requirement is 40% survival on new validation maps.
+When a cohort meets it, the next generation gets twice as many years, up to `--max-years`.
+The default sequence is 2, 4, 8, and 16 years. Each increase lowers the shelf probability by a third of its initial value.
+
+The trainer keeps the learned weights and clears the archive and any pending comparison.
+An agent keeps its body, inventory, private memory, and terrain across winters.
+Open `final` in the viewer to check whether a survivor used its own blocks and left cover to find food.
+The placement count alone cannot show this.
 
 ### Train a pair to reach an orchard
 
