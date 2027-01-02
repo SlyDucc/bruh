@@ -173,6 +173,7 @@ class RunOptions:
     residual_layers: int | None = None
     direct_readout: bool = False
     camera: bool | None = None
+    camera_grid: bool | None = None
     td_value: bool | None = None
     plastic_layers: bool | None = None
     mutation_effect: float = 0.0

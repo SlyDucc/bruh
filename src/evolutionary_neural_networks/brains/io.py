@@ -15,6 +15,7 @@ ARCHITECTURES = ("growing", "gru", "gru_memory", "lstm", "transformer")
 CAMERA_FILTERS = 8
 CAMERA_SECTORS = 3
 CAMERA_INPUTS = CAMERA_SECTORS * CAMERA_FILTERS * 4
+GRID_INPUTS = 8 * 8 * 4
 N_ACTIONS = 13  # 7 senses/aims/signal + 6 interact choices (none, eat, pick up, place, dig, push)
 
 
@@ -44,6 +45,12 @@ class BrainObs(TensorRecord):
     reward_delta: torch.Tensor  # () net energy and health change from the last step, supplied by the world
     born: torch.Tensor  # () True on the birth step
     camera: torch.Tensor | None = None  # RGB-D filter peaks, one set per viewing sector
+    camera_grid: torch.Tensor | None = None  # Spatial detail for the input projection only
+
+    def with_camera(self, features: torch.Tensor) -> BrainObs:
+        """Keep the learned peaks separate so fixed-size motor and value heads retain their inputs."""
+        grid = features[..., CAMERA_INPUTS:] if features.shape[-1] > CAMERA_INPUTS else None
+        return self.replace(camera=features[..., :CAMERA_INPUTS], camera_grid=grid)
 
     @classmethod
     def zeros(cls, config: BrainConfig, *, device=None) -> BrainObs:
@@ -55,6 +62,7 @@ class BrainObs(TensorRecord):
             reward_delta=torch.zeros((), dtype=torch.float32, device=device),
             born=torch.zeros((), dtype=torch.bool, device=device),
             camera=torch.zeros(CAMERA_INPUTS, dtype=torch.float32, device=device) if config.camera else None,
+            camera_grid=torch.zeros(GRID_INPUTS, dtype=torch.float32, device=device) if config.camera_grid else None,
         )
 
 
@@ -115,6 +123,7 @@ class BrainConfig:
     residual_layers: int = 0
     projection_width: int = 0
     camera: bool = False
+    camera_grid: bool = False
     td_value: bool = False
     plastic_layers: bool = False
 
@@ -141,6 +150,12 @@ class BrainConfig:
             raise ValueError("GROW_PLASTIC_LAYERS needs an input projection")
         if self.camera and not self.projection_width:
             raise ValueError("GROW_CAMERA needs an input projection")
+        if self.camera_grid and not self.camera:
+            raise ValueError("GROW_CAMERA_GRID needs GROW_CAMERA")
+
+    @property
+    def grid_inputs(self) -> int:
+        return GRID_INPUTS if self.camera_grid else 0
 
     def _validate_salience(self):
         if not (self.salience_far_heads or self.salience_near_heads):
@@ -200,6 +215,7 @@ class BrainConfig:
         if "GROW_PROJECTION_WIDTH" in saved:
             # Checkpoints from before the camera use every column for local inputs and recurrent state.
             values["GROW_CAMERA"] = False
+            values["GROW_CAMERA_GRID"] = False
             values["GROW_TD_VALUE"] = False
             values["GROW_PLASTIC_LAYERS"] = False
         values.update(saved)
@@ -214,6 +230,7 @@ _GROWING_ONLY = (
     "residual_layers",
     "projection_width",
     "camera",
+    "camera_grid",
     "td_value",
     "plastic_layers",
     "inherit_decay",
@@ -289,6 +306,7 @@ def matter_brain_config(
         values.setdefault("residual_layers", 1)
         values.setdefault("projection_width", 256)
         values.setdefault("camera", bool(values["projection_width"]))
+        values.setdefault("camera_grid", values["camera"])
     motor_links = values.get("projection_width", 0) * values["n_outputs"]
     values.setdefault("init_conns", motor_links if values.get("plastic_layers") and motor_links else 16)
     return BrainConfig(**values)

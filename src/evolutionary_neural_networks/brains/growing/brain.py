@@ -106,7 +106,8 @@ class GrowingBrain:
         self.h_max = config.hidden_max
         self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
-        self.projection_inputs = self.n_in + self.m + (CAMERA_INPUTS if config.camera else 0)
+        self.state_start = config.grid_inputs + self.n_in
+        self.projection_inputs = self.state_start + self.m + (CAMERA_INPUTS if config.camera else 0)
         self.n_nodes = config.projection_width or (self.n_in + self.m)
         self.input_group = input_groups(config) if config.input_rules else None
         self.init_conns = config.init_conns
@@ -332,7 +333,7 @@ class GrowingBrain:
         node_mask_b, node_mask = _node_masks(self, genome, carry, started)
         state_prev = carry["state"] * node_mask
         retina = _update_retina(self, genome, carry, obs, started, m)
-        pre, groups, changes = _sensory_inputs(self, genome, retina["x"], state_prev, obs.camera, carry, m)
+        pre, groups, changes = _sensory_inputs(self, genome, retina["x"], state_prev, obs, carry, m)
         signals = {"m": m, "started": started, "nodes": node_mask_b, "mask": node_mask, "state": state_prev, "pre": pre}
         if learning or changes:
             signals["learning"] = {**learning, **changes}

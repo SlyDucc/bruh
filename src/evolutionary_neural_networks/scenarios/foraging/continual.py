@@ -46,6 +46,21 @@ def expand(delta, layout):
     return torch.cat((delta.new_zeros((n, layout.projected)), insert(motor, MOTOR), insert(tool, VERBS)), -1)
 
 
+def _apply_columns(weights, delta, layout):
+    # Expand one row of indices instead of allocating zero-padded copies of every body's private updates.
+    columns = torch.arange(1, delta.shape[1] + 1, device=delta.device)
+    order = expand(columns[None], layout)[0]
+    changes = delta.index_select(1, (order - 1).clamp_min(0))
+    return weights + torch.where(order != 0, changes, 0.0)
+
+
+def apply(weights, delta, layout):
+    """Add only the common action columns before the next decision."""
+    if weights.is_cuda and not torch.compiler.is_compiling():
+        return cuda_kernel(_apply_columns)(weights, delta, layout)
+    return weights + expand(delta, layout)
+
+
 def _learn(history, inputs, layout, rule, reward, alive, capacity):
     # Use the actual chosen motion, verb and target, including exploration. Normalization bounds the
     # score change on the current observation even when a nearby cell has many active features.

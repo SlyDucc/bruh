@@ -40,6 +40,8 @@ def _script(name):
         ("stage1", ["--architecture", "gru", "--residual-layers", "2"], "--architecture growing"),
         ("stage2", ["--hidden-layers", "-1"], "--hidden-layers"),
         ("stage1", ["--camera", "--direct-readout"], "--camera requires"),
+        ("stage1", ["--camera-grid", "--no-camera"], "--camera-grid requires"),
+        ("stage1", ["--camera-grid", "--direct-readout"], "--camera-grid requires"),
         ("stage1", ["--plastic-layers", "--direct-readout"], "--plastic-layers requires"),
         ("stage2", ["--td-value", "--architecture", "gru"], "--td-value requires"),
         ("stage2", ["--camera", "--architecture", "gru"], "--camera requires"),
@@ -184,12 +186,20 @@ def test_hidden_layers_exclude_the_input_projection(monkeypatch, stage, flags, d
     spec, options = _started(monkeypatch, _script(stage), ["--smoke", *flags])
     ctx = spec.setup(options)
     assert (ctx.brain_cfg.residual_layers, ctx.brain_cfg.projection_width) == (depth, 256)
-    assert ctx.genomes["input_w"].shape == (options.pop, 256, 297)
+    assert ctx.brain_cfg.camera_grid and ctx.genomes["input_w"].shape == (options.pop, 256, 553)
     assert ctx.brain_cfg.camera and ctx.genomes["camera_filters"].shape == (options.pop, 8, 5)
     assert ctx.genomes["layer_w"].shape == (options.pop, depth, 256, 256)
     assert ctx.genomes["layer_gate"].shape == (options.pop, depth)
     assert (ctx.genomes["layer_gate"] == 1).all()
     assert torch.equal(ctx.genomes["layer_count"], torch.full((options.pop,), depth, dtype=torch.int64))
+
+
+@pytest.mark.parametrize("stage", ["stage1", "stage2"])
+def test_peaks_only_vision_keeps_the_previous_projection(monkeypatch, stage):
+    spec, options = _started(monkeypatch, _script(stage), ["--smoke", "--no-camera-grid"])
+    ctx = spec.setup(options)
+    assert ctx.brain_cfg.camera and not ctx.brain_cfg.camera_grid
+    assert ctx.genomes["input_w"].shape == (options.pop, 256, 297)
 
 
 @pytest.mark.parametrize("stage", ["stage1", "stage2"])

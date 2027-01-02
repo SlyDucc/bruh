@@ -58,6 +58,11 @@ def cuda_kernel(function, *, fullgraph=True, dynamic=None):
     return _compile(function, fullgraph=fullgraph, dynamic=dynamic) if _can_compile_cuda() else function
 
 
+def kernel_for(tensor, function):
+    """Fuse CUDA tensor operations once, including when a larger compiled function calls them."""
+    return cuda_kernel(function) if tensor.is_cuda and not torch.compiler.is_compiling() else function
+
+
 @cache
 def _cuda_policy(config: BrainConfig, slots: int, masked: bool, split: bool):
     """Keep batch-size recompilations local to each growing brain layout and action mask mode."""
@@ -69,8 +74,12 @@ def _cuda_policy(config: BrainConfig, slots: int, masked: bool, split: bool):
 
     def projected(brain, body, genomes, carry, obs, alive, can_act=None):
         fixed = genomes_without_layer_fields(genomes, alive)
+        shared = fixed.pop("shared_projection", None)
         signals = project(brain, body, fixed, carry, obs, alive)
-        signals = brain.mix_layers(genomes, signals)
+        if shared is None:
+            signals = brain.mix_layers(genomes, signals)
+        else:
+            signals["pre"] = shared.apply(signals["pre"], fixed["input_bias"])
         return readout(brain, body, fixed, carry, signals, alive, can_act)
 
     return projected
@@ -86,16 +95,21 @@ def _growing(brain) -> bool:
     return isinstance(settings, BrainConfig) and settings.architecture == "growing"
 
 
+def _split_projection(brain):
+    return bool(brain.config.projection_width) and not brain.config.plastic_layers and "mix_layers" in vars(type(brain))
+
+
+def can_share_projection(brain, device):
+    """Input-specific learning rules also need the winning column of each body's weighted input."""
+    return device.type == "cuda" and _split_projection(brain) and not brain.config.input_rules and _can_compile_cuda()
+
+
 def rollout_actions(brain, body, genomes, carry, obs, alive, can_act=None):
     """Use one policy for regular rollouts, paired worlds and the corresponding vision controls."""
     policy = brain_actions
     if alive.is_cuda and _growing(brain) and _can_compile_cuda():
         # Lifetime layer changes need the genome and the same per-agent traces in one call.
-        split = (
-            bool(brain.config.projection_width)
-            and not brain.config.plastic_layers
-            and "mix_layers" in vars(type(brain))
-        )
+        split = _split_projection(brain)
         layout = _projected_layout(brain.config) if split else brain.config
         policy = _cuda_policy(layout, getattr(brain, "slots", 0), can_act is not None, split)
     return policy(brain, body, genomes, carry, obs, alive, can_act)

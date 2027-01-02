@@ -4,7 +4,7 @@
 
 #include <stdexcept>
 
-#include "senses/camera.h"
+#include "senses/camera_grid.h"
 
 namespace bruh::camera {
 namespace {
@@ -28,6 +28,27 @@ __device__ void collect(Peak<T>* peaks, Peak<T> (&winners)[Count][kWarps]) {
   }
 }
 
+__global__ void pool_tiles(Sensor sensor) {
+  const int row = blockIdx.x, tile = blockIdx.y * kWarps + threadIdx.x / kWarp;
+  const int lane = threadIdx.x % kWarp;
+  const int agents = sensor.source.env.agents, agent = row % agents;
+  const auto scene = sensor.source.scene_at(row / agents);
+  Tile stats;
+  if (can_see(scene, senses::Frame(scene.bodies, agent), agent)) {
+    const auto* pixels = sensor.image(row);
+    for (int i = lane; i < kTile * kTile; i += kWarp) stats.add(pixels, tile, i);
+    for (int stride = kWarp / 2; stride; stride /= 2) {
+      stats.dx += __shfl_down_sync(0xffffffffU, stats.dx, stride);
+      stats.dy += __shfl_down_sync(0xffffffffU, stats.dy, stride);
+      stats.depth += __shfl_down_sync(0xffffffffU, stats.depth, stride);
+      stats.hits += __shfl_down_sync(0xffffffffU, stats.hits, stride);
+      stats.low = min(stats.low, __shfl_down_sync(0xffffffffU, stats.low, stride));
+      stats.high = max(stats.high, __shfl_down_sync(0xffffffffU, stats.high, stride));
+    }
+  }
+  if (lane == 0) stats.write(sensor.output(row) + kFeatures + 4 * tile);
+}
+
 template <bool Query>
 __global__ void encode_sector(Sensor sensor) {
   const int row = blockIdx.x, sector = blockIdx.y;
@@ -35,7 +56,7 @@ __global__ void encode_sector(Sensor sensor) {
   const auto scene = sensor.source.scene_at(row / agents);
   const senses::Frame eye(scene.bodies, agent);
   const View view(sensor, row, eye);
-  auto* out = sensor.features + static_cast<size_t>(row) * kFeatures + sector * kFilters * 4;
+  auto* out = sensor.output(row) + sector * kFilters * 4;
   if (!can_see(scene, eye, agent)) {
     if (threadIdx.x < kFilters * 4) out[threadIdx.x] = 0.f;
     if constexpr (Query) {
@@ -47,6 +68,7 @@ __global__ void encode_sector(Sensor sensor) {
   Match matches[kCues]{};
   for (int i = threadIdx.x; i < kRays; i += kThreads) {
     const auto hit = trace(scene, eye, view, sensor.directions + 3 * (sector * kRays + i));
+    if (sensor.pixels) store_pixel(sensor.image(row), sector, i, hit);
     sample<Query>(peaks, matches, sensor, row, hit, i);
   }
   __shared__ FilterPeak winners[kFilters][kWarps];
@@ -73,6 +95,10 @@ void encode_cuda(const Sensor& sensor, int rows, cudaStream_t stream) {
     encode_sector<true><<<blocks, kThreads, 0, stream>>>(sensor);
   else
     encode_sector<false><<<blocks, kThreads, 0, stream>>>(sensor);
+  if (sensor.pixels) {
+    static_assert(kGrid * kGrid % kWarps == 0);
+    pool_tiles<<<dim3(rows, kGrid * kGrid / kWarps), kThreads, 0, stream>>>(sensor);
+  }
   const auto status = cudaGetLastError();
   if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
 }

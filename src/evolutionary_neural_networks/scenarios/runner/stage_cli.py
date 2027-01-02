@@ -218,6 +218,11 @@ def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
         help="append 96 forward RGB-D features to the input projection (default: saved setting or on)",
     )
     parser.add_argument(
+        "--camera-grid",
+        action=argparse.BooleanOptionalAction,
+        help="include 256 spatial inputs from the forward camera (default: saved setting or on with camera)",
+    )
+    parser.add_argument(
         "--td-value",
         action=argparse.BooleanOptionalAction,
         help="learn a local value prediction and use its error, including action costs, for plasticity",
@@ -254,10 +259,13 @@ def check_brain_options(parser: argparse.ArgumentParser, args: argparse.Namespac
     """Stop with a usage error when the mutation effect limit or the layer count is out of range."""
     if args.td_value and args.architecture not in (None, "growing"):
         parser.error("--td-value requires --architecture growing")
-    if args.plastic_layers and (args.direct_readout or args.architecture not in (None, "growing")):
+    projected = not args.direct_readout and args.architecture in (None, "growing")
+    if args.plastic_layers and not projected:
         parser.error("--plastic-layers requires a growing brain with an input projection")
-    if args.camera and (args.direct_readout or args.architecture not in (None, "growing")):
+    if args.camera and not projected:
         parser.error("--camera requires a growing brain with an input projection")
+    if args.camera_grid and (args.camera is False or not projected):
+        parser.error("--camera-grid requires a projected growing brain with a camera")
     if args.residual_layers is not None and args.residual_layers < 0:
         parser.error("--hidden-layers must be 0 or more")
     if (args.residual_layers or args.direct_readout) and args.architecture not in (None, "growing"):

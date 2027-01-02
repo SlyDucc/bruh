@@ -159,7 +159,10 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx, playing):
     chem, cfg = ctx.chem, ctx.cfg
     alive = st.bodies.alive & playing[..., None]
     filters = _pair_filters(camera_bank(genome_s, c_s), camera_bank(genome_l, c_l))
-    obs = observe_world(st, chem, cfg, filters)
+    grid = any(
+        getattr(getattr(brain, "config", None), "camera_grid", False) for brain in (ctx.brain_scout, ctx.brain_listener)
+    )
+    obs = observe_world(st, chem, cfg, filters, grid=grid)
 
     def role(i, brain, genome, carry):
         apply = brain_step(brain, cfg.body)

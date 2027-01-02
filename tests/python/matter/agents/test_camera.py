@@ -230,8 +230,60 @@ def test_camera_follows_fractional_heading_and_eye_position(chem):
     assert not centered[0, 0].any()
 
 
+def test_grid_keeps_a_single_ray_on_tile_boundaries_and_ignores_sky_in_depth_and_contrast(chem):
+    cells, chem = _scene(chem)
+    bodies = _bodies([EYE, EYE], alive=[True, False])
+    args = cells, bodies, chem, BodyConfig(), _bank(2)
+    cues = torch.tensor([[[1.0, 0, 0], [0, 0, 0]]]).expand(2, -1, -1)
+    peaks, matches = camera_query(*args, cues)
+    features, targets = camera_query(*args, cues, grid=True)
+    assert features.shape == (2, 352) and not features[1].any()
+    assert torch.equal(camera_features(*args, grid=True), features)
+    assert torch.equal(peaks, features[:, :96]) and torch.equal(targets, matches)
+    grid = features[0, 96:].view(8, 8, 4)
+    expected = torch.zeros_like(grid)
+    depth = (1 + round(254 / 39)) / 255
+    expected[3:5, 3:5] = torch.tensor([depth / (16 * 17), depth / (16 * 17), 0, depth])
+    torch.testing.assert_close(grid, expected)
+    cells.material[8, 5, 16] = chem.names.index("rock")
+    blocked = camera_features(*args, grid=True)
+    cells.material[FRUIT] = chem.names.index("air")
+    assert torch.equal(camera_features(*args, grid=True), blocked)
+    assert blocked[0, 99::4].max() > depth
+    cells.material.fill_(chem.names.index("air"))
+    assert not camera_features(*args, grid=True).any()
+
+
+def test_grid_separates_horizontal_and_vertical_color_changes_without_filter_peaks(chem):
+    cells, chem = _scene(chem)
+    bodies = _bodies([EYE])
+    filters = torch.zeros_like(_bank(1))
+    chem.color[chem.names.index("rock")] = torch.tensor([0, 255, 0])
+    wall = cells.material[6]
+    wall[:] = chem.names.index("fruit")
+
+    def read():
+        features = camera_features(cells, bodies, chem, BodyConfig(), filters, grid=True)
+        assert not features[:, :96].any()
+        return features[0, 96:].view(8, 8, 4)
+
+    uniform = read()
+    wall[:, 17:] = chem.names.index("rock")
+    across = read()
+    wall[:] = chem.names.index("fruit")
+    wall[6:, :] = chem.names.index("rock")
+    up = read()
+    assert (across[..., 0] > uniform[..., 0]).any()
+    assert (up[..., 1] > uniform[..., 1]).any()
+    for grid in (across, up):
+        assert grid[..., 2].max() == pytest.approx(0.25)
+        assert torch.equal(grid[..., 3], uniform[..., 3])
+    assert not uniform[..., 2].any()
+
+
+@pytest.mark.parametrize("grid", [False, True])
 @pytest.mark.parametrize("continuous", [False, True])
-def test_camera_cuda_matches_cpu_for_batched_views(chem, continuous):
+def test_camera_cuda_matches_cpu_for_batched_views(chem, continuous, grid):
     if not cuda_available():
         pytest.skip("needs a CUDA build and device")
     cells, _ = _scene(chem)
@@ -245,21 +297,28 @@ def test_camera_cuda_matches_cpu_for_batched_views(chem, continuous):
         bodies.pose[:, 7] = 0.1
     cells, bodies = tree_stack([(cells, bodies)] * 3)
     filters = rng.normal(rng.key(98), (3, 3, 8, 5))
-    expected = camera_features(cells, bodies, chem, BodyConfig(), filters)
+    expected = camera_features(cells, bodies, chem, BodyConfig(), filters, grid=grid)
     colors = chem.color[[chem.names.index("fruit"), chem.names.index("rock")]].float()
     cues = (colors / colors.amax(-1, keepdim=True)).expand(3, 3, -1, -1)
-    _, expected_matches = camera_query(cells, bodies, chem, BodyConfig(), filters, cues)
+    _, expected_matches = camera_query(cells, bodies, chem, BodyConfig(), filters, cues, grid=grid)
     assert expected_matches.any()
     cells, bodies = tree_map(lambda x: x.cuda(), (cells, bodies))
     args = cells, bodies, compile_catalog(device="cuda"), BodyConfig(), filters.cuda()
-    actual = camera_features(*args)
+    actual = camera_features(*args, grid=grid)
     torch.testing.assert_close(actual.cpu(), expected, rtol=1e-5, atol=1e-6)
-    features, matches = camera_query(*args, cues.cuda())
+    features, matches = camera_query(*args, cues.cuda(), grid=grid)
     assert torch.equal(features, actual)
     assert torch.equal(matches.cpu(), expected_matches)
 
 
-def test_distant_food_can_drive_an_action_through_the_last_hidden_neuron(chem):
+@pytest.mark.parametrize(
+    ("column", "signal"),
+    [
+        pytest.param(-96 + 32, math.tanh(1), id="center-filter"),
+        pytest.param((3 * 8 + 3) * 4 + 3, (1 + round(254 / 39)) / 255, id="center-grid-depth"),
+    ],
+)
+def test_distant_food_can_drive_an_action_through_the_last_hidden_neuron(chem, column, signal):
     cells, chem = _scene(chem)
     config = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = GrowingBrain(matter_brain_config())
@@ -270,12 +329,12 @@ def test_distant_food_can_drive_an_action_through_the_last_hidden_neuron(chem):
         genome[name].zero_()
     genome["log_noise"].fill_(-torch.inf)
     genome["camera_filters"][0, 0] = 1
-    genome["input_w"][0, 201 + 32] = 1
+    genome["input_w"][0, column] = 1
     genome["layer_w"][0, 255, 0] = 1
     genome["conn_mask"][64 + 1, 255] = genome["w0"][64 + 1, 255] = 1
     params = tile_genome(genome, 1)
     seen, _, logits, _ = advance_world(state, params, chem, brain, config)
-    hidden = math.tanh(math.tanh(math.tanh(1)))
+    hidden = math.tanh(math.tanh(signal))
     assert seen.brain_carry["last_pre"][0, 255].item() == pytest.approx(hidden)
     weight = 1.0 - genome["log_decay"].exp().item()
     assert logits[0, 1].item() == pytest.approx(math.tanh(weight * hidden))

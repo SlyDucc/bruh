@@ -134,7 +134,7 @@ def _list_grow(
     src_ok = _source_mask(
         node_mask_b,
         n_nodes,
-        projected="input_w" in genome,
+        projected=bool(brain.config.projection_width),
         ret_mask=genome.get("ret_mask"),
         n_spatial=brain.n_spatial,
     )

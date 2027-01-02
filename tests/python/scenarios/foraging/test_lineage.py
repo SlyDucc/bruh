@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.foraging import (
 )
 from evolutionary_neural_networks.scenarios.foraging.voice import WIDTH, Voice
 from evolutionary_neural_networks.scenarios.foraging.weather import Climate
+from evolutionary_neural_networks.scenarios.world import rollout as world_rollout
 
 
 def _parent():
@@ -73,6 +74,24 @@ def test_compact_rollout_keeps_the_mutable_genomes_separate_and_aligned():
     brain, one = rollout.compact(parent.brain, parent.genome)
     assert brain.slots > 0 and "dense_index" in one
     assert rollout.compact(brain, one)[1] is one
+
+
+def test_immutable_matrices_stay_per_candidate_only_on_supported_rollouts(monkeypatch):
+    agent = _parent()
+    family = lineage.Family.sample(agent, 37, 3).compact()
+    _, batch = family.broadcast(5, 2, share_projection=True)
+    bank = batch["shared_projection"]
+    assert bank.inputs.shape == (3, 256, 553) and bank.hidden.shape == (3, 1, 256, 256)
+    assert "input_w" not in batch and "layer_w" not in batch
+    assert batch["input_bias"].shape == (15, 2, 256)
+    monkeypatch.setattr(world_rollout, "_can_compile_cuda", lambda: True)
+    assert not world_rollout.can_share_projection(agent.brain, torch.device("cpu"))
+    assert world_rollout.can_share_projection(agent.brain, torch.device("cuda"))
+    for setting in ("plastic_layers", "input_rules"):
+        changed = type(agent.brain)(replace(agent.brain.config, **{setting: True}))
+        assert not world_rollout.can_share_projection(changed, torch.device("cuda"))
+    monkeypatch.setattr(world_rollout, "_can_compile_cuda", lambda: False)
+    assert not world_rollout.can_share_projection(agent.brain, torch.device("cuda"))
 
 
 @pytest.mark.parametrize("plastic", [True, False])

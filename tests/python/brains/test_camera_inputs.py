@@ -67,7 +67,7 @@ def test_camera_projection_reads_all_96_values_and_uses_far_vision_rules():
     brain = GrowingBrain(config)
     genome = brain.init(KEY, None, None)
     genome["input_w"].zero_()
-    genome["input_w"][:96, 201:] = torch.eye(96)
+    genome["input_w"][:96, -96:] = torch.eye(96)
     camera = torch.linspace(0.01, 1, 96)
     obs = BrainObs.zeros(config).replace(camera=camera)
     carry = brain.initialize_carry(KEY, None)
@@ -75,3 +75,41 @@ def test_camera_projection_reads_all_96_values_and_uses_far_vision_rules():
     torch.testing.assert_close(projected["pre"][:96], camera.tanh())
     assert not projected["pre"][96:].any()
     assert (projected["groups"][:96] == 0).all()
+
+
+def test_grid_reaches_every_row_of_the_projection_and_blindness_removes_it():
+    config = matter_brain_config(input_rules=True)
+    brain = GrowingBrain(config)
+    genome = brain.init(KEY, None, None)
+    genome["input_w"].zero_()
+    genome["input_w"][:, :256] = torch.eye(256)
+    grid = torch.linspace(0.001, 1, 256)
+    obs = BrainObs.zeros(config).replace(camera_grid=grid)
+    carry = brain.initialize_carry(KEY, None)
+    projected = brain.sense(genome, carry, obs)
+    torch.testing.assert_close(projected["pre"], grid.tanh(), rtol=0, atol=0)
+    assert (projected["groups"] == 0).all()
+    assert not brain.sense(genome, carry, obs.replace(camera=None))["pre"].any()
+
+
+def test_archive_before_the_grid_does_not_inherit_it_from_defaults(tmp_path):
+    config = matter_brain_config(camera_grid=False, td_value=True)
+    brain = GrowingBrain(config)
+    original = brain.init(KEY, None, None)
+    path = save_genome(tmp_path / "peaks.npz", original, config)
+    with np.load(path, allow_pickle=False) as data:
+        arrays = dict(data)
+    meta = json.loads(str(arrays["meta_json"]))
+    del meta["brain_config"]["GROW_CAMERA_GRID"]
+    np.savez(path, **{**arrays, "meta_json": json.dumps(meta)})
+    loaded, saved, _ = load_genome(path, defaults=matter_brain_config())
+    assert saved == config and loaded["input_w"].shape == (256, 297)
+    new = replace(config, camera_grid=True)
+    upgraded = upgrade_genome_io(loaded, config, new, KEY)
+    assert not upgraded["input_w"][:, :256].any()
+    assert torch.equal(upgraded["input_w"][:, 256:], original["input_w"])
+    assert torch.equal(upgraded["td_w0"], original["td_w0"])
+    child = growing_mutator(new)(rng.key(33), upgraded, 0.01)
+    assert child["input_w"][:, :256].any()
+    with pytest.raises(ValueError, match="remove camera grid"):
+        upgrade_genome_io(upgraded, new, config, KEY)

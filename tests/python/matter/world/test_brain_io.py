@@ -9,6 +9,7 @@ from _schedule_helpers import _assert_same_tree
 
 from evolutionary_neural_networks import randomness as rng
 from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing.shared import SharedProjection
 from evolutionary_neural_networks.brains.io import (
     ARCHITECTURES,
     BrainAction,
@@ -51,7 +52,15 @@ class _Echo:
 
 
 def test_batched_brain_only_receives_its_senses_and_feedback():
-    assert [f.name for f in fields(BrainObs)] == ["spatial", "scalar", "aim_features", "reward_delta", "born", "camera"]
+    assert [f.name for f in fields(BrainObs)] == [
+        "spatial",
+        "scalar",
+        "aim_features",
+        "reward_delta",
+        "born",
+        "camera",
+        "camera_grid",
+    ]
     assert [f.name for f in fields(BrainAction)] == ["logits"]
     senses = tuple(
         torch.arange(6 * n, dtype=torch.float32).reshape(2, 3, *shape)
@@ -231,3 +240,35 @@ def test_projected_depth_reuses_compiled_graphs_and_matches_eager(monkeypatch, s
         counts.append(len(graphs))
     assert counts[0] > 0
     assert counts == [counts[0]] * len(counts)
+
+
+@pytest.mark.parametrize("storage", ["dense", "packed", "quantized"])
+def test_shared_matrices_preserve_readout_and_private_learning(monkeypatch, select_cuda_policy, storage):
+    monkeypatch.setattr(torch.compiler, "compile", lambda fn, **kwargs: fn)
+    settings = dict(synapse_slots=32, synapse_levels=7, lifetime_rigl=True) if storage == "quantized" else {}
+    config = matter_brain_config(projection_width=32, residual_layers=2, **settings)
+    brain = GrowingBrain(config, float_slots=32 if storage == "packed" else 0)
+    key = rng.key(14)
+    family = torch.vmap(lambda k: brain.prepare(brain.init(k, None, None)))(rng.split(key, 3))
+    family["layer_count"][:] = torch.arange(3)
+    shared, private = SharedProjection.separate(family, 4)
+    alive = torch.ones(6, 2, dtype=torch.bool)
+    alive[0, 1] = False
+    owner = torch.arange(3).repeat(2)[:, None].expand_as(alive)
+    full = tree_map(lambda x: x[owner], family)
+    batch = tree_map(lambda x: x[owner], private)
+    batch["shared_projection"] = shared
+    # Wind and handling change the projection bias separately for each partner.
+    bias = rng.normal(key, full["input_bias"].shape)
+    full["input_bias"] = batch["input_bias"] = bias
+    carry, obs = tree_map(
+        lambda x: x.expand(*alive.shape, *x.shape).clone(), (brain.initialize_carry(key, None), BrainObs.zeros(config))
+    )
+    obs.camera_grid.copy_(rng.normal(key, obs.camera_grid.shape))
+    obs.reward_delta.fill_(2.0)
+    policy = select_cuda_policy(brain)
+    for step in range(3):
+        expected = brain_actions(brain, BodyConfig(), full, carry, obs, alive)
+        actual = policy(brain, BodyConfig(), batch, carry, obs, alive)
+        _assert_same_tree(actual, expected, f"{storage} on step {step}")
+        carry = actual[1]

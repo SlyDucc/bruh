@@ -86,11 +86,11 @@ def settle_step(bodies: Bodies, cells, chem: Chemistry, body_cfg, energy_before,
     return after, feedback
 
 
-def observe_world(state, chem, config, filters=None):
+def observe_world(state, chem, config, filters=None, *, grid=False):
     """Read current sensor fields and the previous step's feedback without advancing the world."""
     camera = None
     if filters is not None:
-        camera = camera_features(state.cells, state.bodies, chem, config.body, filters)
+        camera = camera_features(state.cells, state.bodies, chem, config.body, filters, grid=grid)
     return observations(environment.observe(state, chem, config.body), state.last_reward_delta, camera)
 
 
@@ -158,7 +158,7 @@ def advance_world(
     A living agent masked by `can_act` still senses and updates its memory.
     """
     filters = camera_bank(genomes, state.brain_carry)
-    obs = observe_world(state, chem, config, filters)
+    obs = observe_world(state, chem, config, filters, grid=filters is not None and brain.config.camera_grid)
     logits, brain_carry = policy(brain, config.body, genomes, state.brain_carry, obs, state.bodies.alive, can_act)
     new_state, food_eaten, resolved = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, record_events=record_events, snapshot=snapshot

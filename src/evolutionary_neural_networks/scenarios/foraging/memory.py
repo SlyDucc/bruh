@@ -7,7 +7,7 @@ from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.foraging import reach
 from evolutionary_neural_networks.scenarios.foraging.actions import KINDS, POSES
-from evolutionary_neural_networks.scenarios.world.rollout import cuda_kernel
+from evolutionary_neural_networks.scenarios.world.rollout import kernel_for
 
 SLOTS = 24
 VERBS = KINDS - 1
@@ -64,7 +64,7 @@ def _nearest(cues, saved):
 
 def _lookup(memory, cues):
     if cues.is_cuda:
-        distance, slot = cuda_kernel(_nearest)(cues, memory.cues)
+        distance, slot = kernel_for(cues, _nearest)(cues, memory.cues)
     else:
         distance, slot = torch.cdist(cues, memory.cues, p=float("inf")).min(-1)
     known = (distance < 0.04) & (memory.last.gather(1, slot) > 0)
@@ -95,6 +95,11 @@ def _read(memory, cells, energy, capacity, inventory, valuation=None):
 def predict(memory, cells, indices, routes, energy, capacity, *, inventory=None, valuation=None):
     """Average over possible end positions before sampling either movement or interaction."""
     key, probs = reach.predict(memory.visits, cells, routes)
+    forecast = kernel_for(cells, _forecast)
+    return forecast(memory, cells, indices, key, probs, energy, capacity, inventory, valuation)
+
+
+def _forecast(memory, cells, indices, key, probs, energy, capacity, inventory, valuation):
     values, potential = _read(memory, cells, energy, capacity, inventory, valuation)
     gather = indices.flatten(1)[..., None].expand(-1, -1, VERBS)
     effect = values.gather(1, gather).view(*indices.shape, VERBS)

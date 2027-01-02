@@ -48,15 +48,17 @@ class SandboxBrainRunner:
     def _camera(self, living):
         state = self._state
         filters = None
+        grid = False
         for index, slot in living.items():
             bank = camera_bank(slot.params, slot.carry)
             if bank is not None:
+                grid = grid or slot.brain.config.camera_grid
                 if filters is None:
                     filters = bank.new_zeros((state.capacity, *bank.shape))
                 filters[index] = bank
         if filters is None:
             return None
-        return camera_features(state.cells, state.bodies, state.chem, state.body_cfg, filters)
+        return camera_features(state.cells, state.bodies, state.chem, state.body_cfg, filters, grid=grid)
 
     def logits(self, alive, spatial, scalar, aim):
         """Run each kind of brain on its living rows, leaving dead slots with zero logits."""
@@ -88,7 +90,7 @@ class SandboxBrainRunner:
         args = slot.params, slot.carry, row
         if not row.spatial.is_cuda or slot.kind == "genome":
             return apply(*args)
-        key = slot.kind, self._state.body_cfg, row.camera is not None
+        key = slot.kind, self._state.body_cfg, row.camera is not None, row.camera_grid is not None
         with torch.cuda.device(row.spatial.device):
             if key not in self._scripts:
                 self._scripts[key] = _capture_script(apply, args)

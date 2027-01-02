@@ -1097,7 +1097,8 @@ The comparison brains skip growth and layer costs.
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
 | `--hidden-layers N` | Saved capacity or `1` | Number of square hidden matrices in Stages 1 and 2 |
-| `--camera`, `--no-camera` | Saved setting or on | Add 96 forward camera inputs to a growing brain with a projection |
+| `--camera`, `--no-camera` | Saved setting or on | Use the forward camera with 96 filter peak values |
+| `--camera-grid`, `--no-camera-grid` | Saved setting or on with the camera | Add 256 edge, contrast, and depth inputs |
 | `--direct-readout` | Off | Start a new brain without a projection or hidden layers in Stages 1 and 2 |
 | `--growth-patience` | `10` | Consecutive generations near memory capacity before expansion |
 | `--layer-window` | `64` | Generations per block of training fitness. Use at least `2` |
@@ -1109,12 +1110,19 @@ Use `--hidden-layers 0` for the projection alone or `--hidden-layers 2` for two 
 The alias `--residual-layers` uses the same count. The viewer offers **Hidden layers** for fresh runs in these stages.
 A fresh brain uses each hidden matrix from its first step.
 
-The new 256 × 297 projection includes the [camera](../explanation/agent-loop-and-learning.md#forward-camera).
+The default 256 × 553 projection includes the [camera](../explanation/agent-loop-and-learning.md#forward-camera).
+Use `--no-camera-grid` for 297 inputs with filter peaks alone.
 Use `--no-camera` for 201 inputs or to match the senses of comparison brains.
+
 Older checkpoints keep their width and input layout.
 Use `--camera` with `--init-genome` or `--init-population` to add the camera to an older projected brain.
+Use `--camera-grid` to add the grid to a brain with a camera.
 The extra columns start at zero so the old policy can change through mutation.
-A resumed run keeps its camera setting.
+A resumed population keeps its camera settings.
+
+Seasonal training adds the grid to older founders by default.
+Use `--no-camera-grid` to keep a founder with filter peaks alone.
+Replay uses the saved layout. Rebuild the native bindings before you run a brain with the grid.
 
 When at least 80% of genomes use at least 90% of their memory slots, the growth counter advances.
 Otherwise it resets. Once the counter reaches `--growth-patience`, the next generation gets 50% more slots.

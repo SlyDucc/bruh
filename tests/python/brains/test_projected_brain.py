@@ -25,7 +25,7 @@ def test_default_projection_keeps_plastic_storage_independent_of_sensor_count():
         assert (brain.n_in, brain.n_nodes, brain.m) == (124 + extra, 256, 77)
         genome = brain.init(KEY, None, None)
         carry = brain.initialize_carry(KEY, None)
-        assert genome["input_w"].shape == (256, 297 + extra)
+        assert genome["input_w"].shape == (256, 553 + extra)
         assert genome["layer_w"].shape == (1, 256, 256)
         assert genome["layer_gate"].tolist() == [1.0]
         assert genome["layer_count"].dtype == torch.int64 and genome["layer_count"].item() == 1
@@ -43,7 +43,7 @@ def test_fresh_projected_brain_applies_each_hidden_matrix_before_the_readout(dep
     obs = BrainObs.zeros(config).replace(scalar=torch.tensor([0.75]))
     genome = brain.init(KEY, None, obs)
     carry = brain.initialize_carry(KEY, None)
-    features = torch.tanh(genome["input_w"][:, 0] * obs.scalar[0] + genome["input_bias"])
+    features = torch.tanh(genome["input_w"][:, config.grid_inputs] * obs.scalar[0] + genome["input_bias"])
     for index in range(depth):
         features = torch.tanh(genome["layer_w"][index] @ features)
     _, updated = brain.apply(genome, carry, obs)

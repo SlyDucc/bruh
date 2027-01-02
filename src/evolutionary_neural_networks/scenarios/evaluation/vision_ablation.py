@@ -118,7 +118,7 @@ def _ablation_step(
     filters = camera_bank(genomes, state.brain_carry)
     camera = None
     if filters is not None and mode_id not in (_MODE_TO_ID["const_sand_far"], _MODE_TO_ID["blind"]):
-        camera = camera_features(cells, state.bodies, chem, config.body, filters)
+        camera = camera_features(cells, state.bodies, chem, config.body, filters, grid=brain.config.camera_grid)
     obs = observations(senses, state.last_reward_delta, camera)
     alive = state.bodies.alive
     logits, carry = rollout_actions(brain, config.body, genomes, state.brain_carry, obs, alive)

@@ -315,7 +315,7 @@ def _movement(args, agent):
 
 
 def _founder(args):
-    agent = checkpoint.initialize(0, args.start)
+    agent = checkpoint.with_camera_grid(checkpoint.initialize(0, args.start), args.camera_grid)
     args.inventory_mask = args.inventory_mask or agent.inventory_mask
     agent = replace(agent, inventory_mask=args.inventory_mask)
     if agent.voice is None or agent.lifetime_rate is None:

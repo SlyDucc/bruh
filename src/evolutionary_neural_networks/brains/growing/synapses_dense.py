@@ -14,7 +14,10 @@ from evolutionary_neural_networks.brains.plasticity import W_MAX, decay_weights
 
 def setup_dense(brain, genome: dict, carry: dict, started: torch.Tensor, node_mask_b: torch.Tensor) -> dict:
     """Full-matrix previous weight/level/trace state for one step, gated by the valid-pair mask."""
-    valid_b = _valid_pair_mask(genome, brain.n_spatial, nodes=node_mask_b)
+    # A shared projection keeps the large matrices outside each body's readout genome.
+    valid_b = _valid_pair_mask(
+        genome, brain.n_spatial, nodes=node_mask_b, projected=bool(brain.config.projection_width)
+    )
     conn_mask_b = torch.where(started, carry["conn_mask"].bool(), genome["conn_mask"] > 0.5) & valid_b
     conn_mask = conn_mask_b.float()
     unit_col = None

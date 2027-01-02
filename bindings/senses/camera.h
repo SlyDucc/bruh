@@ -10,6 +10,11 @@ namespace bruh::camera {
 inline constexpr int kSide = 129, kSectors = 3, kFilters = 8, kCues = 2;
 inline constexpr int kWidth = kSide / kSectors, kRays = kSide * kWidth;
 inline constexpr int kFeatures = kSectors * kFilters * 4;
+inline constexpr int kGrid = 8, kGridFeatures = kGrid * kGrid * 4;
+
+struct alignas(4) Pixel {
+  uint8_t r, g, b, depth;
+};
 
 struct Sensor {
   senses::Projection source;
@@ -19,8 +24,11 @@ struct Sensor {
   const float* cues = nullptr;
   float* matches = nullptr;
   const float* poses = nullptr;
+  Pixel* pixels = nullptr;
 
   SIM_HD float* match_output(size_t row, int sector) const { return matches + (row * kSectors + sector) * kCues * 4; }
+  SIM_HD float* output(size_t row) const { return features + row * (pixels ? kFeatures + kGridFeatures : kFeatures); }
+  SIM_HD Pixel* image(size_t row) const { return pixels + row * kSide * kSide; }
 };
 
 namespace motion = sim::agents::continuous;

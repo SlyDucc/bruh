@@ -32,6 +32,7 @@ from evolutionary_neural_networks.scenarios.runner.chunked_rollout import CHUNK_
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 from evolutionary_neural_networks.scenarios.tasks import adaptation
 from evolutionary_neural_networks.scenarios.world import resolve_step, run_steps
+from evolutionary_neural_networks.scenarios.world.rollout import kernel_for
 from evolutionary_neural_networks.scenarios.world.step import observe_world
 from evolutionary_neural_networks.sim_adapter.agents.camera import camera_query
 from evolutionary_neural_networks.tensors import tree_map
@@ -82,12 +83,13 @@ def compact(brain, genomes):
 
 
 def _observe(state, chem, cfg, agent, filters, experience):
+    grid = agent.brain.config.camera_grid
     if agent.responses is None or agent.responses.shape[-1] not in context.CAMERA:
-        return observe_world(state, chem, cfg, filters), None
-    colors, effects = templates.retrieve(experience, agent.camera_prior)
+        return observe_world(state, chem, cfg, filters, grid=grid), None
+    colors, effects = kernel_for(filters, templates.retrieve)(experience, agent.camera_prior)
     cues = colors.view(*state.bodies.alive.shape, *colors.shape[1:])
-    peaks, hits = camera_query(state.cells, state.bodies, chem, cfg.body, filters, cues)
-    obs = observe_world(state, chem, cfg).replace(camera=peaks)
+    features, hits = camera_query(state.cells, state.bodies, chem, cfg.body, filters, cues, grid=grid)
+    obs = observe_world(state, chem, cfg).with_camera(features)
     return obs, sight.View(hits.flatten(0, -4), effects)
 
 
@@ -95,7 +97,8 @@ def _scores(carry, bodies, agent, config, params):
     trace = carry.pop("action_credit", None)
     sample_wind = carry.pop("wind", None)
     last_release = carry.pop("handling", None)
-    delayed = None if trace is None else credit.scores(trace, bodies, config, sample_wind)
+    score = kernel_for(bodies.energy, credit.scores)
+    delayed = None if trace is None else score(trace, bodies, config, sample_wind)
     if sample_wind is not None:
         params, delayed = wind.project(agent.wind_weights, sample_wind, params, delayed)
     if last_release is not None:
@@ -141,7 +144,7 @@ def decide(state, params, chem, agent, cfg, policy, epsilon, *, gain=None):
         carry,
         updated,
         association,
-        agent.weights if learning is None else agent.weights + continual.expand(learning.delta, agent.policy.layout),
+        agent.weights if learning is None else continual.apply(agent.weights, learning.delta, agent.policy.layout),
         epsilon,
         experience,
         state.bodies.energy,
@@ -212,10 +215,11 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
     before, body = state.bodies, after.bodies
     after = adaptation.energy_feedback(before, after)
     if "wind" in state.brain_carry:
-        current = wind.observe(body, heat) if heat is not None else torch.zeros_like(state.brain_carry["wind"])
+        observe = kernel_for(body.energy, wind.observe)
+        current = observe(body, heat) if heat is not None else torch.zeros_like(state.brain_carry["wind"])
         after = after.replace(brain_carry={**after.brain_carry, "wind": current})
     if "motor" in carry:
-        motor = steering.learn(carry["motor"], after.last_reward_delta, before.alive)
+        motor = kernel_for(body.energy, steering.learn)(carry["motor"], after.last_reward_delta, before.alive)
         after = after.replace(brain_carry={**after.brain_carry, "motor": motor})
     if "handling" in state.brain_carry:
         # Convert the body's own release to a displacement before it reaches memory.
@@ -225,7 +229,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
         after = after.replace(brain_carry={**after.brain_carry, "handling": history})
     if "places" in state.brain_carry:
         past = state.brain_carry["places"]
-        moved = places.learn(past, body.pos - before.pos, after.last_reward_delta, before.alive)
+        moved = kernel_for(past, places.learn)(past, body.pos - before.pos, after.last_reward_delta, before.alive)
         after = after.replace(brain_carry={**after.brain_carry, "places": moved})
     if decision is not None:
         bite = after.brain_carry["ret_input"]
@@ -233,7 +237,7 @@ def _resolve(state, cmd, carry, decision, chem, config, rate_tick, training, rat
         if locate:
             # The hand can cross a different cell from the nominal move. Retain the pre-action reference frame.
             sample = reach.contact(decision.patch, before.pos, before.facing, events[-1][2:5])
-        experience = memory.learn(
+        experience = kernel_for(bite, memory.learn)(
             state.brain_carry["experience"],
             decision,
             cmd[..., :N_ACTIONS],

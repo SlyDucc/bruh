@@ -25,7 +25,8 @@ def _input_groups(config):
     else:
         visual = [int(cell < 27) for cell in range(config.spatial_cells) for _ in range(channels)]
     camera = [0] * 96 if config.camera else []
-    return np.array(visual + [3] * config.scalar_inputs + [4] * (config.hidden_max + config.n_outputs) + camera)
+    grid = [0] * 256 if config.camera_grid else []
+    return np.array(grid + visual + [3] * config.scalar_inputs + [4] * (config.hidden_max + config.n_outputs) + camera)
 
 
 class ReferenceBrain:
@@ -281,6 +282,9 @@ class ReferenceBrain:
         before = self.state
         see = self._look if self.c.salience_far_heads or self.c.salience_near_heads else self._see
         inputs = np.concatenate([see(obs, m), before])
+        if self.c.camera_grid:
+            grid = obs.camera_grid if obs.camera is not None and obs.camera_grid is not None else np.zeros(256)
+            inputs = np.concatenate([grid, inputs])
         if self.c.camera:
             inputs = np.concatenate([inputs, obs.camera if obs.camera is not None else np.zeros(96)])
         self.pre = self._project(inputs) if "input_w" in self.g else inputs
