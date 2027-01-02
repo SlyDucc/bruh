@@ -20,6 +20,7 @@ from evolutionary_neural_networks.scenarios.environments import (
 )
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.foraging import recording
+from evolutionary_neural_networks.scenarios.foraging.outcrops import Outcrops
 from evolutionary_neural_networks.scenarios.foraging.rollout import FIELDS, Agent, play
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults
 from evolutionary_neural_networks.scenarios.stage_common import PLANT_ENERGY, with_plant_energy
@@ -96,12 +97,17 @@ class Ecosystem:
     compacted_soil: bool = field(default=False, kw_only=True)
     subsoil_saturation: float | None = field(default=None, kw_only=True)
     subsoil_width: int | None = field(default=None, kw_only=True)
+    outcrop_cover: float = field(default=0.0, kw_only=True)
 
     def __post_init__(self):
         validate_world(self.grid, self.season_steps)
         recording.validate_inventory(self.inventory_size, CONFIG.max_agents)
         object.__setattr__(self, "grid", tuple(self.grid))
         object.__setattr__(self, "habitat", validate_habitat(self.habitat))
+        if self.outcrop_cover and (
+            self.habitat != "wind_plain" or self.grid[1] < 6 or not 0 <= self.outcrop_cover <= 1
+        ):
+            raise ValueError("Outcrops require a wind plain at least six cells high and cover in [0, 1]")
         if self.subsoil_saturation is not None or self.subsoil_width is not None:
             self._validate_subsoil()
         if self.spawn not in SPAWN_LAYOUTS:
@@ -154,6 +160,8 @@ class Ecosystem:
             subsoil_saturation=self.subsoil_saturation,
             subsoil_width=self.subsoil_width,
         )
+        if self.outcrop_cover:
+            mix = Outcrops(**vars(mix), cover=self.outcrop_cover)
         return chem, ForagingEvaluator(chem, cfg, self.steps, mix, self.spawn)
 
     def worlds(self, agent: Agent, pairs, *, layouts=None):

@@ -58,6 +58,8 @@ class Trial:
     hidden_cost: float = 0.0
     tall_ledge_fraction: float = 0.0
     inventory_size: int = CONFIG.body.inventory_size
+    survival: bool = False
+    outcrop_cover: float = 0.0
 
     def __post_init__(self):
         if type(self.hidden_cost) not in (float, int) or not math.isfinite(self.hidden_cost) or self.hidden_cost < 0:
@@ -70,12 +72,22 @@ class Trial:
         if self.subsoil_saturation is not None or self.subsoil_width is not None:
             if self.map_mix is not None or self.footholds is not None:
                 raise ValueError("Subsoil requires a plain without orchards")
+        self._check_harvest()
+
+    def _check_harvest(self):
         every, jitter = self.harvest_every, self.harvest_jitter
         if type(every) is not int or type(jitter) is not int or min(every, jitter) < 0:
             raise ValueError("Harvest interval and jitter must be nonnegative integers")
         if jitter and 2 * jitter >= every:
             raise ValueError("Harvest jitter must be less than half a harvest interval")
-        if every and (self.map_mix is None or not any(self.map_mix[1:3])):
+        if self.survival:
+            if self.habitat != "wind_plain" or self.map_mix is not None or self.footholds is not None:
+                raise ValueError("Seasonal survival uses the wind plain without raised orchards")
+            if self.climate.high is not None:
+                raise ValueError("Use a winter cycle for seasonal survival")
+        elif self.outcrop_cover:
+            raise ValueError("Outcrops require seasonal survival")
+        elif every and (self.map_mix is None or not any(self.map_mix[1:3])):
             raise ValueError("Harvests require a map mix with cliffs or slopes")
 
     def upkeep(self, genome):
@@ -86,6 +98,8 @@ class Trial:
         return hidden.sum(-1, dtype=torch.float32) * self.hidden_cost
 
     def harvest(self, game, cells, chem, seeds):
+        if self.survival and self.harvest_every:
+            return Harvest.plain(game, cells, chem, seeds, self.harvest_every, self.harvest_jitter, self.climate)
         if self.harvest_every:
             return Harvest.prepare(game, cells, chem, seeds, self.harvest_every, self.harvest_jitter)
         return None
@@ -147,6 +161,7 @@ class Trial:
             inventory_size=self.inventory_size,
             subsoil_saturation=self.subsoil_saturation,
             subsoil_width=self.subsoil_width,
+            outcrop_cover=self.outcrop_cover,
         )
 
 

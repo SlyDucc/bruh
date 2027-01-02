@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import numpy as np
 
-from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, thermogenesis
+from evolutionary_neural_networks.scenarios.foraging import checkpoint, climate, survival, thermogenesis
 from evolutionary_neural_networks.scenarios.foraging.terraces import TOP
 from evolutionary_neural_networks.scenarios.foraging.weather import windbreaks, winter_windows
 from evolutionary_neural_networks.sim_adapter.chemistry import compile_catalog
@@ -206,6 +206,13 @@ def results(data, trial, score_from=0):
     game = trial.ecosystem()
     cfg = game.config.body
     outcome = _metrics(data, cfg, score_from)
+    if trial.survival:
+        outcome.update(
+            years=trial.years,
+            outcrop_cover=trial.outcrop_cover,
+            objective="lifespan_pct",
+            lifespan_pct=float(survival.lifespan(data["track"]).mean()),
+        )
     if trial.climate.high is not None:
         outcome["heatwaves"] = _heatwaves(data, trial.climate, cfg)
     elif "heat" in data:
@@ -228,7 +235,8 @@ def record(directory, agent, generation, trial, first, count, *, score_from=0, l
     data = climate.collect(loaded, trial, first, count, detail=False, record=True, learning=learning)
     if report_maps is not None:
         capacity = trial.ecosystem().config.body.max_energy
-        report_maps(data["seeds"], reserve(data["track"], capacity, score_from))
+        life = dict(lifespan=survival.lifespan(data["track"]), years=trial.years) if trial.survival else {}
+        report_maps(data["seeds"], reserve(data["track"], capacity, score_from), **life)
     outcome = results(data, trial, score_from)
     route = trace(data)
     folder = directory / "seasonal"

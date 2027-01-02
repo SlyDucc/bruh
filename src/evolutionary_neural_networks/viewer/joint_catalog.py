@@ -108,7 +108,7 @@ def readouts(path):
         if fields & {"wind_weights", "handling_weights"}:
             projection = _projection_width(path)
             widths["wind_weights"] = (wind.width(projection),)
-            widths["handling_weights"] = (handling.width(projection),)
+            widths["handling_weights"] = handling.widths(projection)
         if "heat_weights" in fields:
             with ZipFile(path.with_name("body.npz")) as body:
                 (nodes,) = _shape(body, "leaf__node_mask")

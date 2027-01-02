@@ -1,4 +1,4 @@
-"""Add seasonal fruit to empty sites on a mixed map's original raised orchard."""
+"""Add seasonal fruit to unoccupied sites in raised orchards or on the plain."""
 
 from dataclasses import dataclass
 
@@ -7,6 +7,7 @@ import torch
 from torch import Tensor
 
 from evolutionary_neural_networks.scenarios.foraging.mixed_terrain import _margin
+from evolutionary_neural_networks.scenarios.foraging.weather import season
 from evolutionary_neural_networks.sim_adapter.agents.bodies import occupied_sites
 
 
@@ -22,6 +23,14 @@ def _sites(seed, side, height):
     return np.random.default_rng([int(seed), 8148]).permutation(x * height * side + z)
 
 
+def _plain_sites(seed, side, height):
+    """Draw a small set of perennial ground patches before seeing any bodies or their actions."""
+    interior = side - 2
+    rng = np.random.default_rng([int(seed), 8148])
+    x, z = np.divmod(rng.permutation(interior**2)[: max(4, interior**2 // 12)], interior)
+    return ((x + 1) * height + 3) * side + z + 1
+
+
 @dataclass(frozen=True)
 class Harvest:
     """Keep each map's dates and site order independent of the batch and its occupants."""
@@ -34,6 +43,17 @@ class Harvest:
     rock: int
     fruit: int
     legacy_cells: bool = False
+
+    @classmethod
+    def plain(cls, game, cells, chem, seeds, every, jitter, climate):
+        """Keep native ecology running all year, with extra harvests suspended during peak cold."""
+        _, side, height, _ = cells.material.shape
+        device = cells.material.device
+        dates = torch.as_tensor(np.stack([_schedule(s, game.steps, every, jitter) for s in seeds]), device=device)
+        _, cold = season(dates, climate)
+        sites = np.stack([_plain_sites(s, side, height) for s in seeds])
+        air, soil, fruit = (chem.names.index(name) for name in ("air", "soil", "fruit"))
+        return cls(every, dates.masked_fill(cold >= 1, -1), torch.as_tensor(sites, device=device), air, soil, -1, fruit)
 
     @classmethod
     def prepare(cls, game, cells, chem, seeds, every, jitter):

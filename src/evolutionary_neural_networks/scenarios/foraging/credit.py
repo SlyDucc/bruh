@@ -16,7 +16,9 @@ FEATURES = 10
 OUTCOMES = 3
 WIDTH = OUTCOMES + 2
 ENERGY_WIDTH = 6
-WIDTHS = (WIDTH, ENERGY_WIDTH)
+LONG_WIDTH = ENERGY_WIDTH + 2
+ENERGY_WIDTHS = (ENERGY_WIDTH, LONG_WIDTH)
+WIDTHS = (WIDTH, *ENERGY_WIDTHS)
 AIR = 3
 DISCOUNT = 0.99
 
@@ -49,12 +51,12 @@ def initial(weights, mode="inherit"):
 
 def start(energy, rule=None):
     n = energy.numel()
-    if rule is not None and rule.shape[-1] == ENERGY_WIDTH:
+    if rule is not None and rule.shape[-1] in ENERGY_WIDTHS:
         forecast = energy.new_zeros(n, FEATURES + AIR)
-        eligibility = energy.new_zeros(n, MOTORS + TOOLS, FEATURES + AIR)
-        return EnergyHistory(
-            forecast, eligibility, torch.zeros_like(eligibility), *(energy.new_zeros(n) for _ in range(3))
-        )
+        preference = energy.new_zeros(n, MOTORS + TOOLS, FEATURES + AIR)
+        count = 2 if rule.shape[-1] == LONG_WIDTH else 1
+        eligibility = energy.new_zeros(n, MOTORS + TOOLS, count * (FEATURES + AIR))
+        return EnergyHistory(forecast, eligibility, preference, *(energy.new_zeros(n) for _ in range(3)))
     forecast = energy.new_zeros(n, FEATURES, OUTCOMES)
     eligibility = energy.new_zeros(n, MOTORS + TOOLS, FEATURES)
     return History(forecast, eligibility, torch.zeros_like(eligibility))
@@ -128,11 +130,32 @@ def _update(history, rule, current, following, outcome, chosen, exchanged, alive
     return History(forecast, traces, preference)
 
 
+def extend(rule):
+    """Keep the inherited short trace and evolve both the decay and influence of a slower one."""
+    if rule.shape[-1] == LONG_WIDTH:
+        return rule
+    if rule.shape[-1] != ENERGY_WIDTH:
+        raise ValueError("Long traces require energy credit")
+    return torch.cat((rule, rule.new_tensor([5.5, -1.1])))
+
+
+def _eligibility(previous, current, active, retain, rule):
+    """Each choice replaces its own traces. Keep the total weight of the current choice unchanged."""
+    fast = previous[..., : FEATURES + AIR] * (DISCOUNT * retain[..., None, None])
+    fast = torch.where(active[:, :, None], current[:, None], fast)
+    if rule.shape[-1] != LONG_WIDTH:
+        return fast, fast
+    decay, mix = sigmoid(rule[..., ENERGY_WIDTH:]).unbind(-1)
+    slow = previous[..., FEATURES + AIR :] * decay[..., None, None]
+    slow = torch.where(active[:, :, None], current[:, None], slow)
+    return torch.cat((fast, slow), -1), torch.lerp(fast, slow, mix[..., None, None])
+
+
 def _energy_update(history, rule, current, following, reward, chosen, exchanged, alive, survived):
     """Apply centered TD errors to the current choice and earlier decayed choices in the same life."""
     rate, retain, predict, center = sigmoid(rule[..., :4]).unbind(-1)
     # Bound sensitivity after mutation. Large meals still have their full value in energy and in the cue learner.
-    scale, gain = rule[..., 4:].clamp(-4, 4).exp().unbind(-1)
+    scale, gain = rule[..., 4:ENERGY_WIDTH].clamp(-4, 4).exp().unbind(-1)
     difference = reward - history.baseline
     baseline = history.baseline + center * alive * scale * (difference / scale).tanh()
     future = DISCOUNT * survived[:, None] * following
@@ -141,9 +164,8 @@ def _energy_update(history, rule, current, following, reward, chosen, exchanged,
     forecast = history.forecast + (predict * alive * scale * change)[:, None] * current
 
     active = _actions(chosen, exchanged)
-    faded = history.eligibility * (DISCOUNT * retain[..., None, None])
-    traces = torch.where(active[:, :, None], current[:, None], faded)
-    preference = history.preference + (rate * alive * change)[:, None, None] * traces
+    traces, influence = _eligibility(history.eligibility, current, active, retain, rule)
+    preference = history.preference + (rate * alive * change)[:, None, None] * influence
     traces = torch.where(survived[:, None, None], traces, 0.0)
     return EnergyHistory(
         forecast,

@@ -7,7 +7,6 @@ from evolutionary_neural_networks.brains.io import CAMERA_INPUTS
 from evolutionary_neural_networks.scenarios.foraging import (
     conditional,
     credit,
-    handling,
     mobility,
     steering,
     thermogenesis,
@@ -34,10 +33,11 @@ def _blocks(layout, action, motors, air, release):
         controls = motors.reshape(steering.CONTROLS, steering.FEATURES)
         yield controls[:, -1:], False
         yield controls[:, body], False
-    for matrix, channels in ((air, wind.CHANNELS), (release, handling.CHANNELS)):
+    for matrix in (air, release):
         if matrix is None:
             continue
-        scores = matrix.reshape(-1, len(channels))[layout.projected :]
+        rows = layout.projected + credit.MOTORS + credit.TOOLS
+        scores = matrix.reshape(rows, -1)[layout.projected :]
         yield scores[: credit.MOTORS], False
         yield scores[credit.MOTORS :], False
 
