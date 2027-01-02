@@ -16,6 +16,7 @@ import numpy as np
 import torch
 
 from evolutionary_neural_networks.sim_adapter.agents.bodies import Bodies
+from evolutionary_neural_networks.sim_adapter.agents.textures import NEUTRAL, SIDE, atlas
 from evolutionary_neural_networks.sim_adapter.cells import Cells
 from evolutionary_neural_networks.sim_adapter.chemistry import Chemistry
 from evolutionary_neural_networks.tensors import as_numpy
@@ -35,12 +36,18 @@ def palette_info(chem: Chemistry) -> dict:
     `colors` holds one `[r, g, b]` triple per material id. `states`
     holds the `chem.state` code per material, in 0..3 matching
     `STATE_NAMES`. `empty` marks materials tagged empty in the catalog.
+    `textures` stores one base64-encoded array of grayscale faces in material order.
     """
     return {
         "names": list(chem.names),
         "colors": as_numpy(chem.color, dtype=np.uint8).tolist(),
         "states": as_numpy(chem.state, dtype=np.int32).tolist(),
         "empty": as_numpy(chem.empty, dtype=bool).tolist(),
+        "textures": {
+            "side": SIDE,
+            "neutral": NEUTRAL,
+            "data": base64.b64encode(atlas(chem.names)).decode("ascii"),
+        },
     }
 
 

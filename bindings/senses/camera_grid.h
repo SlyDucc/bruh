@@ -9,13 +9,15 @@ namespace bruh::camera {
 inline constexpr int kSpan = (kSide - 1) / kGrid, kTile = kSpan + 1;
 static_assert(kSpan * kGrid == kSide - 1);
 
-SIM_HD inline uint8_t channel(float x) { return static_cast<uint8_t>(255.f * x + 0.5f); }
+SIM_HD inline uint8_t channel(float x) { return static_cast<uint8_t>(255.f * (x < 1.f ? x : 1.f) + 0.5f); }
 
 SIM_HD inline void store_pixel(Pixel* image, int sector, int i, Hit hit) {
   const int index = (i / kWidth) * kSide + sector * kWidth + i % kWidth;
   // Keep zero for a miss even at the far edge of a large world.
   const auto depth = hit.proximity ? 1 + static_cast<int>(254.f * hit.proximity / (1.f + hit.proximity) + 0.5f) : 0;
-  image[index] = {channel(hit.red), channel(hit.green), channel(hit.blue), static_cast<uint8_t>(depth)};
+  // Texture changes spatial detail while the color filter bank and hue queries keep the base color.
+  image[index] = {channel(hit.red * hit.gain), channel(hit.green * hit.gain), channel(hit.blue * hit.gain),
+                  static_cast<uint8_t>(depth)};
 }
 
 SIM_HD inline int larger(int a, int b) { return a > b ? a : b; }

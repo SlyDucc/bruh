@@ -4,6 +4,7 @@
 
 #include "agents/continuous.h"
 #include "projection.h"
+#include "textures.h"
 
 namespace bruh::camera {
 
@@ -25,6 +26,7 @@ struct Sensor {
   float* matches = nullptr;
   const float* poses = nullptr;
   Pixel* pixels = nullptr;
+  const uint8_t* textures = nullptr;
 
   SIM_HD float* match_output(size_t row, int sector) const { return matches + (row * kSectors + sector) * kCues * 4; }
   SIM_HD float* output(size_t row) const { return features + row * (pixels ? kFeatures + kGridFeatures : kFeatures); }
@@ -78,15 +80,18 @@ struct Axis {
         stride(component == 0 ? 1.e20f : 1.f / fabsf(component)),
         next(component == 0 ? 1.e20f : (0.5f - sign * origin) * stride) {}
 
-  SIM_HD void advance() {
-    offset += sign;
-    next += stride;
+  SIM_HD void advance(bool step) {
+    if (step) {
+      offset += sign;
+      next += stride;
+    }
   }
 };
 
 struct Hit {
   float red, green, blue, proximity;
   int site;
+  float gain = 1.f;
 };
 
 inline constexpr float kMiss = 1.e20f;
@@ -143,7 +148,7 @@ SIM_HD inline Occluder nearest_body(const senses::ReadScene& scene, const senses
 }
 
 SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye, const View& view,
-                        const float* direction) {
+                        const float* direction, const uint8_t* textures) {
   const auto y = view.yaw, p = view.pitch;
   const float fwd = p.x * direction[0] - p.z * direction[1];
   const Relative ray{y.x * fwd - y.z * direction[2], p.z * direction[0] + p.x * direction[1],
@@ -152,13 +157,14 @@ SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye
   const auto nearest = nearest_body(scene, eye, view, ray);
   const auto& grid = scene.env.grid;
   for (;;) {
-    if (nearest.time < kMiss && nearest.time <= fminf(forward.next, fminf(right.next, up.next))) return nearest.hit;
-    if (forward.next <= right.next && forward.next <= up.next)
-      forward.advance();
-    else if (right.next <= up.next)
-      right.advance();
-    else
-      up.advance();
+    // Keep the original tie order and let adjacent rays advance different axes without a three-way branch.
+    const bool cross_f = forward.next <= right.next && forward.next <= up.next;
+    const bool cross_r = !cross_f && right.next <= up.next;
+    const float time = cross_f ? forward.next : cross_r ? right.next : up.next;
+    if (nearest.time < kMiss && nearest.time <= time) return nearest.hit;
+    forward.advance(cross_f);
+    right.advance(cross_r);
+    up.advance(!cross_f && !cross_r);
     const auto point = eye.at(forward.offset, up.offset, right.offset);
     if (!point.inside(grid)) return {};
     const int site = grid.index(point.x, point.y, point.z);
@@ -170,7 +176,10 @@ SIM_HD inline Hit trace(const senses::ReadScene& scene, const senses::Frame& eye
     if (body) return {1.f, 0.f, 1.f, proximity, site};
     const float scale = (1.f - 0.35f * scene.cells.moisture[site] / 255.f) / 255.f;
     const auto* rgb = scene.env.tables.color + scene.color_offset + 3 * kind;
-    return {rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, proximity, site};
+    const float gain = textures ? face_gain(textures + kind * kFaceBytes, eye, cross_f, cross_r, time * ray.f - f,
+                                            time * ray.u - u, time * ray.r - r, time)
+                                : 1.f;
+    return {rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, proximity, site, gain};
   }
 }
 

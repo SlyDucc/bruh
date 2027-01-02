@@ -49,8 +49,9 @@ __global__ void pool_tiles(Sensor sensor) {
   if (lane == 0) stats.write(sensor.output(row) + kFeatures + 4 * tile);
 }
 
+// Favor more resident warps to hide the latency of voxel and texture reads.
 template <bool Query>
-__global__ void encode_sector(Sensor sensor) {
+__global__ void __launch_bounds__(kThreads, 3) encode_sector(Sensor sensor) {
   const int row = blockIdx.x, sector = blockIdx.y;
   const int agents = sensor.source.env.agents, agent = row % agents;
   const auto scene = sensor.source.scene_at(row / agents);
@@ -67,7 +68,7 @@ __global__ void encode_sector(Sensor sensor) {
   FilterPeak peaks[kFilters]{};
   Match matches[kCues]{};
   for (int i = threadIdx.x; i < kRays; i += kThreads) {
-    const auto hit = trace(scene, eye, view, sensor.directions + 3 * (sector * kRays + i));
+    const auto hit = trace(scene, eye, view, sensor.directions + 3 * (sector * kRays + i), sensor.textures);
     if (sensor.pixels) store_pixel(sensor.image(row), sector, i, hit);
     sample<Query>(peaks, matches, sensor, row, hit, i);
   }

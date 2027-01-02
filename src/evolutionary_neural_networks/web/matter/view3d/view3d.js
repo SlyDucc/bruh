@@ -19,34 +19,38 @@ import {
 import { parseColor } from "./color.js";
 import { agentPicker, packMarkers } from "./markers.js";
 import { capsuleMesh } from "./capsule.js";
-import { createDynamicBuffers, createProgram, makeMesh } from "./gl.js";
+import { createDynamicBuffers, createProgram, makeMesh, uploadFaces } from "./gl.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec3 aInstPos;
-layout(location = 3) in vec3 aInstScale;
+layout(location = 3) in vec3 aInstData;
 layout(location = 4) in vec4 aInstColor;
 uniform mat4 uViewProj;
 uniform bool uCapsule;
+uniform bool uBlock;
 out vec3 vLocal;
-flat out vec3 vAim;
+flat out vec3 vData;
 out vec3 vNorm;
 out vec4 vColor;
 void main() {
   vNorm = aNorm;
   vColor = aInstColor;
   vLocal = aPos;
-  vAim = aInstScale;
-  vec3 world = aInstPos + (uCapsule ? aPos : aPos * aInstScale);
+  vData = aInstData;
+  vec3 world = aInstPos + (uBlock || uCapsule ? aPos : aPos * aInstData);
   gl_Position = uViewProj * vec4(world, 1.0);
 }`;
 
 const FRAG = `#version 300 es
 precision mediump float;
 uniform bool uCapsule;
+uniform bool uBlock;
+uniform highp sampler2DArray uFaces;
+uniform float uGain;
 in vec3 vLocal;
-flat in vec3 vAim;
+flat in vec3 vData;
 in vec3 vNorm;
 in vec4 vColor;
 out vec4 fragColor;
@@ -57,8 +61,14 @@ void main() {
   vec4 color = vColor;
   if (uCapsule) {
     // The gaze ray can meet either rounded end as well as the side.
-    float eye = smoothstep(0.93, 0.96, dot(normalize(vLocal), vAim));
+    float eye = smoothstep(0.93, 0.96, dot(normalize(vLocal), vData));
     color = vec4(mix(vColor.rgb, vec3(vColor.a), eye), 1.0);
+  } else if (uBlock && uGain > 0.0) {
+    // Match the camera's world axes on both sides of each face.
+    vec2 uv = abs(vNorm.y) > 0.5 ? vLocal.xz
+      : vec2(abs(vNorm.x) > 0.5 ? vLocal.z : vLocal.x, 1.0 - vLocal.y);
+    float tone = texture(uFaces, vec3(uv, vData.x)).r * uGain;
+    color.rgb = min(color.rgb * tone, vec3(1.0));
   }
   fragColor = vec4(color.rgb * lit, color.a);
 }`;
@@ -104,6 +114,7 @@ function _ensureSize(s) {
 function _drawInstanced(s, entry, count) {
   if (!count) return;
   const gl = s.gl;
+  gl.uniform1i(s.uBlock, entry === s.dyn.opaque || entry === s.dyn.translucent);
   gl.bindVertexArray(entry.vao);
   gl.drawArraysInstanced(gl.TRIANGLES, 0, entry.vertices, count);
 }
@@ -122,6 +133,8 @@ function _drawFrame(s) {
   const { vp } = cameraViewProj(s.cam, aspect, false);
   gl.useProgram(s.prog);
   gl.uniformMatrix4fv(s.uViewProj, false, vp);
+  const neutral = s.info?.palette?.textures?.neutral;
+  gl.uniform1f(s.uGain, neutral && s.overlay === "none" ? 255 / neutral : 0);
   // Clear color tracks the theme token, read fresh on every render so a
   // theme toggle is picked up by the next draw.
   const clear = parseColor(getComputedStyle(document.documentElement).getPropertyValue("--surface-subtle"), [0.96, 0.96, 0.96]);
@@ -154,7 +167,8 @@ function _drawFrame(s) {
 }
 
 function _resetCamera(s) {
-  const shape = _shapeNow(s); if (shape) s.cam = defaultCamera(shape, _ensureSize(s));
+  const shape = _shapeNow(s);
+  if (shape) s.cam = { ...defaultCamera(shape, _ensureSize(s)), shapeKey: shape.join(",") };
   _clampCam(s); _render(s);
 }
 
@@ -165,6 +179,9 @@ function _slotColors() {
 }
 
 function _setInfo(s, nextInfo) {
+  if (!s.lost && s.info?.palette?.textures?.data !== nextInfo?.palette?.textures?.data) {
+    uploadFaces(s.gl, s.faces, nextInfo?.palette);
+  }
   s.info = nextInfo || null; s.lastSnap = null; s.lastMarkerSnap = null;
   if (s.info && s.info.shape && (!s.cam || s.cam.shapeKey !== s.info.shape.join(","))) {
     s.cam = defaultCamera(s.info.shape, _ensureSize(s)); s.cam.shapeKey = s.info.shape.join(","); _clampCam(s);
@@ -260,7 +277,9 @@ function _onContextLost(s, ev) {
   s.frameId = 0;
 }
 function _onContextRestored(s) {
+  if (!_createResources(s)) return;
   s.lost = false;
+  s.ghostCount = 0;
   s.lastSnap = null;
   s.lastMarkerSnap = null;
   if (s.snap && s.info) _update(s, s.snap, s.opts, s.overlay, s.selected);
@@ -323,6 +342,23 @@ function _endPointer(s, ev) {
   if (s.pointers.size === 0) s.traveled = 0;
 }
 
+function _createResources(s) {
+  const gl = s.gl;
+  const prog = createProgram(gl, VERT, FRAG);
+  if (!prog) return false;
+  s.prog = prog;
+  s.uViewProj = gl.getUniformLocation(prog, "uViewProj");
+  s.uCapsule = gl.getUniformLocation(prog, "uCapsule");
+  s.uBlock = gl.getUniformLocation(prog, "uBlock");
+  s.uGain = gl.getUniformLocation(prog, "uGain");
+  s.faces = gl.createTexture();
+  uploadFaces(gl, s.faces, s.info?.palette);
+  const cube = makeMesh(gl, CUBE_POS, CUBE_NORM), body = capsuleMesh();
+  const capsule = makeMesh(gl, body.positions, body.normals);
+  s.dyn = createDynamicBuffers(gl, cube, capsule, (buf) => bindInstances(s, buf));
+  return true;
+}
+
 export function createView3D(canvas, callbacks) {
   let gl = null;
   try {
@@ -331,19 +367,14 @@ export function createView3D(canvas, callbacks) {
     gl = null;
   }
   if (!gl) return { supported: false };
-  const prog = createProgram(gl, VERT, FRAG);
-  if (!prog) return { supported: false };
-  const s = { canvas, callbacks, gl, prog, uViewProj: gl.getUniformLocation(prog, "uViewProj"),
-    uCapsule: gl.getUniformLocation(prog, "uCapsule"),
+  const s = { canvas, callbacks, gl,
     info: null, snap: null, opts: {}, overlay: "none", selected: null, cam: null, lost: false,
     lastSnap: null, lastVoxelKey: "", lastMarkerSnap: null, lastMarkerKey: "",
     counts: { bodies: 0, opaque: 0, translucent: 0, mOpaque: 0, mTrans: 0 },
     voxelScratch: makeScratch(), markerScratch: makeScratch(), pointers: new Map(),
     dragMode: "orbit", lastX: 0, lastY: 0, traveled: 0, pinch: null,
     sandboxPacker: null, sandboxOn: false, ghostCount: 0, frameId: 0, lastFrameTs: 0, dyn: null };
-  const cube = makeMesh(gl, CUBE_POS, CUBE_NORM), body = capsuleMesh();
-  const capsule = makeMesh(gl, body.positions, body.normals);
-  s.dyn = createDynamicBuffers(gl, cube, capsule, (buf) => bindInstances(s, buf));
+  if (!_createResources(s)) return { supported: false };
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
   canvas.addEventListener("webglcontextlost", (ev) => _onContextLost(s, ev));
   canvas.addEventListener("webglcontextrestored", () => _onContextRestored(s));
