@@ -53,7 +53,7 @@ def learn(history, movement, released, offset, alive):
 
 def _remember(history, movement, released, offset, alive, reward, warming, wind_drop):
     release = _update(history[..., :4], movement, released, offset, alive)
-    marks = history[..., 4:].unflatten(-1, (len(EVENTS), MARKER))
+    marks = history[..., 4:].reshape(*history.shape[:-1], len(EVENTS), MARKER)
     position, age, strength = marks[..., :3], marks[..., 3], marks[..., 4]
     # A remembered event loses half its salience in 320 moves. A later, stronger experience can replace it.
     faded = strength * (0.5 ** (1 / 320))
@@ -106,7 +106,7 @@ def features(history, facing, pose):
     release = describe(history[..., :4], facing, pose)
     if history.shape[-1] == 4:
         return release
-    marks = history[..., 4:].unflatten(-1, (len(EVENTS), MARKER))
+    marks = history[..., 4:].reshape(*history.shape[:-1], len(EVENTS), MARKER)
     relative = describe(marks, facing[..., None], None if pose is None else pose[..., None, :])
     recall = torch.cat((relative, marks[..., 4:5].tanh()), -1)
     return torch.cat((release, recall.flatten(-2)), -1)
