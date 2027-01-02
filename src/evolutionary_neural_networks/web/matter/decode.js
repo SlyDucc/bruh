@@ -84,6 +84,7 @@ export function decodeSnapshot(raw) {
     tick: raw.tick,
     shape,
     material: decodeBase64Bytes(raw.material || ""),
+    burning: raw.burning ? decodeBase64Bytes(raw.burning) : null,
     topMaterial: decodeBase64Bytes(raw.top_material || ""),
     topY: decodeBase64Bytes(raw.top_y || ""),
     overlays,
@@ -125,6 +126,10 @@ export function overlaySnapshotT(overlay, x, y, z) {
   const span = range.hi - range.lo;
   if (!(span > 0) || !Number.isFinite(at.value)) return at.t;
   return Math.min(1, Math.max(0, (at.value - range.lo) / span));
+}
+
+export function burningAt(bits, index) {
+  return Boolean(bits && (bits[index >> 3] & (1 << (index & 7))));
 }
 
 export function materialAt(snap, x, y, z) {

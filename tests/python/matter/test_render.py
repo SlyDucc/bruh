@@ -138,6 +138,16 @@ def test_top_view_ceiling_and_fallback() -> None:
     assert int(top_y[1, 1]) == 0 and int(top_material[1, 1]) == 1
 
 
+def test_burning_mask_uses_material_wire_order_and_omits_unlit_frames(chem: Chemistry) -> None:
+    state = _state(chem)
+    state.cells.burn.zero_()
+    assert "burning" not in encode_snapshot(state, chem)
+    state.cells.burn[2, 1, 0] = 200
+    state.cells.burn[1, 3, 2] = 1
+    mask = base64.b64decode(encode_snapshot(state, chem)["burning"])
+    assert mask == bytes([1 << 6, 0, 0, 0, 0, 1 << 5, 0, 0])
+
+
 def test_encode_snapshot_decode(chem: Chemistry) -> None:
     state = _state(chem)
     snap = encode_snapshot(state, chem)

@@ -4,8 +4,8 @@
 // without a browser. Instances use one shared stride of 10 floats:
 // [px, py, pz, sx, sy, sz, r, g, b, a]. Unit voxels store a texture
 // layer in sx. Capsules use the scale fields for their gaze vector.
-import { dequantize, materialAt } from "../decode.js";
-import { overlayColor } from "./color.js";
+import { burningAt, dequantize, materialAt } from "../decode.js";
+import { flameColor, overlayColor } from "./color.js";
 import { cross, dot, normalize, sub } from "./math.js";
 
 export const INSTANCE_STRIDE = 10;
@@ -149,7 +149,7 @@ export function packInstances(snap, info, opts, overlayName, scratch) {
     for (let id = 0; id < 256; id++) hidden[id] = isHiddenMaterial(o.hiddenMaterials, id) ? 1 : 0;
   }
   const ctx = { sizeX, sizeY, sizeZ, x0, y0, z0, x1, y1, z1, material, classes, table, box,
-    hidden, opaqueCount: 0, translucentCount: 0, matId: 0, opaque: false, overlayName };
+    burning: snap.burning, hidden, opaqueCount: 0, translucentCount: 0, matId: 0, opaque: false, overlayName };
   _fillCellClasses(ctx);
   const layer = overlayName && overlayName !== "none" && snap.overlays ? snap.overlays[overlayName] : null;
   const layerShape = layer && layer.shape ? layer.shape : snap.shape;
@@ -190,9 +190,10 @@ function _isExposed(ctx, nx, ny, nz) {
   return ctx.opaque ? ctx.classes[index] !== 1 : ctx.classes[index] !== 1 && ctx.material[index] !== ctx.matId;
 }
 
-function _packCellColor(ctx, x, y, z) {
+function _packCellColor(ctx, index, x, y, z) {
   const colorAt = ctx.matId * 3;
   let r = ctx.table.colors[colorAt], g = ctx.table.colors[colorAt + 1], b = ctx.table.colors[colorAt + 2];
+  if (burningAt(ctx.burning, index)) [r, g, b] = flameColor(r, g, b);
   const layer = ctx.layer;
   if (layer) {
     const q = layer.data[((z >> ctx.shiftZ) * ctx.layerY + (y >> ctx.shiftY)) * ctx.layerX + (x >> ctx.shiftX)];
@@ -217,7 +218,7 @@ function _packVisibleCell(ctx, index, x, y, z) {
   ctx.matId = ctx.material[index]; ctx.opaque = kind === 1;
   if (!_isExposed(ctx, x + 1, y, z) && !_isExposed(ctx, x - 1, y, z) && !_isExposed(ctx, x, y + 1, z)
       && !_isExposed(ctx, x, y - 1, z) && !_isExposed(ctx, x, y, z + 1) && !_isExposed(ctx, x, y, z - 1)) return;
-  const [r, g, b] = _packCellColor(ctx, x, y, z);
+  const [r, g, b] = _packCellColor(ctx, index, x, y, z);
   const target = ctx.opaque ? ctx.box.opaque : ctx.box.translucent;
   const count = ctx.opaque ? ctx.opaqueCount : ctx.translucentCount;
   putInstance(target, count, x, y, z, ctx.matId, 1, 1, r / 255, g / 255, b / 255, ctx.table.alpha[ctx.matId]);

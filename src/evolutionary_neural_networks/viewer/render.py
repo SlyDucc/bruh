@@ -179,6 +179,8 @@ def encode_host_snapshot(step: int, tick: int, cells: Cells, bodies: Bodies, emp
     its `lo` and `hi` quantization bounds and the field `shape`.
     """
     material = as_numpy(cells.material, dtype=np.uint8)
+    burn = as_numpy(cells.burn)
+    burning = _b64(np.packbits(burn.transpose(2, 1, 0), bitorder="little")) if burn.any() else None
     top_material, top_y = top_view(material, empty_mask)
     overlays: dict[str, dict] = {}
     for name in OVERLAY_NAMES:
@@ -196,6 +198,7 @@ def encode_host_snapshot(step: int, tick: int, cells: Cells, bodies: Bodies, emp
         "tick": int(tick),
         "shape": [int(size) for size in material.shape],
         "material": _b64(np.transpose(material, (2, 1, 0))),
+        **({"burning": burning} if burning else {}),
         "top_material": _b64(np.transpose(top_material, (1, 0))),
         "top_y": _b64(np.transpose(top_y, (1, 0))),
         "overlays": overlays,

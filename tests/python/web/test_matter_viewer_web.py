@@ -259,7 +259,7 @@ def test_view3d_framing_mail135() -> None:
 
 
 def _sample_wire_payload() -> dict:
-    """Build a minimal host-encoded snapshot payload without stepping the world."""
+    """Include a burning cell so the wire comparison also exercises the optional mask."""
     shape = (4, 4, 4)
     coarse = (2, 2, 2)
     cells = Cells(
@@ -272,6 +272,8 @@ def _sample_wire_payload() -> dict:
         odor=np.zeros(coarse, dtype=np.float32),
         sound=np.zeros(coarse, dtype=np.float32),
     )
+    cells.material[1, 2, 1] = 1
+    cells.burn[1, 2, 1] = 6
     bodies = Bodies(
         pos=np.array([[1, 1, 1]], dtype=np.int32),
         facing=np.array([0], dtype=np.int32),

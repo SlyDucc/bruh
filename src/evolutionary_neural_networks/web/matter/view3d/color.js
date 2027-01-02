@@ -28,6 +28,11 @@ export function parseColor(text, fallback) {
   return rgb01(text, fallback);
 }
 
+// Use the same flame tint as the camera in bindings/senses/camera.h.
+export function flameColor(r, g, b) {
+  return [0.25 * r + 0.75 * 255, 0.25 * g + 0.75 * 120, 0.25 * b];
+}
+
 const RAMPS = {
   temp: { maxAlpha: 0.55, stops: [[41, 76, 200], [240, 180, 60], [200, 40, 30]] },
   light: { maxAlpha: 0.55, stops: [[10, 10, 30], [250, 215, 90]] },

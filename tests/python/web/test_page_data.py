@@ -195,6 +195,8 @@ assert.equal(shown.at(-1), 2011);
 """
 
 SLICES = """
+import { decodeSnapshot } from "./decode.js";
+import { packInstances } from "./view3d/geom.js";
 import { overlayColor } from "./view3d/color.js";
 const drawn = [];
 const context = () => ({ setTransform() {}, drawImage() {}, strokeRect() {}, fillRect() {}, beginPath() {}, fill() {},
@@ -208,6 +210,20 @@ const snap = { shape: [2, 3, 1], material: [1, 0, 0, 0, 0, 0], topMaterial: [0, 
 const info = { palette: { colors: [[0, 0, 0], [200, 0, 0]] } }, opts = { z: 0, cssVar: () => "red" };
 drawSideView({ getContext: context }, { ...snap, agents: [] }, info, opts);
 assert.equal(drawn.at(-1)[1][2 * 2 * 4], 200); // The cell at y = 0 is in the bottom row.
+
+// Two identical blocks at the surface. Only the second one is on fire.
+const b64 = (values) => Buffer.from(values).toString("base64");
+const lit = decodeSnapshot({ shape: [2, 3, 1], material: b64([0, 0, 1, 1, 0, 0]), burning: b64([8]),
+  top_material: b64([1, 1]), top_y: b64([1, 1]) });
+drawSideView({ getContext: context }, lit, info, opts);
+assert.deepEqual([...drawn.at(-1)[1].slice(8, 16)], [200, 0, 0, 255, 241, 90, 0, 255]);
+drawTopView({ getContext: context }, lit, info, opts);
+assert.deepEqual([...drawn.at(-1)[1]], [200, 0, 0, 255, 241, 90, 0, 255]);
+const blocks = packInstances(lit, { palette: { ...info.palette, empty: [true, false] } }, { showShell: true });
+assert.equal(blocks.opaqueCount, 2);
+assert.deepEqual([...blocks.opaque.slice(16, 19)].map(c => Math.round(c * 255)), [241, 90, 0]);
+assert.equal(blocks.opaque[3], blocks.opaque[13]);
+assert.deepEqual(info.palette.colors[1], [200, 0, 0]);
 
 const at = { alive: true, slot: 0, x: 0, y: 0, z: 0 };
 for (const [facing, dx, dz] of [[0, 0.4, 0], [1, 0, 0.4], [2, -0.4, 0], [3, 0, -0.4]]) {
