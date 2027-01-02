@@ -10,7 +10,7 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2027-01-02T08:03:42Z"
+  at: "2027-01-02T10:05:02Z"
 stale_after: "2027-06-30"
 ---
 
@@ -667,7 +667,11 @@ Overhead materials and the regional daylight cycle affect this light.
 At the water surface a body receives the light at that surface. Deeper water reduces the light.
 Solar heat costs no energy and uses the same light field as plant growth.
 
-Wind changes direction each year. A solid block or loose soil can protect either agent downwind at the same height.
+By default, wind reverses each year. A solid block or loose soil can protect either agent downwind at the same height.
+Use `--wind-turn-steps 10` for a quarter turn every 10 steps. The wind then reaches all four sides in 40 steps.
+The map seed sets the initial direction, the time of the first turn, and the direction of rotation.
+This clock continues through the change of year.
+
 Each decision uses the current terrain. A block that falls or breaks can leave an agent exposed.
 The energy values of fruit and seeds can change in spring and autumn.
 
@@ -693,6 +697,7 @@ In a closed room, the wall material affects how fast heat escapes.
 | `--solar-peak` | `0` | Peak body temperature gain per step in full sunlight, in degrees Celsius |
 | `--daylight-period` | Weather year | Steps per regional daylight cycle |
 | `--wind-speed` | `9` | Outdoor wind speed in metres per second |
+| `--wind-turn-steps` | `0` | Steps per quarter turn. Zero keeps the annual reversal |
 | `--reach` | `3` | Distance in cells that a windbreak can protect on the plain |
 | `--insulation` | `0.25` | Fraction of still air heat transfer blocked, from 0 to 1 |
 | `--heat-per-energy` | `1` | Body temperature increase per unit of energy spent on heat |
@@ -892,6 +897,35 @@ The trainer keeps the learned weights and clears the archive and any pending com
 An agent keeps its body, inventory, private memory, and terrain across winters.
 Open `final` in the viewer to check whether a survivor used its own blocks and left cover to find food.
 The placement count alone cannot show this.
+
+### Test shelters and heat from wood
+
+Add these options to the survival command to expose all four sides of a shelter during a cold spell.
+The costs of voluntary heating and shivering stay the same. Each unit of energy supplies less heat.
+
+```text
+--low -40 --heat-per-energy 0.6 --wind-turn-steps 10 --outcrop-cover 0
+```
+
+For larger shelters, use `--caves --outcrop-cover 1` in place of `--outcrop-cover 0`.
+The rock chambers have an open entrance and two cells of headroom.
+The inside is three to four cells wide and four to six cells deep. Native materials can leave gaps in the walls.
+To keep the same probability of caves, set `--max-years` equal to `--years`.
+
+Use `--embers 4` to start up to four existing pieces of wood burning on each map.
+The default is zero. Each agent can pick up a burning log and place it near fuel.
+Sim models the spread of fire and the change in air temperature.
+The `burning_wood` report counts pickups, placements and time next to burning wood.
+Check the replay to see if a new log caught fire or a body stayed warm.
+
+In `validation.json`, each winter's `enclosure` report groups steps by the number of solid side walls, from zero to four.
+`roofed_steps` counts steps with a solid block directly overhead.
+`higher_ceiling_steps` counts a ceiling two cells overhead with no solid roof in between.
+`enclosed_bodies` counts bodies with four solid sides and a low roof.
+`longest_stay` measures consecutive steps inside at one position.
+
+`enclosed_steps_with_powders` also allows loose material such as ash to block the wind.
+The map boundary does not count. These readings describe occupancy. They do not affect selection or identify the builder.
 
 ### Train a pair to reach an orchard
 

@@ -271,6 +271,7 @@ def _trial(args):
         reach=args.reach,
         heat_model=args.heat_model,
         wind_speed=args.wind_speed,
+        wind_turn_steps=args.wind_turn_steps,
         insulation=args.insulation,
         heat_per_energy=args.heat_per_energy,
         max_shiver=args.max_shiver,
@@ -303,6 +304,8 @@ def _trial(args):
         subsoil_width=args.subsoil_width,
         survival=args.survival,
         outcrop_cover=args.outcrop_cover or 0.0,
+        caves=args.caves,
+        embers=args.embers,
     )
 
 

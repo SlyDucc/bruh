@@ -11,6 +11,7 @@ from evolutionary_neural_networks.brains.io import N_ACTIONS
 from evolutionary_neural_networks.scenarios.foraging import (
     continual,
     crop_calendar,
+    enclosure,
     mobility,
     partners,
     rollout,
@@ -60,6 +61,8 @@ class Trial:
     inventory_size: int = CONFIG.body.inventory_size
     survival: bool = False
     outcrop_cover: float = 0.0
+    caves: bool = False
+    embers: int = 0
 
     def __post_init__(self):
         if type(self.hidden_cost) not in (float, int) or not math.isfinite(self.hidden_cost) or self.hidden_cost < 0:
@@ -85,8 +88,8 @@ class Trial:
                 raise ValueError("Seasonal survival uses the wind plain without raised orchards")
             if self.climate.high is not None:
                 raise ValueError("Use a winter cycle for seasonal survival")
-        elif self.outcrop_cover:
-            raise ValueError("Outcrops require seasonal survival")
+        elif self.outcrop_cover or self.caves or self.embers:
+            raise ValueError("Outcrops and embers require seasonal survival")
         elif every and (self.map_mix is None or not any(self.map_mix[1:3])):
             raise ValueError("Harvests require a map mix with cliffs or slopes")
 
@@ -162,6 +165,8 @@ class Trial:
             subsoil_saturation=self.subsoil_saturation,
             subsoil_width=self.subsoil_width,
             outcrop_cover=self.outcrop_cover,
+            caves=self.caves,
+            embers=self.embers,
         )
 
 
@@ -291,8 +296,10 @@ def _step(
         data["actions"] = cmd
     if detail or capture_edits:
         data["target"] = torch.stack(events[-1][2:6], -1)
-    if record and after.bodies.pose is not None:
-        data["pose"] = after.bodies.pose
+    if record:
+        data.update(enclosure.record(after, chem))
+        if after.bodies.pose is not None:
+            data["pose"] = after.bodies.pose
     if capture_edits:
         data["edits"] = _edits(events[-1], exposed.bodies, after.bodies)
     return after, data
